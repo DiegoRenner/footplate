@@ -422,7 +422,7 @@ pub(crate) const RUN_PROPOSED: &str = "the command this ask proposed:";
 /// is where it must be plain which of them runs it.
 pub(crate) fn setup_runs(yard: &str) -> String {
     format!(
-        "in {yard}, when you approve, the yard applies the pack, takes the account, and grants the preset you pick, and nothing else:"
+        "in {yard}, when you approve, the yard applies the connector, takes the account, and grants the preset you pick, and nothing else:"
     )
 }
 
@@ -590,7 +590,7 @@ pub(crate) fn run_texts(run: &api::Run) -> Vec<RunText> {
             if !object.text.is_empty() {
                 texts.push(RunText {
                     heading: format!(
-                        "the file {} as the pack would install it, whole as carried:",
+                        "the file {} as the line would install it, whole as carried:",
                         model::plain(&object.name),
                     ),
                     text: object.text.clone(),
@@ -722,7 +722,7 @@ fn change_lines(object: &api::RunPlanObject) -> Vec<String> {
         .collect();
     match (lines.is_empty(), object.action.as_str()) {
         (true, "create") => vec![format!("+ {}", model::plain(&object.name))],
-        (true, "dropped") => vec!["no longer in the pack".to_string()],
+        (true, "dropped") => vec!["no longer in the line".to_string()],
         _ => lines,
     }
 }
@@ -1644,7 +1644,7 @@ mod tests {
                 // Created, with no field to say: the name, as added.
                 row("file", "roles/pr-reviewer.md", &["+ roles/pr-reviewer.md"]),
                 row("group", "new-group", &["+ new-group"]),
-                row("file", "roles/old.md", &["no longer in the pack"]),
+                row("file", "roles/old.md", &["no longer in the line"]),
                 row("depot", "pr", &["follows contributors.pr, was none"]),
                 // A flow of no type is the depot's own, and where the yard
                 // says nothing of the one it follows now, no was.

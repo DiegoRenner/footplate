@@ -1057,14 +1057,7 @@ impl Footplate {
             for group in &route.chain {
                 match &group.prompt {
                     Some(prompt) => {
-                        let head = match prompt.source.is_empty() {
-                            true => format!("Prompt · {}", model::line_path_words(&prompt.path)),
-                            false => format!(
-                                "Prompt · {} ({})",
-                                model::line_path_words(&prompt.path),
-                                prompt.source
-                            ),
-                        };
+                        let head = model::line_prompt_head(prompt);
                         detail = detail.child(self.line_prompt_row(
                             depot,
                             PromptOwner::Group(group.name.clone()),
@@ -1501,7 +1494,7 @@ impl Footplate {
         let pack = flow.source.strip_prefix("pack ").map(str::to_string);
         let door = match flow.source.as_str() {
             "store" => "On a store flow the change stands on its card in Decide.",
-            _ if pack.is_some() => "On a pack's flow the change stands on its card in Decide.",
+            _ if pack.is_some() => "On a line's flow the change stands on its card in Decide.",
             _ => {
                 "This flow is the depot's file: the change travels as a bead and lands through its review."
             }
@@ -1782,14 +1775,7 @@ impl Footplate {
             );
             match &member.prompt {
                 Some(prompt) => {
-                    let head = match prompt.source.is_empty() {
-                        true => format!("Prompt · {}", model::line_path_words(&prompt.path)),
-                        false => format!(
-                            "Prompt · {} ({})",
-                            model::line_path_words(&prompt.path),
-                            prompt.source
-                        ),
-                    };
+                    let head = model::line_prompt_head(prompt);
                     crew = crew.child(self.line_prompt_row(
                         &line.depot,
                         PromptOwner::Crew(member.name.clone()),

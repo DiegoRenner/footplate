@@ -129,7 +129,7 @@ fn runner_detail(group: &LineGroup) -> Option<(&'static str, String)> {
 fn prompt_meta(source: &str, lines: usize, group: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !source.is_empty() {
-        parts.push(source.to_string());
+        parts.push(model::source_words(source));
     }
     match lines {
         1 => parts.push("1 line".to_string()),
@@ -1175,7 +1175,7 @@ impl Footplate {
             Some(file) => {
                 let mut meta = format!("depot {depot}");
                 if !read.source.is_empty() {
-                    meta.push_str(&format!(" · {}", read.source));
+                    meta.push_str(&format!(" · {}", model::source_words(&read.source)));
                 }
                 tab = tab.child(self.context_file_meta(
                     "context stage file",
@@ -2105,6 +2105,10 @@ mod tests {
         assert_eq!(
             prompt_meta("home", 38, "builders"),
             "home · 38 lines · the prompt builders starts each session with"
+        );
+        assert_eq!(
+            prompt_meta("pack starter", 38, "builders"),
+            "line starter · 38 lines · the prompt builders starts each session with"
         );
         assert_eq!(
             prompt_meta("", 1, "builders"),

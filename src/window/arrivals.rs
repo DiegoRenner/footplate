@@ -1365,7 +1365,7 @@ impl Footplate {
     ) -> impl IntoElement + use<> {
         let chip = match flow.flow_type.is_empty() {
             false => format!("type {}", flow.flow_type),
-            true => flow.source.clone(),
+            true => model::source_words(&flow.source),
         };
         let (status, tone) = flow_status(flow, on_you);
         let color = match tone {
@@ -2302,7 +2302,7 @@ impl Footplate {
                             })
                             .text_size(rems(TYPE_CODE))
                             .text_color(palette.faint)
-                            .child(flow.source.clone());
+                            .child(model::source_words(&flow.source));
                         if let Some(mono) = select::mono(cx) {
                             source = source.font_family(mono);
                         }
@@ -2989,8 +2989,14 @@ impl Footplate {
                     )
                     .child(div().text_xs().text_color(palette.faint).child(
                         match flow.flow_type.is_empty() {
-                            true => flow.source.clone(),
-                            false => format!("{} · {}", flow.flow_type, flow.source),
+                            true => model::source_words(&flow.source),
+                            false => {
+                                format!(
+                                    "{} · {}",
+                                    flow.flow_type,
+                                    model::source_words(&flow.source)
+                                )
+                            }
                         },
                     )),
             )

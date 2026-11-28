@@ -37976,7 +37976,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset read to crew yardmaster; took courier-existing"
+                == "approved, being carried out: setup of connector courier, preset read to crew yardmaster; took courier-existing"
         });
         assert_eq!(typeback_text(&view, cx), "");
         assert_eq!(
@@ -37990,7 +37990,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster"
         );
         open_decided(&view, cx, "bead-s", 7);
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
@@ -38105,7 +38105,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
+                == "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
         });
         assert_eq!(
             yard.asked("ApproveSetup"),
@@ -38116,7 +38116,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
         );
         nowhere(&view, cx, "approved");
         for call in yard.calls() {
@@ -38221,7 +38221,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset everything to crew yardmaster; took courier-existing"
+                == "approved, being carried out: setup of connector courier, preset everything to crew yardmaster; took courier-existing"
         });
         assert_eq!(
             yard.asked("ApproveSetup"),
@@ -38322,7 +38322,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave GITHUB_APP_ID, GITHUB_KEY_PATH"
+                == "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave GITHUB_APP_ID, GITHUB_KEY_PATH"
         });
         assert_eq!(
             yard.asked("ApproveSetup"),
@@ -38395,7 +38395,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset read to crew yardmaster; kept"
+                == "approved, being carried out: setup of connector courier, preset read to crew yardmaster; kept"
         });
         assert_eq!(
             yard.asked("ApproveSetup"),
@@ -38405,7 +38405,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster"
         );
     }
 
@@ -38526,7 +38526,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset read to crew yardmaster; kept; gave the host d2b.example.net"
+                == "approved, being carried out: setup of connector courier, preset read to crew yardmaster; kept; gave the host d2b.example.net"
         });
         assert_eq!(
             yard.asked("ApproveSetup"),
@@ -38540,7 +38540,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster"
         );
     }
 
@@ -38599,7 +38599,7 @@ yardr.dev
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave COURIER_REGION"
+                == "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave COURIER_REGION"
         });
         assert_eq!(
             yard.asked("ApproveSetup"),
@@ -38610,7 +38610,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave COURIER_REGION"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave COURIER_REGION"
         );
     }
 
@@ -38705,7 +38705,7 @@ yardr.dev
         click_on(cx, "approve bead-s 7");
         wait(cx, "approved", |cx| {
             notice(&view, cx)
-                == "approved, being carried out: setup of pack courier, preset everything to crew yardmaster; gave COURIER_ACCOUNT"
+                == "approved, being carried out: setup of connector courier, preset everything to crew yardmaster; gave COURIER_ACCOUNT"
         });
         assert_eq!(
             yard.asked("ApproveSetup"),
@@ -38719,7 +38719,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset everything to crew yardmaster; gave COURIER_ACCOUNT"
+            "approved, being carried out: setup of connector courier, preset everything to crew yardmaster; gave COURIER_ACCOUNT"
         );
     }
 
@@ -38840,7 +38840,7 @@ yardr.dev
                 "the change to command file telegram/thread (sha256 aaaa -> (none)), whole as carried:",
                 "the entry old-helper the copy would remove (sha256 cccc), whole as carried:",
                 "the change to file flows/default.md (sha256 1111 -> 2222), whole as carried:",
-                "the file flows/default.md as the pack would install it, whole as carried:",
+                "the file flows/default.md as the line would install it, whole as carried:",
             ]
         );
         assert_eq!(texts[0].text, "name: telegram\n");
@@ -38867,6 +38867,10 @@ yardr.dev
             "the operator can take it back:"
         );
         assert_eq!(take_back_label(""), "anyone can take it back:");
+        assert_eq!(
+            ask::setup_runs("plantime"),
+            "in plantime, when you approve, the yard applies the connector, takes the account, and grants the preset you pick, and nothing else:"
+        );
     }
 
     /// What the yard says an ask for a person's own address in a notify

@@ -9235,7 +9235,7 @@ where
 }
 
 /// What one dealt with did with a setup ask, in plain words: `approved,
-/// being carried out: setup of pack courier, preset read to crew
+/// being carried out: setup of connector courier, preset read to crew
 /// yardmaster; gave COURIER_ACCOUNT`, `approved, ran: …` once the server
 /// has carried it out, `approved, failed: …` where that failed, with what
 /// it printed under it on the card. As a run ask's three readings are.
@@ -9245,7 +9245,7 @@ fn setup_state(ask: &DecidedAsk, setup: &Setup, ran: &Ran) -> String {
         false => format!("preset {}", plain(&ask.option_label)),
     };
     let mut what = format!(
-        "setup of pack {}, {} to {}",
+        "setup of connector {}, {} to {}",
         plain(&setup.pack),
         preset,
         setup_grantees(&setup.to)
@@ -9658,16 +9658,25 @@ pub fn line_outcome_words(outcome: &LineOutcome) -> String {
     words
 }
 
+/// One flow or prompt source as the window draws it: `pack <name>`
+/// reads `line <name>`, and any other source stays as sent.
+pub fn source_words(source: &str) -> String {
+    match source.strip_prefix("pack ") {
+        Some(name) => format!("line {name}"),
+        None => source.to_string(),
+    }
+}
+
 /// One flow's picker words: its name with its source beside it, a
 /// directory flow with its directory named: `default (store)`,
-/// `default (pack starter)`, `default (repo@abcdef0)`, `default
+/// `default (line starter)`, `default (repo@abcdef0)`, `default
 /// (repo (directory) /home/jo/notes)`, and a typed flow as
 /// `task · default (store)`.
 pub fn line_flow_words(flow: &LineFlow) -> String {
     match flow.directory.is_empty() {
         true => {
             let name = line_flow_heading(flow);
-            format!("{name} ({})", flow.source)
+            format!("{name} ({})", source_words(&flow.source))
         }
         false => line_flow_dir_words(flow, &flow.directory),
     }
@@ -9678,7 +9687,20 @@ pub fn line_flow_words(flow: &LineFlow) -> String {
 /// stand whole. [`line_flow_words`] over the directory whole.
 pub fn line_flow_dir_words(flow: &LineFlow, dir: &str) -> String {
     let name = line_flow_heading(flow);
-    format!("{name} ({} {})", flow.source, dir)
+    format!("{name} ({} {})", source_words(&flow.source), dir)
+}
+
+/// One prompt's head in the Line window: its path with its source
+/// beside it where the read named one.
+pub fn line_prompt_head(prompt: &crate::api::LinePrompt) -> String {
+    match prompt.source.is_empty() {
+        true => format!("Prompt · {}", line_path_words(&prompt.path)),
+        false => format!(
+            "Prompt · {} ({})",
+            line_path_words(&prompt.path),
+            source_words(&prompt.source)
+        ),
+    }
 }
 
 /// A flow's picker identity: its type, name, source and directory keep
@@ -11118,15 +11140,15 @@ pub fn pairing_left<Tz: TimeZone>(expires: &str, now: &DateTime<Tz>) -> String {
     }
 }
 
-/// What the yard answered to a setup approval, in one line: the pack with
-/// the preset picked and who the grants are for, with the names given,
+/// What the yard answered to a setup approval, in one line: the connector
+/// with the preset picked and who the grants are for, with the names given,
 /// the candidate taken or the standing account kept, the host given where
 /// the approval carried one, in the terminal's shape, and that the server
 /// carries the setup out after the call. The card that proposed it leaves
 /// with the approval.
 pub fn setup_approved_line(setup: &Setup, approved: &api::SetupApproved) -> String {
     let mut what = format!(
-        "setup of pack {}, preset {} to {}",
+        "setup of connector {}, preset {} to {}",
         plain(&approved.pack),
         plain(&approved.preset),
         setup_grantees(&setup.to)
@@ -18547,13 +18569,39 @@ mod tests {
             line_prompt_of(&line, &PromptOwner::Crew("builders".into())),
             None
         );
+        assert_eq!(source_words("pack starter"), "line starter");
+        assert_eq!(source_words("store"), "store");
+        assert_eq!(source_words("repo@abcdef0"), "repo@abcdef0");
         assert_eq!(
             line_flow_words(&LineFlow {
                 name: "default".into(),
                 source: "pack starter".into(),
                 ..Default::default()
             }),
-            "default (pack starter)"
+            "default (line starter)"
+        );
+        assert_eq!(
+            line_prompt_head(&LinePrompt {
+                path: "roles/builder.md".into(),
+                source: "pack starter".into(),
+                ..Default::default()
+            }),
+            "Prompt · roles/builder.md (line starter)"
+        );
+        assert_eq!(
+            line_prompt_head(&LinePrompt {
+                path: "roles/builder.md".into(),
+                source: "home".into(),
+                ..Default::default()
+            }),
+            "Prompt · roles/builder.md (home)"
+        );
+        assert_eq!(
+            line_prompt_head(&LinePrompt {
+                path: "roles/builder.md".into(),
+                ..Default::default()
+            }),
+            "Prompt · roles/builder.md"
         );
         assert_eq!(
             line_flow_words(&LineFlow {
@@ -24787,7 +24835,7 @@ mod tests {
         let detail = m.decided_detail("yd-crm", 41, &chrono::Utc).unwrap();
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset everything to crew yardmaster"
+            "approved, being carried out: setup of connector courier, preset everything to crew yardmaster"
         );
         assert_eq!(detail.setup, Some(courier()));
         assert_eq!(detail.picked, 2);
@@ -24834,21 +24882,21 @@ mod tests {
         let detail = m.decided_detail("yd-crm", 41, &chrono::Utc).unwrap();
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
         );
         assert_eq!(decided_all(&m)[0].outcome, "approved");
         m.decided[0].ran.as_mut().unwrap().result = "source courier: added".to_string();
         let detail = m.decided_detail("yd-crm", 41, &chrono::Utc).unwrap();
         assert_eq!(
             detail.state_line,
-            "approved, ran: setup of pack courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
+            "approved, ran: setup of connector courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
         );
         m.decided[0].ran.as_mut().unwrap().failed = true;
         m.decided[0].ran.as_mut().unwrap().result = "the account was not written".to_string();
         let detail = m.decided_detail("yd-crm", 41, &chrono::Utc).unwrap();
         assert_eq!(
             detail.state_line,
-            "approved, failed: setup of pack courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
+            "approved, failed: setup of connector courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
         );
     }
 
@@ -24888,21 +24936,21 @@ mod tests {
         );
         assert_eq!(
             line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave COURIER_ACCOUNT"
         );
         let mut took = setup_approved_with(&[]);
         took.account = "courier-existing".to_string();
         let line = setup_approved_line(&courier(), &took);
         assert_eq!(
             line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; took courier-existing"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; took courier-existing"
         );
         let mut kept = setup_approved_with(&[]);
         kept.keep = true;
         let line = setup_approved_line(&courier(), &kept);
         assert_eq!(
             line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; kept"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; kept"
         );
         // A host the approval carried is named in the terminal's shape,
         // beside what of the account it took.
@@ -24911,13 +24959,13 @@ mod tests {
         let line = setup_approved_line(&courier(), &hosted);
         assert_eq!(
             line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; gave COURIER_ACCOUNT; gave the host courier.example.net"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; gave COURIER_ACCOUNT; gave the host courier.example.net"
         );
         kept.host = "courier.example.net".to_string();
         let line = setup_approved_line(&courier(), &kept);
         assert_eq!(
             line,
-            "approved, being carried out: setup of pack courier, preset read to crew yardmaster; kept; gave the host courier.example.net"
+            "approved, being carried out: setup of connector courier, preset read to crew yardmaster; kept; gave the host courier.example.net"
         );
         let mut bare = courier();
         bare.candidates.clear();

@@ -24,11 +24,11 @@ pub fn approve_reason(command: &str, yard: &str) -> String {
 }
 
 /// What the system shows with its prompt for a setup ask's approval: the
-/// pack, and in which yard.
+/// connector, and in which yard.
 pub fn setup_reason(pack: &str, yard: &str) -> String {
     match pack.is_empty() {
         true => format!("approve the setup in {yard}"),
-        false => format!("approve the setup of pack {pack} in {yard}"),
+        false => format!("approve the setup of connector {pack} in {yard}"),
     }
 }
 
@@ -362,7 +362,7 @@ mod tests {
         );
         assert_eq!(
             setup_reason("courier", "plantime"),
-            "approve the setup of pack courier in plantime"
+            "approve the setup of connector courier in plantime"
         );
         assert_eq!(
             give_reason(&["BOOKS_TOKEN".to_string()], "plantime"),

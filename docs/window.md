@@ -468,7 +468,7 @@ take-backs close the block; the ask's own texts stand behind one tap, for
 checking the yard's reading against them. ⌘↵ (`ctrl+enter` on Linux) or
 the Approve button approves the preset pick with the account together;
 Enter alone approves nothing. Afterwards the window says `approved, being
-carried out:` with the pack, the preset and who the grants are for, since
+carried out:` with the connector, the preset and who the grants are for, since
 the server carries the setup out after the call; among the decided it
 reads `approved, ran:` once the yard has carried it out, or `approved,
 failed:` where that failed, with what it printed under it. An approval
@@ -535,7 +535,7 @@ its card under "Decided".
 Where the window runs as the yard's operator, a depot's line in Lines
 carries "Line window", which opens the depot's line read whole: the
 depot and flow pickers over the depots already listed, each flow named
-by its source (`store`, `pack <name>` for a pack-managed flow,
+by its source (`store`, `line <name>` for a line-managed flow,
 `repo@<commit>` for a git depot's repository flow, and
 `repo (directory)` with its directory for a dir depot's), the stage
 track in the flow map's words (agents, script, people, end, nobody),
@@ -622,7 +622,7 @@ stands at a time, and it goes when the yard is switched.
 ### Editing a stage file
 
 A stage file is the text a session in the stage reads when it starts. Where
-its flow is the yard's own (`store`, or `pack <name>` for a flow a pack
+its flow is the yard's own (`store`, or `line <name>` for a flow a line
 brought) the file is the yard's copy, and you change it here, in place:
 no mail, no card and no yardmaster between. Both the Line window's stage
 detail and the context drawer's Stage tab draw the same section under the
@@ -753,8 +753,8 @@ flow with no moves, no stage file and no route yet. Move up and Move
 down change the order alone, on the same card. Remove takes the
 stage and its moves out.
 
-A pack's flow, which a line brought into the depot and the line names
-`pack <name>`, is a store flow too, and the same controls file the
+A flow a line brought into the depot, which the window names
+`line <name>`, is a store flow too, and the same controls file the
 same card. The row says what the card says of it: the flow was copied
 from the line into the depot, and the card sets the yard's version and
 changes nothing of the line; `yardr pack apply` writes only what the
