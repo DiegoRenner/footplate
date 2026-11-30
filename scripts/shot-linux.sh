@@ -156,7 +156,12 @@
 # discs, the way back from review to new, and the depot's other flows under
 # it as route strips), `build-twelve` (that pane with a line of twelve
 # stages, whose runs the pane has no room for folded into two stops, and a
-# way on from approved to decide), `crew-context` (the
+# way on from approved to decide), `build-agent` (that five-stage line with
+# review picked: its panel under the track, its stage file folded at eight
+# lines and its prompt beside it), `build-agent-edit` (that stage file open
+# in the editor, in its sheet), `build-command` (merged picked, a script's:
+# its command whole), `build-person` (approved picked, a person's: its
+# members and its stage file with its `## Ask`), `crew-context` (the
 # yardmaster's conversation with the member's context drawer open on its
 # Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,
 # listing the yard's Prime answer), `keys`

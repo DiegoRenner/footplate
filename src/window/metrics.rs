@@ -547,6 +547,117 @@ pub(crate) fn build_levels(rooms: &[(f32, f32)]) -> Vec<usize> {
     levels
 }
 
+/// The stage's panel and the sheet its stage file is edited in are the
+/// kit's drawing too (`StageEditor.jsx` and `window.css`), in pixels. Both
+/// stand in from the pane's sides by 40 where the pane has the room, and by
+/// the pane's own 16 where it does not.
+pub(crate) const BUILD_MARGIN: f32 = 40.;
+
+/// The sheet's width at the most, and its height: the drawing's 756 by 584,
+/// which a pane that is smaller than them gives up.
+pub(crate) const BUILD_SHEET_WIDE: f32 = 756.;
+pub(crate) const BUILD_SHEET_HIGH: f32 = 584.;
+
+/// A type tile of the panel: 96 by 64, three in a row 8 apart, as narrow as
+/// 64 where the pane is the floor's and has not the room for 96.
+pub(crate) const BUILD_TILE_WIDE: f32 = 96.;
+pub(crate) const BUILD_TILE_LEAST: f32 = 64.;
+pub(crate) const BUILD_TILE_HIGH: f32 = 64.;
+
+/// How many lines of a text the panel reads in place before it folds the
+/// rest behind "Show the whole file". The drawer folds at 30.
+pub(crate) const BUILD_FOLD_LINES: usize = 8;
+
+/// The notch under which the panel points at its stage: 16 across at its
+/// base and 8 high.
+pub(crate) const BUILD_NOTCH_WIDE: f32 = 16.;
+pub(crate) const BUILD_NOTCH_HIGH: f32 = 8.;
+
+/// The least a text of the panel is across, what stands between two of
+/// them, and how wide a person's members stand: two texts side by side, or
+/// the members and a text, where the panel has the room for both, else one
+/// under the other.
+pub(crate) const BUILD_COLUMN_LEAST: f32 = 240.;
+pub(crate) const BUILD_COLUMN_GAP: f32 = 24.;
+pub(crate) const BUILD_MEMBERS_WIDE: f32 = 200.;
+
+/// The panel's head: the stage's name 160 across, the three tiles in a row
+/// of 304 and who works the stage, which has 120 at the least.
+pub(crate) const BUILD_NAME_WIDE: f32 = 160.;
+pub(crate) const BUILD_TILES_WIDE: f32 = 3. * BUILD_TILE_WIDE + 2. * 8.;
+pub(crate) const BUILD_WHO_LEAST: f32 = 120.;
+
+/// How far in from the pane's sides the panel and the sheet stand: 40 where
+/// the pane is 600 wide or more, else the pane's 16.
+pub(crate) fn build_margin(pane: f32) -> f32 {
+    match pane >= 600. {
+        true => BUILD_MARGIN,
+        false => 16.,
+    }
+}
+
+/// How wide the sheet is: the pane less its margins, at most the drawing's
+/// 756.
+pub(crate) fn build_sheet_wide(pane: f32) -> f32 {
+    (pane - 2. * build_margin(pane)).clamp(0., BUILD_SHEET_WIDE)
+}
+
+/// How wide the panel's texts stand across: the pane less the panel's
+/// margins, its edge and its padding, or less its padding alone for the page
+/// of the floor.
+pub(crate) fn build_panel_inner(pane: f32, page: bool) -> f32 {
+    match page {
+        true => pane - 32.,
+        false => pane - 2. * build_margin(pane) - 34.,
+    }
+}
+
+/// How the panel's two columns stand in `inner` across: side by side, as
+/// wide as each is, where each has its least and the gap stands between
+/// them, else none, and each stands under the other across the whole.
+/// `first` is the first column's own width where it has one (a person's
+/// members). Each width is given to the column and not left to a row's
+/// flexing, which gpui does not hand on to the text laid out inside it: the
+/// text wraps for a width of its own, wider than the column it stands in.
+pub(crate) fn build_widths(inner: f32, first: Option<f32>) -> Option<(f32, f32)> {
+    let least = first.unwrap_or(BUILD_COLUMN_LEAST);
+    if inner < least + BUILD_COLUMN_GAP + BUILD_COLUMN_LEAST {
+        return None;
+    }
+    let first = first.unwrap_or((inner - BUILD_COLUMN_GAP) / 2.);
+    Some((first, inner - BUILD_COLUMN_GAP - first))
+}
+
+/// How the panel's head is set in `inner` across: the name, the tiles and
+/// who works the stage in one row where the last has its least beside the
+/// other two; the name and the tiles in a row and who works it under them
+/// where they fit; and each under the last where they do not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BuildHead {
+    Row,
+    Pair,
+    Stack,
+}
+
+pub(crate) fn build_head(inner: f32) -> BuildHead {
+    let pair = BUILD_NAME_WIDE + BUILD_COLUMN_GAP + BUILD_TILES_WIDE;
+    match inner {
+        inner if inner >= pair + BUILD_COLUMN_GAP + BUILD_WHO_LEAST => BuildHead::Row,
+        inner if inner >= pair => BuildHead::Pair,
+        _ => BuildHead::Stack,
+    }
+}
+
+/// Where the panel's notch stands from the panel's left edge: under the
+/// stage's disc, which stands `disc` from the pane's left on a track that is
+/// scrolled `scrolled` (zero or less), and held clear of the panel's
+/// corners so that the notch never sits on one.
+pub(crate) fn build_notch(disc: f32, scrolled: f32, pane: f32) -> f32 {
+    let margin = build_margin(pane);
+    let clear = BUILD_NOTCH_WIDE / 2. + 12.;
+    (disc + scrolled - margin).clamp(clear, (pane - 2. * margin - clear).max(clear))
+}
+
 fn before_ellipsis(length: usize, visible: usize) -> usize {
     if length > visible {
         visible.saturating_sub(1)
@@ -898,6 +1009,75 @@ mod tests {
         assert!(build_name_budget(BUILD_STEP_MOST, 16.) >= "review-security".len());
         assert!(build_who_budget(BUILD_STEP_MOST, 16.) >= "scripts/assemble".len());
         assert!(build_name_budget(BUILD_STEP_MOST, 24.) < build_name_budget(BUILD_STEP_MOST, 16.));
+    }
+
+    /// The panel and the sheet stand in from the pane's sides as the
+    /// drawing has them, and give up what the pane cannot spare: 40 each
+    /// side in a wide pane and 16 in one under 600, the sheet at its
+    /// drawing's 756 at the most, and the notch under the disc, held clear
+    /// of the corners wherever the track is scrolled to.
+    #[test]
+    fn build_panel_and_sheet_stand_in_from_the_pane() {
+        assert_eq!(build_margin(836.), 40.);
+        assert_eq!(build_margin(600.), 40.);
+        assert_eq!(build_margin(599.), 16.);
+        assert_eq!(build_margin(290.), 16.);
+        // The drawing's pane is 836: its sheet is the 756 it names. A pane
+        // of 784, the usual 1200's, leaves 704, and a wider one stops at 756.
+        assert_eq!(build_sheet_wide(836.), 756.);
+        assert_eq!(build_sheet_wide(784.), 704.);
+        assert_eq!(build_sheet_wide(1236.), 756.);
+        assert_eq!(build_sheet_wide(400.), 368.);
+        assert_eq!(build_sheet_wide(10.), 0.);
+        // The notch is the disc's centre less the margin, and moves with the
+        // track where a run opened on it is scrolled.
+        assert_eq!(build_notch(400., 0., 836.), 360.);
+        assert_eq!(build_notch(400., -100., 836.), 260.);
+        // The first stop of a line at the drawing's pane is 44 in, and a
+        // disc under the margin or past the panel's end is held clear of
+        // both ends of the panel.
+        assert_eq!(build_notch(84., 0., 836.), 44.);
+        assert_eq!(build_notch(40., 0., 836.), 20.);
+        assert_eq!(build_notch(836., 0., 836.), 756. - 20.);
+        assert_eq!(build_notch(100., -400., 836.), 20.);
+    }
+
+    /// The panel's two texts stand side by side where each has its 240 and
+    /// the 24 between them, and one under the other where it has not: at the
+    /// usual 1200 window's pane, at the narrowest pane that keeps its 16
+    /// margins, and not on the floor's page. A person's members, 200 across,
+    /// leave the stage file the same 240.
+    #[test]
+    fn build_panel_sets_its_columns_side_by_side_where_they_fit() {
+        assert_eq!(build_panel_inner(784., false), 670.);
+        assert_eq!(build_panel_inner(290., true), 258.);
+        assert_eq!(build_panel_inner(584., false), 518.);
+        // The usual 1200 window's panel holds two columns of 323, and the
+        // narrowest pane that keeps its 16 margins two of 247.
+        assert_eq!(build_widths(670., None), Some((323., 323.)));
+        assert_eq!(build_widths(518., None), Some((247., 247.)));
+        assert_eq!(build_widths(258., None), None);
+        assert!(build_widths(503., None).is_none());
+        assert_eq!(build_widths(504., None), Some((240., 240.)));
+        // A person's members keep their 200, and the stage file has the rest.
+        assert_eq!(
+            build_widths(670., Some(BUILD_MEMBERS_WIDE)),
+            Some((200., 446.))
+        );
+        assert!(build_widths(463., Some(BUILD_MEMBERS_WIDE)).is_none());
+        assert_eq!(
+            build_widths(464., Some(BUILD_MEMBERS_WIDE)),
+            Some((200., 240.))
+        );
+        // The head: one row where who works the stage has its 120 beside the
+        // name and the tiles (632), the pair of them above who works it
+        // where they fit (488), else each on its own.
+        assert_eq!(build_head(670.), BuildHead::Row);
+        assert_eq!(build_head(632.), BuildHead::Row);
+        assert_eq!(build_head(631.), BuildHead::Pair);
+        assert_eq!(build_head(488.), BuildHead::Pair);
+        assert_eq!(build_head(487.), BuildHead::Stack);
+        assert_eq!(build_head(258.), BuildHead::Stack);
     }
 
     /// The curves under the track stack in levels so that none runs over

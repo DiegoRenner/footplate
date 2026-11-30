@@ -2212,6 +2212,10 @@ impl Footplate {
                 | "line-stage-copied"
                 | "line-stage-drift"
                 | "line-stage-drift-flow"
+                | "build-agent"
+                | "build-agent-edit"
+                | "build-command"
+                | "build-person"
         ) || self.line_edit.is_some()
             || self.line_sent.is_some()
             || self.stage_edit.is_some()
@@ -2234,6 +2238,46 @@ impl Footplate {
         // pack's on its flow's middle stage, where every control of the
         // Stages row is live: none needs a prompt.
         match shot {
+            "build-agent" | "build-agent-edit" | "build-command" | "build-person" => {
+                // Build's panel stands on the stage the shot is of: review,
+                // which agents work, merged, a script's, or approved, a
+                // person's; and in `build-agent-edit` the stage file's editor
+                // is open over review, with the kit's change typed in it, in
+                // the sheet.
+                let stage = match shot {
+                    "build-command" => "merged",
+                    "build-person" => "approved",
+                    _ => "review",
+                };
+                self.build_pick = Some(super::build::BuildPick {
+                    depot: "yardr".into(),
+                    flow: "default".into(),
+                    flow_type: String::new(),
+                    stage: stage.into(),
+                });
+                let found = self
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.line_read_for("yardr"))
+                    .and_then(|line| {
+                        let flow = line.flows.iter().find(|flow| flow.name == "default")?;
+                        let file = flow.stages.get(2)?.stage_file.clone()?;
+                        Some((StageAt::of("yardr", flow, "review"), file))
+                    });
+                if let (Some((at, file)), "build-agent-edit") = (found, shot) {
+                    self.edit_stage_file(at, Some(&file), false, window, cx);
+                    let typed = crate::shot::build_review_edited();
+                    if let Some(edit) = self.stage_edit.as_ref() {
+                        edit.field.update(cx, |line, cx| {
+                            line.set_text(&typed, cx);
+                            // Read from its top, as an editor opens.
+                            line.set_cursor(0, cx);
+                        });
+                    }
+                }
+                cx.notify();
+                return;
+            }
             "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor
                 // opens over its stage file with a change typed (one line

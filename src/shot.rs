@@ -305,6 +305,10 @@ pub const STATES: &[&str] = &[
     "lines-served",
     "build-rest",
     "build-twelve",
+    "build-agent",
+    "build-agent-edit",
+    "build-command",
+    "build-person",
     "crew-context",
     "crew-prime",
     "keys",
@@ -1585,7 +1589,7 @@ fn populate(yard: &Yard, state: &str) {
         // The Build shots read yardr's line: its default flow, drawn as
         // the track, and two more of the flows the timetable lists, which
         // stand under it as route strips.
-        if matches!(state, "build-rest" | "build-twelve") {
+        if builds(state) {
             yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
         }
         // The drawer's depot reads the same way: footplate's default
@@ -1697,6 +1701,10 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-served"
         | "build-rest"
         | "build-twelve"
+        | "build-agent"
+        | "build-agent-edit"
+        | "build-command"
+        | "build-person"
         | "crew-context"
         | "crew-prime"
         | "line-window"
@@ -3483,8 +3491,7 @@ fn populate(yard: &Yard, state: &str) {
         || state == "lines-flow"
         || state == "lines-context"
         || state == "lines-served"
-        || state == "build-rest"
-        || state == "build-twelve"
+        || builds(state)
     {
         // The board these states shoot answers over the shared one: a
         // late bead with the overrun the yard will print, a bead that
@@ -3535,8 +3542,7 @@ fn populate(yard: &Yard, state: &str) {
         || state == "lines-flow"
         || state == "lines-context"
         || state == "lines-served"
-        || state == "build-rest"
-        || state == "build-twelve"
+        || builds(state)
     {
         // The flows these states shoot answer over the shared ones:
         // five tracks with a backlog to count, a bead jo holds, one
@@ -3705,8 +3711,7 @@ fn populate(yard: &Yard, state: &str) {
         || state == "lines-flow"
         || state == "lines-context"
         || state == "lines-served"
-        || state == "build-rest"
-        || state == "build-twelve"
+        || builds(state)
     {
         // The asks the head's pills count: two open on beads of
         // yardr's default flow, and two beads parked for jo's move on
@@ -3740,6 +3745,22 @@ fn populate(yard: &Yard, state: &str) {
             .to_string(),
         );
     }
+}
+
+/// Whether `state` is one of the Build shots, which read yardr's line and
+/// stand on its default flow in Build: the line at rest or of twelve stages,
+/// and a picked stage's panel (an agents', a script's and a person's) with
+/// the stage file's editor open over the first.
+pub(crate) fn builds(state: &str) -> bool {
+    matches!(
+        state,
+        "build-rest"
+            | "build-twelve"
+            | "build-agent"
+            | "build-agent-edit"
+            | "build-command"
+            | "build-person"
+    )
 }
 
 /// The line the Build shots draw: yardr's default flow, and under it the
@@ -3891,8 +3912,69 @@ fn build_line(state: &str) -> serde_json::Value {
             ("published", None, "", true),
         ],
     );
+    let mut default = default;
+    if matches!(
+        state,
+        "build-agent" | "build-agent-edit" | "build-command" | "build-person"
+    ) {
+        build_texts(&mut default);
+    }
     json!({"result": {"depot": "yardr", "kind": "git", "flows": [default, design, release],
         "crew": []}})
+}
+
+/// The kit's made-up texts of the panel shots (`BuildWindow.jsx` of
+/// yardr-design): the review stage's file, twelve lines of which the panel
+/// folds at eight, and the prompt of the reviewers that works it, and the
+/// person's stage's file, which holds its `## Ask`.
+const BUILD_REVIEW_FILE: &str = "Review the bead against its goal, on its branch.\n\nBefore the bead leaves as `done`:\n\n- the goal is met, and nothing outside it changed;\n- the tests the bead names ran, and you read their output;\n- what you could fix, you fixed, and said so in a note.\n\nOutcomes:\n\n- `done`: the bead goes on to approved.\n- `changes`: it goes back to new, with what must change in the note.\n";
+const BUILD_REVIEW_PROMPT: &str = "You review one bead at a time, in its own worktree.\n\nRead the bead first (`yardr prime --bead <id>`).\nJudge the change against its goal, not against how you would have written it.\nFix what you can. Send the bead back only for what you cannot.\n\nSay what you checked, and what you did not.\n";
+const BUILD_APPROVED_FILE: &str = "A person says whether this change lands.\n\n## Ask\nkind: moves\nquestion: Is this change ready to approve?\ncontext:\n- The reviewer found nothing left to fix.\n- The tests the bead names are green.\n";
+
+/// What the review stage's file is edited into in `build-agent-edit`: one
+/// bullet put in and one line made longer, as the kit's editor shows.
+pub(crate) fn build_review_edited() -> String {
+    BUILD_REVIEW_FILE
+        .replace(
+            "- what you could fix",
+            "- the words a person reads (help, errors, docs) read plainly;\n- what you could fix",
+        )
+        .replace(
+            "what must change in the note.",
+            "what must change in the note, one line each.",
+        )
+}
+
+/// Gives the stages of the default flow the texts the panel shots read: the
+/// review stage its file and its reviewers' prompt, and the approved stage,
+/// a person's, its file with its `## Ask` and two members. The script's
+/// stage has its command already.
+fn build_texts(flow: &mut serde_json::Value) {
+    let file = |stage: &str, text: &str| {
+        json!({"path": format!("/home/jo/.yardr/flows/default/{stage}.md"), "text": text,
+               "digest": crate::fake::digest(text)})
+    };
+    let Some(stages) = flow["stages"].as_array_mut() else {
+        return;
+    };
+    for stage in stages {
+        match stage["stage"].as_str() {
+            Some("review") => {
+                stage["stage_file"] = file("review", BUILD_REVIEW_FILE);
+                let path = "/home/jo/.yardr/roles/reviewers.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md";
+                stage["route"]["chain"][0]["prompt"] = json!({
+                    "path": path, "source": "file", "found": path,
+                    "text": BUILD_REVIEW_PROMPT,
+                    "digest": crate::fake::digest(BUILD_REVIEW_PROMPT),
+                    "carriable": true});
+            }
+            Some("approved") => {
+                stage["stage_file"] = file("approved", BUILD_APPROVED_FILE);
+                stage["route"]["chain"][0]["members"] = json!(["ada", "hal"]);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The rich flows with three beads more on footplate's `new` stage, two of
@@ -5370,7 +5452,8 @@ mod tests {
                         "{state}"
                     );
                 }
-                "build-rest" | "build-twelve" => {
+                "build-rest" | "build-twelve" | "build-agent" | "build-agent-edit"
+                | "build-command" | "build-person" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
@@ -5400,14 +5483,7 @@ mod tests {
                     let stops = crate::model::build_stops(stages, 7, &open);
                     let (exits, ways) = crate::model::build_routes(stages, &stops);
                     match *state {
-                        "build-rest" => {
-                            assert_eq!(stages.len(), 5, "{state}");
-                            assert_eq!(stops.len(), 5, "{state}");
-                            assert_eq!(exits.len(), 1, "{state}");
-                            assert_eq!(ways.len(), 1, "{state}");
-                            assert_eq!(ways[0].words, "changes: back to new", "{state}");
-                        }
-                        _ => {
+                        "build-twelve" => {
                             assert_eq!(stages.len(), 12, "{state}");
                             assert_eq!(stops.len(), 7, "{state}");
                             assert_eq!(
@@ -5423,6 +5499,52 @@ mod tests {
                                 ["changes: back to new", "failed: on to decide"],
                                 "{state}"
                             );
+                        }
+                        _ => {
+                            assert_eq!(stages.len(), 5, "{state}");
+                            assert_eq!(stops.len(), 5, "{state}");
+                            assert_eq!(exits.len(), 1, "{state}");
+                            assert_eq!(ways.len(), 1, "{state}");
+                            assert_eq!(ways[0].words, "changes: back to new", "{state}");
+                            // The panel shots read the review stage's file and
+                            // prompt, a person's members and its `## Ask`, and
+                            // a script's command; the rest read none.
+                            let texts = *state != "build-rest";
+                            let review = &stages[2];
+                            let file = review.stage_file.as_ref();
+                            let group = review.route.as_ref().map(|route| &route.chain[0]);
+                            assert_eq!(file.is_some(), texts, "{state}");
+                            assert_eq!(
+                                group.is_some_and(|group| group.prompt.is_some()),
+                                texts,
+                                "{state}"
+                            );
+                            if texts {
+                                let file = file.unwrap();
+                                assert_eq!(
+                                    file.path, "/home/jo/.yardr/flows/default/review.md",
+                                    "{state}"
+                                );
+                                // Twelve lines, which the panel folds at eight.
+                                assert_eq!(file.text.lines().count(), 12, "{state}");
+                                let prompt = group.unwrap().prompt.as_ref().unwrap();
+                                assert!(prompt.carriable, "{state}");
+                                let approved = &stages[3];
+                                let ask = approved.stage_file.as_ref().unwrap();
+                                assert!(ask.text.contains("\n## Ask\n"), "{state}");
+                                assert_eq!(
+                                    approved.route.as_ref().unwrap().chain[0].members,
+                                    ["ada", "hal"],
+                                    "{state}"
+                                );
+                                assert_eq!(
+                                    stages[4].route.as_ref().unwrap().chain[0].cmd,
+                                    "scripts/assemble",
+                                    "{state}"
+                                );
+                                // What the editor's shot types over the file.
+                                assert_ne!(build_review_edited(), file.text, "{state}");
+                            }
                         }
                     }
                 }

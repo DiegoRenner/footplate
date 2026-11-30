@@ -798,7 +798,7 @@ serves or that another yard serves has an empty disc. Under it stand the
 stage's name and who works it: the group's name, a script's command in
 the code face, a manual group's members, each cut to the step. A press on a disc picks it,
 which draws a solid accent ring on the accent at 12% over the ground, and a
-press on the one picked lets it go. Nothing is edited from it yet.
+press on the one picked lets it go. Its panel opens under the track.
 
 The step between two stages is the pane, less its margins, over the stages
 less a half: at most 148 pixels, at least 96. A line with more stages than
@@ -827,9 +827,53 @@ window's floor, where the pane is at its narrowest, the track is one row of
 rows, and the other flows are left out. The list of lines keeps its place
 beside Build.
 
-Build files no card and writes nothing. The stage's panel, the editors, the
-"+" between two stages and the yardmaster's column are other beads'; the
-Line window keeps routes, the Rule line, quotas and Served-by.
+The panel of the picked stage stands under the track, in from the pane's
+sides by 40 pixels (16 where the pane is under 600), with a notch at the
+stage's disc. It names the stage and shows the three types the yard has as
+tiles, Agents (herdr), Command (exec) and A person (manual), the stage's own
+filled; no press changes a type here. Under them it says who works it, over
+the serving group's name and its words: `Works it` for a herdr group, `Runs
+it` for a script's, `Answered by` for a person's, `Served by` for another
+yard's. What the stage reads stands under that, each text in place and folded
+at eight lines behind "N more lines · Show the whole file", which opens that
+text whole until another view is chosen (the context drawer folds at 30):
+
+- an agents' stage reads its stage file and its group's prompt, side by side.
+  A prompt has no Edit here: where the read says a card cannot carry it, its
+  reason stands where an Edit would, and a group with no prompt says why;
+- a script's stage reads its command, whole and in the code face, with a line
+  that the yard holds the command and not the file it names, so a script file
+  is changed where it lives;
+- a person's stage reads its members, one to a line, with what the list is
+  (who may move a bead out of the stage, which no card carries), and its stage
+  file, which holds its `## Ask`.
+
+A stage file has an Edit where its flow's stage files edit in place, and an
+Add stage file where the stage has none. On a repository's flow it has no
+Edit, and the section the Line window draws under it stands instead: where
+the file comes from, and Copy flow into yard…. The Line window keeps Restore
+prior text and the yard's warning of a broken `## Ask`, which Build does not
+draw.
+
+The stage file's Edit opens the Line window's editor in a sheet over the
+Build pane, below the line's name: 756 pixels wide and 584 high at the most,
+in from the pane's sides. Its head names the file and the stage, under it
+stand the file's path and where its text comes from, and the editor stands
+whole under that, its field taking the room the sheet leaves. The track,
+panel and other flows stay under the sheet until it closes. It behaves as it
+does in the Line window: Esc in the field leaves it with the text kept,
+Cancel drops the text, Save… shows the change line by line, and Confirm save
+passes the weighty gate before one write to the yard, over the digest the
+file was read at. The line is read again after it, and the panel reads what
+the yard holds. At the window's floor the panel is a page under the head, in
+the place of the track, with a way back to the line; the sheet covers that
+page and fills the pane, where it is a few lines taller than the pane, which
+scrolls to Cancel and Save….
+
+Build files no card. Its one write is a stage file's, saved in place as the
+Line window saves it. The type tiles, a prompt's Edit, the "+" between two
+stages and the yardmaster's column are other beads'; the Line window keeps
+routes, the Rule line, quotas and Served-by.
 
 ## Settings
 

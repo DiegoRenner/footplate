@@ -1,6 +1,6 @@
-//! A stage file edited in place, in the Line window and in the context
-//! drawer's Stage tab: where its text comes from, what the yard found
-//! wrong with its `## Ask`, and the one editor both draw. A stage file of a
+//! A stage file edited in place, in the Line window, in the context
+//! drawer's Stage tab and in Build's sheet: where its text comes from, what
+//! the yard found wrong with its `## Ask`, and the one editor all three draw. A stage file of a
 //! store flow or a pack's is the yard's own copy, so the operator's edit
 //! saves straight to it (`PutStageFile`), with no mail and no card: the
 //! editor's Save… shows the change line by line, Confirm save passes the
@@ -753,8 +753,17 @@ impl Footplate {
                             at.flow.clone(),
                             now.flow.clone(),
                         );
+                        // Build's pick and pane follow it as well.
+                        if let Some(pick) = this.build_pick.as_mut()
+                            && pick.depot == depot
+                            && pick.flow_type == flow_type
+                            && pick.flow == from
+                        {
+                            pick.flow = to.clone();
+                        }
                         this.change_in(session, cx, move |m| {
                             m.rename_context_flow(&depot, &flow_type, &from, &to);
+                            m.rename_selected_flow(&depot, &flow_type, &from, &to);
                             m.reread_line(&depot)
                         });
                     }
@@ -1078,12 +1087,45 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        self.stage_editor(at, selector, drawer, false, palette, cx)
+    }
+
+    /// The same editor for Build's sheet, whose column has a height of its
+    /// own: the editor and its field take the room the words and the
+    /// buttons leave, as little as three rems of it, and the text scrolls in
+    /// the field. A sheet shorter than that grows to hold it, and its pane
+    /// scrolls to Cancel and Save….
+    pub(crate) fn stage_file_sheet(
+        &self,
+        at: &StageAt,
+        selector: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        self.stage_editor(at, selector, true, true, palette, cx)
+    }
+
+    /// The editor of the two entries above: `grows` is whether it stands in
+    /// a column of a height of its own, which the field then takes.
+    fn stage_editor(
+        &self,
+        at: &StageAt,
+        selector: &str,
+        drawer: bool,
+        grows: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let edit = self.stage_edit_at(at)?;
         let selector = format!("{selector} editor");
         let proposed = edit.field.read(cx).text().to_string();
         let moved = self.stage_edit_moved(edit);
         let enabled = !edit.sending && !moved && sendable(&edit.over_text, &proposed);
-        let mut editor = div().flex().flex_col().gap_2();
+        let mut editor = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(grows, |el| el.flex_1());
         let mut buttons = div()
             .flex()
             .justify_end()
@@ -1104,15 +1146,28 @@ impl Footplate {
                         model::line_short_digest(digest)
                     ),
                 };
+                // In the sheet the field's box is a column that takes what
+                // the sheet has left it, and the text scrolls in it.
+                let field_box = field(edit.field.focus_handle(cx), edit.field.clone(), palette);
+                // Three rems to begin with, grown into what the column has
+                // left and clipped, so that the room it asks of its column
+                // is those three rems and not the rows the text has.
+                let field_box = match grows {
+                    true => field_box
+                        .flex()
+                        .flex_col()
+                        .flex_grow()
+                        .flex_shrink()
+                        .flex_basis(rems(3.))
+                        .min_h(rems(3.))
+                        .overflow_hidden(),
+                    false => field_box.min_h(rems(8.)),
+                };
                 editor = editor
-                    .child(
-                        field(edit.field.focus_handle(cx), edit.field.clone(), palette)
-                            .min_h(rems(8.))
-                            .debug_selector({
-                                let selector = selector.clone();
-                                move || selector.clone()
-                            }),
-                    )
+                    .child(field_box.debug_selector({
+                        let selector = selector.clone();
+                        move || selector.clone()
+                    }))
                     .child(Self::stage_words(
                         format!("{over} {EDITOR_WORDS}"),
                         format!("{selector} words"),

@@ -1195,6 +1195,12 @@ impl Render for Line {
         div()
             .flex()
             .w_full()
+            // An editor takes the height a flex column of a size of its own
+            // gives it, as the stage file's sheet does, and scrolls inside
+            // it. Where its parent has no such height (a block, or a column
+            // as high as its rows) there is none to grow into, and it is as
+            // high as its text, up to a third of the window.
+            .when(self.breaks, |el| el.flex_grow().min_h_0())
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
@@ -1283,6 +1289,67 @@ mod tests {
 
     fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
         cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    /// A line in the boxes a sheet puts its field in: a column as high as the
+    /// window, and in it a column that takes what is left of it, with eight
+    /// pixels of padding above and below the line.
+    struct Boxed(Entity<Line>);
+
+    impl Render for Boxed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().flex_col().child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .py_2()
+                    .child(self.0.clone()),
+            )
+        }
+    }
+
+    /// The line, an editor or not, standing in [`Boxed`] in a window 200 by
+    /// 300.
+    fn boxed(cx: &mut TestAppContext, editor: bool) -> (Entity<Line>, &mut VisualTestContext) {
+        cx.update(bind_keys);
+        let (boxed, cx) = cx.add_window_view(|window, cx| {
+            let line = cx.new(|cx| match editor {
+                true => Line::editor(cx),
+                false => Line::new(cx),
+            });
+            window.focus(&line.read(cx).focus_handle);
+            Boxed(line)
+        });
+        cx.simulate_resize(size(px(200.), px(300.)));
+        drawn(cx);
+        (boxed.read_with(cx, |boxed, _| boxed.0.clone()), cx)
+    }
+
+    /// An editor takes the height of the column it stands in, with nothing
+    /// typed and with more than fits, which scrolls inside it as it does in
+    /// a box of its own rows; a line that is no editor stays as high as its
+    /// rows, as it was.
+    #[gpui::test]
+    fn an_editor_takes_the_height_of_its_column(cx: &mut TestAppContext) {
+        let (editor, cx) = boxed(cx, true);
+        let (_, row, high, scroll) = shown(&editor, cx);
+        assert_eq!((high, scroll), (284., 0.));
+        editor.update(cx, |line, cx| {
+            line.set_text(&"A line of a long text.\n".repeat(60), cx)
+        });
+        let (rows, _, high, scroll) = shown(&editor, cx);
+        assert!(rows as f32 * row > 284.);
+        assert_eq!(high, 284.);
+        assert_eq!(scroll, rows as f32 * row - high);
+    }
+
+    #[gpui::test]
+    fn a_line_that_is_no_editor_stays_as_high_as_its_rows(cx: &mut TestAppContext) {
+        let (line, cx) = boxed(cx, false);
+        let (rows, row, high, _) = shown(&line, cx);
+        assert_eq!((rows, high), (1, row));
     }
 
     #[gpui::test]

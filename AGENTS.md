@@ -101,7 +101,8 @@ The window, its state and the yard:
     (`Model::flow_view`, `FlowView`): the depot's line as one track of round
     stages, read through `Line` as the context drawer reads it
     (`Model::read_build_line`, which `set_flow_view` and opening a flow ask
-    for) and edited nowhere yet. The rules are plain functions of the model
+    for; `Model::reread_line` reads it again after a save where Build stands
+    on the depot). The rules are plain functions of the model
     and the measures `metrics.rs`'s; this file draws and holds what a press
     does: the head's depot picker (the window's Select, in the crumbs'
     place), a column for each stop (a 44 px disc with its runner's glyph, or
@@ -110,7 +111,21 @@ The window, its state and the yard:
     (`PathBuilder::stroke(..).dash_array(..)`, as `gear_glyph` draws its
     ring), the words over the exits, and "Other flows in <depot>" as route
     strips (`Footplate::stage_strip`, which `route_strip` draws a bead's
-    route with). The stage's panel and the editors are later beads'.
+    route with). The picked stage's panel stands under the track
+    (`build_panel`, with a notch at its disc, read from `build_scroll`): the
+    name, the three types as inert tiles, who works it (`model::build_works`)
+    and what it reads, each text in place (`build_read`) and folded at eight
+    lines (`context.rs`'s `folded`, `build_whole`): an agents' stage its
+    stage file and its group's prompt, a script's its `cmd` whole, a
+    person's its members and its stage file. The stage file's Edit calls
+    `edit_stage_file` and `build_sheet` then draws `stage_file_sheet` (the
+    editor of `stagefile.rs`, whole) as a layer over the track and panel,
+    below the line's name, 756 by 584 at the most; the track, panel and
+    other flows stand under it. Esc, Cancel, Save…, the review and Confirm
+    save are that editor's, and a repository flow's file shows
+    `stage_file_source` instead of an Edit. At the floor the panel is a page
+    with a way back (`build_page`) and the sheet covers the pane. No prompt
+    Edit, type change or card is drawn here: those are later beads'.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
     badge. `told` takes in what the yard says, and `Footplate::run_in`
@@ -202,8 +217,9 @@ The window, its state and the yard:
     `window.text_style()` has gpui's 1 rem while the view renders, before the
     root's element sets its own.
   - `src/window/stagefile.rs`: a stage file edited in place, which the
-    Line window's stage detail and the context drawer's Stage tab both
-    draw: where its text comes from (`model::line_stage_source`), the
+    Line window's stage detail, the context drawer's Stage tab and Build's
+    sheet (`stage_file_sheet`, the same editor over a field that takes the
+    sheet's height) draw: where its text comes from (`model::line_stage_source`), the
     yard's warning of a broken `## Ask` in warn, where the yard says a
     store flow differs from the repository's a line saying so in the
     accent text (`model::line_drift_words`), and the controls that follow
@@ -378,7 +394,8 @@ Text and drawing helpers:
   person's own Downloads, and one that saves points it at a temp folder.
 - `src/input.rs`: the line typed in (gpui has no text field).
   `Line::editor` is the same line for a long text that a button sends,
-  where Enter breaks the line.
+  where Enter breaks the line, and which takes the height a flex column of
+  its own gives it (Build's sheet), scrolling inside.
 - `src/select.rs`: a message's text with mouse selection, one at a time.
 - `src/markdown.rs`: the light Markdown messages draw with (code, one-level
   lists, headings to h3, tables, quotes, rules, bold/italic, named links);

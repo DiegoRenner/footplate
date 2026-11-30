@@ -7526,14 +7526,15 @@ impl Model {
         self.reread_line(&depot)
     }
 
-    /// Reads `depot`'s line again where the Line window or the context
-    /// drawer stands on it, as reopening the window does: what a save of
-    /// a stage file or a copy of a repository flow leaves to be read, so
-    /// that the window shows what the yard holds now. Nothing where
-    /// neither stands on the depot, where no depot names the call, or
-    /// where the line is not offered.
+    /// Reads `depot`'s line again where the Line window, the context
+    /// drawer or a flow's pane in Build stands on it, as reopening the
+    /// window does: what a save of a stage file or a copy of a repository
+    /// flow leaves to be read, so that the window shows what the yard holds
+    /// now. Nothing where none of them stands on the depot, where no depot
+    /// names the call, or where the line is not offered.
     pub fn reread_line(&mut self, depot: &str) -> Vec<Effect> {
         let stands = matches!(&self.selected, Some(Selected::LineWindow(open)) if open == depot)
+            || self.build_stands_on(depot)
             || self
                 .context
                 .as_ref()
@@ -7566,6 +7567,22 @@ impl Model {
             && flow == from
         {
             *flow = to.to_string();
+        }
+    }
+
+    /// Stands a flow's pane on the flow the yard copied it into, where the
+    /// open row is the flow `from` of `flow_type` in `depot`: the copy
+    /// renames it, and the pane follows it, as the Line window and the
+    /// drawer do, instead of being left on a name the board no longer
+    /// serves. The board says the new name when it is read again; until then
+    /// the pane says the flow is gone.
+    pub fn rename_selected_flow(&mut self, depot: &str, flow_type: &str, from: &str, to: &str) {
+        if let Some(Selected::Flow(at, name, at_type)) = self.selected.as_mut()
+            && at == depot
+            && at_type == flow_type
+            && name == from
+        {
+            *name = to.to_string();
         }
     }
 
@@ -10052,6 +10069,52 @@ pub fn build_meta(flow: &LineFlow, folded: usize) -> String {
         words.push(count_phrase(groups.len(), "group", "groups"));
     }
     words.join(" · ")
+}
+
+/// What the stage's panel says of who works it: the label over it, the
+/// serving group's name, and a line under that. A herdr group works the
+/// stage, with its harness in the Line window's words; a script's group
+/// runs it, with its runner alone, since its command stands whole in the
+/// panel's body; a manual group answers it, with how many may move a bead
+/// on, whose names stand in the body; another yard's serves it. Where
+/// entering the stage closes the bead, or no route serves it, no one does.
+pub fn build_works(stage: &LineStage) -> (&'static str, String, String) {
+    let group = stage.route.as_ref().and_then(|route| route.chain.first());
+    match (line_who(stage), group) {
+        ("agents", Some(group)) => ("Works it", group.name.clone(), line_group_words(group)),
+        ("script", Some(group)) => ("Runs it", group.name.clone(), group.runner.clone()),
+        ("people", Some(group)) => {
+            let may = match group.members.len() {
+                0 => "anyone may move a bead on".to_string(),
+                n => count_phrase(n, "member", "members"),
+            };
+            (
+                "Answered by",
+                group.name.clone(),
+                format!("{} · {may}", group.runner),
+            )
+        }
+        ("peer", Some(group)) => ("Served by", group.name.clone(), line_group_words(group)),
+        ("end", _) => (
+            "Works it",
+            "no one".to_string(),
+            "Entering the stage closes the bead.".to_string(),
+        ),
+        _ => (
+            "Works it",
+            "no one".to_string(),
+            "No group serves this stage.".to_string(),
+        ),
+    }
+}
+
+/// A text's path as the panel names it, short enough to stand in a head:
+/// the last `parts` of its names joined by `/`, with the digest in a file
+/// name said as the Line window says it (`line_path_words`).
+pub fn build_path_words(path: &str, parts: usize) -> String {
+    let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+    let from = names.len().saturating_sub(parts.max(1));
+    line_path_words(&names[from..].join("/"))
 }
 
 /// What a group of a chain is, beside its name: its runner with, for
@@ -18968,6 +19031,74 @@ mod tests {
             ("end".into(), false)
         );
         assert_eq!(build_who(&LineStage::default()), ("nobody".into(), false));
+        // The panel says it over the group's name: who works it, runs it,
+        // answers it or serves it, and what the group is, never the
+        // command or the members a body of the panel says whole.
+        let works = |stage: &LineStage| {
+            let (label, name, meta) = build_works(stage);
+            (label.to_string(), name, meta)
+        };
+        let words = |label: &str, name: &str, meta: &str| {
+            (label.to_string(), name.to_string(), meta.to_string())
+        };
+        let mut agents = served("builders", "herdr", "", &[], false);
+        if let Some(group) = agents
+            .route
+            .as_mut()
+            .and_then(|route| route.chain.first_mut())
+        {
+            group.kind = "claude".into();
+            group.model = "opus".into();
+        }
+        assert_eq!(
+            works(&agents),
+            words("Works it", "builders", "herdr · kind claude · model opus")
+        );
+        assert_eq!(
+            works(&served("assembly", "exec", "scripts/assemble", &[], false)),
+            words("Runs it", "assembly", "exec")
+        );
+        assert_eq!(
+            works(&served("approvers", "manual", "", &["ada", "hal"], false)),
+            words("Answered by", "approvers", "manual · 2 members")
+        );
+        assert_eq!(
+            works(&served("approvers", "manual", "", &["ada"], false)),
+            words("Answered by", "approvers", "manual · 1 member")
+        );
+        assert_eq!(
+            works(&served("outside", "manual", "", &[], false)),
+            words(
+                "Answered by",
+                "outside",
+                "manual · anyone may move a bead on"
+            )
+        );
+        let mut peer = served("other", "peer", "", &[], false);
+        if let Some(group) = peer.route.as_mut().and_then(|r| r.chain.first_mut()) {
+            group.yard = "airy".into();
+        }
+        assert_eq!(works(&peer), words("Served by", "other", "peer · airy"));
+        assert_eq!(
+            works(&served("builders", "herdr", "", &[], true)),
+            words("Works it", "no one", "Entering the stage closes the bead.")
+        );
+        assert_eq!(
+            works(&LineStage::default()),
+            words("Works it", "no one", "No group serves this stage.")
+        );
+        // A text's path is its last names, with a digest said short.
+        let digest = "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1";
+        assert_eq!(
+            build_path_words("/home/jo/.yardr/flows/task/review.md", 1),
+            "review.md"
+        );
+        assert_eq!(
+            build_path_words(&format!("/home/jo/.yardr/roles/reviewers.{digest}.md"), 2),
+            "roles/reviewers.c34328a2b187….md"
+        );
+        assert_eq!(build_path_words("review.md", 2), "review.md");
+        assert_eq!(build_path_words("", 2), "");
         // A fold stop's names: all of three or fewer, else where the run
         // starts and ends.
         assert_eq!(build_fold_words(&["backlog", "shape"]), "backlog, shape");
@@ -19686,6 +19817,35 @@ mod tests {
             ),
             ask("yardr", 2)
         );
+        // A copy of the repository's flows renames the flow a pane stands
+        // on, which the pane follows: only the depot's, type's and name's.
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        m.rename_selected_flow("notes", "", "default", "notes.default");
+        m.rename_selected_flow("yardr", "task", "default", "yardr.default");
+        m.rename_selected_flow("yardr", "", "other", "yardr.default");
+        assert_eq!(m.selected(), Some(&flow("yardr", "default")));
+        m.rename_selected_flow("yardr", "", "default", "yardr.default");
+        assert_eq!(m.selected(), Some(&flow("yardr", "yardr.default")));
+        m.select(Selected::Arrivals);
+        m.rename_selected_flow("yardr", "", "yardr.default", "again");
+        assert_eq!(m.selected(), Some(&Selected::Arrivals));
+        // What a save of a stage file leaves to be read is the line again
+        // where Build stands on the depot's flow, as it is where the drawer
+        // or the Line window does, and not under the list, the board or
+        // another depot's.
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        assert_eq!(m.reread_line("yardr"), Vec::new());
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        m.line_read("yardr", 1, line_of("yardr"));
+        assert_eq!(m.reread_line("notes"), Vec::new());
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
+        assert!(m.line_read_for("yardr").is_none());
+        m.line_read("yardr", 2, line_of("yardr"));
+        assert!(m.line_read_for("yardr").is_some());
+        assert_eq!(m.set_flow_view(FlowView::Board), Vec::new());
+        assert_eq!(m.reread_line("yardr"), Vec::new());
         // Seats are the limit with how many live sessions hold, and
         // none where the yard serves neither.
         assert_eq!(

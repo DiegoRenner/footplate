@@ -1528,13 +1528,14 @@ impl Footplate {
                     }
                     // The Build shots open yardr's default flow on its third
                     // view, as a press on Build does: the depot's line is
-                    // read, and the pane draws it once the call answers. A
-                    // debug build's alone, as above.
+                    // read, and the pane draws it once the call answers (the
+                    // panel shots then pick their stage, as `shot_line_window`
+                    // does). A debug build's alone, as above.
                     #[cfg(debug_assertions)]
-                    if matches!(
-                        std::env::var("FOOTPLATE_SHOT").as_deref(),
-                        Ok("build-rest") | Ok("build-twelve")
-                    ) {
+                    if std::env::var("FOOTPLATE_SHOT")
+                        .as_deref()
+                        .is_ok_and(crate::shot::builds)
+                    {
                         effects.extend(model.set_flow_view(crate::model::FlowView::Build));
                     }
                     // The crew shots open the drawer on the yardmaster's
@@ -7762,7 +7763,10 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-board") => return Some(Selected::Line("footplate".into())),
-        Ok("lines-flow") | Ok("build-rest") | Ok("build-twelve") => {
+        Ok("lines-flow") => {
+            return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
+        }
+        Ok(shot) if crate::shot::builds(shot) => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
         Ok("line-window")

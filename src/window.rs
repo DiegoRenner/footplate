@@ -396,11 +396,18 @@ pub struct Footplate {
     line_flow: String,
     line_stage: String,
     /// The stage Build has picked, if any: a press on a stage picks it and
-    /// another on it lets it go. Nothing is edited from it yet.
+    /// another on it lets it go. Its panel stands under the track, and its
+    /// stage file is edited in a sheet.
     build_pick: Option<build::BuildPick>,
     /// The runs of Build's track a press opened, each by its depot, its
     /// flow and its first stage: they stand open while Build does.
     build_open: HashSet<build::BuildOpen>,
+    /// The texts of the stage's panel a press opened whole, each by the
+    /// key `build::text_key` makes: they stand open while Build does.
+    build_whole: HashSet<String>,
+    /// Where Build's track is scrolled to, so that the panel's notch stays
+    /// under the stage's disc where a run opened on it runs past the pane.
+    build_scroll: ScrollHandle,
     /// Whether the depot picker in Build's head stands open.
     build_depots: bool,
     /// The Line window's texts standing open behind their Read, by
@@ -1047,6 +1054,8 @@ impl Footplate {
             line_stage: String::new(),
             build_pick: None,
             build_open: HashSet::new(),
+            build_whole: HashSet::new(),
+            build_scroll: ScrollHandle::new(),
             build_depots: false,
             line_reads: HashSet::new(),
             line_edit: None,
@@ -1532,8 +1541,8 @@ mod tests {
     use super::bead::{Button, ROWS_BEFORE_MAIL, bar_top, hover_clock};
     use super::keys::{KeysView, SECONDARY, keys_for};
     use super::metrics::{
-        DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, INPUT_NAME, INPUT_NOTE, RAIL, SELECT_CHOICE,
-        TRACK_STATION, VOICE_NOTE, drawer_fits,
+        BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, INPUT_NAME, INPUT_NOTE, RAIL,
+        SELECT_CHOICE, TRACK_STATION, VOICE_NOTE, drawer_fits,
     };
     use super::panel::{panel_stage_name, waits_head};
     use super::rail::{PROBE_AGAIN, post, run_address_of};
@@ -22224,6 +22233,466 @@ yardr.dev
             bounds_of(cx, "build stage d").center().x,
         );
         assert_eq!((fold - a, d - fold), (px(100.), px(100.)));
+    }
+
+    /// The board's flows of the Build panel's tests: yardr's default flow,
+    /// whose stage files the line has, and a flow of the repository's, each
+    /// with a bead in it, so that the timetable lists them.
+    fn panel_flows() -> String {
+        let stage = |name: &str, beads: &[&str]| {
+            json!({"stage": name, "group": "builders", "human": false, "lamp": "none",
+                   "beads": beads.iter().map(|id| json!({"bead": id, "title": "A",
+                       "expected": "1h", "remark": "", "tone": "none", "working": false}))
+                       .collect::<Vec<_>>()})
+        };
+        let flow = |name: &str, source: &str, stages: Vec<Value>| json!({"name": name, "type": "", "source": source, "stages": stages});
+        json!({"result": {"travelling": 2, "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 2, "flows": [
+                flow("default", "store", vec![
+                    stage("new", &[]), stage("review", &["yd-a"]),
+                    stage("approved", &[]), stage("merged", &[])]),
+                flow("repo", "repo@abcdef0", vec![stage("new", &["yd-b"])]),
+            ], "elsewhere": []}], "unassigned": []}})
+        .to_string()
+    }
+
+    /// `n` lines of a list: a Markdown text that stands as one row each.
+    fn numbered(what: &str, n: usize) -> String {
+        (1..=n).map(|at| format!("- {what} {at}\n")).collect()
+    }
+
+    /// One stage of the panel's line: who serves it (a group as the yard
+    /// answers it) and its stage file, where it has either.
+    fn panel_stage(stage: &str, next: &[&str], group: Option<Value>, file: Option<Value>) -> Value {
+        let mut stage = json!({"stage": stage, "next": next, "terminal": false,
+            "other_routes": [], "open": 0});
+        if let Some(group) = group {
+            stage["route"] = json!({"id": "r-1", "scope": "this depot's own",
+                "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                "chain": [group], "limit": 1});
+        }
+        if let Some(file) = file {
+            stage["stage_file"] = file;
+        }
+        stage
+    }
+
+    /// The line of the Build panel's tests. The default flow is a store
+    /// flow of four stages: `new`, served by agents whose prompt no card
+    /// carries, with a stage file of ten lines; `review`, served by agents
+    /// whose prompt a card carries (ten lines) with a stage file of twelve,
+    /// which is `review_file`; `approved`, a person's stage with two
+    /// members and a stage file that holds its `## Ask`; and `merged`, a
+    /// script with a command of several words. The repository's flow has
+    /// the stage `new` alone.
+    fn panel_line(review_file: &str) -> Value {
+        let digest = "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1";
+        let agents = |name: &str, carriable: bool, why: &str| {
+            let path = format!("/home/jo/.yardr/roles/{name}.{digest}.md");
+            json!({"name": name, "runner": "herdr", "kind": "claude", "model": "opus",
+                "prompt": {"path": path, "source": "file", "found": path,
+                           "text": numbered("the rule", 10), "digest": digest,
+                           "carriable": carriable, "why": why}})
+        };
+        let file = |name: &str, text: &str| {
+            stage_file_read(
+                &format!("/home/jo/.yardr/flows/default/{name}.md"),
+                text,
+                "",
+                "",
+            )
+        };
+        json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+            {"name": "default", "type": "", "source": "store", "stages": [
+                panel_stage("new", &["review"],
+                    Some(agents("builders", false,
+                        "a depot's own relative role file: no card carries it")),
+                    Some(file("new", &numbered("the step", 10)))),
+                panel_stage("review", &["approved"],
+                    Some(agents("reviewers", true, "")),
+                    Some(file("review", review_file))),
+                panel_stage("approved", &["merged"],
+                    Some(json!({"name": "approvers", "runner": "manual",
+                                "members": ["ada", "hal"]})),
+                    Some(file("approved", "Is this change ready to approve?\n\n## Ask\nkind: moves\n"))),
+                panel_stage("merged", &[],
+                    Some(json!({"name": "assembly", "runner": "exec",
+                                "cmd": "scripts/assemble --squash"})),
+                    None),
+            ]},
+            {"name": "repo", "type": "", "source": "repo@abcdef0", "stages": [
+                panel_stage("new", &[],
+                    Some(agents("builders", true, "")),
+                    Some(file("new", "Build it.\n"))),
+            ]},
+        ], "crew": []}})
+    }
+
+    /// The window at the drawing's size, on the Build view of the flow
+    /// `name` of yardr, once its line is drawn.
+    fn opened_in_build<'a>(
+        yard: &Yard,
+        name: &str,
+        width: f32,
+        height: f32,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        to_timetable(&view, cx);
+        let flow = name.to_string();
+        view.update_in(cx, move |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), flow, String::new()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the flow", |cx| {
+            drawn(cx, &format!("flow strip {name}"))
+        });
+        click_on(cx, "flow build");
+        wait(cx, "the line", |cx| drawn(cx, "build stage new"));
+        (view, cx)
+    }
+
+    /// A stage picked in Build opens its panel under the track: the three
+    /// types as tiles with the stage's own filled, who works it, and its
+    /// stage file and its group's prompt, each read in place and folded
+    /// past eight lines behind "Show the whole file". The stage file's Edit
+    /// opens its editor in a sheet under the line's name, whose field takes
+    /// the room the sheet leaves, and Save…, the review and Confirm save are
+    /// the Line window's: one write to the yard, over the digest the file
+    /// was read at, after the gate. Esc leaves the field with the text kept,
+    /// and Cancel drops it.
+    #[gpui::test]
+    fn a_picked_stage_reads_its_texts_in_place_and_saves_its_stage_file_from_a_sheet(
+        cx: &mut TestAppContext,
+    ) {
+        use stagefile::StageStep::{Edit, Review};
+        let (first, typed) = (numbered("the check", 12), numbered("the check", 13));
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for("Line", "depot", "yardr", &panel_line(&first).to_string());
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+
+        // No stage is picked: no panel. A press on a disc picks it, and its
+        // panel stands under the track with a notch at the disc.
+        assert!(!drawn(cx, "build panel"));
+        click_on(cx, "build stage review");
+        wait(cx, "the panel", |cx| drawn(cx, "build panel"));
+        let (track, panel) = (bounds_of(cx, "build row"), bounds_of(cx, "build panel"));
+        assert!(panel.top() >= track.bottom(), "{panel:?} under {track:?}");
+        // The panel stands in from the pane's sides by 40.
+        let pane = bounds_of(cx, "flow build");
+        assert_eq!(panel.left() - pane.left(), px(40.));
+        assert_eq!(pane.right() - panel.right(), px(40.));
+
+        // Three tiles, the stage's own filled, and who works it.
+        assert!(drawn(cx, "build type herdr on"));
+        assert!(drawn(cx, "build type exec off") && drawn(cx, "build type manual off"));
+        assert!(!drawn(cx, "build type exec on") && !drawn(cx, "build type manual on"));
+        assert!(drawn(cx, "build panel name") && drawn(cx, "build works name"));
+        assert!(drawn(cx, "build works meta"));
+
+        // The stage file and the prompt are read in place, folded at eight
+        // lines of the twelve and ten they have, with the rest behind one
+        // press, and the prompt carries no Edit. The fold counts what is
+        // left: four more of the file, two of the prompt.
+        for part in ["build read stagefile", "build read prompt"] {
+            for what in ["path", "text", "more", "whole"] {
+                assert!(drawn(cx, &format!("{part} {what}")), "{part} {what}");
+            }
+        }
+        assert!(drawn(cx, "build read stagefile edit"));
+        assert!(!drawn(cx, "build read prompt edit"));
+        assert_eq!(
+            super::context::folded(&first, BUILD_FOLD_LINES).map(|(_, hidden)| hidden),
+            Some(4)
+        );
+        let folded = bounds_of(cx, "build read stagefile text").size.height;
+        click_on(cx, "build read stagefile whole");
+        let whole = bounds_of(cx, "build read stagefile text").size.height;
+        assert!(whole > folded, "{whole:?} is not more than {folded:?}");
+        view.read_with(cx, |v, _| assert_eq!(v.build_whole.len(), 1));
+
+        // Edit opens the editor in a sheet over the track and panel, under
+        // the line's name: no wider than 756 or higher than 584, in from the
+        // pane's sides. The picked stage remains under the sheet.
+        click_on(cx, "build read stagefile edit");
+        wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+        assert!(drawn(cx, "build stagefile review editor"));
+        let (sheet, name) = (bounds_of(cx, "build sheet"), bounds_of(cx, "build meta"));
+        let covered = bounds_of(cx, "build stage review");
+        assert!(sheet.top() >= name.bottom(), "{sheet:?} under {name:?}");
+        assert!(sheet.size.width <= px(756.) && sheet.size.height <= px(584.));
+        assert!(sheet.left() > pane.left() && sheet.right() < pane.right());
+        assert!(sheet.intersects(&covered), "{sheet:?} over {covered:?}");
+        for part in ["kicker", "title", "path", "source"] {
+            assert!(drawn(cx, &format!("build sheet {part}")), "{part}");
+        }
+        // Its field takes what the buttons and words leave, well past the
+        // eight rems it has at the least, and the sheet ends below them.
+        let field = bounds_of(cx, "build stagefile review editor");
+        assert!(field.size.height > px(250.), "{field:?} in {sheet:?}");
+        assert!(
+            sheet.bottom() - field.bottom() < px(160.),
+            "{field:?} in {sheet:?}"
+        );
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(first.as_str()));
+
+        // Typed over, Esc leaves the field with the text kept, and the sheet
+        // stays; Cancel drops the text and the sheet.
+        click_on(cx, "build stagefile review editor");
+        cx.simulate_input("x");
+        assert_ne!(stage_typed(&view, cx).as_deref(), Some(first.as_str()));
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_some()));
+        click_on(cx, "build stagefile review editor cancel");
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        wait(cx, "the panel again", |cx| {
+            drawn(cx, "build read stagefile edit")
+        });
+        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+
+        // Edit again: Save… is held until the text changes, then shows the
+        // review, and Confirm save writes once, over the digest the file was
+        // read at, after the gate: a cancelled unlock writes nothing.
+        click_on(cx, "build read stagefile edit");
+        wait(cx, "the sheet again", |cx| drawn(cx, "build sheet"));
+        click_on(cx, "build stagefile review editor save");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        stage_type(&view, cx, &typed);
+        click_on(cx, "build stagefile review editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        assert!(drawn(cx, "build stagefile review editor review diff"));
+        unlock_as(&view, cx, true, false);
+        click_on(cx, "build stagefile review editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "build stagefile review editor confirm");
+        wait(cx, "the save", |_| yard.asked("PutStageFile").len() == 1);
+        assert_eq!(
+            yard.asked("PutStageFile"),
+            vec![json!({"flow": "default", "stage": "review", "text": typed,
+                "expect_digest": crate::fake::digest(&first), "actor": "jo", "weighed": true})]
+        );
+        // The sheet is gone, the line is read again and the panel reads what
+        // the yard holds now.
+        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
+        wait(cx, "the saved file", |cx| {
+            view.read_with(cx, |v, _| {
+                v.stage_edit.is_none()
+                    && v.model
+                        .as_ref()
+                        .and_then(|m| m.line_read_for("yardr"))
+                        .and_then(|line| line.flows[0].stages[1].stage_file.as_ref())
+                        .is_some_and(|file| file.text == typed)
+            })
+        });
+        assert!(drawn(cx, "build read stagefile edit"));
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+    }
+
+    /// A script's stage shows its command whole in the code face, with a
+    /// line that its file is changed where it lives, and reads no stage file
+    /// or prompt; a person's stage shows its members and the stage file that
+    /// holds its `## Ask`; a prompt that a card cannot carry says why where
+    /// an Edit would stand.
+    #[gpui::test]
+    fn a_script_s_stage_shows_its_command_and_a_person_s_its_members(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+
+        // The script's own tile is filled, its command stands whole, and
+        // nothing of a stage file or a prompt does.
+        click_on(cx, "build stage merged");
+        wait(cx, "the script's panel", |cx| drawn(cx, "build cmd note"));
+        assert!(drawn(cx, "build type exec on") && drawn(cx, "build type herdr off"));
+        assert!(drawn(cx, "build cmd scripts/assemble --squash"));
+        assert!(drawn(cx, "build works name") && drawn(cx, "build works meta"));
+        for part in ["build read stagefile", "build read prompt", "build members"] {
+            assert!(!drawn(cx, part), "{part}");
+        }
+
+        // The person's: its members, one to a line, and its stage file with
+        // an Edit, which holds the `## Ask`.
+        click_on(cx, "build stage approved");
+        wait(cx, "the person's panel", |cx| drawn(cx, "build members"));
+        assert!(drawn(cx, "build type manual on"));
+        assert!(drawn(cx, "build member ada") && drawn(cx, "build member hal"));
+        assert!(drawn(cx, "build read stagefile edit"));
+        assert!(!drawn(cx, "build read prompt"));
+        let (ada, hal) = (
+            bounds_of(cx, "build member ada"),
+            bounds_of(cx, "build member hal"),
+        );
+        assert!(ada.bottom() <= hal.top());
+
+        // An agents' stage whose prompt no card carries: the read's reason
+        // stands where an Edit would, and the stage file's Edit is its own.
+        click_on(cx, "build stage new");
+        wait(cx, "the agents' panel", |cx| {
+            drawn(cx, "build read prompt why")
+        });
+        assert!(drawn(cx, "build type herdr on"));
+        assert!(drawn(cx, "build read stagefile edit"));
+        // The pick follows the press: the stage's name and nothing of the
+        // others'.
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.build_pick.as_ref().map(|at| at.stage.as_str()),
+                Some("new")
+            )
+        });
+        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+    }
+
+    /// A repository flow's stage files are not the yard's own: the panel
+    /// reads the file and draws what the Line window draws under it, its
+    /// words and Copy flow into yard…, with no Edit.
+    #[gpui::test]
+    fn a_repository_flow_s_stage_file_says_so_and_offers_its_copy(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
+        click_on(cx, "build stage new");
+        wait(cx, "the panel", |cx| drawn(cx, "build read stagefile text"));
+        assert!(drawn(cx, "build stagefile new source"));
+        assert!(drawn(cx, "build stagefile new copy"));
+        assert!(!drawn(cx, "build read stagefile edit"));
+        // Copy flow into yard… opens its confirmation under the file, and
+        // Confirm copy, once the gate is passed, asks the yard once. The
+        // copy renames the flow, and the pane and its pick follow it.
+        click_on(cx, "build stagefile new copy");
+        wait(cx, "the confirmation", |cx| {
+            drawn(cx, "build stagefile new copy confirm")
+        });
+        unlock_as(&view, cx, true, true);
+        // The confirmation is below the fold of the pane: it scrolls there.
+        let (confirm, body) = (
+            bounds_of(cx, "build stagefile new copy confirm"),
+            bounds_of(cx, "flow build"),
+        );
+        view.update(cx, |v, _| {
+            v.decision.set_offset(gpui::point(
+                px(0.),
+                body.bottom() - confirm.bottom() - px(24.),
+            ))
+        });
+        cx.run_until_parked();
+        click_on(cx, "build stagefile new copy confirm");
+        wait(cx, "the copy", |_| yard.asked("CopyRepoFlows").len() == 1);
+        assert_eq!(
+            yard.asked("CopyRepoFlows"),
+            vec![json!({"depot": "yardr", "actor": "jo", "weighed": true})]
+        );
+        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().selected(),
+                Some(&Selected::Flow(
+                    "yardr".into(),
+                    "yardr.repo".into(),
+                    String::new()
+                ))
+            );
+            assert_eq!(
+                v.build_pick.as_ref().map(|pick| pick.flow.as_str()),
+                Some("yardr.repo")
+            );
+        });
+    }
+
+    /// At the window's floor the panel of a picked stage is a page under the
+    /// head in the place of the track, with a way back to the line, and the
+    /// sheet fills the pane.
+    #[gpui::test]
+    fn at_the_floor_the_panel_is_a_page_and_the_sheet_fills_the_pane(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        let (view, cx) = opened_in_build(&yard, "default", WINDOW_MIN, 360., cx);
+        assert!(!drawn(cx, "build back"));
+        click_on(cx, "build stage new");
+        wait(cx, "the page", |cx| drawn(cx, "build back"));
+        assert!(drawn(cx, "build panel") && drawn(cx, "build read stagefile edit"));
+        let (pane, back, panel) = (
+            bounds_of(cx, "flow build"),
+            bounds_of(cx, "build back"),
+            bounds_of(cx, "build panel"),
+        );
+        // The page is the pane's width, with the way back above it.
+        assert_eq!(
+            (panel.left(), panel.size.width),
+            (pane.left(), pane.size.width)
+        );
+        assert!(back.bottom() <= panel.top());
+        // Edit, below the fold of a pane this high, opens the sheet over the
+        // whole pane. The page stays underneath and the sheet is scrolled to
+        // bring its buttons into view.
+        let edit = bounds_of(cx, "build read stagefile edit");
+        view.update(cx, |v, _| {
+            v.decision
+                .set_offset(gpui::point(px(0.), pane.top() - edit.top() + px(50.)))
+        });
+        cx.run_until_parked();
+        click_on(cx, "build read stagefile edit");
+        wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+        assert!(drawn(cx, "build back"));
+        let sheet = bounds_of(cx, "build sheet");
+        assert_eq!(
+            (sheet.left(), sheet.size.width),
+            (pane.left(), pane.size.width)
+        );
+        assert_eq!(sheet.top(), pane.top());
+        // The sheet is taller than the pane by a few lines of the editor's
+        // words, which a pane this narrow breaks in five, with the field
+        // at the three rems it has at the least: the sheet's layer scrolls
+        // to the buttons.
+        let cancel = bounds_of(cx, "build stagefile new editor cancel");
+        let over = cancel.bottom() - pane.bottom();
+        assert!(over < px(60.), "{cancel:?} in {pane:?}");
+        let field = bounds_of(cx, "build stagefile new editor");
+        assert!(field.size.height >= px(48.), "{field:?}");
+        view.update(cx, |v, _| {
+            v.decision
+                .set_offset(gpui::point(px(0.), px(0.) - over - px(8.)))
+        });
+        cx.run_until_parked();
+        click_on(cx, "build stagefile new editor cancel");
+        wait(cx, "the page again", |cx| drawn(cx, "build back"));
+        // The way back, at the page's top, lets the pick go and leaves the
+        // line.
+        view.update(cx, |v, _| {
+            v.decision.set_offset(gpui::point(px(0.), px(0.)))
+        });
+        cx.run_until_parked();
+        click_on(cx, "build back");
+        view.read_with(cx, |v, _| assert_eq!(v.build_pick, None));
     }
 
     /// With beads travelling with no flow the No flow row stands last,

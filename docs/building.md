@@ -494,6 +494,14 @@ depot's other flows under it as route strips), `build-twelve` (that pane
 with a line of twelve stages, whose runs the pane has no room for folded
 into two stops, a way on from approved to decide, and the same other
 flows; `SHOT_SIZE=624x360` shoots either at the window's floor),
+`build-agent` (that five-stage line with review picked, which agents work:
+its panel under the track, its stage file folded at eight of its twelve
+lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
+stage file open in the editor, in its sheet under the line's name, with a
+bullet put in; `SHOT_SIZE=624x360` shoots either of the two at the floor),
+`build-command` (the same line with merged picked, which a script works: its
+command whole) and `build-person` (approved picked, which a person works: its
+members and its stage file with its `## Ask`),
 `crew-context` (the yardmaster's conversation with the member's context
 drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories

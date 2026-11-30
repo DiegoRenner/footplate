@@ -325,6 +325,42 @@ section head "Other flows in <depot>" with its count, and one row for each
 other flow: its name in the section role, its stages as a route strip with
 every stop open, what it is in the meta role and a small Build.
 
+The picked stage's panel is the kit's drawing too (`BUILD_MARGIN` and its
+neighbours in `metrics.rs`). It stands under the track in from the pane's
+sides by 40 (16 under a pane of 600), on `raised` with a 1px `line` edge, an
+8px notch at the stage's disc, the popover's shadow and 16 of padding, its
+parts 12 apart. Its head is the name in the title role over a 1px `strong`
+rule (160 wide), the three type tiles (96 by 64, 8 apart, or down to 64
+across where the pane has not the room: the runner's glyph at 18, its label
+in the body role, semibold, and the runner in the code role; the stage's own
+has a 2px `accent` edge on `Palette::picked` and its glyph in `text_accent`,
+the others a 1px `strong` edge), and who works it, its label in the meta role
+over the group's name and its words. They stand in one row where who works it
+has 120 beside the other two (632 inside the padding), the name and the tiles
+over who works it where those two fit (488), and each on its own below that
+(`build_head`). Under the head the texts stand in two columns of at least 240
+with 24 between them, one under the other where there is not the room
+(`build_widths`), each with a head of its title in the section role, its path
+in the code role and, at the right, an Edit (the small button) or the read's
+reason in the meta role; then its first eight lines as the window's Markdown
+in the body role, and "N more lines · Show the whole file" in the meta role
+with the link colour on the last. The parts that wrap are given their widths
+in pixels, since gpui does not hand a row's flexing to the text inside it.
+A script's command stands in a box on `side` with a 1px `line` edge in the
+code role, a person's members in a column 200 wide. At the floor the panel is
+a page with no edge, notch or shadow under a quiet way back in the body role.
+
+The sheet is a card of the same ground, edge and shadow, 756 wide and 584
+high at the most, with 16 of padding and its parts 12 apart: a head with the
+kicker chip (`stage file` in the code role on a 1px `line` edge), the stage in
+the title role, semibold, and the flow in the meta role; the path in the code
+role on `code`, with where the text comes from in the meta role; and the
+editor, whose field takes the rest of the height down to three rems, over its
+words and its buttons. It layers over the Build pane below the flow name;
+the track and panel stay under it. At the floor it covers the page and fills
+the pane, with no edge, radius or shadow, 12 of padding and 8 between its
+parts.
+
 A bead's detail pane opens from Lines or a mail reference with the bead's
 head, its body and its notes. Where the yard holds an open ask on the bead
 put to the viewer, each ask stands above the body on `raised` with a 1px

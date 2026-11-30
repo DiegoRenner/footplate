@@ -79,8 +79,9 @@ impl ContextOpen {
 const FOLDED_LINES: usize = 30;
 
 /// A long file folded: its first `shown` lines whole, with how many
-/// lines stand past them. `None` where the file stands whole already.
-fn folded(text: &str, shown: usize) -> Option<(&str, usize)> {
+/// lines stand past them. `None` where the file stands whole already. The
+/// drawer folds at [`FOLDED_LINES`], Build's panel at its own.
+pub(super) fn folded(text: &str, shown: usize) -> Option<(&str, usize)> {
     let mut rest = text.split_inclusive('\n');
     let mut end = 0;
     for _ in 0..shown {
