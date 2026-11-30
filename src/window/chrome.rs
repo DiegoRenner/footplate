@@ -1704,14 +1704,11 @@ impl Footplate {
                         model.notice = late;
                     }
                     let to = self.model.as_ref().and_then(|m| m.selected().cloned());
-                    let kept = self.typed_for(to.as_ref());
-                    if !kept.is_empty() {
-                        self.line.update(cx, |line, cx| {
-                            let all = draft::rejoin(kept, line.text().to_string());
-                            line.set_text(&all, cx);
-                        });
-                    }
+                    self.typed_back(to.as_ref(), cx);
                 }
+                // A yard just opened had no row open, so `turned` puts back
+                // what is kept as well: it was taken above, and the line
+                // stays as it is.
                 self.turned(open, cx);
                 self.new_below = 0;
                 self.scroll_to_newest();
@@ -2894,15 +2891,24 @@ impl Footplate {
 
     /// What `from` was open. When another is now, what is typed stays
     /// with the conversation or the ask it was typed in, and the line has
-    /// what was typed in the one that is open, if one is.
+    /// what was typed in the one that is open, if one is. Where none was
+    /// open (decisions with nothing to decide), nothing is left to keep,
+    /// and the line has what was kept for the one that is open now before
+    /// whatever it holds.
     pub(crate) fn turned(&mut self, from: Option<Selected>, cx: &mut Context<Self>) {
         let to = self.model.as_ref().and_then(Self::line_row);
         // A voice session belongs to the conversation it was started in.
         if !self.voice_is_here() {
             self.end_voice(cx);
         }
-        let Some(from) = from.filter(|from| Some(from) != to.as_ref()) else {
-            return;
+        let from = match from {
+            Some(from) if Some(&from) != to.as_ref() => from,
+            // The same row is open still: the line is as it was.
+            Some(_) => return,
+            None => {
+                self.typed_back(to.as_ref(), cx);
+                return;
+            }
         };
         // What the head said of a session that could not be made was of the
         // row that is left.
@@ -2964,6 +2970,23 @@ impl Footplate {
             | Selected::LineWindow(_)
             | Selected::NoLine => {}
         }
+    }
+
+    /// What was typed in the row `to` goes back in the line, before what
+    /// the line holds. It is for a row opened with none left for it, where
+    /// the line has no text of a row to keep: the yard's first answer, and
+    /// the rail's return from a mode with no open row. `typed_for` takes it
+    /// out of what is kept, so a second call for the same row finds none
+    /// and leaves the line as it is.
+    pub(crate) fn typed_back(&mut self, to: Option<&Selected>, cx: &mut Context<Self>) {
+        let kept = self.typed_for(to);
+        if kept.is_empty() {
+            return;
+        }
+        self.line.update(cx, |line, cx| {
+            let all = draft::rejoin(kept, line.text().to_string());
+            line.set_text(&all, cx);
+        });
     }
 
     /// What was typed in the row `to`, for the line: the row is open.

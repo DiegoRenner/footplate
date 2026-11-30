@@ -15206,16 +15206,32 @@ yardr.dev
     }
 
     /// With nothing to decide the Decisions head still stands, in
-    /// decisions alone; in chat the groups stand under their heads with
-    /// the yard row below them, and the arrivals row in timetable.
+    /// decisions alone; a conversation's draft returns from that empty
+    /// mode, including one kept before the yard's first answer. In chat the
+    /// groups stand under their heads with the yard row below them, and the
+    /// arrivals row in timetable.
     #[gpui::test]
     fn without_decisions_the_chat_groups_stand(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        wait(cx, "the yard", |cx| {
-            view.read_with(cx, |v, _| v.model.is_some())
+        cx.update(|cx| {
+            input::bind_keys(cx);
+            bind_keys(cx);
         });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = Footplate::new(yard.client(), "jo".into(), window, cx);
+            view.drafts.put_text("yardmaster", "ab".to_string());
+            window.focus(&view.line.focus_handle(cx));
+            view
+        });
+        wait(cx, "the yardmaster's conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        // The kept draft is put into the line once when the first answer
+        // opens the yard. Text typed since joins it.
+        assert_eq!(typed(&view, cx), "ab");
+        cx.simulate_input("c");
+        assert_eq!(typed(&view, cx), "abc");
         // The window is for jo, who the yard has: one read, on the first
         // load, and no failed load before it.
         assert_eq!(yard.asked("GetUser"), [json!({"name": "jo"})]);
@@ -15235,6 +15251,13 @@ yardr.dev
         cx.run_until_parked();
         assert!(drawn(cx, "section Decisions"));
         assert!(drawn(cx, "section Decisions count"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
+            None
+        );
+        assert_eq!(typed(&view, cx), "");
+        to_chat(&view, cx);
+        assert_eq!(typed(&view, cx), "abc");
         // Nothing in transit: the row says so, in timetable.
         to_timetable(&view, cx);
         cx.run_until_parked();
