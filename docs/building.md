@@ -307,6 +307,19 @@ first screen, or with no yard where the state says none:
 
     scripts/shot-linux.sh <state> "$shot"
 
+The window is drawn in the desktop's look, which in the container is
+light; `SHOT_LOOK=dark` or `SHOT_LOOK=light` in the environment draws it
+in that look instead. `scripts/shot-mac.sh` takes the look as its second
+argument, as above, so the two scripts differ.
+`SHOT_SIZE=<width>x<height>` sets the size, which is 1280 by 800 without
+it (the window's floor is 624 by 360). `SHOT_TEXT=<11 to 20>` sets the
+text size, which is 14 without it; `away`, `signedout`, `screen-hosted`,
+`page-unset`, `page-unset-many`, `mail-edge` and
+`settings-connection-edge` write their own settings, which carry no text
+size, and refuse it. For dark at 1200 by 800:
+
+    SHOT_LOOK=dark SHOT_SIZE=1200x800 scripts/shot-linux.sh <state> "$shot"
+
 The states are `yardmaster` (the conversation with the yardmaster, with a
 few mails), `crew` (chat with the sidebar's groups full: crew working
 and stopped, a linked yard's people, this yard's people, and unread
