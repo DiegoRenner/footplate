@@ -38,7 +38,8 @@ The window, its state and the yard:
   settings, the first run, the away screen) and stacks the layers over it.
   The rest is in `src/window/`:
   - `src/window/arrivals.rs`: the timetable's views: the arrivals pane with
-    its panel of tracks and departures board, the lines' flows, and the
+    its panel of tracks and departures board, the lines' flows (their head's
+    List, Board and Build segmented, and the first two views), and the
     beads that travel with no flow.
   - `src/window/ask.rs`: the words and keys of an ask's card: its heads and
     counts (a section head, and the one that folds its rows), its buttons,
@@ -96,6 +97,20 @@ The window, its state and the yard:
     not grow with the mail the window holds, which typing in a long
     conversation had paid (footplate-0v97). The yard row's notices stay a
     div with a `ScrollHandle` (`Footplate::conversation`).
+  - `src/window/build.rs`: Build, the flow pane's third view
+    (`Model::flow_view`, `FlowView`): the depot's line as one track of round
+    stages, read through `Line` as the context drawer reads it
+    (`Model::read_build_line`, which `set_flow_view` and opening a flow ask
+    for) and edited nowhere yet. The rules are plain functions of the model
+    and the measures `metrics.rs`'s; this file draws and holds what a press
+    does: the head's depot picker (the window's Select, in the crumbs'
+    place), a column for each stop (a 44 px disc with its runner's glyph, or
+    a fold stop that a press opens, `build_open`; a press on a disc picks it,
+    `build_pick`), a canvas for the line under them and the dashed curves
+    (`PathBuilder::stroke(..).dash_array(..)`, as `gear_glyph` draws its
+    ring), the words over the exits, and "Other flows in <depot>" as route
+    strips (`Footplate::stage_strip`, which `route_strip` draws a bead's
+    route with). The stage's panel and the editors are later beads'.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
     badge. `told` takes in what the yard says, and `Footplate::run_in`
@@ -165,8 +180,11 @@ The window, its state and the yard:
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, the char budgets of the rows that end a long
     string in an ellipsis (`ui::shorten`), the small functions that fit a
-    pane or a drawer to them, and what the conversation's list measures
-    beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`).
+    pane or a drawer to them, what the conversation's list measures
+    beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and Build's track:
+    the step and where it starts (`build_track`), how many stops the pane
+    holds at the least step (`build_room`), the words' budgets and the levels
+    its curves stand at (`build_levels`).
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
@@ -254,7 +272,11 @@ The window, its state and the yard:
   the yard says the store flow differs from the repository's
   (`line_drift_words`), whether a file moved under an editor
   (`line_stage_file_moved`), and the line diff the review shows
-  (`line_diff`, `line_diff_rows`). So are the rules of
+  (`line_diff`, `line_diff_rows`). So are the rules of Build's track: which
+  stages fold into one stop from each stage's `next` and outcomes, and only
+  once the pane has no room for them (`build_runs`, `build_stops`), what it
+  draws of the outcomes (`build_routes`), and what stands under a disc
+  (`build_who`, `build_fold_words`, `build_meta`). So are the rules of
   a stranger's text the operator reads: a body's lines and text through
   `letters` (`message`), where it folds (`fold`), and which card or
   delivery is asked for when (`Model::held_wanted`, once for each `held`
@@ -361,7 +383,8 @@ Text and drawing helpers:
 - `src/markdown.rs`: the light Markdown messages draw with (code, one-level
   lists, headings to h3, tables, quotes, rules, bold/italic, named links);
   the rest stays as written.
-- `src/theme.rs`: the light and dark palettes.
+- `src/theme.rs`: the light and dark palettes, and the two mixes of them
+  Build draws with (`Palette::curve`, `Palette::picked`).
 
 Platform surface:
 

@@ -140,7 +140,10 @@ use crate::yard::Env;
 /// arrivals pane over the rich yard with the depot tree, the head's stats
 /// and the tracks, and yardr's default flow open from that tree as its
 /// list, a stage's context drawer open on its Group tab with a serving
-/// group marked, and one
+/// group marked, yardr's default flow open in Build, its line of five
+/// stages drawn as a track with the way back from review to new, and the
+/// same with a line of twelve whose runs the pane has no room for, folded,
+/// and one
 /// bead served ten plain moves, open on its card stood at its end, folded
 /// behind the one control and unfolded, and the Decide list on a yard whose
 /// yardr refuses the call that names its arguments, with the words that the
@@ -300,6 +303,8 @@ pub const STATES: &[&str] = &[
     "lines-board",
     "lines-context",
     "lines-served",
+    "build-rest",
+    "build-twelve",
     "crew-context",
     "crew-prime",
     "keys",
@@ -1577,6 +1582,12 @@ fn populate(yard: &Yard, state: &str) {
                 &line_drift(state != "line-stage-copied"),
             );
         }
+        // The Build shots read yardr's line: its default flow, drawn as
+        // the track, and two more of the flows the timetable lists, which
+        // stand under it as route strips.
+        if matches!(state, "build-rest" | "build-twelve") {
+            yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
+        }
         // The drawer's depot reads the same way: footplate's default
         // flow at new, with its stage file, its serving group and the
         // group's prompt, and review standing unserved.
@@ -1684,6 +1695,8 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-board"
         | "lines-context"
         | "lines-served"
+        | "build-rest"
+        | "build-twelve"
         | "crew-context"
         | "crew-prime"
         | "line-window"
@@ -3470,6 +3483,8 @@ fn populate(yard: &Yard, state: &str) {
         || state == "lines-flow"
         || state == "lines-context"
         || state == "lines-served"
+        || state == "build-rest"
+        || state == "build-twelve"
     {
         // The board these states shoot answers over the shared one: a
         // late bead with the overrun the yard will print, a bead that
@@ -3520,6 +3535,8 @@ fn populate(yard: &Yard, state: &str) {
         || state == "lines-flow"
         || state == "lines-context"
         || state == "lines-served"
+        || state == "build-rest"
+        || state == "build-twelve"
     {
         // The flows these states shoot answer over the shared ones:
         // five tracks with a backlog to count, a bead jo holds, one
@@ -3688,6 +3705,8 @@ fn populate(yard: &Yard, state: &str) {
         || state == "lines-flow"
         || state == "lines-context"
         || state == "lines-served"
+        || state == "build-rest"
+        || state == "build-twelve"
     {
         // The asks the head's pills count: two open on beads of
         // yardr's default flow, and two beads parked for jo's move on
@@ -3721,6 +3740,159 @@ fn populate(yard: &Yard, state: &str) {
             .to_string(),
         );
     }
+}
+
+/// The line the Build shots draw: yardr's default flow, and under it the
+/// other flows the timetable lists, as `Line` answers them. `build-rest` is
+/// five stages that fit the pane, with the way back from review to new and
+/// who works each: agents, a person and a script. `build-twelve` is twelve
+/// that do not: its first two stages, and the five between new and review,
+/// each have one way in and one way out and fold, while review, approved
+/// and what they reach stand whole, with a failed landing going on to
+/// decide.
+fn build_line(state: &str) -> serde_json::Value {
+    // A stage: its name, who works it as (group, runner, what it is: the
+    // agent's kind, a script's command or a person), and where a bead may
+    // go from it, `to` or `to on outcome`, joined by ` | `. A stage with
+    // no moves ends the bead where it says so.
+    type Stage<'a> = (&'a str, Option<(&'a str, &'a str, &'a str)>, &'a str, bool);
+    let flow = |name: &str, flow_type: &str, stages: &[Stage]| {
+        let stages: Vec<serde_json::Value> = stages
+            .iter()
+            .map(|(stage, group, moves, terminal)| {
+                let moves: Vec<(&str, &str)> = moves
+                    .split(" | ")
+                    .filter(|each| !each.is_empty())
+                    .map(|each| each.split_once(" on ").unwrap_or((each, "")))
+                    .collect();
+                let outcomes: Vec<serde_json::Value> = moves
+                    .iter()
+                    .filter(|(_, name)| !name.is_empty())
+                    .map(|(to, name)| json!({"name": name, "to": to}))
+                    .collect();
+                let chain = group.map(|(name, runner, what)| match runner {
+                    "exec" => json!({"name": name, "runner": "exec", "cmd": what}),
+                    "manual" => json!({"name": name, "runner": "manual", "members": [what]}),
+                    _ => json!({"name": name, "runner": "herdr", "kind": what, "model": "opus"}),
+                });
+                let mut stage = json!({"stage": stage, "terminal": terminal,
+                    "next": moves.iter().map(|(to, _)| *to).collect::<Vec<_>>(),
+                    "outcomes": outcomes, "other_routes": [], "open": 0});
+                if let Some(chain) = chain {
+                    stage["route"] = json!({"id": "r-build", "scope": "this depot's own",
+                        "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                        "chain": [chain], "limit": 2});
+                }
+                stage
+            })
+            .collect();
+        json!({"name": name, "type": flow_type, "source": "store", "stages": stages})
+    };
+    let agents = |group| Some((group, "herdr", "claude"));
+    let default = match state {
+        "build-twelve" => flow(
+            "default",
+            "",
+            &[
+                ("backlog", agents("intake"), "shape", false),
+                ("shape", agents("shapers"), "new", false),
+                ("new", agents("builders"), "build", false),
+                ("build", agents("builders"), "test", false),
+                (
+                    "test",
+                    Some(("checks", "exec", "scripts/test")),
+                    "lint",
+                    false,
+                ),
+                (
+                    "lint",
+                    Some(("checks", "exec", "scripts/lint")),
+                    "security",
+                    false,
+                ),
+                ("security", agents("security"), "docs", false),
+                ("docs", agents("writers"), "review", false),
+                (
+                    "review",
+                    agents("reviewers"),
+                    "approved on done | new on changes",
+                    false,
+                ),
+                (
+                    "approved",
+                    Some(("approvers", "manual", "jo")),
+                    "merged on done | decide on failed",
+                    false,
+                ),
+                ("merged", None, "", true),
+                (
+                    "decide",
+                    Some(("decisions", "manual", "jo")),
+                    "backlog",
+                    false,
+                ),
+            ],
+        ),
+        _ => flow(
+            "default",
+            "",
+            &[
+                ("backlog", agents("intake"), "new", false),
+                ("new", agents("builders"), "review", false),
+                (
+                    "review",
+                    agents("reviewers"),
+                    "approved on done | new on changes",
+                    false,
+                ),
+                (
+                    "approved",
+                    Some(("approvers", "manual", "jo")),
+                    "merged",
+                    false,
+                ),
+                (
+                    "merged",
+                    Some(("assembly", "exec", "scripts/assemble")),
+                    "",
+                    false,
+                ),
+            ],
+        ),
+    };
+    let design = flow(
+        "design.design",
+        "design",
+        &[
+            ("backlog", agents("intake"), "draft", false),
+            ("draft", agents("designers"), "critique", false),
+            ("critique", agents("reviewers"), "approved", false),
+            ("approved", Some(("approvers", "manual", "jo")), "", true),
+        ],
+    );
+    let release = flow(
+        "type/release",
+        "release",
+        &[
+            ("backlog", agents("intake"), "build", false),
+            (
+                "build",
+                Some(("release", "exec", "scripts/release")),
+                "sign",
+                false,
+            ),
+            ("sign", Some(("approvers", "manual", "jo")), "verify", false),
+            (
+                "verify",
+                Some(("release", "exec", "scripts/release")),
+                "published",
+                false,
+            ),
+            ("published", None, "", true),
+        ],
+    );
+    json!({"result": {"depot": "yardr", "kind": "git", "flows": [default, design, release],
+        "crew": []}})
 }
 
 /// The rich flows with three beads more on footplate's `new` stage, two of
@@ -5197,6 +5369,62 @@ mod tests {
                         Some(3),
                         "{state}"
                     );
+                }
+                "build-rest" | "build-twelve" => {
+                    // The pane's flow is yardr's default, which the rich
+                    // flows list, and its line is read through `Line`:
+                    // five stages that fit the pane, or twelve whose runs
+                    // fold in it. The other flows stand under it, each
+                    // one the timetable lists too.
+                    assert!(
+                        loaded.flows.depots[0]
+                            .flows
+                            .iter()
+                            .any(|flow| { flow.name == "default" && flow.flow_type.is_empty() }),
+                        "{state}"
+                    );
+                    let line = yard.client().line("yardr").unwrap();
+                    assert_eq!(line.depot, "yardr", "{state}");
+                    assert_eq!(
+                        line.flows
+                            .iter()
+                            .map(|flow| flow.name.as_str())
+                            .collect::<Vec<_>>(),
+                        ["default", "design.design", "type/release"],
+                        "{state}"
+                    );
+                    let stages = &line.flows[0].stages;
+                    let open = std::collections::HashSet::new();
+                    // The pane at 1200 holds seven stops at the least step
+                    // (metrics' `build_fits_its_stops_to_the_pane`).
+                    let stops = crate::model::build_stops(stages, 7, &open);
+                    let (exits, ways) = crate::model::build_routes(stages, &stops);
+                    match *state {
+                        "build-rest" => {
+                            assert_eq!(stages.len(), 5, "{state}");
+                            assert_eq!(stops.len(), 5, "{state}");
+                            assert_eq!(exits.len(), 1, "{state}");
+                            assert_eq!(ways.len(), 1, "{state}");
+                            assert_eq!(ways[0].words, "changes: back to new", "{state}");
+                        }
+                        _ => {
+                            assert_eq!(stages.len(), 12, "{state}");
+                            assert_eq!(stops.len(), 7, "{state}");
+                            assert_eq!(
+                                crate::model::build_runs(stages),
+                                vec![0..2, 3..8],
+                                "{state}"
+                            );
+                            assert_eq!(exits.len(), 2, "{state}");
+                            assert_eq!(
+                                ways.iter()
+                                    .map(|way| way.words.as_str())
+                                    .collect::<Vec<_>>(),
+                                ["changes: back to new", "failed: on to decide"],
+                                "{state}"
+                            );
+                        }
+                    }
                 }
                 "lines-context" => {
                     // The drawer's depot reads the same line: footplate's

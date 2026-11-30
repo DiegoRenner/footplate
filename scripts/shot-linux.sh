@@ -151,7 +151,12 @@
 # alone), `lines-context` (that pane with a stage's context drawer open
 # on footplate's default flow at new, over the pane), `lines-served` (that
 # pane with the drawer's Group tab open on yardr's default flow at new, its
-# serving picker open with a group marked), `crew-context` (the
+# serving picker open with a group marked), `build-rest` (yardr's default
+# flow open from that tree in Build: its line of five stages as a track of
+# discs, the way back from review to new, and the depot's other flows under
+# it as route strips), `build-twelve` (that pane with a line of twelve
+# stages, whose runs the pane has no room for folded into two stops, and a
+# way on from approved to decide), `crew-context` (the
 # yardmaster's conversation with the member's context drawer open on its
 # Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,
 # listing the yard's Prime answer), `keys`

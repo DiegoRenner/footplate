@@ -208,7 +208,36 @@ pub struct Palette {
     pub shadow: Rgba,
 }
 
+/// `over` at `share` of its strength over `under`, mixed in sRGB as the
+/// kit's `color-mix(in srgb, …)` has it. Build's colours are such mixes of
+/// the palette's own, so that light and dark need no value of their own.
+pub fn mix(over: Rgba, share: f32, under: Rgba) -> Rgba {
+    let share = share.clamp(0., 1.);
+    let part = |over: f32, under: f32| over * share + under * (1. - share);
+    Rgba {
+        r: part(over.r, under.r),
+        g: part(over.g, under.g),
+        b: part(over.b, under.b),
+        a: part(over.a, under.a),
+    }
+}
+
 impl Palette {
+    /// A way back's stroke on Build's track: the faint text at 55%, which
+    /// the kit mixes with transparent, so it stands on any ground.
+    pub fn curve(&self) -> Rgba {
+        Rgba {
+            a: self.faint.a * 0.55,
+            ..self.faint
+        }
+    }
+
+    /// The ground of the stage Build has picked: the accent at 12% over
+    /// the window's ground.
+    pub fn picked(&self) -> Rgba {
+        mix(self.accent, 0.12, self.ground)
+    }
+
     /// The colours `window` is drawn in now: those of the look that was
     /// chosen, auto where none was.
     pub fn now(window: &Window, cx: &App) -> Palette {
@@ -552,6 +581,37 @@ mod tests {
         let light = Palette::of(Look::Light, WindowAppearance::Light);
         assert_eq!(dark.shadow, rgba(0x04050766));
         assert_eq!(light.shadow, rgba(0x1414141f));
+    }
+
+    /// Build's two mixes are made of the palette's own colours, as the
+    /// kit's `color-mix` makes them: a way back is the faint text at 55%,
+    /// the picked stage's ground the accent at 12% over the window's.
+    #[test]
+    fn build_s_curve_and_picked_ground_are_mixes_of_the_palette() {
+        for look in [Look::Dark, Look::Light] {
+            let palette = Palette::of(look, WindowAppearance::Dark);
+            let curve = palette.curve();
+            assert_eq!(
+                (curve.r, curve.g, curve.b),
+                (palette.faint.r, palette.faint.g, palette.faint.b)
+            );
+            assert!((curve.a - 0.55).abs() < 1e-6);
+            let picked = palette.picked();
+            let (accent, ground) = (palette.accent, palette.ground);
+            for (got, over, under) in [
+                (picked.r, accent.r, ground.r),
+                (picked.g, accent.g, ground.g),
+                (picked.b, accent.b, ground.b),
+            ] {
+                assert!((got - (over * 0.12 + under * 0.88)).abs() < 1e-6);
+            }
+            assert_eq!(picked.a, 1.);
+        }
+        // Half of white over black is the grey between them, and a share
+        // outside the unit steps to its end.
+        let half = mix(rgb(0xffffff), 0.5, rgb(0x000000));
+        assert!((half.r - 0.5).abs() < 1e-6 && (half.a - 1.).abs() < 1e-6);
+        assert_eq!(mix(rgb(0xffffff), 3., rgb(0x000000)), rgb(0xffffff));
     }
 
     #[test]

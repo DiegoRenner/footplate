@@ -7,6 +7,7 @@
 //! [`Effect`], and the window makes it and hands the answer back.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -711,6 +712,32 @@ impl Mode {
             Mode::Chat => "Crew",
             Mode::Decisions => "Decide",
             Mode::Timetable => "Lines",
+        }
+    }
+}
+
+/// Which view a flow's pane shows, as the head's segmented sets it: the
+/// flow's beads grouped by stage, the depot board's columns for the one
+/// flow, or the flow's line drawn as a track of round stages (Build).
+/// Kept per yard where it is left for another, not across launches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FlowView {
+    #[default]
+    List,
+    Board,
+    Build,
+}
+
+impl FlowView {
+    /// The three, as the head's segmented lists them.
+    pub const ALL: [FlowView; 3] = [FlowView::List, FlowView::Board, FlowView::Build];
+
+    /// The view's word in the head's segmented.
+    pub fn label(self) -> &'static str {
+        match self {
+            FlowView::List => "List",
+            FlowView::Board => "Board",
+            FlowView::Build => "Build",
         }
     }
 }
@@ -1950,9 +1977,14 @@ pub struct Model {
     /// Whether the arrivals pane shows the departures board instead of
     /// the panel: the head's toggle, the panel where false.
     departures: bool,
-    /// Whether a flow's pane shows its board instead of its list: the
-    /// head's toggle, the list where false.
-    flow_board: bool,
+    /// Which view a flow's pane shows: the head's segmented, the list at
+    /// first.
+    flow_view: FlowView,
+    /// The depot whose line Build last asked for while it stood on a flow
+    /// of it, so that moving to another flow of the same depot uses the
+    /// line held and opening Build anew reads again, as the context
+    /// drawer's reading does.
+    build_read: Option<String>,
     /// The depots whose quiet flows stand unfolded in the timetable
     /// list, by depot name.
     quiet_flows_open: HashSet<String>,
@@ -2080,7 +2112,15 @@ impl Model {
     /// the yard was lost, if any: it stays open when its row is still
     /// there. Else the mode's own default is.
     pub fn new(state: State, mode: Mode, selected: Option<Selected>) -> (Model, Vec<Effect>) {
-        Self::new_returning(state, mode, selected, false, false, false, false)
+        Self::new_returning(
+            state,
+            mode,
+            selected,
+            false,
+            false,
+            false,
+            FlowView::default(),
+        )
     }
 
     /// The model of a state read when returning to a yard. The folded
@@ -2094,14 +2134,14 @@ impl Model {
         decided_expanded: bool,
         quiet_expanded: bool,
         departures: bool,
-        flow_board: bool,
+        flow_view: FlowView,
     ) -> (Model, Vec<Effect>) {
         let mut m = Self::of(
             state,
             decided_expanded,
             quiet_expanded,
             departures,
-            flow_board,
+            flow_view,
         );
         m.mode = mode;
         m.selected = m.row_in(mode, selected);
@@ -2115,7 +2155,7 @@ impl Model {
     pub fn new_aside(state: State) -> Model {
         Model {
             aside: true,
-            ..Self::of(state, false, false, false, false)
+            ..Self::of(state, false, false, false, FlowView::default())
         }
     }
 
@@ -2125,7 +2165,7 @@ impl Model {
         decided_expanded: bool,
         quiet_expanded: bool,
         departures: bool,
-        flow_board: bool,
+        flow_view: FlowView,
     ) -> Model {
         let mut m = Model {
             me: state.me,
@@ -2160,7 +2200,7 @@ impl Model {
             decided_expanded,
             quiet_expanded,
             departures,
-            flow_board,
+            flow_view,
             events_seen: state.head,
             ..Model::default()
         };
@@ -2224,6 +2264,7 @@ impl Model {
         // A context drawer belongs to the yard on screen. Its late Line
         // read must not keep the old yard's drawer current while it is held.
         self.context = None;
+        self.build_read = None;
         self.drop_bead_moves();
         self.aside = true;
         self.notice.clear();
@@ -2239,14 +2280,18 @@ impl Model {
         decided_expanded: bool,
         quiet_expanded: bool,
         departures: bool,
-        flow_board: bool,
+        flow_view: FlowView,
     ) -> Vec<Effect> {
         self.aside = false;
         self.mode = mode;
         self.decided_expanded |= decided_expanded;
         self.quiet_expanded |= quiet_expanded;
         self.departures |= departures;
-        self.flow_board |= flow_board;
+        // The view the yard was left on stands again, unless the person
+        // moved it since: the list is what a model starts on.
+        if self.flow_view == FlowView::default() {
+            self.flow_view = flow_view;
+        }
         self.selected = self.row_in(mode, selected);
         self.opened();
         self.open()
@@ -3433,16 +3478,21 @@ impl Model {
         self.departures = departures;
     }
 
-    /// Whether a flow's pane shows its board: the head's toggle, the
-    /// list where false.
-    pub fn flow_board(&self) -> bool {
-        self.flow_board
+    /// Which view a flow's pane shows: the head's segmented.
+    pub fn flow_view(&self) -> FlowView {
+        self.flow_view
     }
 
-    /// The head's toggle sets which flow view stands: the board where
-    /// true, the list where false.
-    pub fn set_flow_board(&mut self, board: bool) {
-        self.flow_board = board;
+    /// The head's segmented sets which flow view stands. Build reads the
+    /// line of the depot of the flow open, so the call says what to read.
+    pub fn set_flow_view(&mut self, view: FlowView) -> Vec<Effect> {
+        if self.flow_view == view {
+            return Vec::new();
+        }
+        self.flow_view = view;
+        // A line asked for stays asked for only while Build stands on it.
+        self.build_read = None;
+        self.read_build_line()
     }
 
     /// Whether the depot's quiet flows stand unfolded in the timetable
@@ -4057,7 +4107,15 @@ impl Model {
             ) || self
                 .context
                 .as_ref()
-                .is_some_and(|context| context.depot() == depot))
+                .is_some_and(|context| context.depot() == depot)
+                || self.build_stands_on(depot))
+    }
+
+    /// Whether Build stands on a flow of `depot`: the open row is the
+    /// flow's pane and its head says Build.
+    fn build_stands_on(&self, depot: &str) -> bool {
+        self.flow_view == FlowView::Build
+            && matches!(&self.selected, Some(Selected::Flow(open, _, _)) if open == depot)
     }
 
     /// The line as read again. An answer for a depot that is no longer
@@ -7210,6 +7268,11 @@ impl Model {
     /// and No line need no call: their rows came with the state, and
     /// events re-read them.
     fn open(&mut self) -> Vec<Effect> {
+        // Build's read is held while it stays on a flow of its depot, and
+        // only then.
+        if !matches!(self.selected, Some(Selected::Flow(_, _, _))) {
+            self.build_read = None;
+        }
         match self.selected.clone() {
             Some(sel @ Selected::Conversation(_)) => {
                 let mut effects: Vec<Effect> = self
@@ -7289,6 +7352,9 @@ impl Model {
                 }]
             }
             Some(Selected::LineWindow(_)) => Vec::new(),
+            // A flow's pane in Build draws the depot's line, which the
+            // drawer reads the same way.
+            Some(Selected::Flow(_, _, _)) => self.read_build_line(),
             _ => Vec::new(),
         }
     }
@@ -7416,6 +7482,26 @@ impl Model {
             depot: depot.to_string(),
             generation: self.line_generation,
         }]
+    }
+
+    /// Reads the line of the depot a flow's pane in Build stands on, as the
+    /// drawer reads it: while Build stays on a flow of the depot another
+    /// flow of it uses the line held, and Build opened anew, or on another
+    /// depot, reads again, clearing the old answer so that a failure speaks
+    /// in the pane instead of another depot's line. Nothing where Build is
+    /// not what stands, or where the line is not offered.
+    fn read_build_line(&mut self) -> Vec<Effect> {
+        let Some(Selected::Flow(depot, _, _)) = self.selected.clone() else {
+            self.build_read = None;
+            return Vec::new();
+        };
+        if self.flow_view != FlowView::Build {
+            self.build_read = None;
+            return Vec::new();
+        }
+        let stayed = self.build_read.as_deref() == Some(depot.as_str());
+        self.build_read = Some(depot.clone());
+        self.read_context_line(&depot, stayed)
     }
 
     /// Shuts the context drawer: a Line answer for its depot says
@@ -9721,6 +9807,253 @@ pub fn line_flow_heading(flow: &LineFlow) -> String {
     }
 }
 
+/// One stop of Build's track: a stage standing whole, or a run of stages
+/// folded into one stop that carries its count. Places are those of the
+/// flow's stages, in the order the yard serves them.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BuildStop {
+    Stage(usize),
+    /// The stages from the first place up to, not including, the second.
+    Fold(Range<usize>),
+}
+
+impl BuildStop {
+    /// The places of the stages the stop stands for.
+    pub fn places(&self) -> Range<usize> {
+        match self {
+            BuildStop::Stage(at) => *at..*at + 1,
+            BuildStop::Fold(run) => run.clone(),
+        }
+    }
+}
+
+/// Where a bead may go from each stage of a flow, by place: the stages its
+/// `next` names and its outcomes send to, and what an outcome sends to once
+/// its rounds are used, among the flow's own stages and not the stage itself.
+/// Each stage's list is sorted, with no place twice.
+pub fn build_ways(stages: &[LineStage]) -> Vec<Vec<usize>> {
+    let place = |name: &str| stages.iter().position(|stage| stage.stage == name);
+    stages
+        .iter()
+        .enumerate()
+        .map(|(at, stage)| {
+            let mut ways: Vec<usize> = stage
+                .next
+                .iter()
+                .map(String::as_str)
+                .chain(
+                    stage
+                        .outcomes
+                        .iter()
+                        .flat_map(|outcome| [outcome.to.as_str(), outcome.then_stage.as_str()]),
+                )
+                .filter_map(place)
+                .filter(|to| *to != at)
+                .collect();
+            ways.sort_unstable();
+            ways.dedup();
+            ways
+        })
+        .collect()
+}
+
+/// The runs of stages Build can fold, each from its first place up to, not
+/// including, its last. A stage folds when it has one way in and one way
+/// out and is not reached from a stage with two ways out: the stages with
+/// two ways out, and those they reach, stay whole, and so do the line's
+/// first stage, which has no way in, and its last, which has none out. A
+/// run is two or more such stages in a row, each leading on to the next, so
+/// that its stop has one way in and one way out as well.
+pub fn build_runs(stages: &[LineStage]) -> Vec<Range<usize>> {
+    let ways = build_ways(stages);
+    let mut ways_in = vec![0usize; stages.len()];
+    let mut from_a_branch = vec![false; stages.len()];
+    for out in &ways {
+        for &to in out {
+            ways_in[to] += 1;
+            from_a_branch[to] |= out.len() >= 2;
+        }
+    }
+    let folds = |at: usize| ways[at].len() == 1 && ways_in[at] == 1 && !from_a_branch[at];
+    let mut runs = Vec::new();
+    let mut at = 0;
+    while at < stages.len() {
+        if !folds(at) {
+            at += 1;
+            continue;
+        }
+        let mut end = at + 1;
+        while end < stages.len()
+            && ways[end - 1] == [end]
+            && folds(end)
+            // Do not swallow a route back into this run. A closed loop
+            // would otherwise become one stop and lose its return curve.
+            && (ways[end][0] < at || ways[end][0] > end)
+        {
+            end += 1;
+        }
+        if end - at >= 2 {
+            runs.push(at..end);
+        }
+        at = end;
+    }
+    runs
+}
+
+/// The stops of Build's track, in order. A line folds only where its stages
+/// do not all fit the pane at the least step, which `room` says as how many
+/// stops it holds: then each run [`build_runs`] finds is one stop, except
+/// one the person opened, which `open` names by its first stage and which
+/// stands whole in its place. A line that fits stands whole.
+pub fn build_stops(stages: &[LineStage], room: usize, open: &HashSet<String>) -> Vec<BuildStop> {
+    let runs = match stages.len() > room {
+        true => build_runs(stages),
+        false => Vec::new(),
+    };
+    let mut stops = Vec::new();
+    let mut at = 0;
+    while at < stages.len() {
+        match runs
+            .iter()
+            .find(|run| run.start == at && !open.contains(&stages[at].stage))
+        {
+            Some(run) => {
+                stops.push(BuildStop::Fold(run.clone()));
+                at = run.end;
+            }
+            None => {
+                stops.push(BuildStop::Stage(at));
+                at += 1;
+            }
+        }
+    }
+    stops
+}
+
+/// The word an outcome puts over the track where a stop leaves for the
+/// next: a stop with two ways out says which of them goes straight on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildExit {
+    /// The stop it leaves; it leads to the stop after.
+    pub from: usize,
+    pub word: String,
+}
+
+/// A way of the line that is not the track itself, drawn as a dashed curve
+/// under it: an outcome that goes back to an earlier stop, or on past the
+/// next one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildWay {
+    pub from: usize,
+    pub to: usize,
+    /// The outcomes' names and where they go: `changes: back to new`.
+    pub words: String,
+}
+
+/// What the track draws of the outcomes of `stages` standing as `stops`:
+/// the words over the exits to the next stop, and the curves of the ways
+/// that go elsewhere. Outcomes alone are drawn; a stage's other moves are
+/// ones a person makes by hand, which the Line window lists. An outcome that
+/// stays inside a folded stop is no way of the stop.
+pub fn build_routes(stages: &[LineStage], stops: &[BuildStop]) -> (Vec<BuildExit>, Vec<BuildWay>) {
+    let ways = build_ways(stages);
+    let stop_of = |at: usize| stops.iter().position(|stop| stop.places().contains(&at));
+    let mut exits: Vec<BuildExit> = Vec::new();
+    let mut curves: Vec<BuildWay> = Vec::new();
+    for (at, stage) in stages.iter().enumerate() {
+        let Some(from) = stop_of(at) else { continue };
+        // The names of the outcomes that lead to each stage, in the order
+        // the flow offers them.
+        let mut named: Vec<(usize, Vec<&str>)> = Vec::new();
+        for outcome in &stage.outcomes {
+            let Some(to) = stages.iter().position(|other| other.stage == outcome.to) else {
+                continue;
+            };
+            match named.iter_mut().find(|(place, _)| *place == to) {
+                Some((_, names)) => names.push(outcome.name.as_str()),
+                None => named.push((to, vec![outcome.name.as_str()])),
+            }
+        }
+        for (place, names) in named {
+            let Some(to) = stop_of(place) else { continue };
+            if to == from {
+                continue;
+            }
+            let names = names.join(", ");
+            match to == from + 1 {
+                // Only a stage with a choice names its way on.
+                true if ways[at].len() >= 2 => exits.push(BuildExit { from, word: names }),
+                true => {}
+                false => curves.push(BuildWay {
+                    from,
+                    to,
+                    words: format!(
+                        "{names}: {} {}",
+                        if to < from { "back to" } else { "on to" },
+                        stages[place].stage
+                    ),
+                }),
+            }
+        }
+    }
+    (exits, curves)
+}
+
+/// What stands under a fold stop: the names of the stages it folds, all of
+/// them up to three, and past that the first and the last with the run
+/// between them left out, so that the words say where the run starts and
+/// ends: `build, test` and `build … docs`.
+pub fn build_fold_words(names: &[&str]) -> String {
+    match names {
+        [first, .., last] if names.len() > 3 => format!("{first} … {last}"),
+        names => names.join(", "),
+    }
+}
+
+/// Who works a stage, under its disc, and whether the words are a command,
+/// which stand in the code face: a crew group by its name, an exec group by
+/// its `cmd`, a manual group by its members (its name where it names none),
+/// and the flow map's words where entering the stage closes the bead or no
+/// route serves it.
+pub fn build_who(stage: &LineStage) -> (String, bool) {
+    let group = stage.route.as_ref().and_then(|route| route.chain.first());
+    match (line_who(stage), group) {
+        ("agents", Some(group)) | ("peer", Some(group)) => (group.name.clone(), false),
+        ("script", Some(group)) if !group.cmd.is_empty() => (group.cmd.clone(), true),
+        ("people", Some(group)) if !group.members.is_empty() => (group.members.join(", "), false),
+        (_, Some(group)) if line_who(stage) != "end" => (group.name.clone(), false),
+        (who, _) => (who.to_string(), false),
+    }
+}
+
+/// The line under a flow's name in Build: where it comes from, the bead
+/// type it governs, how many stages it has and how many runs are folded,
+/// and how many groups serve them.
+pub fn build_meta(flow: &LineFlow, folded: usize) -> String {
+    let mut groups: Vec<&str> = flow
+        .stages
+        .iter()
+        .filter(|stage| !stage.terminal)
+        .filter_map(|stage| stage.route.as_ref()?.chain.first())
+        .map(|group| group.name.as_str())
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    let mut words = vec![source_words(&flow.source)];
+    if !flow.flow_type.is_empty() {
+        words.push(format!("type {}", flow.flow_type));
+    }
+    let stages = count_phrase(flow.stages.len(), "stage", "stages");
+    words.push(match folded {
+        0 => stages,
+        folded => format!("{stages}, {} folded", count_phrase(folded, "run", "runs")),
+    });
+    if !groups.is_empty() {
+        words.push(count_phrase(groups.len(), "group", "groups"));
+    }
+    words.join(" · ")
+}
+
 /// What a group of a chain is, beside its name: its runner with, for
 /// a herdr group, its kind and model, for an exec group its `cmd`
 /// whole, for a manual group its members, and for a peer group its yard.
@@ -11933,7 +12266,7 @@ mod tests {
                 false,
                 false,
                 false,
-                false
+                FlowView::List
             ),
             [page("assembly", 0)]
         );
@@ -11953,7 +12286,7 @@ mod tests {
         // With no row kept it opens as a yard opened for the first time.
         assert!(
             !fresh
-                .back_to(Mode::Chat, None, false, false, false, false)
+                .back_to(Mode::Chat, None, false, false, false, FlowView::List)
                 .is_empty()
         );
         assert_eq!(
@@ -11977,7 +12310,7 @@ mod tests {
             true,
             false,
             false,
-            false,
+            FlowView::List,
         );
         // No open decision to fall back to: the mode opens on nothing,
         // and not on a dealt with, as before that list was kept.
@@ -15008,7 +15341,7 @@ mod tests {
     /// A depot's flow opens from the tree by its name with its type.
     /// The moving flows carry beads outside their backlogs and the
     /// quiet ones none, and the on-you counts stand per depot and per
-    /// flow. The quiet folds and the flow's board stand shut until set.
+    /// flow. The quiet folds stand shut and the flow's list stands until set.
     #[test]
     fn a_flow_opens_from_the_tree_by_its_name_with_its_type() {
         use crate::api::Flow;
@@ -15046,10 +15379,12 @@ mod tests {
         assert_eq!(m.flow_on_you("yardr", "default", ""), 1);
         assert_eq!(m.depot_on_you("footplate"), 0);
         assert_eq!(m.flow_on_you("footplate", "default", ""), 0);
-        // The folds and the board stand shut until set.
-        assert!(!m.flow_board());
-        m.set_flow_board(true);
-        assert!(m.flow_board());
+        // The folds stand shut and the list stands until set; the board
+        // and the list ask the yard for nothing.
+        assert_eq!(m.flow_view(), FlowView::List);
+        assert!(m.set_flow_view(FlowView::Board).is_empty());
+        assert_eq!(m.flow_view(), FlowView::Board);
+        assert!(m.set_flow_view(FlowView::List).is_empty());
         assert!(!m.quiet_flows_expanded("yardr"));
         m.toggle_quiet_flows("yardr");
         assert!(m.quiet_flows_expanded("yardr"));
@@ -15294,7 +15629,7 @@ mod tests {
             false,
             true,
             false,
-            false,
+            FlowView::List,
         );
         assert_eq!(model.selected(), Some(&Selected::Line("footplate".into())));
         let (model, _) = Model::new_returning(
@@ -15304,7 +15639,7 @@ mod tests {
             false,
             false,
             false,
-            false,
+            FlowView::List,
         );
         assert_eq!(model.selected(), Some(&Selected::Arrivals));
     }
@@ -15327,12 +15662,29 @@ mod tests {
             false,
             false,
             true,
-            false,
+            FlowView::List,
         );
         assert!(model.departures());
         let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
-        m.back_to(Mode::Timetable, None, false, false, true, false);
+        m.back_to(Mode::Timetable, None, false, false, true, FlowView::List);
         assert!(m.departures());
+        // The flow's view is kept the same way: a yard left on the board,
+        // or on Build, comes back on it.
+        for view in FlowView::ALL {
+            let (model, _) = Model::new_returning(
+                yard(&[]),
+                Mode::Timetable,
+                Some(Selected::Arrivals),
+                false,
+                false,
+                false,
+                view,
+            );
+            assert_eq!(model.flow_view(), view);
+            let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
+            m.back_to(Mode::Timetable, None, false, false, false, view);
+            assert_eq!(m.flow_view(), view);
+        }
     }
 
     /// The panel's summary counts the Flows beads: how many are being
@@ -17503,7 +17855,7 @@ mod tests {
             false,
             false,
             false,
-            false,
+            FlowView::List,
         );
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-b".into())));
         m.moved("yd-b");
@@ -18320,6 +18672,344 @@ mod tests {
         assert!(!line_stage_file_moved("", Some(&file(""))));
     }
 
+    /// A flow's stages from its lines as the flow file writes them:
+    /// `new -> review on done | decide on question` names the stages a bead
+    /// may move to, the outcomes by `on`; a line with no arrow is a stage
+    /// that leads nowhere. A stage takes its place from its line's.
+    fn stages_of(lines: &[&str]) -> Vec<LineStage> {
+        lines
+            .iter()
+            .map(|line| {
+                let (stage, moves) = line.split_once(" -> ").unwrap_or((line, ""));
+                let mut next = Vec::new();
+                let mut outcomes = Vec::new();
+                for each in moves.split(" | ").filter(|each| !each.is_empty()) {
+                    let (to, name) = each.split_once(" on ").unwrap_or((each, ""));
+                    next.push(to.to_string());
+                    if !name.is_empty() {
+                        outcomes.push(LineOutcome {
+                            name: name.into(),
+                            to: to.into(),
+                            ..Default::default()
+                        });
+                    }
+                }
+                LineStage {
+                    stage: stage.into(),
+                    next,
+                    outcomes,
+                    terminal: moves.is_empty(),
+                    ..Default::default()
+                }
+            })
+            .collect()
+    }
+
+    /// The names of the stops, each a stage's or a run's from first to last.
+    fn stop_names(stages: &[LineStage], stops: &[BuildStop]) -> Vec<String> {
+        stops
+            .iter()
+            .map(|stop| match stop {
+                BuildStop::Stage(at) => stages[*at].stage.clone(),
+                BuildStop::Fold(run) => {
+                    format!("{}..{}", stages[run.start].stage, stages[run.end - 1].stage)
+                }
+            })
+            .collect()
+    }
+
+    /// A straight line of twelve folds its middle run, once it does not fit:
+    /// the first stage has no way in and the last none out, so they stand
+    /// whole. A line that fits folds nothing, and a run the person opened
+    /// stands whole in its place.
+    #[test]
+    fn a_straight_line_of_twelve_folds_its_middle_run_once_it_does_not_fit() {
+        let lines: Vec<String> = (0..12)
+            .map(|at| match at {
+                11 => "s11".to_string(),
+                at => format!("s{at} -> s{}", at + 1),
+            })
+            .collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let stages = stages_of(&lines);
+        assert_eq!(build_runs(&stages), vec![1..11]);
+        let none = HashSet::new();
+        // Twelve stops hold it: nothing folds. One short, the run does.
+        let whole = build_stops(&stages, 12, &none);
+        assert_eq!(whole, (0..12).map(BuildStop::Stage).collect::<Vec<_>>());
+        let folded = build_stops(&stages, 11, &none);
+        assert_eq!(
+            folded,
+            vec![
+                BuildStop::Stage(0),
+                BuildStop::Fold(1..11),
+                BuildStop::Stage(11)
+            ]
+        );
+        assert_eq!(folded[1].places().len(), 10);
+        assert_eq!(stop_names(&stages, &folded), ["s0", "s1..s10", "s11"]);
+        // The run opened by a press stands whole where it was.
+        let open: HashSet<String> = ["s1".to_string()].into();
+        assert_eq!(build_stops(&stages, 3, &open), whole);
+        // A run of one is no run: two stages in a row fold, one does not.
+        assert_eq!(
+            build_runs(&stages_of(&["a -> b", "b -> c", "c -> d", "d"])),
+            vec![1..3]
+        );
+        assert_eq!(
+            build_runs(&stages_of(&["a -> b", "b -> c", "c"])),
+            Vec::<Range<usize>>::new()
+        );
+
+        // A closed cycle must leave a stage whole so its return route stays
+        // visible; folding the full cycle would hide that outcome inside one
+        // stop.
+        let cycle = stages_of(&["a -> b", "b -> c", "c -> a on retry"]);
+        assert_eq!(build_runs(&cycle), vec![0..2]);
+        let stops = build_stops(&cycle, 2, &none);
+        assert_eq!(stops, vec![BuildStop::Fold(0..2), BuildStop::Stage(2)]);
+        let (_, ways) = build_routes(&cycle, &stops);
+        assert_eq!(
+            ways,
+            vec![BuildWay {
+                from: 1,
+                to: 0,
+                words: "retry: back to a".into()
+            }]
+        );
+    }
+
+    /// A stage with two ways out, and the stages it reaches, stay whole, and
+    /// so does one with two ways in; ways counted are `next`, the outcomes'
+    /// targets and what they send to after their rounds, among the flow's
+    /// own stages and not the stage itself.
+    #[test]
+    fn a_stage_with_two_ways_out_and_the_stages_it_reaches_stay_whole() {
+        // b chooses between c and d, which meet at e; f and g follow e.
+        let stages = stages_of(&[
+            "a -> b",
+            "b -> c on done | d on changes",
+            "c -> e",
+            "d -> e",
+            "e -> f",
+            "f -> g",
+            "g -> h",
+            "h",
+        ]);
+        assert_eq!(build_runs(&stages), vec![5..7]);
+        // The ways out are places, sorted, with none twice.
+        assert_eq!(build_ways(&stages)[1], vec![2, 3]);
+        // A stage named twice (by next and by an outcome), itself, and a
+        // stage the flow has not are no further ways; what an outcome sends
+        // to after its rounds is one.
+        let mut stages = stages_of(&["a -> b | b on done | a | gone", "b -> c", "c"]);
+        stages[0].outcomes[0].then_stage = "c".into();
+        assert_eq!(build_ways(&stages)[0], vec![1, 2]);
+        // The drawing's twelve: backlog is reached from decide, which has
+        // one way out, so it folds with shape; new has two ways in, review
+        // two ways out, approved is reached from it; build, test and the
+        // stages after them fold up to review.
+        let twelve = stages_of(&[
+            "backlog -> shape",
+            "shape -> new",
+            "new -> build",
+            "build -> test",
+            "test -> lint",
+            "lint -> security",
+            "security -> docs",
+            "docs -> review",
+            "review -> approved on done | new on changes",
+            "approved -> merged on done | decide on failed",
+            "merged",
+            "decide -> backlog",
+        ]);
+        assert_eq!(build_runs(&twelve), vec![0..2, 3..8]);
+        let folded = build_stops(&twelve, 7, &HashSet::new());
+        assert_eq!(
+            stop_names(&twelve, &folded),
+            [
+                "backlog..shape",
+                "new",
+                "build..docs",
+                "review",
+                "approved",
+                "merged",
+                "decide"
+            ]
+        );
+    }
+
+    /// The track draws a stage's outcomes: the one that goes straight on is
+    /// a word over the track where the stage has a choice, the ones that go
+    /// back or past the next stop are curves with their words, and an
+    /// outcome that stays inside a folded stop is neither.
+    #[test]
+    fn the_track_draws_outcomes_as_words_and_curves() {
+        let twelve = stages_of(&[
+            "backlog -> shape",
+            "shape -> new",
+            "new -> build",
+            "build -> test",
+            "test -> lint",
+            "lint -> security",
+            "security -> docs",
+            "docs -> review",
+            "review -> approved on done | new on changes",
+            "approved -> merged on done | decide on failed",
+            "merged",
+            "decide -> backlog",
+        ]);
+        let folded = build_stops(&twelve, 7, &HashSet::new());
+        let (exits, ways) = build_routes(&twelve, &folded);
+        // Stops: 0 backlog..shape, 1 new, 2 build..docs, 3 review,
+        // 4 approved, 5 merged, 6 decide.
+        assert_eq!(
+            exits,
+            vec![
+                BuildExit {
+                    from: 3,
+                    word: "done".into()
+                },
+                BuildExit {
+                    from: 4,
+                    word: "done".into()
+                },
+            ]
+        );
+        assert_eq!(
+            ways,
+            vec![
+                BuildWay {
+                    from: 3,
+                    to: 1,
+                    words: "changes: back to new".into()
+                },
+                BuildWay {
+                    from: 4,
+                    to: 6,
+                    words: "failed: on to decide".into()
+                },
+            ]
+        );
+        // Whole, the same outcomes lead between the same stages by place.
+        let whole = build_stops(&twelve, 12, &HashSet::new());
+        let (exits, ways) = build_routes(&twelve, &whole);
+        assert_eq!((exits.len(), ways.len()), (2, 2));
+        assert_eq!((ways[0].from, ways[0].to), (8, 2));
+        // Two outcomes to one stage are one curve, each named.
+        let both = stages_of(&["a -> b", "b -> a on retry | a on changes | c on done", "c"]);
+        let (exits, ways) = build_routes(&both, &build_stops(&both, 3, &HashSet::new()));
+        assert_eq!(
+            exits,
+            vec![BuildExit {
+                from: 1,
+                word: "done".into()
+            }]
+        );
+        assert_eq!(ways[0].words, "retry, changes: back to a");
+        // A stage with one way out says no word over the track, named or
+        // not, and an outcome to a stage the flow has not is dropped.
+        let plain = stages_of(&["a -> b on done", "b -> c | gone on done", "c"]);
+        let (exits, ways) = build_routes(&plain, &build_stops(&plain, 3, &HashSet::new()));
+        assert_eq!((exits, ways), (Vec::new(), Vec::new()));
+    }
+
+    /// Under a disc stand the stage's name and who works it, as the flow's
+    /// own words say it: a crew group by its name, a script by its command
+    /// (in the code face), people by their names, and the flow map's words
+    /// where the stage ends the bead or no route serves it. The line under
+    /// the flow's name counts what it holds.
+    #[test]
+    fn a_disc_says_who_works_it_and_the_flow_what_it_holds() {
+        let served =
+            |name: &str, runner: &str, cmd: &str, members: &[&str], terminal: bool| LineStage {
+                stage: "s".into(),
+                terminal,
+                route: Some(crate::api::LineRoute {
+                    chain: vec![crate::api::LineGroup {
+                        name: name.into(),
+                        runner: runner.into(),
+                        cmd: cmd.into(),
+                        members: members.iter().map(|m| m.to_string()).collect(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+        assert_eq!(
+            build_who(&served("builders", "herdr", "", &[], false)),
+            ("builders".into(), false)
+        );
+        assert_eq!(
+            build_who(&served("assembly", "exec", "scripts/assemble", &[], false)),
+            ("scripts/assemble".into(), true)
+        );
+        assert_eq!(
+            build_who(&served("assembly", "exec", "", &[], false)),
+            ("assembly".into(), false)
+        );
+        assert_eq!(
+            build_who(&served(
+                "decisions",
+                "manual",
+                "",
+                &["mckean", "yardmaster"],
+                false
+            )),
+            ("mckean, yardmaster".into(), false)
+        );
+        assert_eq!(
+            build_who(&served("outside", "manual", "", &[], false)),
+            ("outside".into(), false)
+        );
+        assert_eq!(
+            build_who(&served("builders", "herdr", "", &[], true)),
+            ("end".into(), false)
+        );
+        assert_eq!(build_who(&LineStage::default()), ("nobody".into(), false));
+        // A fold stop's names: all of three or fewer, else where the run
+        // starts and ends.
+        assert_eq!(build_fold_words(&["backlog", "shape"]), "backlog, shape");
+        assert_eq!(build_fold_words(&["a", "b", "c"]), "a, b, c");
+        assert_eq!(
+            build_fold_words(&["build", "test", "lint", "docs"]),
+            "build … docs"
+        );
+        assert_eq!(build_fold_words(&[]), "");
+        let flow = LineFlow {
+            name: "default".into(),
+            flow_type: "task".into(),
+            source: "pack starter".into(),
+            stages: vec![
+                served("builders", "herdr", "", &[], false),
+                served("builders", "herdr", "", &[], false),
+                served("decisions", "manual", "", &[], false),
+                served("assembly", "exec", "scripts/assemble", &[], true),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            build_meta(&flow, 0),
+            "line starter · type task · 4 stages · 2 groups"
+        );
+        assert_eq!(
+            build_meta(&flow, 1),
+            "line starter · type task · 4 stages, 1 run folded · 2 groups"
+        );
+        assert_eq!(
+            build_meta(
+                &LineFlow {
+                    stages: vec![LineStage::default()],
+                    source: "store".into(),
+                    ..Default::default()
+                },
+                2
+            ),
+            "store · 1 stage, 2 runs folded"
+        );
+    }
+
     /// The Line window is the operator's alone, read only when it
     /// opens or its depot changes: a yard from before the call is
     /// said too old in the pane, in plain words, is offered no more
@@ -18900,6 +19590,102 @@ mod tests {
         let (mut m, _) = Model::new(state, Mode::Timetable, None);
         assert_eq!(m.open_context("yardr", "default", "", "new"), Vec::new());
         assert!(m.context().is_some());
+        // Build reads the same line, over a flow's pane: the list and the
+        // board ask for nothing; Build, set on a flow, reads its depot;
+        // another flow of the depot uses the line held, and another depot,
+        // or Build on a flow again after another pane, reads anew, clearing
+        // the old answer so that a late one says nothing.
+        // A flow has a row of the list where its depot has beads in
+        // transit and the depot's quiet flows stand open.
+        let build_state = || {
+            let mut state = line_state();
+            for depot in &mut state.flows.depots {
+                depot.travelling = 1;
+                depot.flows = ["default", "design"]
+                    .map(|name| Flow {
+                        name: name.into(),
+                        ..Default::default()
+                    })
+                    .to_vec();
+            }
+            state
+        };
+        let build_model = |state: State| {
+            let (mut m, _) = Model::new(state, Mode::Timetable, None);
+            m.toggle_quiet_flows("yardr");
+            m.toggle_quiet_flows("notes");
+            m
+        };
+        let flow =
+            |depot: &str, name: &str| Selected::Flow(depot.into(), name.into(), String::new());
+        let ask = |depot: &str, generation: u64| {
+            vec![Effect::Line {
+                depot: depot.into(),
+                generation,
+            }]
+        };
+        let line_of = |depot: &str| Line {
+            depot: depot.into(),
+            ..Default::default()
+        };
+        let mut m = build_model(build_state());
+        assert_eq!(m.select(flow("yardr", "default")), Vec::new());
+        assert_eq!(m.set_flow_view(FlowView::Board), Vec::new());
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        assert_eq!(m.set_flow_view(FlowView::Build), Vec::new());
+        m.line_read("yardr", 1, line_of("yardr"));
+        assert!(m.line_read_for("yardr").is_some());
+        assert_eq!(m.select(flow("yardr", "design")), Vec::new());
+        assert!(m.line_read_for("yardr").is_some());
+        assert_eq!(m.select(flow("notes", "default")), ask("notes", 2));
+        assert!(m.line_read_for("yardr").is_none());
+        m.line_read("yardr", 1, line_of("yardr"));
+        assert!(m.line_read_for("yardr").is_none());
+        m.line_read("notes", 2, line_of("notes"));
+        assert!(m.line_read_for("notes").is_some());
+        assert_eq!(m.select(Selected::Arrivals), Vec::new());
+        assert_eq!(m.select(flow("notes", "default")), ask("notes", 3));
+        // A failure is said in the pane, and a flow of the depot reads
+        // again, since there is no line held to use.
+        m.line_failed("notes", 3, &refused("the line is closed"));
+        assert_eq!(
+            m.line_notice(),
+            Some("the line could not be read: the line is closed")
+        );
+        assert_eq!(m.select(flow("notes", "design")), ask("notes", 4));
+        // Back to the list, a late answer says nothing.
+        assert_eq!(m.set_flow_view(FlowView::List), Vec::new());
+        m.line_read("notes", 4, line_of("notes"));
+        assert!(m.line_read_for("notes").is_none());
+        // A yard from before the call is said too old, and Build asks no
+        // more; one that is not the operator's is never asked.
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("notes", 5));
+        m.line_failed("notes", 5, &refused("no such method Line"));
+        assert!(m.line_unserved());
+        assert_eq!(m.select(flow("notes", "default")), Vec::new());
+        let mut state = build_state();
+        state.operator = "someone-else".into();
+        let mut m = build_model(state);
+        assert_eq!(m.select(flow("yardr", "default")), Vec::new());
+        assert_eq!(m.set_flow_view(FlowView::Build), Vec::new());
+        // Left for another yard and shown again, Build reads anew.
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        m.line_read("yardr", 1, line_of("yardr"));
+        m.leave();
+        m.line_read("yardr", 1, line_of("yardr"));
+        assert_eq!(
+            m.back_to(
+                Mode::Timetable,
+                Some(flow("yardr", "default")),
+                false,
+                false,
+                false,
+                FlowView::Build
+            ),
+            ask("yardr", 2)
+        );
         // Seats are the limit with how many live sessions hold, and
         // none where the yard serves neither.
         assert_eq!(
@@ -21945,7 +22731,7 @@ mod tests {
             true,
             false,
             false,
-            false,
+            FlowView::List,
         );
         assert_eq!(m.selected(), Some(&card));
         assert!(m.seed().is_empty());

@@ -32,6 +32,7 @@ mod arrivals;
 mod ask;
 mod asks;
 mod bead;
+mod build;
 mod chrome;
 mod context;
 mod feedback;
@@ -394,6 +395,14 @@ pub struct Footplate {
     /// Empty at first, for the first of each.
     line_flow: String,
     line_stage: String,
+    /// The stage Build has picked, if any: a press on a stage picks it and
+    /// another on it lets it go. Nothing is edited from it yet.
+    build_pick: Option<build::BuildPick>,
+    /// The runs of Build's track a press opened, each by its depot, its
+    /// flow and its first stage: they stand open while Build does.
+    build_open: HashSet<build::BuildOpen>,
+    /// Whether the depot picker in Build's head stands open.
+    build_depots: bool,
     /// The Line window's texts standing open behind their Read, by
     /// their key (`stagefile:<flow>:<stage>`, `prompt:<group>`,
     /// `crew:<name>`): a text a yard no longer serves is not asked.
@@ -1036,6 +1045,9 @@ impl Footplate {
             screen_scroll: ScrollHandle::new(),
             line_flow: String::new(),
             line_stage: String::new(),
+            build_pick: None,
+            build_open: HashSet::new(),
+            build_depots: false,
             line_reads: HashSet::new(),
             line_edit: None,
             stage_edit: None,
@@ -21985,6 +21997,233 @@ yardr.dev
             mark.right() <= px(WINDOW_MIN),
             "the mark runs past the pane: {mark:?}"
         );
+    }
+
+    /// Build, the flow pane's third view, draws the depot's line as a track
+    /// of round stages. The list asks the yard for no line; Build asks for the
+    /// depot's, and draws a disc for each stage of a line that fits the pane.
+    /// A straight line of twelve does not, so its middle run stands as one
+    /// fold stop, which a press opens in place, and a press on a disc picks
+    /// it. The depot's other flows stand under the track as route strips,
+    /// each with a Build of its own, and the depot picker in the head opens
+    /// another depot's line, whose refusal the pane says. At the window's
+    /// floor the other flows are left out.
+    #[gpui::test]
+    fn build_draws_a_depots_line_as_discs_and_folds_what_does_not_fit(cx: &mut TestAppContext) {
+        let bead = |id: &str| {
+            json!({"bead": id, "title": "A", "expected": "1h", "remark": "",
+                   "tone": "none", "working": false})
+        };
+        let flow = |name: &str, source: &str, stages: &[&str], beads: &[&str]| {
+            json!({"name": name, "type": "", "source": source, "stages": stages.iter().enumerate()
+                .map(|(at, stage)| json!({"stage": stage, "group": "builders", "human": false,
+                    "lamp": "none", "beads": if at == 1 { beads.iter().map(|id| bead(id)).collect() } else { vec![] }}))
+                .collect::<Vec<_>>()})
+        };
+        let flows = json!({"result": {"travelling": 3, "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 2, "flows": [
+                flow("default", "store", &["s0", "s1"], &["yd-a"]),
+                flow("hotfix", "store", &["a", "b"], &["yd-b"]),
+            ], "elsewhere": []},
+            {"name": "notes", "kind": "dir", "travelling": 1, "flows": [
+                flow("inbox", "repo (directory)", &["in", "out"], &["n-1"]),
+            ], "elsewhere": []},
+        ], "unassigned": []}})
+        .to_string();
+        // The line: a straight twelve, and a short flow whose stages are
+        // served by an agent, a person, a script and none.
+        let served = |at: usize, group: Value| {
+            json!({"id": format!("r-{at}"), "scope": "this depot's own",
+                   "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                   "chain": [group], "limit": 1})
+        };
+        let agents = |at: usize| {
+            served(
+                at,
+                json!({"name": "builders", "runner": "herdr", "kind": "claude"}),
+            )
+        };
+        let twelve: Vec<Value> = (0..12)
+            .map(|at| match at {
+                11 => json!({"stage": "s11", "next": [], "terminal": true,
+                             "other_routes": [], "open": 0}),
+                at => json!({"stage": format!("s{at}"), "next": [format!("s{}", at + 1)],
+                             "terminal": false, "route": agents(at), "other_routes": [], "open": 0}),
+            })
+            .collect();
+        let line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+            {"name": "default", "type": "", "source": "store", "stages": twelve},
+            {"name": "hotfix", "type": "", "source": "store", "stages": [
+                {"stage": "a", "next": ["b"], "route": agents(0), "other_routes": [], "open": 1},
+                {"stage": "b", "next": ["c"], "route": served(1, json!({"name": "people",
+                    "runner": "manual", "members": ["jo"]})), "other_routes": [], "open": 0},
+                {"stage": "c", "next": ["d"], "route": served(2, json!({"name": "assembly",
+                    "runner": "exec", "cmd": "scripts/land"})), "other_routes": [], "open": 0},
+                {"stage": "d", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
+        ], "crew": []}})
+        .to_string();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &flows);
+        yard.answer_for("Line", "depot", "yardr", &line);
+        yard.answer_for(
+            "Line",
+            "depot",
+            "notes",
+            &json!({"error": {"code": "error", "message": "the line is closed"}}).to_string(),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        to_timetable(&view, cx);
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "default".into(), String::new()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
+        // The list asks for no line, and the head offers the three views.
+        for view in ["flow list", "flow board", "flow build"] {
+            assert!(drawn(cx, view), "{view}");
+        }
+        assert!(yard.asked("Line").is_empty());
+        click_on(cx, "flow build");
+        wait(cx, "the line", |cx| drawn(cx, "build stage s0"));
+        assert_eq!(yard.asked("Line"), vec![json!({"depot": "yardr"})]);
+        // The view is what the window keeps of the yard when it is left for
+        // another.
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().flow_view(),
+                model::FlowView::Build
+            );
+            let row = Selected::Flow("yardr".into(), "default".into(), String::new());
+            let kept = v.place(Mode::Timetable, row, Place::default());
+            assert_eq!(kept.flow_view, model::FlowView::Build);
+        });
+        // The depot picker stands where the crumbs did, and the line's name
+        // and what it holds under it.
+        assert!(drawn(cx, "build depot"));
+        assert!(drawn(cx, "build name") && drawn(cx, "build meta"));
+        // The twelve do not fit: the first and the last stage stand whole
+        // and the ten between them are one stop, named under it.
+        assert!(drawn(cx, "build stage s11"));
+        assert!(drawn(cx, "build fold s1"));
+        assert!(drawn(cx, "build fold names s1"));
+        for folded in ["s1", "s5", "s10"] {
+            assert!(!drawn(cx, &format!("build stage {folded}")), "{folded}");
+        }
+        // The seven stops fit the pane: no mark at its edge.
+        assert!(!drawn(cx, "build more"));
+        // A press on the stop opens its run in place: twelve discs, in order.
+        click_on(cx, "build fold s1");
+        wait(cx, "the opened run", |cx| drawn(cx, "build stage s10"));
+        let lefts: Vec<Pixels> = (0..12)
+            .map(|at| bounds_of(cx, &format!("build stage s{at}")).left())
+            .collect();
+        assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
+        view.read_with(cx, |v, _| assert_eq!(v.build_open.len(), 1));
+        // The twelve stand open and run on past the pane: a › says so.
+        assert!(drawn(cx, "build more"));
+        // A press on a disc picks it, and another on it lets it go.
+        let pick = build::BuildPick {
+            depot: "yardr".into(),
+            flow: "default".into(),
+            flow_type: String::new(),
+            stage: "s3".into(),
+        };
+        click_on(cx, "build stage s3");
+        view.read_with(cx, |v, _| assert_eq!(v.build_pick, Some(pick.clone())));
+        click_on(cx, "build stage s4");
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.build_pick.as_ref().map(|at| at.stage.as_str()),
+                Some("s4")
+            )
+        });
+        click_on(cx, "build stage s4");
+        view.read_with(cx, |v, _| assert_eq!(v.build_pick, None));
+        // The depot's other flow stands under the track as a route strip.
+        assert!(drawn(cx, "build others head"));
+        assert!(drawn(cx, "build other hotfix"));
+        assert!(drawn(cx, "build stop hotfix a") && drawn(cx, "build stop hotfix b"));
+        // Its Build opens it, from the line already read: a disc each, and
+        // none folded, since four fit.
+        click_on(cx, "build open hotfix");
+        wait(cx, "the short flow", |cx| drawn(cx, "build stage d"));
+        for stage in ["a", "b", "c"] {
+            assert!(drawn(cx, &format!("build stage {stage}")), "{stage}");
+        }
+        assert!(!drawn(cx, "build fold a"));
+        assert_eq!(yard.asked("Line").len(), 1);
+        // A script's stage says its command, whole and in the code face; a
+        // person's its member.
+        assert!(drawn(cx, "build who c") && drawn(cx, "build who b"));
+        // The depot picker lists the depots that have a flow, and a pick
+        // opens that depot's own flow in Build, which asks for its line and
+        // says the yard's refusal where it fails.
+        click_on(cx, "build depot");
+        wait(cx, "the depots", |cx| drawn(cx, "build depot notes"));
+        assert!(drawn(cx, "build depot yardr"));
+        click_on(cx, "build depot notes");
+        wait(cx, "the refusal", |cx| drawn(cx, "build reading"));
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert_eq!(
+                model.selected(),
+                Some(&Selected::Flow(
+                    "notes".into(),
+                    "inbox".into(),
+                    String::new()
+                ))
+            );
+            assert_eq!(
+                model.line_notice(),
+                Some("the line could not be read: the line is closed")
+            );
+            assert!(!v.build_depots);
+        });
+        assert_eq!(
+            yard.asked("Line"),
+            vec![json!({"depot": "yardr"}), json!({"depot": "notes"})]
+        );
+        // The list again, and Build once more on a fresh window at the
+        // floor: one row at a fixed step, and no other flows.
+        click_on(cx, "flow list");
+        wait(cx, "the list", |cx| drawn(cx, "flow strip inbox"));
+        view.read_with(cx, |v, _| assert!(v.build_open.is_empty()));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        to_timetable(&view, cx);
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "hotfix".into(), String::new()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the flow", |cx| drawn(cx, "flow strip hotfix"));
+        click_on(cx, "flow build");
+        wait(cx, "the floor's line", |cx| drawn(cx, "build stage a"));
+        assert!(drawn(cx, "build name"));
+        assert!(!drawn(cx, "build others"));
+        // Four stages are more than the floor holds, so b and c, with one
+        // way in and one way out each, are one stop; the stops stand a
+        // fixed hundred pixels apart.
+        assert!(drawn(cx, "build fold b"));
+        // The head holds both: the segmented stands under the picker where
+        // the pane has no room beside it.
+        assert!(
+            !bounds_of(cx, "build depot").intersects(&bounds_of(cx, "flow list")),
+            "the picker and the segmented meet"
+        );
+        let (a, fold, d) = (
+            bounds_of(cx, "build stage a").center().x,
+            bounds_of(cx, "build fold b").center().x,
+            bounds_of(cx, "build stage d").center().x,
+        );
+        assert_eq!((fold - a, d - fold), (px(100.), px(100.)));
     }
 
     /// With beads travelling with no flow the No flow row stands last,

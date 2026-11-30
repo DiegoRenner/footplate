@@ -408,6 +408,145 @@ pub(crate) fn line_track_overflows(pane: f32, rem: f32, stages: usize) -> bool {
     stages as f32 * LINE_TRACK_CELL > pane - 2. * rem + 16. * scale
 }
 
+/// Build's measures are the kit's drawing of the line (`Build.jsx` and
+/// `window.css` of yardr-design), in pixels: a stage's disc, a fold stop,
+/// the step between two of them and the strokes are drawn at the size they
+/// are drawn, and the words under them are cut to the step instead.
+///
+/// A stage's disc: 44 across.
+pub(crate) const BUILD_DISC: f32 = 44.;
+
+/// A fold stop's width: 56 across and as high as a disc.
+pub(crate) const BUILD_FOLD: f32 = 56.;
+
+/// The widest step between two stops' centres, which a short line leaves
+/// at: 148.4, the step of five stages at the drawing's pane.
+pub(crate) const BUILD_STEP_MOST: f32 = 148.4;
+
+/// The drawing's least step, which its twelve-stage line is set at: below
+/// it the names under the discs would meet. A line that does not fit at it
+/// folds.
+pub(crate) const BUILD_STEP_LEAST: f32 = 96.;
+
+/// The step at the floor, where the pane is the window's narrowest and the
+/// line is one row of fixed steps that scrolls.
+pub(crate) const BUILD_STEP_FLOOR: f32 = 100.;
+
+/// What each level a curve under the track is stacked at takes in height:
+/// its corner, the words under it and a gap.
+pub(crate) const BUILD_LEVEL: f32 = 40.;
+
+/// Whether the pane is at its floor, which the window's minimum width
+/// leaves it at, 290 at the usual text size: Build draws one row at a fixed
+/// step and leaves the other flows out. The usual width of the list holds
+/// the pane there for a little past the minimum.
+pub(crate) fn build_floor(pane: f32, rem: f32) -> bool {
+    pane <= 300. * rem / 16.
+}
+
+/// Where the first stop's centre stands from the pane's left, and how far
+/// the track runs past the last: the drawing's 84 and 32, and at the floor
+/// its 56 and a smaller one, since the floor's track scrolls.
+fn build_margins(pane: f32, rem: f32) -> (f32, f32) {
+    match build_floor(pane, rem) {
+        true => (56., 16.),
+        false => (84., 32.),
+    }
+}
+
+/// How the track stands in a pane: where the first stop's centre is, the
+/// step between centres, and how wide the whole is, which is the pane's
+/// where the stops fit and wider where the track scrolls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BuildTrack {
+    pub(crate) left: f32,
+    pub(crate) step: f32,
+    pub(crate) width: f32,
+}
+
+/// How far past the last stop's words a track that scrolls runs: a hairline
+/// of room, where the margin the pane is asked for to fit them is more.
+const BUILD_TAIL: f32 = 8.;
+
+/// The track of `stops` stops in a pane of `pane` pixels: the step is the
+/// pane less its margins over the stops less a half, since the line runs on
+/// half a step past the last stop, held between the least step and the most
+/// and fixed at the floor's. The track is as wide as the pane, or wider
+/// where the last stop's words would be cut by it: a line that stands in the
+/// pane with less than its margin to spare does not scroll.
+pub(crate) fn build_track(pane: f32, rem: f32, stops: usize) -> BuildTrack {
+    let (left, edge) = build_margins(pane, rem);
+    let count = stops.max(1) as f32 - 0.5;
+    let step = match build_floor(pane, rem) {
+        true => BUILD_STEP_FLOOR,
+        false => ((pane - left - edge) / count).clamp(BUILD_STEP_LEAST, BUILD_STEP_MOST),
+    };
+    BuildTrack {
+        left,
+        step,
+        width: pane.max(left + count * step + BUILD_TAIL),
+    }
+}
+
+/// How many stops the pane holds at the least step: a line with more
+/// stages than this folds its runs, and a line with no more stands whole.
+pub(crate) fn build_room(pane: f32, rem: f32) -> usize {
+    let (left, edge) = build_margins(pane, rem);
+    let least = match build_floor(pane, rem) {
+        true => BUILD_STEP_FLOOR,
+        false => BUILD_STEP_LEAST,
+    };
+    (((pane - left - edge) / least + 0.5).floor().max(1.)) as usize
+}
+
+/// How many chars of a stage's name stand under its disc before an
+/// ellipsis (`ui::shorten`): the room under it, the step less a gap and at
+/// most 140, over a char of the title role's semibold, 8.5 pixels at the
+/// usual text size in DejaVu Sans, the widest sans of the desktops here.
+pub(crate) fn build_name_budget(step: f32, rem: f32) -> usize {
+    (build_label_room(step) / (8.5 * rem / 16.)) as usize
+}
+
+/// How many chars of who works a stage, or of a fold stop's names, stand
+/// under it before an ellipsis, as [`build_name_budget`], over a char of
+/// the body role, 7.2 pixels, which the code role's mono also is.
+pub(crate) fn build_who_budget(step: f32, rem: f32) -> usize {
+    (build_label_room(step) / (7.2 * rem / 16.)) as usize
+}
+
+/// What a stop's words may take across, in pixels.
+fn build_label_room(step: f32) -> f32 {
+    (step - 12.).min(140.)
+}
+
+/// The levels the curves under the track stand at, so that none runs over
+/// another. `rooms` is each curve's room from left to right, its span or
+/// its words, whichever is wider; the shortest is placed first, each at the
+/// lowest level where it meets no curve already there. Level 0 is the
+/// nearest the track.
+pub(crate) fn build_levels(rooms: &[(f32, f32)]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..rooms.len()).collect();
+    order.sort_by(|a, b| {
+        let width = |at: &usize| rooms[*at].1 - rooms[*at].0;
+        width(a).total_cmp(&width(b)).then(a.cmp(b))
+    });
+    let mut levels = vec![0; rooms.len()];
+    let mut placed: Vec<(usize, (f32, f32))> = Vec::new();
+    for at in order {
+        let (left, right) = rooms[at];
+        let mut level = 0;
+        while placed
+            .iter()
+            .any(|(at, (a, b))| *at == level && left < *b && *a < right)
+        {
+            level += 1;
+        }
+        placed.push((level, (left, right)));
+        levels[at] = level;
+    }
+    levels
+}
+
 fn before_ellipsis(length: usize, visible: usize) -> usize {
     if length > visible {
         visible.saturating_sub(1)
@@ -705,6 +844,86 @@ mod tests {
         assert!(!line_track_overflows(pane_width(px(960.), 16.), 16., 3));
         assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 1));
         assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 0));
+    }
+
+    /// Build's line fits its stops to the pane as the drawing does: five
+    /// stages stand at its widest step in the wide pane, twelve do not fit
+    /// at the least one, and the floor is one row at a fixed step that
+    /// scrolls and holds two stops.
+    #[test]
+    fn build_fits_its_stops_to_the_pane() {
+        // 1200 wide, the list beside: the pane is 784. Five stages stand at
+        // the widest step; seven are the most that fit at the least.
+        let wide = pane_width(px(1200.), 16.);
+        assert_eq!(wide, 784.);
+        assert!(!build_floor(wide, 16.));
+        let five = build_track(wide, 16., 5);
+        assert_eq!(
+            (five.left, five.step, five.width),
+            (84., BUILD_STEP_MOST, wide)
+        );
+        assert_eq!(build_room(wide, 16.), 7);
+        let seven = build_track(wide, 16., 7);
+        assert!((seven.step - (784. - 116.) / 6.5).abs() < 1e-4 && seven.step > BUILD_STEP_LEAST);
+        // At the usual window's 960 the five-stage line has four stops' room
+        // at the least step and is five stops long, yet stands inside the
+        // pane with a few pixels short of its margin: it does not scroll.
+        let usual = pane_width(px(960.), 16.);
+        assert_eq!(build_room(usual, 16.), 4);
+        assert_eq!(build_track(usual, 16., 5).width, usual);
+        // Twelve stops do not fit: the step stops at the least and the
+        // track runs on past the pane.
+        let twelve = build_track(wide, 16., 12);
+        assert_eq!(twelve.step, BUILD_STEP_LEAST);
+        assert!(twelve.width > wide);
+        // At the drawing's own 836 pane its twelve-stage line, folded to
+        // eight stops, is the most that fits.
+        assert_eq!(build_room(836., 16.), 8);
+        // A larger text widens the floor's bound with it.
+        assert!(build_floor(pane_width(px(624.), 16.), 16.));
+        assert!(!build_floor(pane_width(px(960.), 16.), 16.));
+        assert!(build_floor(360., 20.) && !build_floor(400., 16.));
+        // At the floor: a fixed step, two stops, and a line that scrolls.
+        let floor = pane_width(px(624.), 16.);
+        assert_eq!(floor, 290.);
+        assert_eq!(build_room(floor, 16.), 2);
+        let track = build_track(floor, 16., 5);
+        assert_eq!((track.left, track.step), (56., BUILD_STEP_FLOOR));
+        assert!(track.width > floor);
+        assert_eq!(build_track(floor, 16., 1).width, floor);
+        // The names under a disc are cut to the step and to the text.
+        assert_eq!(build_name_budget(BUILD_STEP_LEAST, 16.), 9);
+        assert_eq!(build_who_budget(BUILD_STEP_LEAST, 16.), 11);
+        assert_eq!(build_who_budget(BUILD_STEP_MOST, 16.), 18);
+        assert!(build_name_budget(BUILD_STEP_MOST, 16.) >= "review-security".len());
+        assert!(build_who_budget(BUILD_STEP_MOST, 16.) >= "scripts/assemble".len());
+        assert!(build_name_budget(BUILD_STEP_MOST, 24.) < build_name_budget(BUILD_STEP_MOST, 16.));
+    }
+
+    /// The curves under the track stack in levels so that none runs over
+    /// another: nested ones stand above the longer, ones side by side share
+    /// a level, and ones that cross take a level each.
+    #[test]
+    fn build_stacks_its_curves_in_levels() {
+        assert_eq!(build_levels(&[]), Vec::<usize>::new());
+        // Nested: the short one is at the track, the long one under it.
+        assert_eq!(build_levels(&[(0., 400.), (100., 200.)]), vec![1, 0]);
+        // Side by side, and meeting at an end, share level 0.
+        assert_eq!(
+            build_levels(&[(0., 100.), (100., 200.), (300., 400.)]),
+            vec![0, 0, 0]
+        );
+        // Crossing: each takes its own level, the shorter first.
+        assert_eq!(build_levels(&[(0., 200.), (100., 250.)]), vec![1, 0]);
+        // Three nested stand three deep, in any order given.
+        assert_eq!(
+            build_levels(&[(0., 500.), (100., 300.), (150., 200.)]),
+            vec![2, 1, 0]
+        );
+        assert_eq!(
+            build_levels(&[(150., 200.), (0., 500.), (100., 300.)]),
+            vec![0, 2, 1]
+        );
     }
 
     #[test]

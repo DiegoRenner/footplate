@@ -776,6 +776,61 @@ A removal with a bead standing in the stage files nothing, on either
 door: the row names the beads standing there, by id where the flows
 board lists them, and says to move them out first.
 
+## Build
+
+A flow's pane in Lines has three views under its head, List, Board and
+Build. Build draws the depot's line as one track of round stages, read
+through `Line` as the Line window reads it, for the operator's window
+alone. It asks for the line of the depot the flow stands in when Build
+opens, and again when it is opened anew or another depot's flow is opened
+in it, not while it stays on flows of one depot; no event moves it, so open
+the List and Build again to see what the yard holds now. While the call is
+on its way the pane says "Reading the line…", where it fails the yard's
+words stand in their place, and a yard from before the call says its yardr
+is older than the Line window, in no red. In Build the head's crumbs give
+way to a depot picker, the window's Select over the depots that have a
+flow, and a pick opens that depot's own flow in Build.
+
+Each stage is a disc 44 pixels across with its runner's glyph in it: a bot
+where a herdr group serves the stage, a person where a manual group does,
+a terminal where a script does. A stage that ends the bead, that no route
+serves or that another yard serves has an empty disc. Under it stand the
+stage's name and who works it: the group's name, a script's command in
+the code face, a manual group's members, each cut to the step. A press on a disc picks it,
+which draws a solid accent ring on the accent at 12% over the ground, and a
+press on the one picked lets it go. Nothing is edited from it yet.
+
+The step between two stages is the pane, less its margins, over the stages
+less a half: at most 148 pixels, at least 96. A line with more stages than
+the pane holds at 96 folds. A run of two or more stages that each have one
+way in and one way out, and that no stage with a choice reaches, is one
+stop with its count in it and the run's names under it; the stages with two
+ways out, and those they reach, stay whole, and so do the first stage, which
+has no way in, and the last, which has none out. A press on a stop opens its
+run in place, where it stays until another view is chosen. Where the stops still do
+not fit, the track scrolls sideways and a › at its edge says so.
+
+The track draws what a stage's outcomes do, and only those: a stage's other
+moves are ones a person makes by hand, which the Line window lists. The
+outcome that goes straight on to the next stage is the track itself, with
+its name over it where the stage has a choice (`done`). One that goes back
+is a dashed curve under the track with its words, `changes: back to new`,
+and one that goes on past the next stage is the same curve, `failed: on to
+decide`. Curves that would cross stand in levels. The stages stand in the
+order the yard serves them, and a stage is always on the row.
+
+Under the track, "Other flows in <depot>" lists each other flow of the line
+as a route strip, with where it comes from and how many stages and groups it
+has, and a Build that opens it where the timetable lists it too. At the
+window's floor, where the pane is at its narrowest, the track is one row of
+100 pixel steps that scrolls, the head's picker and segmented stand in two
+rows, and the other flows are left out. The list of lines keeps its place
+beside Build.
+
+Build files no card and writes nothing. The stage's panel, the editors, the
+"+" between two stages and the yardmaster's column are other beads'; the
+Line window keeps routes, the Rule line, quotas and Served-by.
+
 ## Settings
 
 `cmd+,` opens the settings as their own sheet, with the sections down the

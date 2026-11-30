@@ -282,7 +282,7 @@ worked, red where held or stalled. A quiet flow's name holds 150
 (`QUIET_NAME`) with its path past it.
 
 A flow's pane opens with the depot, the flow under it and the flow's
-source, with the List/Board toggle at the right. Under it the
+source, with the List/Board/Build segmented at the right. Under it the
 stages' strip — each but the backlog's a 10-wide knot on the track
 with its name and the stages with beads named with their count —
 scrolling sideways past the pane's edge; `Grouped by stage · moving a
@@ -300,6 +300,30 @@ right who works it with how long it has stood. The board under the
 toggle is the depot board's columns for the one flow. In a narrow pane,
 long titles, stage names, group words and metadata end with an ellipsis;
 their character budgets grow with the pane so the text stays inside it.
+
+Build, the pane's third view, is the kit's drawing of the line, in pixels
+(`BUILD_DISC` and its neighbours in `metrics.rs`). Its head holds a Select
+for the depot, 120 wide (7.5 rems), in the crumbs' place. Under it the
+flow's name in the question role, 22 semibold, and one meta line. A stage is
+a disc 44 across, on `raised` with a 1px `strong` edge, its glyph 18 in the
+faint text, and under it the stage's name in the title role, semibold, and
+who works it in the body role (a script's command in the code role), each
+cut to the step (`build_name_budget`, `build_who_budget`). The one picked has a 2px
+`accent` ring on `Palette::picked`, the accent at 12% over the ground, and
+its glyph and name in `text_accent`. A fold stop is 56 by 44, a pill, with
+its count in the title role and a › in the meta role, and its names under it
+in the body role, two lines at most. The line is 2px `strong` from the first
+stop's centre to the last's, under the discs. A way back or on is a dashed
+1.5px curve, five on and four off, of the faint text at 55%
+(`Palette::curve`), its corners 20 across, its arrowhead at the stop it
+reaches, its words in the meta role under it; curves that would cross
+stack in levels of 40. The word over a stage's exit is the meta role in
+semibold. Margins are 84 at the left of the first stop's centre and 32
+past the line's end, and the step is held between 96 and 148.4; at the
+floor they are 56, 16 and a fixed 100. Under the track, a hairline, the
+section head "Other flows in <depot>" with its count, and one row for each
+other flow: its name in the section role, its stages as a route strip with
+every stop open, what it is in the meta role and a small Build.
 
 A bead's detail pane opens from Lines or a mail reference with the bead's
 head, its body and its notes. Where the yard holds an open ask on the bead

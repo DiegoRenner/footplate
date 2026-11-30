@@ -14,7 +14,7 @@ use gpui::{Pixels, Task};
 use super::count_words;
 use crate::api::{self, Client};
 use crate::fetch::Seen;
-use crate::model::{MailKey, MailPart, MailRows, Mode, Model, Outcome, Selected};
+use crate::model::{FlowView, MailKey, MailPart, MailRows, Mode, Model, Outcome, Selected};
 use crate::session;
 use crate::settings;
 use crate::setup;
@@ -146,9 +146,8 @@ pub(crate) struct Place {
     /// Which arrivals view stood: the departures board where true, the
     /// panel where false, as the head's toggle sets it.
     pub(crate) departures: bool,
-    /// Which flow view stood: the board where true, the list where
-    /// false, as the head's toggle sets it.
-    pub(crate) flow_board: bool,
+    /// Which flow view stood, as the head's segmented sets it.
+    pub(crate) flow_view: FlowView,
     /// The depots whose quiet flows stood unfolded in the list.
     pub(crate) quiet_flows: HashSet<String>,
     /// The flows whose empty stages stood unfolded in their list.

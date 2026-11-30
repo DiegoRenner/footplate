@@ -996,7 +996,7 @@ impl Footplate {
             kept.decided_expanded,
             kept.quiet_expanded,
             kept.departures,
-            kept.flow_board,
+            kept.flow_view,
         );
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
@@ -1242,7 +1242,7 @@ impl Footplate {
                         kept.decided_expanded,
                         kept.quiet_expanded,
                         kept.departures,
-                        kept.flow_board,
+                        kept.flow_view,
                     ),
                 };
                 // As of a held yard: the history is read whole, in the
@@ -1525,6 +1525,17 @@ impl Footplate {
                             "reviewers".to_string(),
                         );
                         effects.extend(model.open_context("yardr", "default", "", "new"));
+                    }
+                    // The Build shots open yardr's default flow on its third
+                    // view, as a press on Build does: the depot's line is
+                    // read, and the pane draws it once the call answers. A
+                    // debug build's alone, as above.
+                    #[cfg(debug_assertions)]
+                    if matches!(
+                        std::env::var("FOOTPLATE_SHOT").as_deref(),
+                        Ok("build-rest") | Ok("build-twelve")
+                    ) {
+                        effects.extend(model.set_flow_view(crate::model::FlowView::Build));
                     }
                     // The crew shots open the drawer on the yardmaster's
                     // conversation, as a press on its Context button
@@ -2344,7 +2355,7 @@ impl Footplate {
         kept.waiting_folded = model.is_some_and(Model::waiting_folded);
         kept.quiet_expanded = model.is_some_and(Model::quiet_expanded);
         kept.departures = model.is_some_and(Model::departures);
-        kept.flow_board = model.is_some_and(Model::flow_board);
+        kept.flow_view = model.map(Model::flow_view).unwrap_or_default();
         kept.quiet_flows = model
             .map(|m| m.quiet_flows_open().clone())
             .unwrap_or_default();
@@ -7187,6 +7198,25 @@ impl Footplate {
         palette: Palette,
         what: &str,
     ) -> impl IntoElement + use<> {
+        let names: Vec<&str> = route
+            .stages
+            .iter()
+            .map(|stage| stage.name.as_str())
+            .collect();
+        Self::stage_strip(&names, Some(route.current), bead, palette, what)
+    }
+
+    /// A strip of stages as [`Footplate::route_strip`] draws a bead's
+    /// route, with `current` the one the bead stands at, or none for a
+    /// strip no bead is on, which reads every stage ahead: Build's other
+    /// flows. `id` names the strip in its selectors beside `what`.
+    pub(crate) fn stage_strip(
+        stages: &[&str],
+        current: Option<usize>,
+        id: &str,
+        palette: Palette,
+        what: &str,
+    ) -> impl IntoElement + use<> {
         let mut strip = div()
             .flex()
             .flex_row()
@@ -7194,17 +7224,19 @@ impl Footplate {
             .items_center()
             .gap_1()
             .debug_selector({
-                let (what, bead) = (what.to_string(), bead.to_string());
-                move || format!("{what} strip {bead}")
+                let (what, id) = (what.to_string(), id.to_string());
+                move || format!("{what} strip {id}")
             });
-        for (n, stage) in route.stages.iter().enumerate() {
+        for (n, stage) in stages.iter().enumerate() {
             if n > 0 {
                 strip = strip.child(div().h_px().w_3().flex_none().bg(palette.line));
             }
-            let (fill, edge, label) = match n == route.current {
-                true => (palette.text, palette.text, palette.text),
-                false if n < route.current => (palette.faint, palette.faint, palette.faint),
-                false => (rgba(0x00000000), palette.faint, palette.faint),
+            let here = current == Some(n);
+            let behind = current.is_some_and(|current| n < current);
+            let (fill, edge, label) = match (here, behind) {
+                (true, _) => (palette.text, palette.text, palette.text),
+                (false, true) => (palette.faint, palette.faint, palette.faint),
+                (false, false) => (rgba(0x00000000), palette.faint, palette.faint),
             };
             strip = strip.child(
                 div()
@@ -7215,9 +7247,9 @@ impl Footplate {
                     .child(
                         div()
                             .debug_selector({
-                                let (what, bead, stage) =
-                                    (what.to_string(), bead.to_string(), stage.name.clone());
-                                move || format!("{what} stop {bead} {stage}")
+                                let (what, id, stage) =
+                                    (what.to_string(), id.to_string(), stage.to_string());
+                                move || format!("{what} stop {id} {stage}")
                             })
                             .size(rems(0.5))
                             .rounded_full()
@@ -7230,10 +7262,8 @@ impl Footplate {
                         div()
                             .text_xs()
                             .text_color(label)
-                            .when(n == route.current, |el| {
-                                el.font_weight(FontWeight::SEMIBOLD)
-                            })
-                            .child(stage.name.clone()),
+                            .when(here, |el| el.font_weight(FontWeight::SEMIBOLD))
+                            .child(stage.to_string()),
                     ),
             );
         }
@@ -7732,7 +7762,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-board") => return Some(Selected::Line("footplate".into())),
-        Ok("lines-flow") => {
+        Ok("lines-flow") | Ok("build-rest") | Ok("build-twelve") => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
         Ok("line-window")

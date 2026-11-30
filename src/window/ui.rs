@@ -205,7 +205,13 @@ pub(crate) fn gear_glyph(color: Rgba) -> impl IntoElement {
 /// and an underscore, on the mock's grid. The conversation header's
 /// screen control; no icon font is loaded for the one glyph.
 pub(crate) fn terminal_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
+    terminal_glyph_at(28., color)
+}
+
+/// [`terminal_glyph`] at `size` pixels: the one Build's disc draws for a
+/// stage a script serves.
+pub(crate) fn terminal_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
         let mut path = gpui::PathBuilder::stroke(px(2. * s));
         // The rounded square, drawn clockwise from the top edge: the
         // corner arcs join the straight sides.
@@ -224,6 +230,58 @@ pub(crate) fn terminal_glyph(color: Rgba) -> impl IntoElement {
         glyph_line(&mut path, o, s, 9., 8.5, 12.5, 12.);
         glyph_line(&mut path, o, s, 12.5, 12., 9., 15.5);
         glyph_line(&mut path, o, s, 8., 17.5, 16., 17.5);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
+/// Lucide's bot, the face with its antenna and its two eyes, drawn from
+/// Lucide's 24-grid paths at its stroke, at `size` pixels: Build's glyph for
+/// a stage a herdr group serves, an agent.
+pub(crate) fn bot_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(2. * s));
+        // The antenna, then the head, drawn clockwise from the top edge:
+        // the corner arcs join the straight sides.
+        glyph_poly(&mut path, o, s, &[(12., 8.), (12., 4.), (8., 4.)]);
+        glyph_poly(&mut path, o, s, &[(6., 8.), (18., 8.)]);
+        glyph_arc(&mut path, o, s, 2., 20., 10.);
+        glyph_poly(&mut path, o, s, &[(20., 10.), (20., 18.)]);
+        glyph_arc(&mut path, o, s, 2., 18., 20.);
+        glyph_poly(&mut path, o, s, &[(18., 20.), (6., 20.)]);
+        glyph_arc(&mut path, o, s, 2., 4., 18.);
+        glyph_poly(&mut path, o, s, &[(4., 18.), (4., 10.)]);
+        glyph_arc(&mut path, o, s, 2., 6., 8.);
+        path.close();
+        // The ears and the eyes.
+        glyph_line(&mut path, o, s, 2., 14., 4., 14.);
+        glyph_line(&mut path, o, s, 20., 14., 22., 14.);
+        glyph_line(&mut path, o, s, 15., 13., 15., 15.);
+        glyph_line(&mut path, o, s, 9., 13., 9., 15.);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
+/// Lucide's user, a head over shoulders, drawn from Lucide's 24-grid paths
+/// at its stroke, at `size` pixels: Build's glyph for a stage a manual group
+/// serves, a person.
+pub(crate) fn person_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(2. * s));
+        // The shoulders, from the right foot up, over and down to the left:
+        // the corners turn the other way to the head's, counter-clockwise.
+        let at = |x: f32, y: f32| gpui::point(o.x + px(x * s), o.y + px(y * s));
+        let corner = gpui::point(px(4. * s), px(4. * s));
+        path.move_to(at(19., 21.));
+        path.line_to(at(19., 19.));
+        path.arc_to(corner, px(0.), false, false, at(15., 15.));
+        path.line_to(at(9., 15.));
+        path.arc_to(corner, px(0.), false, false, at(5., 19.));
+        path.line_to(at(5., 21.));
+        glyph_circle(&mut path, o, s, 12., 7., 4.);
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
         }

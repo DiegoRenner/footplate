@@ -29,7 +29,7 @@ use super::words::{
     working_words,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
-use crate::model::{self, Mode, Model, Selected, short_bead, stage_age, you_first};
+use crate::model::{self, FlowView, Mode, Model, Selected, short_bead, stage_age, you_first};
 use crate::select;
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE,
@@ -71,15 +71,6 @@ impl Footplate {
     pub(crate) fn set_departures(&mut self, departures: bool, cx: &mut Context<Self>) {
         self.change(cx, |m| {
             m.set_departures(departures);
-            Vec::new()
-        });
-    }
-
-    /// The flow head's toggle sets which view stands: the board where
-    /// true, the list where false.
-    pub(crate) fn set_flow_board(&mut self, board: bool, cx: &mut Context<Self>) {
-        self.change(cx, |m| {
-            m.set_flow_board(board);
             Vec::new()
         });
     }
@@ -2173,8 +2164,10 @@ impl Footplate {
             .track_scroll(&self.decision)
             .flex()
             .flex_col();
-        match model.flow_board() {
-            true => {
+        match model.flow_view() {
+            // Build is its own body: a track that scrolls both ways.
+            FlowView::Build => {}
+            FlowView::Board => {
                 list = list.child(
                     div()
                         .p_4()
@@ -2183,7 +2176,7 @@ impl Footplate {
                         .child(self.flow_section(flow, &now, mono, palette, cx)),
                 );
             }
-            false => {
+            FlowView::List => {
                 list = list
                     .child(self.flow_strip(depot, flow, pane_width, rem, palette, cx))
                     .child(
@@ -2213,9 +2206,15 @@ impl Footplate {
                     .child(self.flow_empty_fold(model, depot, flow, pane_width, rem, palette, cx));
             }
         }
+        let body = match model.flow_view() {
+            FlowView::Build => {
+                self.flow_build(model, depot, name, flow_type, pane_width, rem, palette, cx)
+            }
+            FlowView::Board | FlowView::List => list.into_any_element(),
+        };
         pane.children(self.reconnect_strip(palette))
             .child(head)
-            .child(list)
+            .child(body)
             .when(!model.notice.is_empty(), |el| {
                 el.child(
                     div()
@@ -2229,8 +2228,9 @@ impl Footplate {
     }
 
     /// The flow pane's head: the depot with the flow under it and the
-    /// flow's source, with the List/Board toggle at the right. The
-    /// depot opens the depot's board.
+    /// flow's source, with the List/Board/Build segmented at the right. The
+    /// depot opens the depot's board. Under Build the depot is a picker in
+    /// the crumbs' place, over the depots that have a flow to draw.
     pub(crate) fn flow_list_head(
         &self,
         model: &Model,
@@ -2239,8 +2239,9 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let board = model.flow_board();
+        let view = model.flow_view();
         let to = Selected::Line(depot.to_string());
+        let building = view == FlowView::Build;
         div()
             .px_4()
             .py_2p5()
@@ -2251,74 +2252,83 @@ impl Footplate {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_1p5()
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "flow depot {depot} {}",
-                                flow.name
-                            )))
-                            .debug_selector({
-                                let (depot, flow) = (depot.to_string(), flow.name.clone());
-                                move || format!("flow depot {depot} {flow}")
-                            })
-                            .text_size(rems(TYPE_BODY))
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select(to.clone(), window, cx)
-                            }))
-                            .child(depot.to_string()),
-                    )
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_BODY))
-                            .text_color(palette.faint)
-                            .child("›"),
-                    )
-                    .child(
-                        div()
-                            .debug_selector({
-                                let (depot, flow) = (depot.to_string(), flow.name.clone());
-                                move || format!("flow head {depot} {flow}")
-                            })
-                            .text_size(rems(TYPE_BODY))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(flow.name.clone()),
-                    )
-                    .when(!flow.source.is_empty(), |el| {
-                        let mut source = div()
-                            .debug_selector({
-                                let (depot, flow) = (depot.to_string(), flow.name.clone());
-                                move || format!("flow source {depot} {flow}")
-                            })
-                            .text_size(rems(TYPE_CODE))
-                            .text_color(palette.faint)
-                            .child(model::source_words(&flow.source));
-                        if let Some(mono) = select::mono(cx) {
-                            source = source.font_family(mono);
-                        }
-                        el.child(source)
-                    }),
-            )
+            // The picker holds its width, so that the segmented stands under
+            // it where the pane is too narrow for both.
+            .when(building, |el| {
+                el.child(self.build_depot_picker(model, depot, palette, cx))
+                    .child(div().flex_1())
+            })
+            .when(!building, |el| {
+                el.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "flow depot {depot} {}",
+                                    flow.name
+                                )))
+                                .debug_selector({
+                                    let (depot, flow) = (depot.to_string(), flow.name.clone());
+                                    move || format!("flow depot {depot} {flow}")
+                                })
+                                .text_size(rems(TYPE_BODY))
+                                .text_color(palette.link)
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.select(to.clone(), window, cx)
+                                }))
+                                .child(depot.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_BODY))
+                                .text_color(palette.faint)
+                                .child("›"),
+                        )
+                        .child(
+                            div()
+                                .debug_selector({
+                                    let (depot, flow) = (depot.to_string(), flow.name.clone());
+                                    move || format!("flow head {depot} {flow}")
+                                })
+                                .text_size(rems(TYPE_BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(flow.name.clone()),
+                        )
+                        .when(!flow.source.is_empty(), |el| {
+                            let mut source = div()
+                                .debug_selector({
+                                    let (depot, flow) = (depot.to_string(), flow.name.clone());
+                                    move || format!("flow source {depot} {flow}")
+                                })
+                                .text_size(rems(TYPE_CODE))
+                                .text_color(palette.faint)
+                                .child(model::source_words(&flow.source));
+                            if let Some(mono) = select::mono(cx) {
+                                source = source.font_family(mono);
+                            }
+                            el.child(source)
+                        }),
+                )
+            })
             .child(
                 div().flex_none().child(segmented(
-                    [("List", false, !board), ("Board", true, board)]
+                    FlowView::ALL
                         .into_iter()
-                        .map(|(word, to, open)| {
-                            segment(word.to_string(), open, palette)
+                        .map(|to| {
+                            let word = to.label();
+                            segment(word.to_string(), to == view, palette)
                                 .id(SharedString::from(format!("flow {}", word.to_lowercase())))
                                 .debug_selector(move || format!("flow {}", word.to_lowercase()))
                                 .on_click(
-                                    cx.listener(move |this, _, _, cx| this.set_flow_board(to, cx)),
+                                    cx.listener(move |this, _, _, cx| this.set_flow_view(to, cx)),
                                 )
                         })
                         .collect(),
