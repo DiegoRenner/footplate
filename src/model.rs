@@ -11158,9 +11158,14 @@ pub fn build_card(depot: &str, change: &Change, line: &Line) -> Option<BuildCard
                     )
                 }
             };
+            // Each "+" adds to the one change, so a card may add several
+            // stages: the sentence says "them" for those and "it" for one.
             does.push(
-                "No move leads to it and none leaves it yet, so the flow brings no bead to it until a move is made."
-                    .to_string(),
+                match added.as_slice() {
+                    [_, _, ..] => "No move leads to them and none leaves them yet, so the flow brings no bead to them until a move is made.",
+                    _ => "No move leads to it and none leaves it yet, so the flow brings no bead to it until a move is made.",
+                }
+                .to_string(),
             );
             BuildCard {
                 key: change.key.clone(),
@@ -22304,6 +22309,17 @@ mod tests {
             "new\ncheck\nlint\nreview\nmerged"
         );
         assert_eq!(build_flow_new(&twice), ["check", "lint"]);
+        // A card that adds both says "them" where a card that adds one says
+        // "it" (that one is pinned whole in
+        // `the_line_window_reads_on_open_and_says_an_old_yard_so`).
+        let card = build_card("yardr", &twice, &doors).unwrap();
+        assert_eq!(card.question, "Add check and lint to default?");
+        assert_eq!(
+            card.does.last().map(String::as_str),
+            Some(
+                "No move leads to them and none leaves them yet, so the flow brings no bead to them until a move is made."
+            )
+        );
         // What the flow lost since is not put back, and a stage added after
         // it goes to the flow's end.
         twice.proposed = "new\nreview\nlint\nmerged".into();
