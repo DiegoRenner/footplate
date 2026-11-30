@@ -445,6 +445,9 @@ impl Footplate {
                         });
                         this.line_new_stage = None;
                         this.line_new_group = None;
+                        // Build's view of the cards a Save laid out was
+                        // what this mail was sent from.
+                        this.build_cards = None;
                         if let Some(sent) = served
                             && this
                                 .line_served_marks
@@ -522,12 +525,13 @@ impl Footplate {
         );
     }
 
-    /// Files the stage change `proposed` of `flow`: a store flow by
-    /// its flow card, and a pack's flow by the same card, since it is
-    /// a store flow its pack brought; a git depot's repository flow by
-    /// a bead in the depot. No other flow is filed from here, and a
-    /// pack's flow is never filed as a bead of the depot, which has no
-    /// file of it.
+    /// Files the stage change `proposed` of `flow`, by the door its source
+    /// names (`model::line_flow_door`): a store flow by its flow card, and a
+    /// pack's flow by the same card, since it is a store flow its pack
+    /// brought; a git depot's repository flow by a bead in the depot. No
+    /// other flow is filed from here (a directory flow is the folder's file,
+    /// and a type's flow is not edited), and a pack's flow is never filed as
+    /// a bead of the depot, which has no file of it.
     pub(crate) fn file_flow_change(
         &mut self,
         depot: &str,
@@ -536,60 +540,58 @@ impl Footplate {
         removed: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        if flow.source == "store" || flow.source.starts_with("pack ") {
-            let mail = model::line_flow_mail(depot, &flow.name, &model::line_flow_json(proposed));
-            let words = format!(
-                "Mailed the yardmaster to file the flow card for flow {}. The card will stand in Decide; this window approves nothing.",
-                flow.name
-            );
-            return self.file_line_mail(
-                depot.to_string(),
-                String::new(),
-                mail,
-                words,
-                None,
-                Vec::new(),
-                cx,
-            );
-        }
-        let flow_file = format!(".yardr/flows/{}.flow", flow.name);
-        let mut text = model::line_flow_text(proposed);
-        for stage in proposed {
-            let stands = text.lines().any(|line| {
-                line.strip_prefix(&stage.stage)
-                    .is_some_and(|rest| rest.starts_with(" ->") || rest == " terminal")
-            });
-            if !stands {
-                text.push_str(&format!(
-                    "# stage {}: added here, with no moves yet\n",
-                    stage.stage
-                ));
+        match model::line_flow_door(flow) {
+            model::FlowDoor::Closed => {}
+            model::FlowDoor::Card => {
+                let mail =
+                    model::line_flow_mail(depot, &flow.name, &model::line_flow_json(proposed));
+                let words = format!(
+                    "Mailed the yardmaster to file the flow card for flow {}. The card will stand in Decide; this window approves nothing.",
+                    flow.name
+                );
+                self.file_line_mail(
+                    depot.to_string(),
+                    String::new(),
+                    mail,
+                    words,
+                    None,
+                    Vec::new(),
+                    cx,
+                );
+            }
+            model::FlowDoor::Bead => {
+                let beads;
+                let removed = match removed {
+                    Some(stage) => {
+                        beads = self.model.as_ref().map_or(Vec::new(), |m| {
+                            m.line_stage_beads(depot, &flow.name, &flow.flow_type, stage)
+                        });
+                        Some((stage, beads.as_slice()))
+                    }
+                    None => None,
+                };
+                let mail = model::line_flow_bead_mail(
+                    depot,
+                    &flow.name,
+                    &model::line_flow_file(&flow.name),
+                    &model::line_flow_file_text(proposed),
+                    removed,
+                );
+                let words = format!(
+                    "Mailed the yardmaster to file a bead in depot {depot} for flow {}. It travels the depot's own flow and lands through its review; this window approves nothing.",
+                    flow.name
+                );
+                self.file_line_mail(
+                    depot.to_string(),
+                    String::new(),
+                    mail,
+                    words,
+                    None,
+                    Vec::new(),
+                    cx,
+                );
             }
         }
-        let beads;
-        let removed = match removed {
-            Some(stage) => {
-                beads = self.model.as_ref().map_or(Vec::new(), |m| {
-                    m.line_stage_beads(depot, &flow.name, &flow.flow_type, stage)
-                });
-                Some((stage, beads.as_slice()))
-            }
-            None => None,
-        };
-        let mail = model::line_flow_bead_mail(depot, &flow.name, &flow_file, &text, removed);
-        let words = format!(
-            "Mailed the yardmaster to file a bead in depot {depot} for flow {}. It travels the depot's own flow and lands through its review; this window approves nothing.",
-            flow.name
-        );
-        self.file_line_mail(
-            depot.to_string(),
-            String::new(),
-            mail,
-            words,
-            None,
-            Vec::new(),
-            cx,
-        );
     }
 
     /// The Line window for `depot`: the pickers over the depots
@@ -2269,11 +2271,20 @@ impl Footplate {
                 | "build-command-edit"
                 | "build-command-proposed"
                 | "build-person"
+                | "build-hover"
+                | "build-added"
+                | "build-prompt-edit"
+                | "build-prompt-card"
+                | "build-command-card"
+                | "build-flow-card"
         ) || self.line_edit.is_some()
             || self.line_sent.is_some()
             || self.stage_edit.is_some()
             || self.stage_copy.is_some()
             || self.build_cmd.is_some()
+            || self.build_prompt.is_some()
+            || self.build_hot.is_some()
+            || self.build_cards.is_some()
             || self
                 .model
                 .as_ref()
@@ -2296,6 +2307,12 @@ impl Footplate {
         // pack's on its flow's middle stage, where every control of the
         // Stages row is live: none needs a prompt.
         match shot {
+            "build-hover" | "build-added" | "build-prompt-edit" | "build-prompt-card"
+            | "build-command-card" | "build-flow-card" => {
+                self.shot_build_changes(shot, window, cx);
+                cx.notify();
+                return;
+            }
             "build-agent"
             | "build-agent-edit"
             | "build-command"
@@ -2559,5 +2576,84 @@ impl Footplate {
         // size: the editor's words and its Send, or the hand-off, are below.
         self.decision.scroll_to_bottom();
         cx.notify();
+    }
+
+    /// The shots of what Build proposes, on yardr's default flow once its
+    /// line is read: `build-hover` holds the "+" after review in the fill the
+    /// pointer gives it; `build-added` has a stage added there (`security`,
+    /// dashed and proposed, with no moves); `build-prompt-edit` is the
+    /// reviewers' prompt in its sheet with the kit's line typed in it, and
+    /// `build-prompt-card` that prompt proposed with Save pressed;
+    /// `build-command-card` is the script's multiword command proposed and
+    /// Save pressed, so the general card's whole command is visible;
+    /// `build-flow-card` the stage added and Save pressed. Each card is the
+    /// view of what the yardmaster will be asked to file, before the mail.
+    fn shot_build_changes(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.line_read_for("yardr"))
+            .and_then(|line| line.flows.iter().find(|flow| flow.name == "default"))
+            .cloned()
+        else {
+            return;
+        };
+        let carding = shot.ends_with("-card");
+        match shot {
+            "build-hover" => self.build_hot = Some(2),
+            "build-added" | "build-flow-card" => {
+                self.change(cx, |m| {
+                    m.build_add_stage("yardr", &read, "review", "security");
+                    Vec::new()
+                });
+            }
+            "build-command-card" => {
+                self.change(cx, |m| {
+                    m.propose(
+                        "yardr",
+                        model::ChangeKey::Cmd("assembly".into()),
+                        "scripts/assemble",
+                        "scripts/assemble --squash",
+                    );
+                    Vec::new()
+                });
+            }
+            _ => {
+                let found = read
+                    .stages
+                    .iter()
+                    .find(|stage| stage.stage == "review")
+                    .and_then(|stage| stage.route.as_ref())
+                    .and_then(|route| route.chain.first())
+                    .and_then(|group| Some((group.name.clone(), group.prompt.clone()?)));
+                let Some((group, prompt)) = found else {
+                    return;
+                };
+                let typed = format!(
+                    "{}Name the file and the line for each thing you send back.\n",
+                    prompt.text
+                );
+                self.build_pick = Some(super::build::BuildPick {
+                    depot: "yardr".into(),
+                    flow: "default".into(),
+                    flow_type: String::new(),
+                    stage: "review".into(),
+                });
+                self.build_edit_prompt(("yardr", "default", ""), &group, &prompt, window, cx);
+                if let Some(edit) = self.build_prompt.as_ref() {
+                    edit.field.update(cx, |line, cx| {
+                        line.set_text(&typed, cx);
+                        // Read from its top, as an editor opens.
+                        line.set_cursor(0, cx);
+                    });
+                }
+                if carding {
+                    self.build_propose_prompt(window, cx);
+                }
+            }
+        }
+        if carding {
+            self.build_cards = Some("yardr".into());
+        }
     }
 }

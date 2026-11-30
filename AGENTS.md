@@ -121,23 +121,42 @@ The window, its state and the yard:
     `edit_stage_file` and `build_sheet` then draws `stage_file_sheet` (the
     editor of `stagefile.rs`, whole) as a layer over the track and panel,
     below the line's name, 756 by 584 at the most; the track, panel and
-    other flows stand under it. Esc, Cancel, Save…, the review and Confirm
+    other flows stand under it (`build_layer` is that layer for each sheet
+    and the cards' view below, with `sheet_head` and `sheet_from` its head
+    and where its text comes from). Esc, Cancel, Save…, the review and Confirm
     save are that editor's, and a repository flow's file shows
     `stage_file_source` instead of an Edit. At the floor the panel is a page
     with a way back (`build_page`) and the sheet covers the pane. A script's
     command has an Edit too (`build_command`), whose editor stands in the
     panel in the read's place: the window's field in the code face
     (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
-    `model::build_cmd_held`. What Propose keeps is a `model::Change` (below):
-    every stage its group serves stands dashed with a `proposed` pill
-    (`proposed_tag`, `border_dashed`) and the command's read in a dashed
-    frame, and the head (`build_changes`, beside the segmented) says how many
-    wait with Undo and Save. Save (`build_save`) mails the yardmaster once
-    through `file_line_mail`, which marks the changes mailed once the mail has
-    gone; under the line's name `build_filed` says so in the Line window's
-    words (`line.rs`'s `filed_said`) with Read again, which reads the line
-    again, and Clear. No prompt Edit, type change, "+" or card shown before
-    mailing is drawn here: those are later beads'.
+    `model::build_cmd_held` (several words are taken: a general card files
+    them). A prompt a card can carry has an Edit as well (`build_prompt_read`):
+    `build_edit_prompt` opens `build_prompt_sheet`, the window's editor
+    in a sheet (`Footplate::build_prompt`, `BuildPrompt`), whose Propose
+    (`build_propose_prompt`) is held by `model::build_prompt_held` and by the
+    prompt having moved under it (`model::line_prompt_moved`, as the Line
+    window's editor holds Send). What Propose keeps is a `model::Change`
+    (below): every stage its group serves stands dashed with a `proposed` pill
+    (`proposed_tag`, `border_dashed`) and the command's or prompt's read in a
+    dashed frame (`build_read`'s `mark`), and the head (`build_changes`, beside
+    the segmented) says how many wait with Undo and Save. The "+" is
+    `build_plus_control` (a stroked glyph in two layers, so that `group_hover`
+    swaps its colour with the fill), drawn after every stop where
+    `model::line_flow_door` offers a door; a press asks for a stage's name
+    (`build_press_plus`, `BuildPlus`, drawn by `build_naming`, held by
+    `model::build_stage_held`) and `build_add_plus` puts the change with
+    `Model::build_add_stage`. The track draws the flow with the stages added
+    to it (`Model::build_flow`): an added stage's column takes the mark and no
+    press. Save (`build_save`) mails nothing: it opens the cards' view
+    (`Footplate::build_cards`, `build_cards_sheet`, a `model::BuildCard` drawn
+    by `build_card` with `stagefile.rs`'s `change_box`), whose Mail the
+    yardmaster (`build_mail`) mails once through `file_line_mail`, which marks
+    the changes mailed once the mail has gone and closes the view; under the
+    line's name `build_filed` says so in the Line window's words (`line.rs`'s
+    `filed_said`) with Read again, which reads the line again, and Clear, and
+    `build_flow_moved` says where a flow's change moved. No type change or
+    yardmaster's column is drawn here: those are later beads'.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
     badge. `told` takes in what the yard says, and `Footplate::run_in`
@@ -204,8 +223,10 @@ The window, its state and the yard:
     representative rule's latest route or group change from the
     stream (`Model::line_last_change`). No approval is drawn here:
     every approval is Decide's. `file_line_mail` is that door for any
-    filing, and Build's Save goes through it too, with the changes the mail
-    files (`build.rs`).
+    filing, and Build's Mail the yardmaster goes through it too, with the
+    changes the mail files (`build.rs`). `file_flow_change` takes the door
+    from `model::line_flow_door`, which Build's "+" asks too. The shot posing
+    of Build's changes is `shot_build_changes`.
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, the char budgets of the rows that end a long
     string in an ellipsis (`ui::shorten`), the small functions that fit a
@@ -213,7 +234,7 @@ The window, its state and the yard:
     beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and Build's track:
     the step and where it starts (`build_track`), how many stops the pane
     holds at the least step (`build_room`), the words' budgets and the levels
-    its curves stand at (`build_levels`).
+    its curves stand at (`build_levels`), and the "+" (`BUILD_PLUS`).
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
@@ -240,7 +261,9 @@ The window, its state and the yard:
     (Edit or Add stage file, Restore prior text…, or Copy flow into yard…
     on a repository flow, which is not edited here). The one
     `StageEdit` on `Footplate` is the editor with its two steps: the text
-    typed, and the review (`model::line_diff`) where Confirm save passes
+    typed, and the review (`model::line_diff`, drawn by `change_box`, which
+    the cards of Build's Save draw their change with too, at one line of
+    context where the review shows three) where Confirm save passes
     the weighty gate (`Footplate::unlock_then`, or the stage's name typed
     back where `unlock_available` is false) and only then calls
     `PutStageFile` over the digest the file was read at, with `weighed`.
@@ -308,14 +331,26 @@ The window, its state and the yard:
   draws of the outcomes (`build_routes`), and what stands under a disc
   (`build_who`, `build_fold_words`, `build_meta`). Build's changes are one
   list of the model's (`Change`, kept through a yard lost and found and
-  nowhere else): each is to one thing (`ChangeKey`, a group's `cmd`), names
-  its depot and holds the text the line had (`over`) and the one proposed;
-  `propose` puts the newest and replaces one to the same key, `undo` drops
-  the newest not mailed, `filed` marks what a Save's mail was of, and
-  `line_read` settles what was mailed by one comparison, `line_cmd_now`
-  beside `line_sent_now`: landed (the change goes), moved (it stands as
-  words until `forget`) or still waiting (it stays marked). The mails are
-  `line_cmd_mail` and `build_save_mail`. So are the rules of
+  nowhere else): each is to one thing (`ChangeKey`: a group's `cmd`, a
+  group's prompt by the file and digest it was read at, or a flow's stages,
+  which stand as one change by their names, one a line, so that the card's
+  change box is a diff of them), names its depot and holds the text the line
+  had (`over`) and the one proposed; `propose` puts the newest and replaces
+  one to the same key (held by `build_cmd_held` or `build_prompt_held`),
+  `undo` drops the newest not mailed, `filed` marks what a Save's mail was
+  of, and `line_read` settles what was mailed by one comparison,
+  `line_cmd_now` (a flow's names too) beside `line_sent_now` (a prompt's):
+  landed (the change goes), moved (it stands as words until `forget`) or
+  still waiting (it stays marked). The track's flow with the stages added to
+  it is `build_flow` (`build_flow_added` lays them in, `build_add_stage` adds
+  one). A stage is filed by the flow's door (`flow_door`: the flow card, the
+  depot bead, or none for a directory flow and a type's). The mails are
+  `line_cmd_mail` (a command of several words is `line_cmd_general_mail`,
+  one `G:` line a word), `line_edit_mail` for a prompt, `line_flow_mail` or
+  `line_flow_bead_mail` for a flow, each made for a change by
+  `build_change_mail` and joined by `build_save_mail`; `build_cards` draws
+  the card of each from the line in the yard's own words (`BuildCard`), for
+  the view Save opens. So are the rules of
   a stranger's text the operator reads: a body's lines and text through
   `letters` (`message`), where it folds (`fold`), and which card or
   delivery is asked for when (`Model::held_wanted`, once for each `held`

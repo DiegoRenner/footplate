@@ -819,6 +819,24 @@ and one that goes on past the next stage is the same curve, `failed: on to
 decide`. Curves that would cross stand in levels. The stages stand in the
 order the yard serves them, and a stage is always on the row.
 
+A "+" stands on the track after every stop, 28 pixels across and round, on the
+line: halfway to the next stop, and half a step past the last, where the line
+runs on to it, with a halo of the pane's ground round it that cuts the line.
+Under the pointer it fills at once with the button's fill, and nothing moves.
+A press asks for the name of a stage, in a row under the track (`New stage
+after review`): the window's field, what Add does or why it is held, Cancel and
+Add. A name is held while it is blank, breaks the yard's rule for a stage's name
+(letters, digits and `. _ / -`, starting with a letter or a digit, so none has a
+space) or is one of the flow's stages already; Enter adds where Add is not held.
+The stage stands where the "+" was, with a dashed accent ring and the `proposed`
+pill, with no moves, no stage file and no group yet, so the stage before it
+still goes on past it (its outcome is the curve it was) and the flow brings no
+bead to the new one until a move is made to it. Nothing opens a panel for it,
+and a press on it does nothing. A second "+" adds a second stage to the same
+change. A "+" is drawn on the flows a card or a bead can be filed for: a store
+flow, a line's and a repository's; a directory depot's flow, which is the
+folder's file, and a type's flow, which this window does not edit, have none.
+
 Under the track, "Other flows in <depot>" lists each other flow of the line
 as a route strip, with where it comes from and how many stages and groups it
 has, and a Build that opens it where the timetable lists it too. At the
@@ -839,8 +857,9 @@ at eight lines behind "N more lines · Show the whole file", which opens that
 text whole until another view is chosen (the context drawer folds at 30):
 
 - an agents' stage reads its stage file and its group's prompt, side by side.
-  A prompt has no Edit here: where the read says a card cannot carry it, its
-  reason stands where an Edit would, and a group with no prompt says why;
+  A prompt has an Edit (below) where the read says a card can carry it; where
+  it says a card cannot, its reason stands where an Edit would, and a group
+  with no prompt says why;
 - a script's stage reads its command, whole and in the code face, with an Edit
   (below) and a line that the yard holds the command and not the file it
   names, so a script file is changed where it lives;
@@ -875,40 +894,84 @@ here, and filed by mail. Edit opens the window's field in the code face in the
 read's place, over the command the line holds, with what Propose does under it
 and Cancel and Propose beside that. Propose keeps the command on the line as a
 change, and is held while the line is blank, is what stands (the yard's command,
-or the one already on the line), or has more than one word, since a group set
-card carries a command of one word: the reason stands under the field then. Esc
-leaves the field with the text kept, Cancel drops it, Enter proposes where
-Propose is not held, and picking another stage drops it. A change on the line
-is marked, and nothing is filed: every stage its group serves stands with a
-dashed accent ring, the command it proposes under its name and a `proposed`
-pill, and the command's read stands in a dashed frame with the same pill. The
+or the one already on the line) or breaks across lines. A command of several
+words is taken: no group set card carries one, so the field says the
+yardmaster files a general card for it, which shows the command whole and
+unchecked. Esc leaves the field with the text kept, Cancel drops it, Enter
+proposes where Propose is not held, and picking another stage drops it. A
+change on the line is marked, and nothing is filed: every stage its group
+serves stands with a dashed accent ring, the command it proposes under its name
+and a `proposed` pill, and the command's read stands in a dashed frame with the
+same pill. The
 head says how many changes wait (`1 change`; `No changes` where none does) and,
 while some do, offers Undo, which takes back the newest, and Save. The changes
 are the open depot's, one list for the window's life: another depot's wait for
 its return, a yard lost and found takes none away, and none is kept for the
 next start. A second change to the same group's command replaces the first.
 
-Save mails the yardmaster once, with every change of the depot that is not
-mailed: the depot, the group, the command it was read as and the one proposed,
-and the request for the group set card (`yardr group set <group> cmd=<command>`).
-Each becomes its own card in Decide, and this window approves nothing. Once the
-mail has gone the head says `Filed · waits in Decide`, and under the line's name
-stand the Line window's words (`Mailed the yardmaster to file the group set
-card… The card will stand in Decide; this window approves nothing.`), the
-yardmaster's next mail as the answer, Read again and Clear. A change that was
-mailed stays marked until a later read of the line says what became of it, which
-Read again makes, as does opening Build anew (leaving it for Decide to approve
-the card and coming back reads the line again): if the group's command now reads
-as proposed, the card was approved and the mark goes with the change; if it
-reads another, the change moved, the mark goes, and the panel says the command
-changed since it was proposed, with Clear. Clear under the line's name lets go
-of what was mailed.
+A group's prompt is changed from its panel the same way, in a sheet. Edit, where
+the read says a card can carry the prompt, opens the window's editor in a sheet
+over the pane, as the stage file's does: its head names the prompt and its
+group, under it stand the prompt's file and what it is, its field takes the room
+the sheet leaves, and at its foot stand what the text changes (`0 lines taken
+out, 1 line put in`), what Propose does, Cancel and Propose. Propose keeps the
+text on the line as a change over the prompt as read, marked as a command is:
+every stage the group serves stands with the dashed ring and the pill, and the
+prompt's read stands in a dashed frame with the pill, showing the text proposed.
+It is held while the text is blank or is what stands, and while the prompt has
+moved under the editor (a line read again shows another file or digest), which
+the sheet says. Esc in the field leaves it with the text kept, Cancel drops it,
+and Edit again opens over the text proposed. A second edit over the same file and
+digest replaces the first.
+
+Save mails nothing. It lays out the cards the changes will ask the yardmaster
+for, in a view in the sheet's place, one for each change that is not mailed, each
+with its weight line in the accent's text, its question and what it is, and its
+command block: what approving runs, whole, in the code face; the change box,
+with what it says of itself over it; and the yard's sentences for what approving
+does. The change box is the review's, with one line either side of a change where
+the review shows three: a prompt's text, a command's old line and new, a flow's
+stage names (the stages of a flow, with the new one a line put in). The cards
+are drafts in the yard's own words: a command of one word is the group set card,
+and one of several words the general card (`code`, shown whole and unchecked,
+good for an hour once it is filed, its words numbered); a prompt is the group
+set card with `prompt=<file>`, the yardmaster naming the file; a store flow's
+stage is the flow card (`yardr flow set <flow>`), and a repository flow's the
+bead the depot files, which no card weighs. The cards scroll between the words
+over them and the buttons under them, Close and Mail the yardmaster, which stand
+at the sheet's foot; Close, Esc and Undo shut the view, and nothing was mailed.
+
+Mail the yardmaster mails once, with every change of the depot that is not
+mailed, each as its own kind of mail has it, one line first saying that each is
+filed on its own where there are several. A command of one word asks for the
+group set card (`yardr group set <group> cmd=<command>`), with the depot, the
+group and the command it was read as and the one proposed; one of several words
+asks for a general card with one `G:` line for each word of `group set <group>
+cmd=<the whole line>`, the line itself one word; a prompt sends the text whole
+after the file and digest it was read over, as the Line window's editor sends it
+(`line_edit_mail`); a store flow sends the whole flow as its flow card carries
+it, and a repository flow the depot bead's mail. Each becomes its own card in
+Decide (or a bead in the depot), and this window approves nothing. The view
+shuts once the mail has gone, the head says `Filed · waits in Decide`, and under
+the line's name stand the Line window's words (`Mailed the yardmaster to file
+the group set card… The card will stand in Decide; this window approves
+nothing.`), the yardmaster's next mail as the answer, Read again and Clear. A
+change that was mailed stays marked until a later read of the line says what
+became of it, which Read again makes, as does opening Build anew (leaving it for
+Decide to approve the card and coming back reads the line again): if the line
+now reads what was proposed (the command, the prompt's text, the flow's stages),
+the card was approved and the mark goes with the change; if it reads another,
+the change moved, the mark goes, and the panel says the command or the prompt
+changed since it was proposed (for a flow, the line's name does), with Clear.
+Clear under the line's name lets go of what was mailed. The stages added to one
+flow are one change, since its card carries the whole flow, so Undo takes them
+back together.
 
 Build files nothing but that mail. Its other write is a stage file's, saved in
-place as the Line window saves it. The type tiles, a prompt's Edit, the "+"
-between two stages, a command of several words and the yardmaster's column are
-other beads'; the Line window keeps routes, the Rule line, quotas and
-Served-by.
+place as the Line window saves it. The type tiles, a stage's route card, moving
+and removing stages and the yardmaster's column are other beads'; the Line
+window keeps routes, the Rule line, quotas and Served-by, and its Stages row
+moves and removes stages.
 
 ## Settings
 

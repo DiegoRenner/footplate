@@ -317,6 +317,19 @@ pub(crate) fn file_glyph(size: f32, color: Rgba) -> impl IntoElement {
     })
 }
 
+/// Lucide's plus, the "+" of Build's track, at `size` pixels: its two
+/// strokes at the kit's weight of 2.25 on the 24 grid.
+pub(crate) fn plus_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(2.25 * s));
+        glyph_line(&mut path, o, s, 5., 12., 19., 12.);
+        glyph_line(&mut path, o, s, 12., 5., 12., 19.);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
 /// The window's top band, where the content reaches up into the title bar
 /// and the traffic lights stand over the rail's top: `top` pixels high, with
 /// the hairline at its foot. The rail, the list's head and the settings'

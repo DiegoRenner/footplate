@@ -308,12 +308,19 @@ flow's name in the question role, 22 semibold, and one meta line. A stage is
 a disc 44 across, on `raised` with a 1px `strong` edge, its glyph 18 in the
 faint text, and under it the stage's name in the title role, semibold, and
 who works it in the body role (a script's command in the code role), each
-cut to the step (`build_name_budget`, `build_who_budget`). The one picked has a 2px
+cut to the step (`build_name_budget`, `build_who_budget`). A "+" is a disc of
+28 (`BUILD_PLUS`) with a 1px `strong` edge on the window's ground, its plus
+stroked at 14 in the faint text (2.25 on the 24 grid), halfway between two
+stops and half a step past the last, with a 6px halo of the ground that cuts the
+line (`BUILD_PLUS_HALO`); under the pointer it takes the filled button's fill and
+edge and its text colour at once, and pressed its pressed step, and nothing
+moves. The one picked has a 2px
 `accent` ring on `Palette::picked`, the accent at 12% over the ground, and
 its glyph and name in `text_accent`. A fold stop is 56 by 44, a pill, with
 its count in the title role and a › in the meta role, and its names under it
 in the body role, two lines at most. The line is 2px `strong` from the first
-stop's centre to the last's, under the discs. A way back or on is a dashed
+stop's centre to half a step past the last's, under the discs, where the "+"
+stands after it. A way back or on is a dashed
 1.5px curve, five on and four off, of the faint text at 55%
 (`Palette::curve`), its corners 20 across, its arrowhead at the stop it
 reaches, its words in the meta role under it; curves that would cross
@@ -379,6 +386,39 @@ row with what Propose does in the meta role, Cancel (the small button) and
 Propose (the filled primary button, quiet where it is held). Under the line's
 name, while mailed changes wait, the Line window's words in the small role, the
 yardmaster's answer, Read again and Clear.
+
+What a "+" asks stands under the track as a card on `raised` with a 1px `line`
+edge, in from the pane's sides as the panel is: `New stage after <stage>` in
+the section role, the window's field, and under it a row with what Add does, or
+why it is held, in the meta role, Cancel (the small button) and Add (the filled
+primary button, quiet where it is held). A stage that is added stands on the
+track with the dashed ring and the pill, and an empty disc, since no group
+works it yet; it takes no press.
+
+A group's prompt is edited in the same sheet as a stage file, its kicker chip
+`prompt` and its group in the title role: the editor's field takes the height
+down to three rems, and under it a row with what the text changes and what
+Propose does in the meta role, the hint (`Enter breaks a line · esc leaves the
+field and keeps the text`) under that, and at the right Cancel and Propose.
+
+Save's view of the cards stands in the sheet's place: the kicker chip `save`,
+`Cards to file` in the title role and the count in the meta role; the words of
+what is asked in the meta role; the cards, each on the window's ground with a
+1px `line` edge, an 8 radius, 12 of padding and its parts 10 apart: the weight
+line in `text_accent` at the body role (the yard's line as `yardr bead ask`
+prints it), the question in the title role, semibold, what the card is in the
+faint text, a flow's stages as a route strip with the new stage the one it
+stands at, and the command block, a box on `side` with a 1px `line` edge in
+which stand the yard's lead line in the small role, the command whole in the
+code role, the change box with its words over it in the meta role, and the
+yard's sentences in the small role. The change box is the review's
+(`change_box`): on `raised` with a 1px `line` edge, 6 radius, the code role, `-`
+in `warn` and `+` in `ok`, the lines round a change in the faint text, one line
+of them either side where the review shows three, and a run of more counted. The
+cards scroll between the words over them and the foot, which stands pinned:
+Close (the small button) and Mail the yardmaster (the filled primary button) at
+the right. The sheet is 756 wide at the most and as high as its cards are, up to
+the pane's own height (an editor's is 584 at the most).
 
 A bead's detail pane opens from Lines or a mail reference with the bead's
 head, its body and its notes. Where the yard holds an open ask on the bead

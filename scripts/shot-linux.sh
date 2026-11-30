@@ -164,7 +164,13 @@
 # `scripts/land` typed in its field in the panel), `build-command-proposed`
 # (that command proposed: the disc and the read marked, the head with its
 # Undo and Save), `build-person` (approved picked, a person's: its
-# members and its stage file with its `## Ask`), `crew-context` (the
+# members and its stage file with its `## Ask`), `build-hover` (that
+# five-stage line with the "+" after review held in the pointer's fill),
+# `build-added` (a stage added there, dashed and proposed), `build-prompt-edit`
+# (review's group prompt in its sheet, a line typed in it),
+# `build-prompt-card` (that prompt proposed, Save pressed: its card),
+# `build-command-card` (the script's command proposed and Save pressed) and
+# `build-flow-card` (the stage added and Save pressed), `crew-context` (the
 # yardmaster's conversation with the member's context drawer open on its
 # Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,
 # listing the yard's Prime answer), `keys`

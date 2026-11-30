@@ -1271,10 +1271,7 @@ impl Footplate {
         Some(editor.child(buttons))
     }
 
-    /// The change line by line, as the review draws it: lines taken out in
-    /// warn behind a `-`, lines put in in ok behind a `+`, the lines
-    /// around them as they stand, and a run of lines left out counted. A
-    /// last line with no break says so, since it differs from one with it.
+    /// The change line by line, as the review draws it (`change_box`).
     fn stage_diff(
         &self,
         review: &Reviewed,
@@ -1282,70 +1279,89 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mono = select::mono(cx);
-        let mut rows = div()
+        change_box(
+            &review.rows,
+            &format!("{selector} review"),
+            select::mono(cx),
+            palette,
+        )
+    }
+}
+
+/// The change line by line, as the review of a stage file draws it and the
+/// cards of Build's Save do: lines taken out in warn behind a `-`, lines put
+/// in in ok behind a `+`, the lines around them as they stand, and a run of
+/// lines left out counted. A last line with no break says so, since it
+/// differs from one with it. A test finds the box by `selector diff` and its
+/// rows by `selector <kind> <n>`.
+pub(crate) fn change_box(
+    rows: &[DiffRow],
+    selector: &str,
+    mono: Option<SharedString>,
+    palette: Palette,
+) -> Div {
+    let mut box_ = div()
+        .flex()
+        .flex_col()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(palette.line)
+        .bg(palette.raised)
+        .text_size(rems(TYPE_CODE))
+        .debug_selector({
+            let selector = format!("{selector} diff");
+            move || selector.clone()
+        });
+    for (n, row) in rows.iter().cloned().enumerate() {
+        let (kind, mark, color, text) = match row {
+            DiffRow::Folded(count) => {
+                let words = match count {
+                    1 => "1 unchanged line".to_string(),
+                    count => format!("{count} unchanged lines"),
+                };
+                box_ = box_.child(
+                    div()
+                        .px_2()
+                        .text_color(palette.faint)
+                        .debug_selector({
+                            let selector = format!("{selector} folded {n}");
+                            move || selector.clone()
+                        })
+                        .child(words),
+                );
+                continue;
+            }
+            DiffRow::Line(LineDiff::Same(text)) => ("same", " ", palette.faint, text),
+            DiffRow::Line(LineDiff::Removed(text)) => ("removed", "-", palette.warn, text),
+            DiffRow::Line(LineDiff::Added(text)) => ("added", "+", palette.ok, text),
+        };
+        let (body, ended) = match text.strip_suffix('\n') {
+            Some(body) => (body.to_string(), true),
+            None => (text, false),
+        };
+        let body = match (body.is_empty(), ended) {
+            (true, true) => " ".to_string(),
+            (_, true) => body,
+            (_, false) => format!("{body}  (no line break at the end)"),
+        };
+        let mut line = div()
             .flex()
-            .flex_col()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised)
-            .text_size(rems(TYPE_CODE))
+            .flex_row()
+            .gap_2()
+            .px_2()
+            .text_color(color)
             .debug_selector({
-                let selector = format!("{selector} review diff");
+                let selector = format!("{selector} {kind} {n}");
                 move || selector.clone()
             });
-        for (n, row) in review.rows.iter().cloned().enumerate() {
-            let (kind, mark, color, text) = match row {
-                DiffRow::Folded(count) => {
-                    let words = match count {
-                        1 => "1 unchanged line".to_string(),
-                        count => format!("{count} unchanged lines"),
-                    };
-                    rows = rows.child(
-                        div()
-                            .px_2()
-                            .text_color(palette.faint)
-                            .debug_selector({
-                                let selector = format!("{selector} review folded {n}");
-                                move || selector.clone()
-                            })
-                            .child(words),
-                    );
-                    continue;
-                }
-                DiffRow::Line(LineDiff::Same(text)) => ("same", " ", palette.faint, text),
-                DiffRow::Line(LineDiff::Removed(text)) => ("removed", "-", palette.warn, text),
-                DiffRow::Line(LineDiff::Added(text)) => ("added", "+", palette.ok, text),
-            };
-            let (body, ended) = match text.strip_suffix('\n') {
-                Some(body) => (body.to_string(), true),
-                None => (text, false),
-            };
-            let body = match (body.is_empty(), ended) {
-                (true, true) => " ".to_string(),
-                (_, true) => body,
-                (_, false) => format!("{body}  (no line break at the end)"),
-            };
-            let mut line = div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .px_2()
-                .text_color(color)
-                .debug_selector({
-                    let selector = format!("{selector} review {kind} {n}");
-                    move || selector.clone()
-                });
-            if let Some(mono) = &mono {
-                line = line.font_family(mono.clone());
-            }
-            rows = rows.child(
-                line.child(div().flex_none().w(px(10.)).child(mark))
-                    .child(div().flex_1().min_w_0().child(body)),
-            );
+        if let Some(mono) = &mono {
+            line = line.font_family(mono.clone());
         }
-        rows
+        box_ = box_.child(
+            line.child(div().flex_none().w(px(10.)).child(mark))
+                .child(div().flex_1().min_w_0().child(body)),
+        );
     }
+    box_
 }

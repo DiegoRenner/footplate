@@ -419,6 +419,11 @@ pub(crate) const BUILD_DISC: f32 = 44.;
 /// A fold stop's width: 56 across and as high as a disc.
 pub(crate) const BUILD_FOLD: f32 = 56.;
 
+/// The "+" between two stops and after the last: 28 across, with a halo of
+/// the pane's own ground 6 round it, which cuts the track under it.
+pub(crate) const BUILD_PLUS: f32 = 28.;
+pub(crate) const BUILD_PLUS_HALO: f32 = 6.;
+
 /// The widest step between two stops' centres, which a short line leaves
 /// at: 148.4, the step of five stages at the drawing's pane.
 pub(crate) const BUILD_STEP_MOST: f32 = 148.4;

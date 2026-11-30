@@ -939,6 +939,9 @@ impl Footplate {
         // that is left.
         self.line_edit = None;
         self.build_cmd = None;
+        self.build_prompt = None;
+        self.build_plus = None;
+        self.build_cards = None;
         self.stage_edit = None;
         self.stage_copy = None;
         self.stage_saved = None;
@@ -3990,7 +3993,7 @@ impl Footplate {
             .as_ref()
             .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
             || self.stage_field_focused(window, cx)
-            || self.build_cmd_focused(window, cx)
+            || self.build_field_focused(window, cx)
         {
             return;
         }
@@ -4151,9 +4154,15 @@ impl Footplate {
             .as_ref()
             .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
             || self.stage_field_focused(window, cx)
-            || self.build_cmd_focused(window, cx)
+            || self.build_field_focused(window, cx)
         {
             window.focus(&self.focus.clone());
+            return;
+        }
+        // Esc shuts Build's view of the cards a Save laid out: it holds no
+        // text, and nothing in it was mailed.
+        if self.build_cards.take().is_some() {
+            cx.notify();
             return;
         }
         // Esc shuts the bead drawer: the focus is in it or the reading

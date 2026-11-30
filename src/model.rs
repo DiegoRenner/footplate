@@ -7573,12 +7573,77 @@ impl Model {
     }
 
     /// The change that marks `stage`'s disc, where one stands: one to the
-    /// command of the group that runs the stage, on the line or mailed and
-    /// waiting for its card.
+    /// command or the prompt of the group that serves the stage, on the line
+    /// or mailed and waiting for its card.
     pub fn marked_change(&self, depot: &str, stage: &LineStage) -> Option<&Change> {
         let group = stage.route.as_ref()?.chain.first()?;
-        self.change_of(depot, &ChangeKey::Cmd(group.name.clone()))
-            .filter(|change| change.marked())
+        self.changes(depot)
+            .find(|change| change.marked() && change.key.group() == Some(group.name.as_str()))
+    }
+
+    /// The change that adds stages to `flow`, where one is on the line or
+    /// mailed and waiting for its card.
+    pub fn flow_change(&self, depot: &str, flow: &LineFlow) -> Option<&Change> {
+        self.changes(depot)
+            .find(|change| change.marked() && change.key.is_flow(flow))
+    }
+
+    /// `flow` as the line shows it: as the yard read it, with the stages
+    /// added to it that are on the line or mailed and waiting, each where it
+    /// was put. A flow with none is the flow itself.
+    pub fn build_flow<'a>(
+        &self,
+        depot: &str,
+        flow: &'a LineFlow,
+    ) -> std::borrow::Cow<'a, LineFlow> {
+        match self.flow_change(depot, flow) {
+            None => std::borrow::Cow::Borrowed(flow),
+            Some(change) => {
+                let mut shown = flow.clone();
+                shown.stages = build_flow_added(flow, change);
+                std::borrow::Cow::Owned(shown)
+            }
+        }
+    }
+
+    /// Adds a stage `name`, after the stage `after`, to `flow` (as the line
+    /// shows it, over the yard's read): the one change to the flow, which
+    /// holds every stage added to it, in place of the one that stood. Held,
+    /// and nothing changes, where the name is not one the flow may have.
+    pub fn build_add_stage(
+        &mut self,
+        depot: &str,
+        flow: &LineFlow,
+        after: &str,
+        name: &str,
+    ) -> bool {
+        let shown = self.build_flow(depot, flow);
+        if build_stage_held(name, &shown.stages).is_some() {
+            return false;
+        }
+        let proposed = line_stage_added(&shown.stages, after, name.trim());
+        self.propose(
+            depot,
+            ChangeKey::of_flow(flow),
+            &line_flow_names(&flow.stages),
+            &line_flow_names(&proposed),
+        )
+    }
+
+    /// The changes of `depot` a Save mails: those on the line and not mailed,
+    /// whose mail the line can still make (a flow gone from the read, or one
+    /// no door files, has none).
+    pub fn build_to_file(&self, depot: &str) -> Vec<Change> {
+        let Some(line) = self.line_read_for(depot) else {
+            return Vec::new();
+        };
+        self.changes(depot)
+            .filter(|change| {
+                change.now == ChangeNow::Proposed
+                    && build_change_mail(depot, change, line).is_some()
+            })
+            .cloned()
+            .collect()
     }
 
     /// How many changes of `depot` wait for Save, and how many were mailed
@@ -7590,11 +7655,17 @@ impl Model {
 
     /// Puts the change of `depot` that sets `key` to `proposed`, read over
     /// `over` as the line has it, on the line: the newest, in place of the
-    /// change to the same key that stood. Held where `build_cmd_held` holds
-    /// the text, and then nothing changes; says whether it was taken.
+    /// change to the same key that stood. Held where the text is blank or is
+    /// what stands (a command also where it breaks across lines), and then
+    /// nothing changes; says whether it was taken. A command is its line
+    /// trimmed; a prompt's text is kept as typed, to the last line break.
     pub fn propose(&mut self, depot: &str, key: ChangeKey, over: &str, proposed: &str) -> bool {
-        let proposed = proposed.trim();
-        if build_cmd_held(proposed, &[over]).is_some() {
+        let (proposed, held) = match &key {
+            ChangeKey::Cmd(_) => (proposed.trim(), build_cmd_held(proposed, &[over])),
+            ChangeKey::Prompt { .. } => (proposed, build_prompt_held(proposed, over)),
+            ChangeKey::Flow { .. } => (proposed, (proposed == over).then_some(TextHeld::Stands)),
+        };
+        if held.is_some() {
             return false;
         }
         self.changes
@@ -7660,14 +7731,50 @@ impl Model {
             if change.depot != depot || change.now != ChangeNow::Filed {
                 return true;
             }
-            let now = match &change.key {
-                ChangeKey::Cmd(group) => line_group_cmd(line, group),
+            // What the line reads now of the thing, as the words that tell
+            // it apart: a command whole, a prompt's digest, a flow's names.
+            let (judged, now) = match &change.key {
+                ChangeKey::Cmd(group) => {
+                    let now = line_group_cmd(line, group);
+                    (
+                        line_cmd_now(&change.over, &change.proposed, now),
+                        now.map(str::to_string),
+                    )
+                }
+                ChangeKey::Prompt {
+                    group,
+                    path,
+                    digest,
+                } => {
+                    let over = LinePrompt {
+                        path: path.clone(),
+                        digest: digest.clone(),
+                        text: change.over.clone(),
+                        ..LinePrompt::default()
+                    };
+                    let now = line_prompt_of(line, &PromptOwner::Group(group.clone()));
+                    (
+                        line_sent_now(&over, &change.proposed, now),
+                        now.map(|prompt| prompt.digest.clone()),
+                    )
+                }
+                ChangeKey::Flow { .. } => {
+                    let now = line
+                        .flows
+                        .iter()
+                        .find(|flow| change.key.is_flow(flow))
+                        .map(|flow| line_flow_names(&flow.stages));
+                    (
+                        line_cmd_now(&change.over, &change.proposed, now.as_deref()),
+                        now,
+                    )
+                }
             };
-            match line_cmd_now(&change.over, &change.proposed, now) {
+            match judged {
                 EditNow::Waiting => true,
                 EditNow::Landed => false,
                 EditNow::Moved => {
-                    change.now = ChangeNow::Moved(now.map(str::to_string));
+                    change.now = ChangeNow::Moved(now);
                     true
                 }
             }
@@ -10241,20 +10348,98 @@ pub fn build_path_words(path: &str, parts: usize) -> String {
 }
 
 /// What a pending change of Build's line changes: the thing itself, so
-/// that a second change to it replaces the first. A group's `cmd` is the
-/// one so far, and every stage the group serves runs what it is set to.
+/// that a second change to it replaces the first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeKey {
+    /// A group's `cmd`: every stage the group serves runs what it is set to.
     Cmd(String),
+    /// A group's prompt, as read in the file `path` at `digest`: the one a
+    /// card is over, so that a second edit over the same prompt replaces the
+    /// first, and the mail names the file and digest the yardmaster files
+    /// the card only where they still stand.
+    Prompt {
+        group: String,
+        path: String,
+        digest: String,
+    },
+    /// A flow's stages, by its name, type and source (which say how it is
+    /// filed): the stages added to it stand as one change, since the card
+    /// carries the whole flow.
+    Flow {
+        flow: String,
+        flow_type: String,
+        source: String,
+    },
 }
 
 impl ChangeKey {
-    /// The group a change is to.
-    pub fn group(&self) -> &str {
-        match self {
-            ChangeKey::Cmd(group) => group,
+    /// The change to the stages of `flow`.
+    pub fn of_flow(flow: &LineFlow) -> Self {
+        ChangeKey::Flow {
+            flow: flow.name.clone(),
+            flow_type: flow.flow_type.clone(),
+            source: flow.source.clone(),
         }
     }
+
+    /// The group a change is to, where it is to one: a command or a prompt.
+    pub fn group(&self) -> Option<&str> {
+        match self {
+            ChangeKey::Cmd(group) | ChangeKey::Prompt { group, .. } => Some(group),
+            ChangeKey::Flow { .. } => None,
+        }
+    }
+
+    /// Whether this is the change to the stages of `flow`.
+    pub fn is_flow(&self, flow: &LineFlow) -> bool {
+        *self == ChangeKey::of_flow(flow)
+    }
+
+    /// Where a change to a flow is filed; none for a change to a group.
+    pub fn door(&self) -> Option<FlowDoor> {
+        match self {
+            ChangeKey::Flow {
+                flow_type, source, ..
+            } => Some(flow_door(flow_type, source)),
+            _ => None,
+        }
+    }
+}
+
+/// Where a change to a flow's stages is filed, by the flow's source, as the
+/// Line window's Stages row has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FlowDoor {
+    /// A store flow, or a pack's (a store flow its pack brought): the flow
+    /// card, set on the operator's approval.
+    Card,
+    /// A git depot's repository flow: a bead in the depot that carries the
+    /// flow file, which lands through its review.
+    Bead,
+    /// No card or bead is filed from here: a directory depot's flow is the
+    /// folder's file, and a type's flow is not edited in this window.
+    Closed,
+}
+
+/// The door of the flow of `flow_type` that comes from `source`.
+pub fn flow_door(flow_type: &str, source: &str) -> FlowDoor {
+    if !flow_type.is_empty() {
+        FlowDoor::Closed
+    } else {
+        match source {
+            "store" => FlowDoor::Card,
+            source if source.starts_with("pack ") => FlowDoor::Card,
+            source if source.starts_with("repo@") => FlowDoor::Bead,
+            // Unknown sources have no filing door. In particular, they
+            // must not be treated as repository flows by default.
+            _ => FlowDoor::Closed,
+        }
+    }
+}
+
+/// The door of `flow`.
+pub fn line_flow_door(flow: &LineFlow) -> FlowDoor {
+    flow_door(&flow.flow_type, &flow.source)
 }
 
 /// Where a pending change stands.
@@ -10265,17 +10450,21 @@ pub enum ChangeNow {
     /// Mailed: its card is to stand in Decide, and it stays marked until a
     /// read of the line says what became of it.
     Filed,
-    /// A read found another command than the one it was read over and the
-    /// one proposed (none, where the line reads no such group): no card of
-    /// it can be approved, and it stands as words, not as a mark, until
-    /// let go.
+    /// A read found another thing than the one it was read over and the one
+    /// proposed (none, where the line reads no such group, prompt or flow):
+    /// the command, the prompt's digest or the flow's names it reads now.
+    /// No card of it can be approved, and it stands as words, not as a
+    /// mark, until let go.
     Moved(Option<String>),
 }
 
 /// One change Build holds for a depot until its card is approved: what it
 /// changes, the text it was read over (as the line read it, never the text
-/// of another change before it) and the text proposed. The list of them
-/// lives in the model while the window runs and is kept nowhere else.
+/// of another change before it) and the text proposed. A command is its
+/// line, a prompt its text whole, and a flow its stage names, one a line,
+/// so that the card's change box is the lines of one over the other. The
+/// list of them lives in the model while the window runs and is kept
+/// nowhere else.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub depot: String,
@@ -10293,33 +10482,50 @@ impl Change {
     }
 }
 
-/// Why Propose is held for the command typed.
+/// Why Propose is held for the text typed.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum CmdHeld {
+pub enum TextHeld {
     /// Nothing is typed.
     Blank,
-    /// More than one word: a card carries a command as one.
-    Several,
     /// It is what stands already, on the yard or on the line.
     Stands,
+    /// A command is one line, and a line break was pasted into it.
+    Lines,
 }
 
-/// Why Propose is held for `typed`, or `None` where it takes it: held while
-/// the line is blank, has more than one word (so it says so even over a
-/// command of several words that stands), or is one of `stands`, the texts
-/// that stand already.
-pub fn build_cmd_held(typed: &str, stands: &[&str]) -> Option<CmdHeld> {
+/// Why Propose is held for the command `typed`, or `None` where it takes
+/// it: held while the line is blank, breaks across lines, or is one of
+/// `stands`, the commands that stand already. Several words are taken: a
+/// card carries a command of one word, and the yardmaster files a longer
+/// one as a general card.
+pub fn build_cmd_held(typed: &str, stands: &[&str]) -> Option<TextHeld> {
     let typed = typed.trim();
     if typed.is_empty() {
-        return Some(CmdHeld::Blank);
+        return Some(TextHeld::Blank);
     }
-    if typed.split_whitespace().nth(1).is_some() {
-        return Some(CmdHeld::Several);
+    if typed.contains(['\n', '\r']) {
+        return Some(TextHeld::Lines);
     }
     stands
         .iter()
         .any(|text| text.trim() == typed)
-        .then_some(CmdHeld::Stands)
+        .then_some(TextHeld::Stands)
+}
+
+/// Whether the command `typed` is filed as a general card: it has more
+/// than one word, which no group set card carries.
+pub fn build_cmd_general(typed: &str) -> bool {
+    typed.split_whitespace().nth(1).is_some()
+}
+
+/// Why Propose is held for the prompt `typed` over `over`, the text as the
+/// line read it, or `None` where it takes it: held while the text is blank
+/// or is the text that stands.
+pub fn build_prompt_held(typed: &str, over: &str) -> Option<TextHeld> {
+    if typed.trim().is_empty() {
+        return Some(TextHeld::Blank);
+    }
+    (typed == crate::input::line_breaks(over)).then_some(TextHeld::Stands)
 }
 
 /// The command the line reads for `group`, whole: where its first chain
@@ -10347,19 +10553,63 @@ pub fn build_changes_words(proposed: usize, filed: usize) -> String {
     }
 }
 
-/// The one mail a Save sends for `changes`, each as its own mail has it;
-/// where there are several, a line says first that each is its own card.
-pub fn build_save_mail(depot: &str, changes: &[Change]) -> String {
+/// The mail that asks for the card of one change, as its own kind of mail
+/// has it, over `line` as the yard read it: a command by `line_cmd_mail`, a
+/// prompt by `line_edit_mail` (the one the Line window's editor sends), a
+/// flow's stages by the flow card's mail or the depot bead's, by the flow's
+/// door. `None` where the line cannot make it: a flow the line no longer
+/// reads, or one no door files.
+pub fn build_change_mail(depot: &str, change: &Change, line: &Line) -> Option<String> {
+    match &change.key {
+        ChangeKey::Cmd(group) => Some(line_cmd_mail(depot, group, &change.over, &change.proposed)),
+        ChangeKey::Prompt {
+            group,
+            path,
+            digest,
+        } => {
+            let prompt = LinePrompt {
+                path: path.clone(),
+                digest: digest.clone(),
+                ..LinePrompt::default()
+            };
+            Some(line_edit_mail(
+                depot,
+                &PromptOwner::Group(group.clone()),
+                &prompt,
+                &change.proposed,
+            ))
+        }
+        ChangeKey::Flow { .. } => {
+            let flow = line.flows.iter().find(|flow| change.key.is_flow(flow))?;
+            let stages = build_flow_added(flow, change);
+            match line_flow_door(flow) {
+                FlowDoor::Card => Some(line_flow_mail(depot, &flow.name, &line_flow_json(&stages))),
+                FlowDoor::Bead => Some(line_flow_bead_mail(
+                    depot,
+                    &flow.name,
+                    &line_flow_file(&flow.name),
+                    &line_flow_file_text(&stages),
+                    None,
+                )),
+                FlowDoor::Closed => None,
+            }
+        }
+    }
+}
+
+/// The one mail a Save sends for `changes`, each as its own mail has it
+/// (`build_change_mail`); where there are several, a line says first that
+/// each is filed on its own, and a change the line cannot make a mail of
+/// is left out.
+pub fn build_save_mail(depot: &str, changes: &[Change], line: &Line) -> String {
     let each: Vec<String> = changes
         .iter()
-        .map(|change| match &change.key {
-            ChangeKey::Cmd(group) => line_cmd_mail(depot, group, &change.over, &change.proposed),
-        })
+        .filter_map(|change| build_change_mail(depot, change, line))
         .collect();
     match each.as_slice() {
         [one] => one.clone(),
         each => format!(
-            "depot: {depot}\n{} changes to the line, each its own card to file.\n\n{}",
+            "depot: {depot}\n{} changes to the line, each filed on its own, as its own part below says.\n\n{}",
             each.len(),
             each.join("\n\n---\n\n")
         ),
@@ -10367,13 +10617,35 @@ pub fn build_save_mail(depot: &str, changes: &[Change]) -> String {
 }
 
 /// What the window says once a Save's mail went, as the Line window says
-/// its filings: that the cards will stand in Decide and this window
-/// approves nothing.
-pub fn build_filed_words(changes: &[Change]) -> String {
+/// its filings: what was asked for, that the cards will stand in Decide and
+/// that this window approves nothing.
+pub fn build_filed_words(depot: &str, changes: &[Change]) -> String {
+    const CARD: &str = "The card will stand in Decide; this window approves nothing.";
+    let beads = changes
+        .iter()
+        .filter(|change| change.key.door() == Some(FlowDoor::Bead))
+        .count();
     match changes {
-        [change] => format!(
-            "Mailed the yardmaster to file the group set card for the command of group {}. The card will stand in Decide; this window approves nothing.",
-            change.key.group()
+        [change] => match &change.key {
+            ChangeKey::Cmd(group) if build_cmd_general(&change.proposed) => format!(
+                "Mailed the yardmaster to file a general card for the command of group {group}, which shows it whole and unchecked. {CARD}"
+            ),
+            ChangeKey::Cmd(group) => format!(
+                "Mailed the yardmaster to file the group set card for the command of group {group}. {CARD}"
+            ),
+            ChangeKey::Prompt { group, .. } => format!(
+                "Mailed the yardmaster to file the group set card for the prompt of group {group}. {CARD}"
+            ),
+            ChangeKey::Flow { flow, .. } if beads == 1 => format!(
+                "Mailed the yardmaster to file a bead in depot {depot} for flow {flow}. It travels the depot's own flow and lands through its review; this window approves nothing."
+            ),
+            ChangeKey::Flow { flow, .. } => {
+                format!("Mailed the yardmaster to file the flow card for flow {flow}. {CARD}")
+            }
+        },
+        changes if beads > 0 => format!(
+            "Mailed the yardmaster to file {} changes of the line, a bead in depot {depot} among them. The cards will stand in Decide, and the bead lands through its review; this window approves nothing.",
+            changes.len()
         ),
         changes => format!(
             "Mailed the yardmaster to file {} cards, one for each change of the line. The cards will stand in Decide; this window approves nothing.",
@@ -10382,21 +10654,450 @@ pub fn build_filed_words(changes: &[Change]) -> String {
     }
 }
 
-/// What the panel says of a command that moved since it was proposed,
-/// where `change` has: what it was read as, what was proposed and what
-/// stands now, with why no card of it is approved.
+/// What the panel says of a change that moved since it was proposed, where
+/// `change` has: what it was read as, what was proposed and what stands
+/// now, with why no card of it is approved.
 pub fn build_moved_words(change: &Change) -> Option<String> {
     let ChangeNow::Moved(now) = &change.now else {
         return None;
     };
-    let stands = match now {
-        Some(now) => format!("reads {now} now"),
-        None => "reads no such group now".to_string(),
+    Some(match &change.key {
+        ChangeKey::Cmd(_) => {
+            let stands = match now {
+                Some(now) => format!("reads {now} now"),
+                None => "reads no such group now".to_string(),
+            };
+            format!(
+                "The command changed since it was proposed. It read {} when you proposed {}, and the line {stands}. The yard refuses to approve a card over the old command as stale, so propose again over the command that stands.",
+                change.over, change.proposed
+            )
+        }
+        ChangeKey::Prompt { digest, .. } => {
+            let stands = match now.as_deref() {
+                Some("") => "reads another text now".to_string(),
+                Some(now) => format!("reads digest {} now", line_short_digest(now)),
+                None => "reads no such prompt now".to_string(),
+            };
+            format!(
+                "The prompt changed since it was proposed. It read as digest {} when you proposed, and the line {stands}. The yard refuses to approve a card over the old text as stale, so propose again over the text that stands.",
+                line_short_digest(digest)
+            )
+        }
+        ChangeKey::Flow { flow, .. } => {
+            let words = |names: &str| names.lines().collect::<Vec<_>>().join(", ");
+            let stands = match now {
+                Some(now) => format!("reads {} now", words(now)),
+                None => "reads no such flow now".to_string(),
+            };
+            format!(
+                "The flow {flow} changed since a stage was added to it. It read {} when you proposed {}, and the line {stands}. The yard refuses to set a flow over the old stages as stale, so add the stage again over the stages that stand.",
+                words(&change.over),
+                words(&change.proposed)
+            )
+        }
+    })
+}
+
+/// A flow's stage names, one a line in the order the flow has them: the
+/// text a change to a flow's stages is over and proposes, so that the card's
+/// change box is the lines of one over the other.
+pub fn line_flow_names(stages: &[LineStage]) -> String {
+    stages
+        .iter()
+        .map(|stage| stage.stage.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `flow` read by the yard with the stages `change` adds to it, each one
+/// after the stage before it in the stages proposed, with no moves, no
+/// stage file and no route yet, as a stage added on a card stands. A stage
+/// the change was read over is not added (one the flow lost since is not
+/// put back), nor is one the flow has already (it landed); one whose
+/// predecessor is gone from the flow is put at its end.
+pub fn build_flow_added(flow: &LineFlow, change: &Change) -> Vec<LineStage> {
+    let proposed: Vec<&str> = change.proposed.lines().collect();
+    let mut stages = flow.stages.clone();
+    for (at, name) in proposed.iter().enumerate() {
+        let stood = change.over.lines().any(|over| over == *name);
+        if stood || stages.iter().any(|stage| stage.stage == *name) {
+            continue;
+        }
+        stages = match at.checked_sub(1) {
+            Some(before) => line_stage_added(&stages, proposed[before], name),
+            None => {
+                let mut first = stages;
+                first.insert(
+                    0,
+                    LineStage {
+                        stage: name.to_string(),
+                        ..LineStage::default()
+                    },
+                );
+                first
+            }
+        };
+    }
+    stages
+}
+
+/// The stages `change` adds to the flow it is to: the names it proposes that
+/// it was not read over.
+pub fn build_flow_new(change: &Change) -> Vec<&str> {
+    change
+        .proposed
+        .lines()
+        .filter(|name| !change.over.lines().any(|over| over == *name))
+        .collect()
+}
+
+/// Why a new stage's name is held, where the yard would refuse it or the
+/// flow has a stage of it already.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StageNameHeld {
+    Blank,
+    /// The yard's rule for a stage's name is not kept.
+    Malformed,
+    /// A stage of the flow has the name.
+    Taken,
+}
+
+/// What the naming says of the yard's rule for a stage's name
+/// (`validStage` in the yardr repository's `internal/store/flows.go`).
+pub const STAGE_NAME_RULE: &str =
+    "A stage's name is letters, digits and . _ / -, and starts with a letter or a digit.";
+
+/// Why the name `typed` is held, or `None` where the flow may have a stage
+/// of it: held while blank, where it breaks the yard's rule (so that the
+/// yard would refuse the card) and where a stage of `stages` has it.
+pub fn build_stage_held(typed: &str, stages: &[LineStage]) -> Option<StageNameHeld> {
+    let name = typed.trim();
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Some(StageNameHeld::Blank);
     };
-    Some(format!(
-        "The command changed since it was proposed. It read {} when you proposed {}, and the line {stands}. The yard refuses to approve a card over the old command as stale, so propose again over the command that stands.",
-        change.over, change.proposed
-    ))
+    let kept = first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
+    if !kept {
+        return Some(StageNameHeld::Malformed);
+    }
+    stages
+        .iter()
+        .any(|stage| stage.stage == name)
+        .then_some(StageNameHeld::Taken)
+}
+
+/// The flow file a git depot's repository flow `flow` is, as the depot
+/// bead's mail names it.
+pub fn line_flow_file(flow: &str) -> String {
+    format!(".yardr/flows/{flow}.flow")
+}
+
+/// A repository flow's file as `stages` write it, whole, and under it a
+/// line for each stage that stands in no line of it (a stage with no moves
+/// stands in none), which says it was added there with no moves yet.
+pub fn line_flow_file_text(stages: &[LineStage]) -> String {
+    let mut text = line_flow_text(stages);
+    for stage in stages {
+        let stands = text.lines().any(|line| {
+            line.strip_prefix(&stage.stage)
+                .is_some_and(|rest| rest.starts_with(" ->") || rest == " terminal")
+        });
+        if !stands {
+            text.push_str(&format!(
+                "# stage {}: added here, with no moves yet\n",
+                stage.stage
+            ));
+        }
+    }
+    text
+}
+
+/// A command as a terminal takes it when the line is pasted, as the yard's
+/// cards print theirs: `yardr` and the words, a word with a bracket, a
+/// space, a semicolon, a parenthesis or a quote single-quoted with its
+/// quotes escaped, every other word bare.
+pub fn line_typed_command(words: &[&str]) -> String {
+    let typed: Vec<String> = words
+        .iter()
+        .map(
+            |word| match word.contains(['[', ']', ';', '(', ')', '\'', ' ']) {
+                true => format!("'{}'", word.replace('\'', "'\\''")),
+                false => word.to_string(),
+            },
+        )
+        .collect();
+    format!("yardr {}", typed.join(" "))
+}
+
+/// The words of `group set <group> cmd=<command>`, the command one word of
+/// them whatever it holds: what a general card is filed with, one `G:` line
+/// for each.
+pub fn build_cmd_words(group: &str, command: &str) -> Vec<String> {
+    vec![
+        "group".to_string(),
+        "set".to_string(),
+        group.to_string(),
+        format!("cmd={command}"),
+    ]
+}
+
+/// One card of a Save's view: what the card the yardmaster is asked to file
+/// for a change will read, as the yard words it (its weight line, the
+/// command approving runs, its sentences) and as it will show the change.
+/// Nothing is filed yet: this is a draft of the card, which the person
+/// reads before the mail goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildCard {
+    pub key: ChangeKey,
+    /// The weight line as `yardr bead ask` prints it; none where no card
+    /// weighs it (a bead the depot files).
+    pub weight: Option<String>,
+    pub question: String,
+    /// What the card is, under its question.
+    pub context: Vec<String>,
+    /// A flow's stages in order and the places of the ones added, which its
+    /// route strip stands on.
+    pub strip: Option<(Vec<String>, Vec<usize>)>,
+    /// What approving runs, whole, or what is filed where nothing runs.
+    pub command: String,
+    /// What the change box says of itself over its lines.
+    pub words: String,
+    /// The change, a line either side of what changes.
+    pub rows: Vec<DiffRow>,
+    /// The yard's sentences for what approving does.
+    pub does: Vec<String>,
+}
+
+/// How many lines a card's change box shows either side of a change: one,
+/// where the review of a stage file shows three.
+const CARD_CONTEXT: usize = 1;
+
+/// The change box's words: the lines taken out and put in.
+pub fn build_change_words(taken: usize, put: usize) -> String {
+    let lines = |n: usize| match n {
+        1 => "1 line".to_string(),
+        n => format!("{n} lines"),
+    };
+    format!("{} taken out, {} put in", lines(taken), lines(put))
+}
+
+/// The change from `over` to `proposed` as a card's change box shows it,
+/// with its words.
+fn build_change_rows(over: &str, proposed: &str) -> (Vec<DiffRow>, String) {
+    let diff = line_diff(&crate::input::line_breaks(over), proposed);
+    let count = |keep: fn(&LineDiff) -> bool| diff.iter().filter(|line| keep(line)).count();
+    let words = build_change_words(
+        count(|line| matches!(line, LineDiff::Removed(_))),
+        count(|line| matches!(line, LineDiff::Added(_))),
+    );
+    (line_diff_rows(&diff, CARD_CONTEXT), words)
+}
+
+/// Names as a sentence has them: `a`, `a and b`, `a, b and c`.
+fn build_names(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// The stages of the line a group serves, by name, first one first: the
+/// stages whose representative route's first group it is.
+fn line_group_stages<'a>(line: &'a Line, group: &str) -> Vec<&'a str> {
+    let mut names: Vec<&str> = Vec::new();
+    for stage in line.flows.iter().flat_map(|flow| &flow.stages) {
+        let serves = stage
+            .route
+            .as_ref()
+            .and_then(|route| route.chain.first())
+            .is_some_and(|first| first.name == group);
+        if serves && !names.contains(&stage.stage.as_str()) {
+            names.push(&stage.stage);
+        }
+    }
+    names
+}
+
+/// The card a change is to be filed as, drawn from the line as the yard
+/// read it, in the yard's words for it: kept in one place so that what the
+/// view says is what the yardmaster is asked for. `None` where the line
+/// cannot make a mail of the change (`build_change_mail`).
+pub fn build_card(depot: &str, change: &Change, line: &Line) -> Option<BuildCard> {
+    build_change_mail(depot, change, line)?;
+    let lines = |text: &str| format!("{text}\n");
+    Some(match &change.key {
+        ChangeKey::Cmd(group) => {
+            let general = build_cmd_general(&change.proposed);
+            let served = line_group_stages(line, group);
+            let mut context = Vec::new();
+            if general {
+                context.push(
+                    "No group set card carries a command of several words, so the yardmaster files a general card for it."
+                        .to_string(),
+                );
+            }
+            match served.as_slice() {
+                [] => {}
+                [one] => context.push(format!(
+                    "The {one} stage runs this command in the depot, as sh -c, when a bead enters it."
+                )),
+                several => context.push(format!(
+                    "The stages {} run this command in the depot, as sh -c, when a bead enters one.",
+                    build_names(several)
+                )),
+            }
+            let words = build_cmd_words(group, &change.proposed);
+            let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+            let command = line_typed_command(&refs);
+            let does = match general {
+                false => vec![format!(
+                    "Every session of {group}, in every depot that group serves, runs the new command."
+                )],
+                true => {
+                    let mut does = vec![
+                        format!(
+                            "Every session of {group}, in every depot that group serves, runs the new command once it is approved."
+                        ),
+                        "The yard has not checked this command: approving runs it as typed, as the operator.".to_string(),
+                        "No way back is shown: nothing here says how to undo it.".to_string(),
+                        "It is good for an hour from when it is filed.".to_string(),
+                        "What the command prints is told to the asker.".to_string(),
+                    ];
+                    does.extend(words.iter().enumerate().map(|(at, word)| {
+                        format!("{}: ({}) {word}", at + 1, word.chars().count())
+                    }));
+                    does
+                }
+            };
+            BuildCard {
+                key: change.key.clone(),
+                weight: Some(weight_line(
+                    "code",
+                    &match general {
+                        true => format!(
+                            "a yardr command no card fits, shown whole and unchecked: {command}"
+                        ),
+                        false => format!(
+                            "its command of the group {group}, which each session the yard starts for it then runs as the card shows"
+                        ),
+                    },
+                )),
+                question: format!("Change what {group} runs?"),
+                context,
+                strip: None,
+                command,
+                words: "its command, as it stands and as it would be".to_string(),
+                rows: vec![
+                    DiffRow::Line(LineDiff::Removed(lines(&change.over))),
+                    DiffRow::Line(LineDiff::Added(lines(&change.proposed))),
+                ],
+                does,
+            }
+        }
+        ChangeKey::Prompt { group, .. } => {
+            let (rows, words) = build_change_rows(&change.over, &change.proposed);
+            BuildCard {
+                key: change.key.clone(),
+                weight: Some(weight_line(
+                    "code",
+                    &format!(
+                        "its prompt of the group {group}, which each session the yard starts for it then runs as the card shows"
+                    ),
+                )),
+                question: format!("Change the prompt of {group}?"),
+                context: vec![
+                    "Sessions already running keep the prompt they started with.".to_string(),
+                ],
+                strip: None,
+                command: line_typed_command(&["group", "set", group, "prompt=<file>"]),
+                words,
+                rows,
+                does: vec![
+                    "On approval the yard writes the new text to a read-only file of its own, so a later change to the file named here changes no session.".to_string(),
+                ],
+            }
+        }
+        ChangeKey::Flow { flow: name, .. } => {
+            let flow = line.flows.iter().find(|flow| change.key.is_flow(flow))?;
+            let door = line_flow_door(flow);
+            let shown = build_flow_added(flow, change);
+            let added = build_flow_new(change);
+            let (rows, words) =
+                build_change_rows(&lines(&change.over), &lines(&line_flow_names(&shown)));
+            let strip = (
+                shown.iter().map(|stage| stage.stage.clone()).collect(),
+                shown
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, stage)| added.contains(&stage.stage.as_str()))
+                    .map(|(at, _)| at)
+                    .collect(),
+            );
+            let heading = line_flow_heading(flow);
+            let stood: Vec<&str> = change.over.lines().collect();
+            let now: Vec<&str> = shown.iter().map(|stage| stage.stage.as_str()).collect();
+            let mut does = Vec::new();
+            let (weight, context, command) = match door {
+                FlowDoor::Bead => {
+                    does.push(format!(
+                        "Files a bead in depot {depot} that carries {} whole, as the change to make; it travels the depot's own flow and lands through its review.",
+                        line_flow_file(name)
+                    ));
+                    (
+                        None,
+                        vec!["This flow is the depot's file: the change travels as a bead and lands through its review.".to_string()],
+                        format!("a bead in {depot} that carries {}", line_flow_file(name)),
+                    )
+                }
+                _ => {
+                    does.push(format!(
+                        "Its stages stand in the order {} now; on approval they stand {}.",
+                        stood.join(", "),
+                        now.join(", ")
+                    ));
+                    does.push(format!(
+                        "Stages added: {}. A stage added on this card stands in the flow with no stage file.",
+                        added.join(", ")
+                    ));
+                    (
+                        Some(weight_line(
+                            "code",
+                            &format!(
+                                "the stages of the flow {name}, which every bead that follows it then travels as the card shows"
+                            ),
+                        )),
+                        Vec::new(),
+                        line_typed_command(&["flow", "set", name]),
+                    )
+                }
+            };
+            does.push(
+                "No move leads to it and none leaves it yet, so the flow brings no bead to it until a move is made."
+                    .to_string(),
+            );
+            BuildCard {
+                key: change.key.clone(),
+                weight,
+                question: format!("Add {} to {heading}?", build_names(&added)),
+                context,
+                strip: Some(strip),
+                command,
+                words,
+                rows,
+                does,
+            }
+        }
+    })
+}
+
+/// The cards of a Save's view for `changes`, in their order.
+pub fn build_cards(depot: &str, changes: &[Change], line: &Line) -> Vec<BuildCard> {
+    changes
+        .iter()
+        .filter_map(|change| build_card(depot, change, line))
+        .collect()
 }
 
 /// What a group of a chain is, beside its name: its runner with, for
@@ -10508,13 +11209,34 @@ pub fn line_edit_mail(
     mail
 }
 
-/// The mail that asks for the group set card of one command change: its
-/// first lines name the depot, the group, the command the line read and
-/// the one proposed (each whole), then what to file. The card shows both
-/// and will stand in Decide; this window approves nothing.
+/// The mail that asks for the card of one command change: its first lines
+/// name the depot, the group, the command the line read and the one
+/// proposed (each whole), then what to file. A command of one word is the
+/// group set card, which shows both and will stand in Decide; this window
+/// approves nothing. One of several words is a general card, since no group
+/// set card carries more than one (`line_cmd_general_mail`).
 pub fn line_cmd_mail(depot: &str, group: &str, over: &str, proposed: &str) -> String {
+    if build_cmd_general(proposed) {
+        return line_cmd_general_mail(depot, group, over, proposed);
+    }
     format!(
         "depot: {depot}\ngroup: {group}\ncmd as read: {over}\ncmd proposed: {proposed}\n\nFile the group set card group set {group} cmd={proposed}, which changes the command of the group {group} from {over} to {proposed}. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."
+    )
+}
+
+/// The mail that asks for a general card for a command of several words, as
+/// the yard's docs file one (`docs/groups.md`, "group set"): `yardr bead ask`
+/// with a `G:` line for each word of `group set <group> cmd=<command>`, each
+/// word whole, so that the command is the one last word. The card shows the
+/// command whole and unchecked, weighs `code`, and will stand in Decide;
+/// this window approves nothing.
+pub fn line_cmd_general_mail(depot: &str, group: &str, over: &str, proposed: &str) -> String {
+    let words: String = build_cmd_words(group, proposed)
+        .iter()
+        .map(|word| format!("G: {word}\n"))
+        .collect();
+    format!(
+        "depot: {depot}\ngroup: {group}\ncmd as read: {over}\ncmd proposed: {proposed}\n\nFile a general card for this command, since no group set card carries a command of several words: yardr bead ask with a G: line for each word below, each word whole (the last holds the whole command, spaces and all). The card shows the command whole and unchecked, and will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command.\n\n{words}"
     )
 }
 
@@ -11576,7 +12298,7 @@ pub fn grant_summary(grants: &[SourceGrant]) -> String {
 }
 
 /// `n` things in words: `1 call`, `2 calls`, as the command says them.
-fn count_phrase(n: usize, one: &str, many: &str) -> String {
+pub fn count_phrase(n: usize, one: &str, many: &str) -> String {
     match n {
         1 => format!("1 {one}"),
         n => format!("{n} {many}"),
@@ -20192,7 +20914,12 @@ mod tests {
         };
         let proposals = |m: &Model, depot: &str| -> Vec<(String, String)> {
             m.changes(depot)
-                .map(|change| (change.key.group().to_string(), change.proposed.clone()))
+                .map(|change| {
+                    (
+                        change.key.group().unwrap_or("").to_string(),
+                        change.proposed.clone(),
+                    )
+                })
                 .collect()
         };
         let mut m = build_model(build_state());
@@ -20203,11 +20930,23 @@ mod tests {
         assert_eq!(line_group_cmd(line, "assembly"), Some("scripts/assemble"));
         assert_eq!(line_group_cmd(line, "nobody"), None);
         assert_eq!(m.changes_count("yardr"), (0, 0));
-        for held in ["", "  ", "scripts/assemble", "scripts/assemble --squash"] {
+        for held in ["", "  ", "scripts/assemble", "scripts/a\nscripts/b"] {
             let read = "scripts/assemble";
             assert!(!m.propose("yardr", cmd("assembly"), read, held), "{held:?}");
         }
         assert_eq!(m.changes("yardr").count(), 0);
+        // A command of several words is taken, as one change, which the next
+        // proposal to the same group replaces: a general card files it.
+        assert!(m.propose(
+            "yardr",
+            cmd("assembly"),
+            "scripts/assemble",
+            "scripts/assemble --squash"
+        ));
+        assert_eq!(
+            m.change_of("yardr", &cmd("assembly")).unwrap().proposed,
+            "scripts/assemble --squash"
+        );
         assert!(m.propose(
             "yardr",
             cmd("assembly"),
@@ -20327,20 +21066,26 @@ mod tests {
         // What Propose holds, and what Build's head says of the changes.
         let stands = ["scripts/assemble", "scripts/land"];
         for (typed, held) in [
-            ("", Some(CmdHeld::Blank)),
-            ("   ", Some(CmdHeld::Blank)),
-            ("scripts/assemble --squash", Some(CmdHeld::Several)),
-            ("a\tb", Some(CmdHeld::Several)),
-            (" scripts/assemble ", Some(CmdHeld::Stands)),
-            ("scripts/land", Some(CmdHeld::Stands)),
+            ("", Some(TextHeld::Blank)),
+            ("   ", Some(TextHeld::Blank)),
+            ("a\nb", Some(TextHeld::Lines)),
+            (" scripts/assemble ", Some(TextHeld::Stands)),
+            ("scripts/land", Some(TextHeld::Stands)),
             ("scripts/ship", None),
+            // Several words are taken, and filed as a general card.
+            ("scripts/assemble --squash", None),
+            ("a\tb", None),
         ] {
             assert_eq!(build_cmd_held(typed, &stands), held, "{typed:?}");
         }
-        // Several words are said even where they are what stands.
+        assert!(!build_cmd_general("scripts/assemble"));
+        assert!(!build_cmd_general("  scripts/assemble  "));
+        assert!(build_cmd_general("scripts/assemble --squash"));
+        assert!(build_cmd_general("a\tb"));
+        // A command several words long that stands is still held for it.
         assert_eq!(
             build_cmd_held("scripts/assemble --squash", &["scripts/assemble --squash"]),
-            Some(CmdHeld::Several)
+            Some(TextHeld::Stands)
         );
         for (proposed, filed, words) in [
             (0, 0, "No changes"),
@@ -20352,6 +21097,401 @@ mod tests {
         ] {
             assert_eq!(build_changes_words(proposed, filed), words);
         }
+        // A prompt is keyed by the file it was read in and its digest: a
+        // second edit over the same replaces the first, kept as typed to
+        // its last line break, and another digest is a change of its own.
+        // Propose is held for text that is blank or stands (line breaks as
+        // the field holds them).
+        let path = "/home/jo/.yardr/roles/reviewers.md";
+        let prompted = |text: &str, digest: &str| Line {
+            depot: "yardr".into(),
+            flows: vec![LineFlow {
+                name: "default".into(),
+                source: "store".into(),
+                stages: vec![
+                    LineStage {
+                        stage: "review".into(),
+                        next: vec!["merged".into()],
+                        route: Some(crate::api::LineRoute {
+                            chain: vec![crate::api::LineGroup {
+                                name: "reviewers".into(),
+                                runner: "herdr".into(),
+                                prompt: Some(LinePrompt {
+                                    path: path.into(),
+                                    digest: digest.into(),
+                                    text: text.into(),
+                                    carriable: true,
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    LineStage {
+                        stage: "merged".into(),
+                        route: Some(crate::api::LineRoute {
+                            chain: vec![crate::api::LineGroup {
+                                name: "assembly".into(),
+                                runner: "exec".into(),
+                                cmd: "scripts/assemble".into(),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let prompt = |digest: &str| ChangeKey::Prompt {
+            group: "reviewers".into(),
+            path: path.into(),
+            digest: digest.into(),
+        };
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        m.line_read("yardr", 1, prompted("Review it.\r\n", "aa"));
+        for held in ["", " \n ", "Review it.\n"] {
+            assert!(
+                !m.propose("yardr", prompt("aa"), "Review it.\r\n", held),
+                "{held:?}"
+            );
+        }
+        assert_eq!(m.changes("yardr").count(), 0);
+        assert_eq!(
+            build_prompt_held("Review it.\n", "Review it.\r\n"),
+            Some(TextHeld::Stands)
+        );
+        assert_eq!(build_prompt_held(" ", "x"), Some(TextHeld::Blank));
+        assert_eq!(build_prompt_held("Review it.", "Review it.\n"), None);
+        assert!(m.propose(
+            "yardr",
+            prompt("aa"),
+            "Review it.\r\n",
+            "Review it.\nName the file.\n"
+        ));
+        assert!(m.propose(
+            "yardr",
+            prompt("aa"),
+            "Review it.\r\n",
+            "Review it.\nName the file and the line.\n"
+        ));
+        assert_eq!(m.changes("yardr").count(), 1);
+        let edited = m.change_of("yardr", &prompt("aa")).unwrap().clone();
+        assert_eq!(edited.proposed, "Review it.\nName the file and the line.\n");
+        assert_eq!(edited.over, "Review it.\r\n");
+        assert!(m.propose("yardr", prompt("bb"), "Review.\n", "Review it.\n"));
+        assert_eq!(m.changes("yardr").count(), 2);
+        assert_eq!(m.undo("yardr").map(|change| change.key), Some(prompt("bb")));
+        // The prompt marks every stage its group serves, as a command does,
+        // and the stage of another group is not marked.
+        let line = m.line_read_for("yardr").unwrap().clone();
+        let marked = |m: &Model, at: usize| {
+            m.marked_change("yardr", &line.flows[0].stages[at])
+                .map(|change| change.key.clone())
+        };
+        assert_eq!((marked(&m, 0), marked(&m, 1)), (Some(prompt("aa")), None));
+        // What a Save mails of it is the prompt's mail the Line window's
+        // editor sends, with the file and digest the edit was read over.
+        let mail = build_change_mail("yardr", &edited, &line).unwrap();
+        assert_eq!(
+            mail,
+            line_edit_mail(
+                "yardr",
+                &PromptOwner::Group("reviewers".into()),
+                &LinePrompt {
+                    path: path.into(),
+                    digest: "aa".into(),
+                    ..Default::default()
+                },
+                "Review it.\nName the file and the line.\n"
+            )
+        );
+        assert!(mail.starts_with(&format!(
+            "depot: yardr\ngroup: reviewers\nprompt file: {path}\nprompt digest: aa\n\nReview it."
+        )));
+        // Once mailed, a read of the line judges it as an edit of the Line
+        // window is judged: the prompt that was read stays waiting, a new
+        // prompt of the text proposed landed, and another moved.
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        m.filed("yardr", &sent);
+        assert_eq!(m.changes_count("yardr"), (0, 1));
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
+        m.line_read("yardr", 2, prompted("Review it.\r\n", "aa"));
+        assert_eq!(m.changes_count("yardr"), (0, 1));
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 3));
+        m.line_read(
+            "yardr",
+            3,
+            prompted("Review it.\nName the file and the line.\n", "cc"),
+        );
+        assert_eq!(m.changes("yardr").count(), 0);
+        assert!(m.propose(
+            "yardr",
+            prompt("cc"),
+            "Review it.\nName the file and the line.\n",
+            "Review it.\nNamed.\n"
+        ));
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        m.filed("yardr", &sent);
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
+        m.line_read("yardr", 4, prompted("Something else.\n", "dd"));
+        let moved = m.change_of("yardr", &prompt("cc")).unwrap();
+        assert_eq!(moved.now, ChangeNow::Moved(Some("dd".into())));
+        assert!(!moved.marked());
+        assert_eq!(
+            build_moved_words(moved).as_deref(),
+            Some(
+                "The prompt changed since it was proposed. It read as digest cc when you proposed, and the line reads digest dd now. The yard refuses to approve a card over the old text as stale, so propose again over the text that stands."
+            )
+        );
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 5));
+        m.line_read(
+            "yardr",
+            5,
+            Line {
+                depot: "yardr".into(),
+                ..Default::default()
+            },
+        );
+        m.forget("yardr", None);
+        // Stages added to a flow stand as one change to the flow, over the
+        // stages the yard read, and a second add stands with the first. A
+        // name the yard would refuse, or the flow has, is held.
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        m.line_read("yardr", 1, prompted("Review it.\n", "aa"));
+        let read = m.line_read_for("yardr").unwrap().flows[0].clone();
+        let names = |m: &Model| line_flow_names(&m.build_flow("yardr", &read).stages);
+        assert_eq!(names(&m), "review\nmerged");
+        for held in ["", "security review", "merged", " review "] {
+            assert!(
+                !m.build_add_stage("yardr", &read, "review", held),
+                "{held:?}"
+            );
+        }
+        assert_eq!(m.changes_count("yardr"), (0, 0));
+        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
+        assert_eq!(names(&m), "review\nlint\nmerged");
+        assert!(m.build_add_stage("yardr", &read, "lint", "docs"));
+        assert_eq!(names(&m), "review\nlint\ndocs\nmerged");
+        assert!(!m.build_add_stage("yardr", &read, "docs", "lint"));
+        let one = m.flow_change("yardr", &read).unwrap();
+        assert_eq!(one.over, "review\nmerged");
+        assert_eq!(one.proposed, "review\nlint\ndocs\nmerged");
+        assert_eq!(m.changes_count("yardr"), (1, 0));
+        assert!(m.change_of("yardr", &ChangeKey::of_flow(&read)).is_some());
+        // The change is to the flow of that source and type alone.
+        let other = LineFlow {
+            source: "repo@abcdef0".into(),
+            ..read.clone()
+        };
+        assert!(m.flow_change("yardr", &other).is_none());
+        assert_eq!(
+            line_flow_names(&m.build_flow("yardr", &other).stages),
+            "review\nmerged"
+        );
+        // Undo takes the flow's adds back together, and the flow is as read.
+        assert_eq!(
+            m.undo("yardr").map(|change| change.key),
+            Some(ChangeKey::of_flow(&read))
+        );
+        assert_eq!(names(&m), "review\nmerged");
+        // Mailed, a flow's change stays on the line until a read says: the
+        // flow as it was is waiting, the flow with the stages landed, and
+        // another flow moved.
+        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        m.filed("yardr", &sent);
+        assert_eq!(names(&m), "review\nlint\nmerged");
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
+        m.line_read("yardr", 2, prompted("Review it.\n", "aa"));
+        assert_eq!(m.changes_count("yardr"), (0, 1));
+        let mut landed = prompted("Review it.\n", "aa");
+        landed.flows[0].stages = line_stage_added(&landed.flows[0].stages, "review", "lint");
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 3));
+        m.line_read("yardr", 3, landed);
+        assert_eq!(m.changes("yardr").count(), 0);
+        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        m.filed("yardr", &sent);
+        let mut elsewhere = prompted("Review it.\n", "aa");
+        elsewhere.flows[0].stages = line_stage_added(&elsewhere.flows[0].stages, "merged", "ship");
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
+        m.line_read("yardr", 4, elsewhere);
+        let moved = m.change_of("yardr", &ChangeKey::of_flow(&read)).unwrap();
+        assert_eq!(
+            moved.now,
+            ChangeNow::Moved(Some("review\nmerged\nship".into()))
+        );
+        assert_eq!(names(&m), "review\nmerged");
+        assert_eq!(
+            build_moved_words(moved).as_deref(),
+            Some(
+                "The flow default changed since a stage was added to it. It read review, merged when you proposed review, lint, merged, and the line reads review, merged, ship now. The yard refuses to set a flow over the old stages as stale, so add the stage again over the stages that stand."
+            )
+        );
+        // What the card of each change reads is drawn from the line in the
+        // yard's own words, with the change as the box shows it, a line
+        // either side of what changes.
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        m.line_read("yardr", 1, prompted("a\nb\nc\nd\ne\nf\n", "aa"));
+        let read = m.line_read_for("yardr").unwrap().flows[0].clone();
+        assert!(m.propose(
+            "yardr",
+            ChangeKey::Cmd("assembly".into()),
+            "scripts/assemble",
+            "scripts/land"
+        ));
+        assert!(m.propose(
+            "yardr",
+            prompt("aa"),
+            "a\nb\nc\nd\ne\nf\n",
+            "a\nb\nc\nd\nX\ne\nf\n"
+        ));
+        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
+        let to_file = m.build_to_file("yardr");
+        assert_eq!(to_file.len(), 3);
+        let line = m.line_read_for("yardr").unwrap().clone();
+        let cards = build_cards("yardr", &to_file, &line);
+        assert_eq!(cards.len(), 3);
+        let (cmd_card, prompt_card, flow_card) = (&cards[0], &cards[1], &cards[2]);
+        assert_eq!(
+            cmd_card.weight.as_deref(),
+            Some(
+                "WEIGHTY · code: its command of the group assembly, which each session the yard starts for it then runs as the card shows"
+            )
+        );
+        assert_eq!(cmd_card.question, "Change what assembly runs?");
+        assert_eq!(
+            cmd_card.context,
+            ["The merged stage runs this command in the depot, as sh -c, when a bead enters it."]
+        );
+        assert_eq!(
+            cmd_card.command,
+            "yardr group set assembly cmd=scripts/land"
+        );
+        assert_eq!(
+            cmd_card.rows,
+            [
+                DiffRow::Line(LineDiff::Removed("scripts/assemble\n".into())),
+                DiffRow::Line(LineDiff::Added("scripts/land\n".into())),
+            ]
+        );
+        assert_eq!(
+            cmd_card.words,
+            "its command, as it stands and as it would be"
+        );
+        assert_eq!(
+            prompt_card.weight.as_deref(),
+            Some(
+                "WEIGHTY · code: its prompt of the group reviewers, which each session the yard starts for it then runs as the card shows"
+            )
+        );
+        assert_eq!(prompt_card.question, "Change the prompt of reviewers?");
+        assert_eq!(
+            prompt_card.command,
+            "yardr group set reviewers prompt=<file>"
+        );
+        assert_eq!(prompt_card.words, "0 lines taken out, 1 line put in");
+        // A line either side of the change, and the rest counted.
+        assert_eq!(
+            prompt_card.rows,
+            [
+                DiffRow::Folded(3),
+                DiffRow::Line(LineDiff::Same("d\n".into())),
+                DiffRow::Line(LineDiff::Added("X\n".into())),
+                DiffRow::Line(LineDiff::Same("e\n".into())),
+                DiffRow::Line(LineDiff::Same("f\n".into())),
+            ]
+        );
+        assert_eq!(
+            flow_card.weight.as_deref(),
+            Some(
+                "WEIGHTY · code: the stages of the flow default, which every bead that follows it then travels as the card shows"
+            )
+        );
+        assert_eq!(flow_card.question, "Add lint to default?");
+        assert_eq!(flow_card.command, "yardr flow set default");
+        assert_eq!(
+            flow_card.strip,
+            Some((
+                vec!["review".into(), "lint".into(), "merged".into()],
+                vec![1]
+            ))
+        );
+        assert_eq!(flow_card.words, "0 lines taken out, 1 line put in");
+        assert_eq!(
+            flow_card.rows,
+            [
+                DiffRow::Line(LineDiff::Same("review\n".into())),
+                DiffRow::Line(LineDiff::Added("lint\n".into())),
+                DiffRow::Line(LineDiff::Same("merged\n".into())),
+            ]
+        );
+        assert_eq!(
+            flow_card.does,
+            [
+                "Its stages stand in the order review, merged now; on approval they stand review, lint, merged.",
+                "Stages added: lint. A stage added on this card stands in the flow with no stage file.",
+                "No move leads to it and none leaves it yet, so the flow brings no bead to it until a move is made.",
+            ]
+        );
+        // A command of several words is a general card, which the yard
+        // words by its own sentences: unchecked, no way back, good for an
+        // hour, the words numbered with their lengths.
+        assert!(m.propose(
+            "yardr",
+            ChangeKey::Cmd("assembly".into()),
+            "scripts/assemble",
+            "scripts/assemble --squash"
+        ));
+        let general = build_card(
+            "yardr",
+            m.change_of("yardr", &ChangeKey::Cmd("assembly".into()))
+                .unwrap(),
+            &line,
+        )
+        .unwrap();
+        assert_eq!(
+            general.weight.as_deref(),
+            Some(
+                "WEIGHTY · code: a yardr command no card fits, shown whole and unchecked: yardr group set assembly 'cmd=scripts/assemble --squash'"
+            )
+        );
+        assert_eq!(
+            general.command,
+            "yardr group set assembly 'cmd=scripts/assemble --squash'"
+        );
+        assert!(
+            general.context[0].starts_with("No group set card carries a command of several words")
+        );
+        assert_eq!(
+            &general.does[1..],
+            [
+                "The yard has not checked this command: approving runs it as typed, as the operator.",
+                "No way back is shown: nothing here says how to undo it.",
+                "It is good for an hour from when it is filed.",
+                "What the command prints is told to the asker.",
+                "1: (5) group",
+                "2: (3) set",
+                "3: (8) assembly",
+                "4: (29) cmd=scripts/assemble --squash",
+            ]
+        );
+        // The prompt a card can carry is the card's; a group the line does
+        // not read has its card and mail all the same, from what it holds.
+        assert_eq!(build_names(&["a"]), "a");
+        assert_eq!(build_names(&["a", "b"]), "a and b");
+        assert_eq!(build_names(&["a", "b", "c"]), "a, b and c");
         // Seats are the limit with how many live sessions hold, and
         // none where the yard serves neither.
         assert_eq!(
@@ -20635,11 +21775,15 @@ mod tests {
         };
         let one = change("assembly", "scripts/assemble", "scripts/land");
         let two = change("checks", "scripts/test", "scripts/check");
-        assert_eq!(build_save_mail("yardr", std::slice::from_ref(&one)), land);
-        let both = build_save_mail("yardr", &[one.clone(), two.clone()]);
-        assert!(
-            both.starts_with("depot: yardr\n2 changes to the line, each its own card to file.\n\n")
+        let none = Line::default();
+        assert_eq!(
+            build_save_mail("yardr", std::slice::from_ref(&one), &none),
+            land
         );
+        let both = build_save_mail("yardr", &[one.clone(), two.clone()], &none);
+        assert!(both.starts_with(
+            "depot: yardr\n2 changes to the line, each filed on its own, as its own part below says.\n\n"
+        ));
         assert!(both.contains(&land));
         assert!(both.contains(&line_cmd_mail(
             "yardr",
@@ -20649,12 +21793,65 @@ mod tests {
         )));
         assert_eq!(both.matches("File the group set card").count(), 2);
         assert_eq!(
-            build_filed_words(std::slice::from_ref(&one)),
+            build_filed_words("yardr", std::slice::from_ref(&one)),
             "Mailed the yardmaster to file the group set card for the command of group assembly. The card will stand in Decide; this window approves nothing."
         );
         assert_eq!(
-            build_filed_words(&[one, two]),
+            build_filed_words("yardr", &[one, two]),
             "Mailed the yardmaster to file 2 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
+        );
+        // A command of several words is a general card: one `G:` line for
+        // each word of `group set <group> cmd=<the whole line>`, the command
+        // one word of them, in that order and no others.
+        let general = line_cmd_mail(
+            "yardr",
+            "assembly",
+            "scripts/assemble",
+            "scripts/assemble --squash",
+        );
+        assert!(general.starts_with(
+            "depot: yardr\ngroup: assembly\ncmd as read: scripts/assemble\ncmd proposed: scripts/assemble --squash\n\nFile a general card for this command"
+        ));
+        assert!(!general.contains("File the group set card"));
+        assert!(
+            general
+                .ends_with("\n\nG: group\nG: set\nG: assembly\nG: cmd=scripts/assemble --squash\n")
+        );
+        assert_eq!(general.matches("\nG: ").count(), 4);
+        // The words carry the command whole, spaces and all, as one.
+        assert_eq!(
+            build_cmd_words("assembly", "scripts/assemble --squash"),
+            ["group", "set", "assembly", "cmd=scripts/assemble --squash"]
+        );
+        let mut several = change("assembly", "scripts/assemble", "scripts/assemble --squash");
+        assert_eq!(
+            build_change_mail("yardr", &several, &none).as_deref(),
+            Some(general.as_str())
+        );
+        assert_eq!(
+            build_filed_words("yardr", std::slice::from_ref(&several)),
+            "Mailed the yardmaster to file a general card for the command of group assembly, which shows it whole and unchecked. The card will stand in Decide; this window approves nothing."
+        );
+        several.proposed = "scripts/land".into();
+        assert!(
+            build_change_mail("yardr", &several, &none)
+                .unwrap()
+                .contains("File the group set card")
+        );
+        // A terminal takes a command as the yard's cards print it: a word
+        // with a space, a bracket, a semicolon, a parenthesis or a quote is
+        // single-quoted, the rest bare.
+        assert_eq!(
+            line_typed_command(&["group", "set", "assembly", "cmd=scripts/assemble --squash"]),
+            "yardr group set assembly 'cmd=scripts/assemble --squash'"
+        );
+        assert_eq!(
+            line_typed_command(&["group", "set", "a", "cmd=it's"]),
+            "yardr group set a 'cmd=it'\\''s'"
+        );
+        assert_eq!(
+            line_typed_command(&["group", "set", "assembly", "cmd=scripts/land"]),
+            "yardr group set assembly cmd=scripts/land"
         );
         // A flow copied from a line says what the flow card says of it,
         // copied verbatim from yardr's `flowPackWords`: the line and the
@@ -20796,6 +21993,168 @@ mod tests {
             line_removal_refused("new", &[], 2),
             "Remove files nothing: 2 beads standing in new. Move them out first."
         );
+        // Where a stage added to a flow is filed follows the flow's source:
+        // the flow card on a store flow and on a pack's, the depot bead's
+        // mail on a repository flow, none on a directory flow (the folder's
+        // file) or a type's flow, which this window does not edit.
+        for (source, flow_type, door) in [
+            ("store", "", FlowDoor::Card),
+            ("pack starter", "", FlowDoor::Card),
+            ("repo@abcdef0", "", FlowDoor::Bead),
+            ("repo (directory)", "", FlowDoor::Closed),
+            ("future source", "", FlowDoor::Closed),
+            ("store", "task", FlowDoor::Closed),
+            ("repo@abcdef0", "task", FlowDoor::Closed),
+        ] {
+            assert_eq!(flow_door(flow_type, source), door, "{source} {flow_type}");
+        }
+        let flow_from = |name: &str, source: &str| LineFlow {
+            name: name.into(),
+            source: source.into(),
+            stages: stages.clone(),
+            ..Default::default()
+        };
+        let (store, pack, repo, dir) = (
+            flow_from("default", "store"),
+            flow_from("managed", "pack starter"),
+            flow_from("repo", "repo@abcdef0"),
+            flow_from("notes", "repo (directory)"),
+        );
+        let doors = Line {
+            depot: "yardr".into(),
+            flows: vec![store.clone(), pack.clone(), repo.clone(), dir.clone()],
+            ..Default::default()
+        };
+        let add_to = |flow: &LineFlow| {
+            let proposed = line_stage_added(&flow.stages, "new", "check");
+            Change {
+                depot: "yardr".into(),
+                key: ChangeKey::of_flow(flow),
+                over: line_flow_names(&flow.stages),
+                proposed: line_flow_names(&proposed),
+                now: ChangeNow::Proposed,
+            }
+        };
+        assert_eq!(add_to(&store).over, "new\nreview\nmerged");
+        assert_eq!(add_to(&store).proposed, "new\ncheck\nreview\nmerged");
+        assert_eq!(add_to(&store).key.door(), Some(FlowDoor::Card));
+        assert_eq!(add_to(&repo).key.door(), Some(FlowDoor::Bead));
+        assert_eq!(add_to(&dir).key.door(), Some(FlowDoor::Closed));
+        assert_eq!(ChangeKey::Cmd("assembly".into()).door(), None);
+        let added = line_stage_added(&stages, "new", "check");
+        // The store's flow, and a pack's, are filed by the flow card, over
+        // the whole flow with the stage in it.
+        for flow in [&store, &pack] {
+            assert_eq!(
+                build_change_mail("yardr", &add_to(flow), &doors),
+                Some(line_flow_mail("yardr", &flow.name, &line_flow_json(&added)))
+            );
+        }
+        assert!(
+            build_change_mail("yardr", &add_to(&store), &doors)
+                .unwrap()
+                .contains("\"stages\":[\"new\",\"check\",\"review\",\"merged\"]")
+        );
+        // A repository flow's is the depot bead's mail over the flow file,
+        // which says the stage has no moves, and a directory flow's is none.
+        let bead = build_change_mail("yardr", &add_to(&repo), &doors).unwrap();
+        assert_eq!(
+            bead,
+            line_flow_bead_mail(
+                "yardr",
+                "repo",
+                ".yardr/flows/repo.flow",
+                &line_flow_file_text(&added),
+                None
+            )
+        );
+        assert!(bead.contains("# stage check: added here, with no moves yet\n"));
+        assert!(bead.contains("flow file: .yardr/flows/repo.flow"));
+        assert_eq!(build_change_mail("yardr", &add_to(&dir), &doors), None);
+        // A flow the line no longer reads has no mail, nor a card; Save
+        // mails the rest.
+        let gone = flow_from("elsewhere", "store");
+        assert_eq!(build_change_mail("yardr", &add_to(&gone), &doors), None);
+        assert!(build_card("yardr", &add_to(&gone), &doors).is_none());
+        let mailed = build_save_mail("yardr", &[add_to(&gone), add_to(&store)], &doors);
+        assert!(
+            mailed.starts_with("depot: yardr\nflow: default\n"),
+            "{mailed}"
+        );
+        assert_eq!(
+            build_filed_words("yardr", &[add_to(&store)]),
+            "Mailed the yardmaster to file the flow card for flow default. The card will stand in Decide; this window approves nothing."
+        );
+        assert_eq!(
+            build_filed_words("yardr", &[add_to(&repo)]),
+            "Mailed the yardmaster to file a bead in depot yardr for flow repo. It travels the depot's own flow and lands through its review; this window approves nothing."
+        );
+        assert_eq!(
+            build_filed_words("yardr", &[add_to(&store), add_to(&repo)]),
+            "Mailed the yardmaster to file 2 changes of the line, a bead in depot yardr among them. The cards will stand in Decide, and the bead lands through its review; this window approves nothing."
+        );
+        // The stages that stand and the stages added to them are laid
+        // together as the track shows them: the stage where it was put,
+        // with no moves, once, even where the read has it already.
+        let shown = build_flow_added(&store, &add_to(&store));
+        assert_eq!(line_flow_names(&shown), "new\ncheck\nreview\nmerged");
+        assert!(shown[1].next.is_empty() && shown[1].route.is_none());
+        assert_eq!(shown[0].next, ["review"]);
+        assert_eq!(build_flow_new(&add_to(&store)), ["check"]);
+        assert_eq!(
+            line_flow_names(&build_flow_added(
+                &LineFlow {
+                    stages: added.clone(),
+                    ..store.clone()
+                },
+                &add_to(&store)
+            )),
+            "new\ncheck\nreview\nmerged"
+        );
+        // A stage added after one added is put after it, and what the flow
+        // lost since leaves the stage at its end.
+        let mut twice = add_to(&store);
+        twice.proposed = "new\ncheck\nlint\nreview\nmerged".into();
+        assert_eq!(
+            line_flow_names(&build_flow_added(&store, &twice)),
+            "new\ncheck\nlint\nreview\nmerged"
+        );
+        assert_eq!(build_flow_new(&twice), ["check", "lint"]);
+        // What the flow lost since is not put back, and a stage added after
+        // it goes to the flow's end.
+        twice.proposed = "new\nreview\nlint\nmerged".into();
+        let lost = LineFlow {
+            stages: vec![stages[0].clone(), stages[2].clone()],
+            ..store.clone()
+        };
+        assert_eq!(
+            line_flow_names(&build_flow_added(&lost, &twice)),
+            "new\nmerged\nlint"
+        );
+        // A stage's name is held where it is blank, breaks the yard's rule
+        // or one of the flow's stages has it.
+        for (typed, held) in [
+            ("", Some(StageNameHeld::Blank)),
+            ("  ", Some(StageNameHeld::Blank)),
+            ("security review", Some(StageNameHeld::Malformed)),
+            ("-lint", Some(StageNameHeld::Malformed)),
+            ("l\u{ed}nt", Some(StageNameHeld::Malformed)),
+            ("review", Some(StageNameHeld::Taken)),
+            (" review ", Some(StageNameHeld::Taken)),
+            ("lint", None),
+            ("security-review", None),
+            ("a.b_c/d", None),
+            ("7th", None),
+        ] {
+            assert_eq!(build_stage_held(typed, &stages), held, "{typed:?}");
+        }
+        assert_eq!(
+            STAGE_NAME_RULE,
+            "A stage's name is letters, digits and . _ / -, and starts with a letter or a digit."
+        );
+        assert_eq!(line_flow_file("repo"), ".yardr/flows/repo.flow");
+        assert_eq!(build_change_words(1, 2), "1 line taken out, 2 lines put in");
+        assert_eq!(build_change_words(0, 1), "0 lines taken out, 1 line put in");
         assert_eq!(line_day("2026-11-14T09:30:00Z"), "14 Nov");
         // Last change follows the representative rule alone: a change
         // of the other rule says nothing of it, and its serving

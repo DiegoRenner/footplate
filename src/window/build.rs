@@ -26,21 +26,22 @@ use super::ask::card_button;
 use super::line::filed_said;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
-    BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_SHEET_HIGH, BUILD_TILE_HIGH,
-    BUILD_TILE_LEAST, BUILD_TILE_WIDE, BUILD_TILES_WIDE, BuildHead, build_floor, build_head,
-    build_levels, build_margin, build_name_budget, build_notch, build_panel_inner, build_room,
-    build_sheet_wide, build_track, build_who_budget, build_widths,
+    BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PLUS, BUILD_PLUS_HALO,
+    BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, BUILD_TILES_WIDE,
+    BuildHead, build_floor, build_head, build_levels, build_margin, build_name_budget, build_notch,
+    build_panel_inner, build_room, build_sheet_wide, build_track, build_who_budget, build_widths,
 };
-use super::stagefile::StageAt;
+use super::stagefile::{StageAt, change_box};
 use super::ui::{
-    bot_glyph, field, link_word, person_glyph, select_field, select_list, select_option, shorten,
-    small_button, terminal_glyph_at,
+    bot_glyph, field, link_word, person_glyph, plus_glyph, select_field, select_list,
+    select_option, shorten, small_button, terminal_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
 use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage};
 use crate::input;
 use crate::model::{
-    self, BuildStop, Change, ChangeKey, ChangeNow, CmdHeld, FlowView, Model, Selected,
+    self, BuildCard, BuildStop, Change, ChangeKey, ChangeNow, FlowDoor, FlowView, Model,
+    PromptOwner, Selected, StageNameHeld, TextHeld,
 };
 use crate::select;
 use crate::theme::{
@@ -66,6 +67,29 @@ pub(crate) type BuildOpen = (String, String, String);
 pub(crate) struct BuildCmd {
     pub(crate) depot: String,
     pub(crate) group: String,
+    pub(crate) field: Entity<input::Line>,
+}
+
+/// Build's prompt editor: the depot, flow (name and type) and group whose
+/// prompt it proposes a change to, the prompt as the read named it when it
+/// opened (what the change is over, and what a later read is compared with)
+/// and the field the text is typed in.
+pub(crate) struct BuildPrompt {
+    pub(crate) depot: String,
+    pub(crate) flow: String,
+    pub(crate) flow_type: String,
+    pub(crate) group: String,
+    pub(crate) over: LinePrompt,
+    pub(crate) field: Entity<input::Line>,
+}
+
+/// The naming of a stage a "+" was pressed for: the depot and flow, the
+/// stage the new one will stand after, and the field its name is typed in.
+pub(crate) struct BuildPlus {
+    pub(crate) depot: String,
+    pub(crate) flow: String,
+    pub(crate) flow_type: String,
+    pub(crate) after: String,
     pub(crate) field: Entity<input::Line>,
 }
 
@@ -106,6 +130,9 @@ impl Footplate {
             self.build_open.clear();
             self.build_whole.clear();
             self.build_cmd = None;
+            self.build_prompt = None;
+            self.build_plus = None;
+            self.build_cards = None;
         }
         self.build_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.change(cx, |m| m.set_flow_view(view));
@@ -136,12 +163,22 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether the focus is in Build's command field: its keys are text, as
-    /// the prompt editor's are.
-    pub(crate) fn build_cmd_focused(&self, window: &Window, cx: &App) -> bool {
+    /// Whether the focus is in one of Build's fields (the command's, the
+    /// prompt's or a new stage's name): its keys are text, as the Line
+    /// window's prompt editor's are.
+    pub(crate) fn build_field_focused(&self, window: &Window, cx: &App) -> bool {
+        let focused = |field: &Entity<input::Line>| field.focus_handle(cx).is_focused(window);
         self.build_cmd
             .as_ref()
-            .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
+            .is_some_and(|edit| focused(&edit.field))
+            || self
+                .build_prompt
+                .as_ref()
+                .is_some_and(|edit| focused(&edit.field))
+            || self
+                .build_plus
+                .as_ref()
+                .is_some_and(|edit| focused(&edit.field))
     }
 
     /// The command the line was read with for `group` and the one the line
@@ -231,7 +268,9 @@ impl Footplate {
     }
 
     /// Undo: takes back the newest change of the depot that is not mailed.
+    /// The view of the cards a Save laid out is of what stood, so it goes.
     fn build_undo(&mut self, depot: &str, cx: &mut Context<Self>) {
+        self.build_cards = None;
         let depot = depot.to_string();
         self.change(cx, move |m| {
             m.undo(&depot);
@@ -239,22 +278,39 @@ impl Footplate {
         });
     }
 
-    /// Save: mails the yardmaster once with every change of the depot that
-    /// is not mailed yet, and asks for no more than that: each becomes its
-    /// own card in Decide, which this window approves none of. The mail
-    /// goes through the Line window's filing, with its words and its guards.
+    /// Save: lays out the cards the changes of the depot that are not
+    /// mailed will ask the yardmaster for, in a view over the pane, and
+    /// mails nothing: the mail goes from there (`build_mail`).
     fn build_save(&mut self, depot: &str, cx: &mut Context<Self>) {
-        let changes: Vec<Change> = self.model.as_ref().map_or(Vec::new(), |m| {
-            m.changes(depot)
-                .filter(|change| change.now == ChangeNow::Proposed)
-                .cloned()
-                .collect()
-        });
+        let any = self
+            .model
+            .as_ref()
+            .is_some_and(|m| !m.build_to_file(depot).is_empty());
+        if any {
+            self.build_cards = Some(depot.to_string());
+            cx.notify();
+        }
+    }
+
+    /// Mail the yardmaster, from the view of the cards: mails once with
+    /// every change of the depot that is not mailed yet, and asks for no
+    /// more than that: each becomes its own card in Decide (or, for a
+    /// repository flow, a bead in the depot), which this window approves none
+    /// of. The mail goes through the Line window's filing, with its words
+    /// and its guards, and the view closes once it has gone.
+    fn build_mail(&mut self, depot: &str, cx: &mut Context<Self>) {
+        let changes: Vec<Change> = self
+            .model
+            .as_ref()
+            .map_or(Vec::new(), |m| m.build_to_file(depot));
+        let Some(line) = self.model.as_ref().and_then(|m| m.line_read_for(depot)) else {
+            return;
+        };
         if changes.is_empty() {
             return;
         }
-        let mail = model::build_save_mail(depot, &changes);
-        let words = model::build_filed_words(&changes);
+        let mail = model::build_save_mail(depot, &changes, line);
+        let words = model::build_filed_words(depot, &changes);
         self.file_line_mail(
             depot.to_string(),
             String::new(),
@@ -264,6 +320,225 @@ impl Footplate {
             changes,
             cx,
         );
+    }
+
+    /// Close, on the view of the cards: nothing was mailed, and the changes
+    /// stand on the line as they did.
+    fn build_close_cards(&mut self, cx: &mut Context<Self>) {
+        self.build_cards = None;
+        cx.notify();
+    }
+
+    /// The prompt text an editor opens over for `group`'s prompt as the
+    /// read named it: the text of the change that stands on it, on the line
+    /// or mailed and waiting, else the text the line read.
+    fn build_prompt_shown(&self, depot: &str, group: &str, prompt: &LinePrompt) -> String {
+        let key = ChangeKey::Prompt {
+            group: group.to_string(),
+            path: prompt.path.clone(),
+            digest: prompt.digest.clone(),
+        };
+        self.model
+            .as_ref()
+            .and_then(|m| m.change_of(depot, &key))
+            .filter(|change| change.marked())
+            .map_or_else(|| prompt.text.clone(), |change| change.proposed.clone())
+    }
+
+    /// Edit on a prompt a card can carry: opens the editor, in a sheet over
+    /// the pane, over `prompt` as the read named it, with the text that
+    /// stands in the field and the focus in it. One stands at a time: Edit
+    /// on the open one only takes the focus back.
+    pub(crate) fn build_edit_prompt(
+        &mut self,
+        flow: (&str, &str, &str),
+        group: &str,
+        prompt: &LinePrompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (depot, flow, flow_type) = flow;
+        if let Some(open) = self
+            .build_prompt
+            .as_ref()
+            .filter(|open| open.depot == depot && open.group == group)
+        {
+            window.focus(&open.field.focus_handle(cx));
+            return;
+        }
+        let shown = self.build_prompt_shown(depot, group, prompt);
+        let field = cx.new(input::Line::editor);
+        field.update(cx, |line, cx| {
+            line.set_text(&shown, cx);
+            // The text is read from its top, not from its end.
+            line.set_cursor(0, cx);
+        });
+        // Propose is dim while there is nothing to propose: drawn again with
+        // what is typed.
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        window.focus(&field.focus_handle(cx));
+        self.build_prompt = Some(BuildPrompt {
+            depot: depot.to_string(),
+            flow: flow.to_string(),
+            flow_type: flow_type.to_string(),
+            group: group.to_string(),
+            over: prompt.clone(),
+            field,
+        });
+        // The sheet opens at its top, however far down the page its button
+        // was.
+        self.decision.set_offset(gpui::point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    /// Whether the line as read says the prompt `edit` was opened over is
+    /// another now, or gone. A line not read at the moment says nothing.
+    fn build_prompt_moved(&self, edit: &BuildPrompt) -> bool {
+        let Some(line) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.line_read_for(&edit.depot))
+        else {
+            return false;
+        };
+        model::line_prompt_of(line, &PromptOwner::Group(edit.group.clone()))
+            .is_none_or(|now| model::line_prompt_moved(&edit.over, now))
+    }
+
+    /// Why Propose is held for `typed` in `edit`: it is blank, or is the
+    /// text the line read or the text a change on it already proposes.
+    fn build_prompt_held(&self, edit: &BuildPrompt, typed: &str) -> Option<TextHeld> {
+        model::build_prompt_held(typed, &edit.over.text).or_else(|| {
+            let held = self.build_prompt_shown(&edit.depot, &edit.group, &edit.over);
+            (typed == held).then_some(TextHeld::Stands)
+        })
+    }
+
+    /// Propose, on the prompt's sheet: puts the text typed on the line as a
+    /// change over the prompt as read, marked proposed, and shuts the sheet.
+    /// Held while the text is blank or stands, and while the prompt has moved
+    /// under the editor, and then nothing changes.
+    pub(crate) fn build_propose_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.build_prompt.as_ref() else {
+            return;
+        };
+        let typed = edit.field.read(cx).text().to_string();
+        if self.build_prompt_moved(edit) || self.build_prompt_held(edit, &typed).is_some() {
+            return;
+        }
+        let key = ChangeKey::Prompt {
+            group: edit.group.clone(),
+            path: edit.over.path.clone(),
+            digest: edit.over.digest.clone(),
+        };
+        let (depot, over) = (edit.depot.clone(), edit.over.text.clone());
+        self.build_prompt = None;
+        window.focus(&self.focus.clone());
+        self.change(cx, move |m| {
+            m.propose(&depot, key, &over, &typed);
+            Vec::new()
+        });
+    }
+
+    /// Cancel, on the prompt's sheet: shuts it, and what was typed goes with
+    /// it.
+    fn build_cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.build_prompt.take().is_some() {
+            window.focus(&self.focus.clone());
+        }
+        cx.notify();
+    }
+
+    /// A press on a "+": asks for the name of a stage to stand after `after`
+    /// in `flow` (depot, name and type), in a row under the track, with the
+    /// focus in its field. A press on the one that asks only takes the focus
+    /// back, and one on another moves the question there.
+    fn build_press_plus(
+        &mut self,
+        flow: (&str, &str, &str),
+        after: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (depot, flow, flow_type) = flow;
+        if let Some(open) = self.build_plus.as_ref().filter(|open| {
+            open.depot == depot
+                && open.flow == flow
+                && open.flow_type == flow_type
+                && open.after == after
+        }) {
+            window.focus(&open.field.focus_handle(cx));
+            return;
+        }
+        let field = cx.new(input::Line::new);
+        // Add is dim while the name is held: drawn again with what is typed.
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        // Enter adds, where Add is not held.
+        cx.subscribe(&field, |this, _, _: &input::Submitted, cx| {
+            this.build_add_plus(cx)
+        })
+        .detach();
+        window.focus(&field.focus_handle(cx));
+        self.build_plus = Some(BuildPlus {
+            depot: depot.to_string(),
+            flow: flow.to_string(),
+            flow_type: flow_type.to_string(),
+            after: after.to_string(),
+            field,
+        });
+        cx.notify();
+    }
+
+    /// The flow `plus` asks a name for, as the yard read it, and what the
+    /// name typed is held for against the line as it shows now.
+    fn build_plus_state(
+        &self,
+        plus: &BuildPlus,
+        cx: &App,
+    ) -> Option<(LineFlow, String, Option<StageNameHeld>)> {
+        let model = self.model.as_ref()?;
+        let read = model
+            .line_read_for(&plus.depot)?
+            .flows
+            .iter()
+            .find(|flow| flow.name == plus.flow && flow.flow_type == plus.flow_type)?;
+        let typed = plus.field.read(cx).text().to_string();
+        let held = model::build_stage_held(&typed, &model.build_flow(&plus.depot, read).stages);
+        Some((read.clone(), typed, held))
+    }
+
+    /// Add, on the naming of a stage: puts the stage on the line where the
+    /// "+" was, as a change to the flow, marked proposed, and shuts the
+    /// question. Held while the name is blank, breaks the yard's rule for
+    /// a stage's name or is a stage's of the flow, and then nothing changes.
+    fn build_add_plus(&mut self, cx: &mut Context<Self>) {
+        let Some(plus) = self.build_plus.as_ref() else {
+            return;
+        };
+        let Some((read, typed, None)) = self.build_plus_state(plus, cx) else {
+            return;
+        };
+        let (depot, after) = (plus.depot.clone(), plus.after.clone());
+        self.build_plus = None;
+        // The field held the focus and is not drawn any more: esc is the
+        // window's.
+        let (focus, handle) = (self.focus.clone(), self.handle);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+        });
+        self.change(cx, move |m| {
+            m.build_add_stage(&depot, &read, &after, &typed);
+            Vec::new()
+        });
+    }
+
+    /// Cancel, on the naming of a stage: shuts the question, and what was
+    /// typed goes with it.
+    fn build_cancel_plus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.build_plus.take().is_some() {
+            window.focus(&self.focus.clone());
+        }
+        cx.notify();
     }
 
     /// Read again: reads the depot's line again, as the Line window's
@@ -290,8 +565,8 @@ impl Footplate {
 
     /// Build's changes in its head: how many wait for Save (else how many
     /// were mailed and wait in Decide, else none), and where any wait for
-    /// Save, Undo, which takes back the newest, and Save, which mails the
-    /// yardmaster once with all of them.
+    /// Save, Undo, which takes back the newest, and Save, which lays out the
+    /// cards the yardmaster will be asked for before one mail files them.
     pub(crate) fn build_changes(
         &self,
         model: &Model,
@@ -359,7 +634,7 @@ impl Footplate {
         Some(
             filed_said(
                 "build filed",
-                &model::build_filed_words(&filed),
+                &model::build_filed_words(depot, &filed),
                 answer,
                 palette,
             )
@@ -522,6 +797,23 @@ impl Footplate {
         };
 
         let floor = build_floor(pane, rem);
+        // The flow as the line shows it: as the yard read it, with the
+        // stages added to it that are on the line or mailed and waiting for
+        // their card, each where it was put.
+        let read = flow;
+        let shown = model.build_flow(depot, read);
+        let flow: &LineFlow = &shown;
+        let added: Vec<String> = model
+            .flow_change(depot, read)
+            .map(|change| {
+                model::build_flow_new(change)
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // A "+" stands where a card or a bead can be filed for the flow.
+        let adds = model::line_flow_door(flow) != FlowDoor::Closed;
         let key = model::line_flow_key(flow);
         let open: HashSet<String> = self
             .build_open
@@ -536,6 +828,8 @@ impl Footplate {
             .count();
         let name = build_name(flow, folded, palette);
         let filed = self.build_filed(model, depot, palette, cx);
+        let moved = self.build_flow_moved(model, depot, read, palette, cx);
+        let naming = self.build_naming(depot, flow, pane, palette, cx);
         let editing = self.stage_edit.as_ref().map(|edit| &edit.at).filter(|at| {
             at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type
         });
@@ -550,16 +844,28 @@ impl Footplate {
                     .iter()
                     .position(|stage| stage.stage == pick.stage)
             });
-        if let Some(at) = editing {
+        // The layer over the pane, where one stands: the stage file's
+        // editor, the prompt's, or the cards a Save laid out. One stands at
+        // a time, since each is a layer that takes the presses.
+        let prompting = self.build_prompt.as_ref().filter(|edit| {
+            edit.depot == depot && edit.flow == flow.name && edit.flow_type == flow.flow_type
+        });
+        let sheet: Option<AnyElement> = if let Some(at) = editing {
+            Some(self.build_sheet(at, flow, floor, pane, palette, cx))
+        } else if let Some(edit) = prompting {
+            Some(self.build_prompt_sheet(edit, flow, floor, pane, palette, cx))
+        } else if self.build_cards.as_deref() == Some(depot) {
+            self.build_cards_sheet(model, depot, line, floor, pane, palette, cx)
+        } else {
+            None
+        };
+        if let Some(sheet) = sheet {
             // The editor is a layer over this pane, as Feedback is over the
             // window: the flow's name stays above it, and its track, panel
             // and other flows stand under it until Cancel or a save.
-            let sheet = self.build_sheet(at, flow, floor, pane, palette, cx);
             if floor {
-                let place = flow
-                    .stages
-                    .iter()
-                    .position(|stage| stage.stage == at.stage)
+                let place = editing
+                    .and_then(|at| flow.stages.iter().position(|stage| stage.stage == at.stage))
                     .or(picked);
                 let body = body.relative().overflow_hidden();
                 let body = match place {
@@ -572,9 +878,23 @@ impl Footplate {
             }
 
             let mut content =
-                div().relative().flex_1().min_h_0().flex().flex_col().child(
-                    self.build_row(depot, flow, &key, &stops, floor, pane, rem, palette, cx),
-                );
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.build_row(
+                        depot,
+                        flow,
+                        (&key, adds, &added),
+                        &stops,
+                        floor,
+                        pane,
+                        rem,
+                        palette,
+                        cx,
+                    ));
             if let Some(place) = picked {
                 let track = build_track(pane, rem, stops.len());
                 let stop = stops
@@ -604,6 +924,7 @@ impl Footplate {
             return body
                 .child(name)
                 .children(filed)
+                .children(moved)
                 .child(content)
                 .into_any_element();
         }
@@ -616,8 +937,19 @@ impl Footplate {
                 .child(self.build_page(depot, flow, place, pane, rem, palette, cx))
                 .into_any_element();
         }
-        let mut body = body.child(name).children(filed);
-        body = body.child(self.build_row(depot, flow, &key, &stops, floor, pane, rem, palette, cx));
+        let mut body = body.child(name).children(filed).children(moved);
+        body = body.child(self.build_row(
+            depot,
+            flow,
+            (&key, adds, &added),
+            &stops,
+            floor,
+            pane,
+            rem,
+            palette,
+            cx,
+        ));
+        body = body.children(naming);
         if let Some(place) = picked {
             // The notch points at the stop the stage stands in, wherever
             // the track is scrolled to.
@@ -660,7 +992,7 @@ impl Footplate {
         &self,
         depot: &str,
         flow: &LineFlow,
-        key: &str,
+        (key, adds, added): (&str, bool, &[String]),
         stops: &[BuildStop],
         floor: bool,
         pane: f32,
@@ -736,7 +1068,10 @@ impl Footplate {
             .collect();
         inner = inner.child(
             canvas(|_, _, _| (), {
-                let line = (xs.first().copied(), xs.last().copied());
+                // Where "+" stands the line runs on half a step past the
+                // last stop to it, as the kit draws.
+                let on = if adds { track.step / 2. } else { 0. };
+                let line = (xs.first().copied(), xs.last().map(|last| last + on));
                 let (strong, curve) = (palette.strong, palette.curve());
                 move |bounds, _, window, _| {
                     paint_track(
@@ -765,7 +1100,7 @@ impl Footplate {
                     flow,
                     &flow.stages[*place],
                     (xs[at], ty, room, track.step),
-                    mono.clone(),
+                    (mono.clone(), added.contains(&flow.stages[*place].stage)),
                     palette,
                     rem,
                     cx,
@@ -781,6 +1116,25 @@ impl Footplate {
                     cx,
                 ),
             });
+        }
+        // A "+" between every two stops and after the last, on the track:
+        // it adds a stage after the last stage of the stop before it.
+        if adds {
+            for (at, stop) in stops.iter().enumerate() {
+                let x = match xs.get(at + 1) {
+                    Some(next) => (xs[at] + next) / 2.,
+                    None => xs[at] + track.step / 2.,
+                };
+                let after = flow.stages[stop.places().end - 1].stage.clone();
+                inner = inner.child(self.build_plus_control(
+                    at,
+                    (x, ty),
+                    (depot, &flow.name, &flow.flow_type),
+                    after,
+                    palette,
+                    cx,
+                ));
+            }
         }
         // The words over the exits that go straight on.
         for exit in &exits {
@@ -859,7 +1213,7 @@ impl Footplate {
         flow: &LineFlow,
         stage: &LineStage,
         at: (f32, f32, f32, f32),
-        mono: Option<SharedString>,
+        (mono, added): (Option<SharedString>, bool),
         palette: Palette,
         rem: f32,
         cx: &mut Context<Self>,
@@ -873,19 +1227,22 @@ impl Footplate {
         };
         let picked = self.build_pick.as_ref() == Some(&pick);
         // A change on the line, or mailed and waiting, marks every stage the
-        // group serves, and the words under the disc are the command it
-        // proposes, in the code face as a command is.
+        // group serves, and where it is a command the words under the disc
+        // are the command it proposes, in the code face as a command is. A
+        // stage added to the flow is marked the same way: it is on the line
+        // and not in the yard's flow yet.
         let marked = self
             .model
             .as_ref()
             .and_then(|model| model.marked_change(depot, stage));
         let (mut who, mut code) = model::build_who(stage);
-        if let Some(change) = marked {
+        if let Some(change) = marked.filter(|change| matches!(change.key, ChangeKey::Cmd(_))) {
             who = change.proposed.clone();
             code = true;
         }
+        let proposed = marked.is_some() || added;
         let name = stage.stage.clone();
-        let lit = picked || marked.is_some();
+        let lit = picked || proposed;
         let tint = match lit {
             true => palette.text_accent,
             false => palette.faint,
@@ -924,28 +1281,34 @@ impl Footplate {
             .flex()
             .items_center()
             .justify_center()
-            .cursor_pointer()
-            .when(!picked && marked.is_none(), |el| {
+            // A stage that is only proposed has nothing to read yet: no
+            // panel opens for it, and it takes no press.
+            .when(!added, |el| el.cursor_pointer())
+            .when(!picked && !proposed, |el| {
                 el.border_1()
                     .border_color(palette.strong)
                     .bg(palette.raised)
                     .hover(|style| style.bg(palette.hover))
             })
-            .when(picked && marked.is_none(), |el| {
+            .when(picked && !proposed, |el| {
                 el.border_2()
                     .border_color(palette.accent)
                     .bg(palette.picked())
             })
             // Proposed, picked or not: the dashed ring, on the window's own
             // ground, is the one mark of what is not approved yet.
-            .when(marked.is_some(), |el| {
+            .when(proposed, |el| {
                 el.border_2()
                     .border_dashed()
                     .border_color(palette.accent)
                     .bg(palette.ground)
             })
             .children(glyph)
-            .on_click(cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)));
+            .when(!added, |el| {
+                el.on_click(
+                    cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
+                )
+            });
         column(x, ty, room)
             .child(disc)
             .child(
@@ -966,7 +1329,7 @@ impl Footplate {
             )
             .child(who_words)
             .children(
-                marked.map(|_| {
+                proposed.then(|| {
                     proposed_tag(format!("build stage proposed {name}"), palette).mt(px(4.))
                 }),
             )
@@ -1171,7 +1534,22 @@ const COMMAND_NOTE: &str = "The yard has the command and not the file it names, 
 /// where several words are typed, why it is held, in the kit's words.
 const CMD_SAYS: &str =
     "Propose keeps this command on the line, marked proposed. Nothing is filed until you Save.";
-const CMD_SEVERAL: &str = "A card carries a command of one word, so Propose is held. Put the flags in the script, or set a longer command in a terminal.";
+const CMD_GENERAL: &str = "No group set card carries a command of several words, so the yardmaster files a general card, which shows it whole and unchecked. Nothing is filed until you Save.";
+const CMD_LINES: &str = "A command is one line, so Propose is held.";
+
+/// What the prompt's sheet says Propose does, which keys its field takes,
+/// and of a prompt that changed under it.
+const PROMPT_SAYS: &str =
+    "Propose keeps the text on the line, marked proposed. Nothing is filed until you Save.";
+const PROMPT_HINT: &str = "Enter breaks a line · esc leaves the field and keeps the text";
+const PROMPT_MOVED: &str = "This prompt changed since you read it, so Propose is held. Copy your text if you want it, cancel, and edit again over the text that stands now.";
+
+/// What the question a "+" asks says of what Add does.
+const NAMING_SAYS: &str = "Add puts the stage on the line, marked proposed, with no moves, no stage file and no group yet. Nothing is filed until you Save.";
+
+/// What the view of the cards says under its head: that these are what the
+/// yardmaster is asked for, and that nothing stands in Decide yet.
+const CARDS_WORDS: &str = "These are the cards the yardmaster will be asked to file. Nothing is filed until you mail it, each card then stands in Decide, and this window approves nothing.";
 
 /// What the panel says of a person's stage's members, and of one that names
 /// none.
@@ -1561,6 +1939,7 @@ impl Footplate {
             file.map(|file| file.text.as_str()),
             "No stage file.".to_string(),
             control,
+            None,
             palette,
             cx,
         );
@@ -1580,10 +1959,12 @@ impl Footplate {
         read
     }
 
-    /// The group's prompt read in place, as the stage file is. Its Edit is
-    /// not drawn here: where the read says a card cannot carry the prompt,
-    /// its reason stands where an Edit would, and a group with no prompt
-    /// says why.
+    /// The group's prompt read in place, as the stage file is, with an Edit
+    /// where the read says a card can carry it: a prompt that no card can
+    /// carry has its reason where an Edit would stand, and a group with no
+    /// prompt says why. A change on the line, or mailed and waiting, is what
+    /// stands here instead of the read, in a dashed frame with "proposed"
+    /// after the title; one that moved says so under it, with Clear.
     fn build_prompt_read(
         &self,
         depot: &str,
@@ -1607,16 +1988,52 @@ impl Footplate {
                         .child(model::line_no_prompt_words(group)),
                 );
         };
-        let why = (!prompt.carriable && !prompt.why.is_empty()).then(|| {
-            div()
-                .debug_selector(|| "build read prompt why".to_string())
-                .max_w(px(320.))
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(prompt.why.clone())
-                .into_any_element()
-        });
-        self.build_read(
+        let key = ChangeKey::Prompt {
+            group: group.name.clone(),
+            path: prompt.path.clone(),
+            digest: prompt.digest.clone(),
+        };
+        let marked = self
+            .model
+            .as_ref()
+            .and_then(|model| model.change_of(depot, &key))
+            .filter(|change| change.marked());
+        let shown = marked.map_or(prompt.text.as_str(), |change| change.proposed.as_str());
+        let control = match (prompt.carriable, prompt.why.is_empty()) {
+            (true, _) => {
+                let (at, group, prompt) = (
+                    (depot.to_string(), flow.name.clone(), flow.flow_type.clone()),
+                    group.name.clone(),
+                    prompt.clone(),
+                );
+                Some(
+                    small_button("Edit".to_string(), palette)
+                        .id("build read prompt edit")
+                        .debug_selector(|| "build read prompt edit".to_string())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.build_edit_prompt(
+                                (&at.0, &at.1, &at.2),
+                                &group,
+                                &prompt,
+                                window,
+                                cx,
+                            )
+                        }))
+                        .into_any_element(),
+                )
+            }
+            (false, false) => Some(
+                div()
+                    .debug_selector(|| "build read prompt why".to_string())
+                    .max_w(px(320.))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(prompt.why.clone())
+                    .into_any_element(),
+            ),
+            (false, true) => None,
+        };
+        let mut read = self.build_read(
             "prompt",
             text_key(depot, flow, &stage.stage, &format!("prompt {}", group.name)),
             select::key((
@@ -1629,12 +2046,43 @@ impl Footplate {
             )),
             "Prompt",
             Some(model::build_path_words(&prompt.path, 2)),
-            (!prompt.text.is_empty()).then_some(prompt.text.as_str()),
+            (!shown.is_empty()).then_some(shown),
             prompt_empty(prompt),
-            why,
+            control,
+            Some(marked.is_some()),
             palette,
             cx,
-        )
+        );
+        let moved = self.model.as_ref().and_then(|model| {
+            model.changes(depot).find(|change| {
+                matches!(&change.key, ChangeKey::Prompt { group: g, .. } if *g == group.name)
+                    && build_moved(change).is_some()
+            })
+        });
+        if let Some((change, words)) = moved.and_then(|c| Some((c, model::build_moved_words(c)?))) {
+            let (key, depot) = (change.key.clone(), depot.to_string());
+            read = read
+                .child(
+                    div()
+                        .debug_selector(|| "build prompt moved".to_string())
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(words),
+                )
+                .child(
+                    div().flex().flex_row().child(
+                        link_word(
+                            "build prompt moved clear".to_string(),
+                            "Clear".to_string(),
+                            palette,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.build_forget(&depot, Some(key.clone()), cx)
+                        })),
+                    ),
+                );
+        }
+        read
     }
 
     /// One text read in place: its head with its title and path and, at the
@@ -1642,7 +2090,10 @@ impl Footplate {
     /// cannot carry the text), then its first eight lines as the window's
     /// Markdown, and where more stand "N more lines · Show the whole file",
     /// which opens this text whole until Build is left. `empty` says what
-    /// stands where there is no text.
+    /// stands where there is no text. A text a change can stand on is framed
+    /// (`mark` is `Some`): the frame is there at rest with no colour, so
+    /// that the mark moves nothing, and is dashed in the accent with
+    /// "proposed" after the title where the text is one proposed.
     #[allow(clippy::too_many_arguments)]
     fn build_read(
         &self,
@@ -1654,6 +2105,7 @@ impl Footplate {
         text: Option<&str>,
         empty: String,
         control: Option<AnyElement>,
+        mark: Option<bool>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -1679,6 +2131,10 @@ impl Footplate {
             .gap_2()
             .min_h(px(32.))
             .child(read_title(title))
+            .children(
+                (mark == Some(true))
+                    .then(|| proposed_tag(format!("build read {which} proposed"), palette)),
+            )
             .child(path_words.children(path.map(|path| shorten(&path, 36))))
             .children(control);
         let body = match text.filter(|text| !text.trim().is_empty()) {
@@ -1749,11 +2205,23 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(empty),
         };
+        let edge: gpui::Hsla = match mark {
+            Some(true) => palette.accent.into(),
+            _ => gpui::transparent_black(),
+        };
         div()
             .debug_selector(move || selector.clone())
             .flex()
             .flex_col()
             .gap(px(6.))
+            .when(mark.is_some(), |el| {
+                el.p(px(8.))
+                    .m(px(-8.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(edge)
+                    .when(mark == Some(true), |el| el.border_dashed())
+            })
             .child(head)
             .child(body)
     }
@@ -1801,8 +2269,9 @@ impl Footplate {
                 // is held where several words are typed.
                 let typed = edit.field.read(cx).text().to_string();
                 let held = model::build_cmd_held(&typed, &[read, shown]);
-                let (says, at) = match held {
-                    Some(CmdHeld::Several) => (CMD_SEVERAL, "build cmd editor several"),
+                let (says, at) = match (held, model::build_cmd_general(&typed)) {
+                    (Some(TextHeld::Lines), _) => (CMD_LINES, "build cmd editor lines"),
+                    (_, true) => (CMD_GENERAL, "build cmd editor general"),
                     _ => (CMD_SAYS, "build cmd editor words"),
                 };
                 let mut input = field(edit.field.focus_handle(cx), edit.field.clone(), palette)
@@ -2005,67 +2474,50 @@ impl Footplate {
     ) -> AnyElement {
         let stage = flow.stages.iter().find(|stage| stage.stage == at.stage);
         let mono = select::mono(cx);
-        let code = |words: String, selector: &'static str| {
-            let mut chip = div()
-                .debug_selector(move || selector.to_string())
-                .flex_none()
-                .px(px(6.))
-                .rounded_sm()
-                .text_size(rems(TYPE_CODE))
-                .child(words);
-            if let Some(mono) = &mono {
-                chip = chip.font_family(mono.clone());
-            }
-            chip
-        };
-        let head = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .min_h(px(32.))
-            .child(
-                code("stage file".to_string(), "build sheet kicker")
-                    .border_1()
-                    .border_color(palette.line)
-                    .text_color(palette.faint),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "build sheet title".to_string())
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(shorten(&at.stage, 32)),
-            )
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(shorten(&model::line_flow_heading(flow), 32)),
-            );
-        let mut from = div().flex().flex_row().flex_wrap().items_center().gap_2();
-        if let Some(file) = stage.and_then(|stage| stage.stage_file.as_ref()) {
-            from = from.child(
-                code(model::build_path_words(&file.path, 4), "build sheet path")
-                    .bg(palette.code)
-                    .text_color(palette.text),
-            );
-        }
-        if let Some(words) = model::line_stage_source(flow).words() {
-            from = from.child(
-                div()
-                    .debug_selector(|| "build sheet source".to_string())
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(words),
-            );
-        }
+        let head = sheet_head(
+            "stage file",
+            &at.stage,
+            model::line_flow_heading(flow),
+            mono.clone(),
+            palette,
+        );
+        let path = stage
+            .and_then(|stage| stage.stage_file.as_ref())
+            .map(|file| model::build_path_words(&file.path, 4));
+        let from = sheet_from(path, model::line_stage_source(flow).words(), mono, palette);
         let editor =
             self.stage_file_sheet(at, &format!("build stagefile {}", at.stage), palette, cx);
+        let mut parts = vec![head.into_any_element(), from.into_any_element()];
+        parts.extend(editor.map(IntoElement::into_any_element));
+        self.build_layer("build sheet", parts, true, floor, pane, palette)
+    }
+
+    /// A layer over Build's pane under the line's name, named `name` in the
+    /// selectors a test finds it by: a card of `parts`, 756 wide at the most,
+    /// in from the pane's sides, with the pane under it taking no press; at
+    /// the floor it covers the pane. An editor's sheet `fills` it, 584 high at
+    /// the most, and its field takes what its words and buttons leave; the
+    /// view of the cards a Save lays out is as high as its cards are, up to
+    /// the pane's own height as the kit's card is, and scrolls them between
+    /// its words and its buttons.
+    fn build_layer(
+        &self,
+        name: &'static str,
+        parts: Vec<AnyElement>,
+        fills: bool,
+        floor: bool,
+        pane: f32,
+        palette: Palette,
+    ) -> AnyElement {
         let card = div()
-            .id("build sheet")
-            .debug_selector(|| "build sheet".to_string())
-            .flex_1()
+            .id(name)
+            .debug_selector(move || name.to_string())
+            .when(fills || floor, |el| el.flex_1())
+            .when(!fills && !floor, |el| el.flex_none())
+            // The cards' view is no higher than its pane, however many cards
+            // there are: they scroll inside it. An editor's sheet is as high
+            // as its field, words and buttons need, and its layer scrolls.
+            .when(!fills, |el| el.min_h_0())
             .flex()
             .flex_col()
             // Closer at the floor, where the pane is no higher than the
@@ -2073,12 +2525,10 @@ impl Footplate {
             .when(floor, |el| el.gap_2().p_3())
             .when(!floor, |el| el.gap_3().p_4())
             .bg(palette.raised)
-            .child(head)
-            .child(from)
-            .children(editor);
+            .children(parts);
         let overlay = div()
-            .id("build sheet overlay")
-            .debug_selector(|| "build sheet overlay".to_string())
+            .id(SharedString::from(format!("{name} overlay")))
+            .debug_selector(move || format!("{name} overlay"))
             .absolute()
             .top_0()
             .left_0()
@@ -2100,7 +2550,8 @@ impl Footplate {
                     .items_center()
                     .child(
                         card.w(px(build_sheet_wide(pane)))
-                            .max_h(px(BUILD_SHEET_HIGH))
+                            .when(fills, |el| el.max_h(px(BUILD_SHEET_HIGH)))
+                            .when(!fills, |el| el.max_h_full())
                             .rounded_lg()
                             .border_1()
                             .border_color(palette.line)
@@ -2115,6 +2566,618 @@ impl Footplate {
             }
         }
     }
+
+    /// The sheet a group's prompt is edited in: the window's editor field at
+    /// the sheet's size, the head naming the prompt and its group, where its
+    /// text comes from under it, and at the foot what Propose does, what
+    /// the text changes once it differs, Cancel and Propose. Propose is held
+    /// while the text is blank or stands, and while the prompt has moved
+    /// under the editor, which says so; Esc leaves the field and keeps the
+    /// text.
+    fn build_prompt_sheet(
+        &self,
+        edit: &BuildPrompt,
+        flow: &LineFlow,
+        floor: bool,
+        pane: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mono = select::mono(cx);
+        let typed = edit.field.read(cx).text().to_string();
+        let moved = self.build_prompt_moved(edit);
+        let held = self.build_prompt_held(edit, &typed);
+        let head = sheet_head(
+            "prompt",
+            &edit.group,
+            model::line_flow_heading(flow),
+            mono.clone(),
+            palette,
+        );
+        let from = sheet_from(
+            Some(model::build_path_words(&edit.over.path, 4)),
+            Some(format!(
+                "the prompt of the group {} · read when each of its sessions starts",
+                edit.group
+            )),
+            mono,
+            palette,
+        );
+        // The field's box is a column that takes what the sheet leaves it,
+        // and the text scrolls in it.
+        let field_box = field(edit.field.focus_handle(cx), edit.field.clone(), palette)
+            .debug_selector(|| "build prompt editor".to_string())
+            .flex()
+            .flex_col()
+            .flex_grow()
+            .flex_shrink()
+            .flex_basis(rems(3.))
+            .min_h(rems(3.))
+            .overflow_hidden();
+        // What the text changes, said as the editor changes it; the words of
+        // what Propose does stand under it always.
+        let mut says = String::new();
+        if held.is_none() {
+            let diff = model::line_diff(&input::line_breaks(&edit.over.text), &typed);
+            let count =
+                |keep: fn(&model::LineDiff) -> bool| diff.iter().filter(|l| keep(l)).count();
+            says.push_str(&model::build_change_words(
+                count(|line| matches!(line, model::LineDiff::Removed(_))),
+                count(|line| matches!(line, model::LineDiff::Added(_))),
+            ));
+            says.push_str(". ");
+        }
+        says.push_str(PROMPT_SAYS);
+        let mut words = div().flex_1().min_w_0().flex().flex_col().gap_1().child(
+            div()
+                .debug_selector(|| "build prompt editor words".to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(says),
+        );
+        words = words.child(
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(PROMPT_HINT),
+        );
+        if moved {
+            words = words.child(
+                div()
+                    .debug_selector(|| "build prompt editor moved".to_string())
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(PROMPT_MOVED),
+            );
+        }
+        let propose = (held.is_none() && !moved)
+            .then(|| cx.listener(|this, _, window, cx| this.build_propose_prompt(window, cx)));
+        let foot = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(words)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        small_button("Cancel".to_string(), palette)
+                            .id("build prompt editor cancel")
+                            .debug_selector(|| "build prompt editor cancel".to_string())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.build_cancel_prompt(window, cx)
+                            })),
+                    )
+                    .child(card_button(
+                        "build prompt editor propose".to_string(),
+                        "Propose".to_string(),
+                        palette,
+                        propose,
+                    )),
+            );
+        self.build_layer(
+            "build sheet",
+            vec![
+                head.into_any_element(),
+                from.into_any_element(),
+                field_box.into_any_element(),
+                foot.into_any_element(),
+            ],
+            true,
+            floor,
+            pane,
+            palette,
+        )
+    }
+
+    /// The view of the cards a Save lays out, in the sheet's place: one card
+    /// for each change that will be mailed, as the card the yardmaster is
+    /// asked to file will read it (`model::build_card`), then Close and
+    /// Mail the yardmaster. Nothing is filed until the mail goes, so the
+    /// words under the head say these are what is asked for, and that this
+    /// window approves nothing. `None` where no change is left to mail.
+    #[allow(clippy::too_many_arguments)]
+    fn build_cards_sheet(
+        &self,
+        model: &Model,
+        depot: &str,
+        line: &crate::api::Line,
+        floor: bool,
+        pane: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let changes = model.build_to_file(depot);
+        let cards = model::build_cards(depot, &changes, line);
+        if cards.is_empty() {
+            return None;
+        }
+        let mono = select::mono(cx);
+        let head = sheet_head(
+            "save",
+            "Cards to file",
+            model::count_phrase(cards.len(), "card", "cards"),
+            mono.clone(),
+            palette,
+        );
+        // The cards scroll between the words over them and the buttons under
+        // them, which stand at the sheet's foot however many cards there are.
+        let mut list = div()
+            .id("build cards list")
+            .debug_selector(|| "build cards list".to_string())
+            .flex_auto()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_3();
+        for (n, card) in cards.iter().enumerate() {
+            list = list.child(self.build_card(n, card, mono.clone(), palette));
+        }
+        let (depot_at, mailing) = (depot.to_string(), self.line_filing);
+        let mail =
+            (!mailing).then(|| cx.listener(move |this, _, _, cx| this.build_mail(&depot_at, cx)));
+        let foot = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap_2()
+            .child(
+                small_button("Close".to_string(), palette)
+                    .id("build cards close")
+                    .debug_selector(|| "build cards close".to_string())
+                    .on_click(cx.listener(|this, _, _, cx| this.build_close_cards(cx))),
+            )
+            .child(card_button(
+                "build cards mail".to_string(),
+                match mailing {
+                    true => "Mailing…".to_string(),
+                    false => "Mail the yardmaster".to_string(),
+                },
+                palette,
+                mail,
+            ));
+        let parts = vec![
+            head.into_any_element(),
+            div()
+                .flex_none()
+                .debug_selector(|| "build cards words".to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(CARDS_WORDS)
+                .into_any_element(),
+            list.into_any_element(),
+            foot.into_any_element(),
+        ];
+        Some(self.build_layer("build cards", parts, false, floor, pane, palette))
+    }
+
+    /// One card of the view: its weight line in the accent's text, its
+    /// question, what it is, a flow's stages as a route strip, and its
+    /// command block: what approving runs, whole, in the code face, what the
+    /// change box says of itself and the box, and the yard's sentences for
+    /// what approving does. `n` numbers it among the cards for the
+    /// selectors a test finds it by.
+    fn build_card(
+        &self,
+        n: usize,
+        card: &BuildCard,
+        mono: Option<SharedString>,
+        palette: Palette,
+    ) -> Div {
+        let user = self.model.as_ref().map(|m| m.me()).unwrap_or_default();
+        let lead = match card.weight {
+            Some(_) => super::ask::run_runs(&self.yard, user),
+            None => "The yardmaster files:".to_string(),
+        };
+        let mut command = div()
+            .debug_selector(move || format!("build card command {n}"))
+            .text_size(rems(TYPE_CODE))
+            .child(card.command.clone());
+        if let Some(mono) = &mono {
+            command = command.font_family(mono.clone());
+        }
+        let mut block = div()
+            .debug_selector(move || format!("build card block {n}"))
+            .px_3()
+            .py_2p5()
+            .rounded_md()
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.side)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_xs().text_color(palette.faint).child(lead))
+            .child(command)
+            .child(
+                div()
+                    .debug_selector(move || format!("build card words {n}"))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(card.words.clone()),
+            )
+            .child(change_box(
+                &card.rows,
+                &format!("build card {n} change"),
+                mono,
+                palette,
+            ));
+        for (at, does) in card.does.iter().enumerate() {
+            block = block.child(
+                div()
+                    .debug_selector(move || format!("build card does {n} {at}"))
+                    .text_xs()
+                    .child(does.clone()),
+            );
+        }
+        let mut frame = div()
+            .debug_selector(move || format!("build card {n}"))
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.ground);
+        if let Some(weight) = &card.weight {
+            frame = frame.child(
+                div()
+                    .debug_selector(move || format!("build card weight {n}"))
+                    .text_color(palette.text_accent)
+                    .child(weight.clone()),
+            );
+        }
+        frame = frame.child(
+            div()
+                .debug_selector(move || format!("build card question {n}"))
+                .text_size(rems(TYPE_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(card.question.clone()),
+        );
+        for (at, line) in card.context.iter().enumerate() {
+            frame = frame.child(
+                div()
+                    .debug_selector(move || format!("build card context {n} {at}"))
+                    .text_color(palette.faint)
+                    .child(line.clone()),
+            );
+        }
+        if let Some((names, added)) = &card.strip {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            frame = frame.child(Self::stage_strip(
+                &names,
+                added.first().copied(),
+                &format!("{n}"),
+                palette,
+                "build card",
+            ));
+        }
+        frame.child(block)
+    }
+
+    /// A "+" of the track, `at` counting from the first, at `x` over the
+    /// track's centre line `y`: 28 across and round, with a halo of the
+    /// pane's ground that cuts the line under it. Under the pointer it fills
+    /// at once with the button's fill, and nothing moves. A press asks for
+    /// the name of a stage to stand after `after` in `flow`.
+    fn build_plus_control(
+        &self,
+        at: usize,
+        (x, y): (f32, f32),
+        flow: (&str, &str, &str),
+        after: String,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = SharedString::from(format!("build plus {at}"));
+        // Held in its fill while its question stands under the track, as a
+        // shot holds one for the pointer it has none of.
+        let asking = self.build_plus.as_ref().is_some_and(|open| {
+            open.depot == flow.0
+                && open.flow == flow.1
+                && open.flow_type == flow.2
+                && open.after == after
+        });
+        let hot = asking || self.build_hot == Some(at);
+        let (rest, lit) = (palette.faint, palette.on_button);
+        let (depot, name_of, flow_type) =
+            (flow.0.to_string(), flow.1.to_string(), flow.2.to_string());
+        let glyph_at = (BUILD_PLUS - 2. - 14.) / 2.;
+        div()
+            .id(name.clone())
+            .debug_selector({
+                let name = name.to_string();
+                move || name.clone()
+            })
+            .group(name.clone())
+            .absolute()
+            .left(px(x - BUILD_PLUS / 2.))
+            .top(px(y - BUILD_PLUS / 2.))
+            .size(px(BUILD_PLUS))
+            .rounded_full()
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.ground)
+            .shadow(vec![gpui::BoxShadow {
+                color: palette.ground.into(),
+                offset: gpui::point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(BUILD_PLUS_HALO),
+            }])
+            .cursor_pointer()
+            .when(hot, |el| el.bg(palette.button).border_color(palette.button))
+            .hover(|style| style.bg(palette.button).border_color(palette.button))
+            .active(|style| style.bg(palette.button_pressed))
+            // The "+" is stroked, so its colour is a layer's: the faint one
+            // stands at rest and the filled button's text colour over it
+            // while the pointer is on the control.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(glyph_at))
+                    .left(px(glyph_at))
+                    .when(hot, |el| el.opacity(0.))
+                    .group_hover(name.clone(), |style| style.opacity(0.))
+                    .child(plus_glyph(14., rest)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(glyph_at))
+                    .left(px(glyph_at))
+                    .opacity(match hot {
+                        true => 1.,
+                        false => 0.,
+                    })
+                    .group_hover(name, |style| style.opacity(1.))
+                    .child(plus_glyph(14., lit)),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.build_press_plus((&depot, &name_of, &flow_type), &after, window, cx)
+            }))
+            .into_any_element()
+    }
+
+    /// The question a "+" asks, under the track: where the stage will stand,
+    /// the field its name is typed in, what Add does or why it is held, and
+    /// Cancel and Add. `None` where no "+" of this flow asks.
+    fn build_naming(
+        &self,
+        depot: &str,
+        flow: &LineFlow,
+        pane: f32,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let plus = self.build_plus.as_ref().filter(|plus| {
+            plus.depot == depot && plus.flow == flow.name && plus.flow_type == flow.flow_type
+        })?;
+        let typed = plus.field.read(cx).text().to_string();
+        let held = model::build_stage_held(&typed, &flow.stages);
+        let says = match held {
+            Some(StageNameHeld::Malformed) => model::STAGE_NAME_RULE.to_string(),
+            Some(StageNameHeld::Taken) => {
+                format!("A stage of this flow is called {} already.", typed.trim())
+            }
+            _ => NAMING_SAYS.to_string(),
+        };
+        let add = held
+            .is_none()
+            .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
+        Some(
+            div()
+                .debug_selector(|| "build naming".to_string())
+                .mx(px(build_margin(pane)))
+                .mt_2()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(palette.line)
+                .bg(palette.raised)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(rems(TYPE_SECTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("New stage after {}", shorten(&plus.after, 32))),
+                )
+                .child(
+                    field(plus.field.focus_handle(cx), plus.field.clone(), palette)
+                        .debug_selector(|| "build naming field".to_string()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector(|| "build naming says".to_string())
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(says),
+                        )
+                        .child(
+                            small_button("Cancel".to_string(), palette)
+                                .id("build naming cancel")
+                                .debug_selector(|| "build naming cancel".to_string())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.build_cancel_plus(window, cx)
+                                })),
+                        )
+                        .child(card_button(
+                            "build naming add".to_string(),
+                            "Add".to_string(),
+                            palette,
+                            add,
+                        )),
+                ),
+        )
+    }
+
+    /// What stands under the line's name where a change to the stages of
+    /// `read` moved since it was proposed: its words, with Clear. `None`
+    /// where none did.
+    fn build_flow_moved(
+        &self,
+        model: &Model,
+        depot: &str,
+        read: &LineFlow,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let change = model
+            .changes(depot)
+            .find(|change| change.key.is_flow(read) && build_moved(change).is_some())?;
+        let words = model::build_moved_words(change)?;
+        let key = change.key.clone();
+        let depot = depot.to_string();
+        Some(
+            div()
+                .px_4()
+                .pt_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .debug_selector(|| "build flow moved".to_string())
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .child(words),
+                )
+                .child(
+                    div().flex().flex_row().child(
+                        link_word(
+                            "build flow moved clear".to_string(),
+                            "Clear".to_string(),
+                            palette,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.build_forget(&depot, Some(key.clone()), cx)
+                        })),
+                    ),
+                ),
+        )
+    }
+}
+
+/// Whether `change` moved since it was proposed.
+fn build_moved(change: &Change) -> Option<()> {
+    matches!(change.now, ChangeNow::Moved(_)).then_some(())
+}
+
+/// The head of a sheet over Build's pane: the kicker chip of the context
+/// drawer (what is edited), its name in the title role and what it is of in
+/// the meta.
+fn sheet_head(
+    kicker: &str,
+    title: &str,
+    meta: String,
+    mono: Option<SharedString>,
+    palette: Palette,
+) -> Div {
+    let mut chip = div()
+        .debug_selector(|| "build sheet kicker".to_string())
+        .flex_none()
+        .px(px(6.))
+        .rounded_sm()
+        .border_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_CODE))
+        .text_color(palette.faint)
+        .child(kicker.to_string());
+    if let Some(mono) = mono {
+        chip = chip.font_family(mono);
+    }
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .min_h(px(32.))
+        .child(chip)
+        .child(
+            div()
+                .debug_selector(|| "build sheet title".to_string())
+                .text_size(rems(TYPE_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(shorten(title, 32)),
+        )
+        .child(
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(shorten(&meta, 32)),
+        )
+}
+
+/// Under a sheet's head, where its text comes from: its path as a chip on
+/// the code ground, and the words that say what it is.
+fn sheet_from(
+    path: Option<String>,
+    source: Option<String>,
+    mono: Option<SharedString>,
+    palette: Palette,
+) -> Div {
+    let mut from = div().flex().flex_row().flex_wrap().items_center().gap_2();
+    if let Some(path) = path {
+        let mut chip = div()
+            .debug_selector(|| "build sheet path".to_string())
+            .flex_none()
+            .px(px(6.))
+            .rounded_sm()
+            .bg(palette.code)
+            .text_color(palette.text)
+            .text_size(rems(TYPE_CODE))
+            .child(path);
+        if let Some(mono) = mono {
+            chip = chip.font_family(mono);
+        }
+        from = from.child(chip);
+    }
+    if let Some(words) = source {
+        from = from.child(
+            div()
+                .debug_selector(|| "build sheet source".to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words),
+        );
+    }
+    from
 }
 
 /// The line's name and what it holds, which stand over the track and over

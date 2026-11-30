@@ -415,6 +415,20 @@ pub struct Footplate {
     /// typed in. One stands at a time, and the pick of another stage drops
     /// it.
     build_cmd: Option<build::BuildCmd>,
+    /// Build's prompt editor, while one is open: the group whose prompt it
+    /// proposes a change to, the prompt as the read named it, and the field
+    /// the text is typed in, in a sheet over the pane. One stands at a time.
+    build_prompt: Option<build::BuildPrompt>,
+    /// The naming of a stage a "+" was pressed for, while one stands: where
+    /// the stage will stand and the field its name is typed in.
+    build_plus: Option<build::BuildPlus>,
+    /// The depot whose changes Save laid out as cards, while that view
+    /// stands over the pane: what the yardmaster will be asked to file,
+    /// before the mail goes.
+    build_cards: Option<String>,
+    /// The "+" held in the fill the pointer gives it, which a screenshot
+    /// state sets, since a shot has no pointer: its place on the track.
+    build_hot: Option<usize>,
     /// The Line window's texts standing open behind their Read, by
     /// their key (`stagefile:<flow>:<stage>`, `prompt:<group>`,
     /// `crew:<name>`): a text a yard no longer serves is not asked.
@@ -1063,6 +1077,10 @@ impl Footplate {
             build_scroll: ScrollHandle::new(),
             build_depots: false,
             build_cmd: None,
+            build_prompt: None,
+            build_plus: None,
+            build_cards: None,
+            build_hot: None,
             line_reads: HashSet::new(),
             line_edit: None,
             stage_edit: None,
@@ -1294,7 +1312,7 @@ impl Render for Footplate {
             // Nor with the focus in the stage file editor's field or the
             // name it takes back, which take any letter a card's keys are,
             // nor in Build's command field, whose words have such letters.
-            _ if self.stage_field_focused(window, cx) || self.build_cmd_focused(window, cx) => {
+            _ if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) => {
                 CONTEXT
             }
             // Nor with the focus in the Line window's Add stage or New
@@ -22132,8 +22150,13 @@ yardr.dev
         for folded in ["s1", "s5", "s10"] {
             assert!(!drawn(cx, &format!("build stage {folded}")), "{folded}");
         }
-        // The seven stops fit the pane: no mark at its edge.
+        // The stops fit the pane: no mark at its edge. A "+" stands after
+        // each of the three, the fold's too, and none after a fourth.
         assert!(!drawn(cx, "build more"));
+        for at in 0..3 {
+            assert!(drawn(cx, &format!("build plus {at}")), "{at}");
+        }
+        assert!(!drawn(cx, "build plus 3"));
         // A press on the stop opens its run in place: twelve discs, in order.
         click_on(cx, "build fold s1");
         wait(cx, "the opened run", |cx| drawn(cx, "build stage s10"));
@@ -22142,6 +22165,21 @@ yardr.dev
             .collect();
         assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
         view.read_with(cx, |v, _| assert_eq!(v.build_open.len(), 1));
+        // A "+" is 28 across and round, on the line the discs stand on,
+        // halfway between a disc and the next, and the last half a step on
+        // past the last disc: the line runs on to it.
+        let step = lefts[1] - lefts[0];
+        for at in 0..12 {
+            let (plus, disc) = (
+                bounds_of(cx, &format!("build plus {at}")),
+                bounds_of(cx, &format!("build stage s{at}")),
+            );
+            assert_eq!(plus.size, gpui::size(px(28.), px(28.)), "{at}");
+            assert!((plus.center().y - disc.center().y).abs() < px(0.5), "{at}");
+            let apart = plus.center().x - disc.center().x - step / 2.;
+            assert!(apart.abs() < px(0.5), "{at}: {apart:?}");
+        }
+        assert!(!drawn(cx, "build plus 12"));
         // The twelve stand open and run on past the pane: a › says so.
         assert!(drawn(cx, "build more"));
         // A press on a disc picks it, and another on it lets it go.
@@ -22407,15 +22445,17 @@ yardr.dev
 
         // The stage file and the prompt are read in place, folded at eight
         // lines of the twelve and ten they have, with the rest behind one
-        // press, and the prompt carries no Edit. The fold counts what is
-        // left: four more of the file, two of the prompt.
+        // press, and the prompt, which a card carries, has an Edit as the
+        // file has. The fold counts what is left: four more of the file,
+        // two of the prompt.
         for part in ["build read stagefile", "build read prompt"] {
             for what in ["path", "text", "more", "whole"] {
                 assert!(drawn(cx, &format!("{part} {what}")), "{part} {what}");
             }
         }
         assert!(drawn(cx, "build read stagefile edit"));
-        assert!(!drawn(cx, "build read prompt edit"));
+        assert!(drawn(cx, "build read prompt edit"));
+        assert!(!drawn(cx, "build read prompt why"));
         assert_eq!(
             super::context::folded(&first, BUILD_FOLD_LINES).map(|(_, hidden)| hidden),
             Some(4)
@@ -22556,6 +22596,7 @@ yardr.dev
         });
         assert!(drawn(cx, "build type herdr on"));
         assert!(drawn(cx, "build read stagefile edit"));
+        assert!(!drawn(cx, "build read prompt edit"));
         // The pick follows the press: the stage's name and nothing of the
         // others'.
         view.read_with(cx, |v, _| {
@@ -22569,14 +22610,16 @@ yardr.dev
 
     /// A script's command is proposed in its panel and saved by mail. Edit
     /// opens the window's field in the code face, over the command the line
-    /// holds, and Propose is held while the line is blank, is what stands,
-    /// or has several words, which says why; Esc leaves the field with the
-    /// text kept and Cancel drops it. One word proposes: the stage's disc
-    /// and the command's read carry the mark, and the head offers Undo and
-    /// Save, which mails the yardmaster once with the request for the group
-    /// set card and approves nothing. The mark stays until a later read of
-    /// the line shows the proposed command (it landed) or another (it
-    /// moved, which the panel says).
+    /// holds, and Propose is held while the line is blank or is what stands;
+    /// several words are taken, and the field says a general card files
+    /// them; Esc leaves the field with the text kept and Cancel drops it.
+    /// The stage's disc and the command's read carry the mark, and the head
+    /// offers Undo and Save, which lays out the card first and mails nothing:
+    /// Mail the yardmaster mails once, with the request for the group set
+    /// card (or, for several words, the general card's `G:` words), and
+    /// approves nothing. The mark stays until a later read of the line shows
+    /// the proposed command (it landed) or another (it moved, which the
+    /// panel says).
     #[gpui::test]
     fn a_script_s_command_is_proposed_in_its_panel_and_saved_by_mail(cx: &mut TestAppContext) {
         let line = |command: &str| {
@@ -22599,6 +22642,10 @@ yardr.dev
         };
         let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
+        };
+        // Whether Save's view of the cards stands over the pane.
+        let carded = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.build_cards.is_some())
         };
 
         // Nothing is proposed: the head says so and offers no Undo or Save.
@@ -22623,28 +22670,28 @@ yardr.dev
         click_on(cx, "build cmd editor propose");
         assert_eq!(counts(&view, cx), (0, 0));
 
-        // Several words hold Propose, and say why under the field.
-        assert!(!drawn(cx, "build cmd editor several"));
+        // Several words are taken, and the field says a general card files
+        // them where it said what Propose does for one.
+        assert!(!drawn(cx, "build cmd editor general"));
         click_on(cx, "build cmd editor");
         cx.simulate_input(" --squash");
         assert_eq!(
             typed(&view, cx).as_deref(),
             Some("scripts/assemble --squash")
         );
-        assert!(drawn(cx, "build cmd editor several"));
+        assert!(drawn(cx, "build cmd editor general"));
+        assert_eq!(counts(&view, cx), (0, 0));
+        // A blank line holds Propose, and Enter in the field with it.
+        cx.simulate_keystrokes("secondary-a backspace");
+        assert_eq!(typed(&view, cx).as_deref(), Some(""));
         click_on(cx, "build cmd editor propose");
+        assert_eq!(counts(&view, cx), (0, 0));
         // A press on the held button took the focus from the field: a press
         // in it has the focus again, and Enter there is held too.
         click_on(cx, "build cmd editor");
         cx.simulate_keystrokes("enter");
         assert_eq!(counts(&view, cx), (0, 0));
         assert!(typed(&view, cx).is_some());
-        // So does a blank line.
-        cx.simulate_keystrokes("secondary-a backspace");
-        assert_eq!(typed(&view, cx).as_deref(), Some(""));
-        click_on(cx, "build cmd editor propose");
-        assert_eq!(counts(&view, cx), (0, 0));
-        click_on(cx, "build cmd editor");
 
         // Esc leaves the field with the text kept and the editor standing;
         // Cancel drops both, and another Edit starts over the command.
@@ -22711,12 +22758,36 @@ yardr.dev
         click_on(cx, "build cmd editor propose");
         wait(cx, "the change again", |cx| drawn(cx, "build undo"));
 
-        // Save mails the yardmaster once: the depot, the group, the command
-        // it was read as and the one proposed, and the request for the
-        // group set card. It approves nothing, and says the card will stand
-        // in Decide; what was mailed stays marked, with no Undo or Save.
+        // Save lays out the card the yardmaster will be asked for and mails
+        // nothing: the group set card for the command, with its change box
+        // of the old line and the new one. Close shuts the view and leaves
+        // the change on the line.
         click_on(cx, "build save");
+        wait(cx, "the card", |cx| drawn(cx, "build cards"));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        assert!(drawn(cx, "build card 0") && drawn(cx, "build card weight 0"));
+        assert!(drawn(cx, "build card 0 change diff"));
+        assert!(drawn(cx, "build card 0 change removed 0"));
+        assert!(drawn(cx, "build card 0 change added 1"));
+        click_on(cx, "build cards close");
+        assert!(!carded(&view, cx));
+        assert_eq!(counts(&view, cx), (1, 0));
+        // Esc shuts it too, with nothing mailed.
+        click_on(cx, "build save");
+        wait(cx, "the card once more", |cx| carded(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!carded(&view, cx));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        // Mail the yardmaster, from the view, mails once: the depot, the
+        // group, the command it was read as and the one proposed, and the
+        // request for the group set card. It approves nothing, closes the
+        // view, and says the card will stand in Decide; what was mailed
+        // stays marked, with no Undo or Save.
+        click_on(cx, "build save");
+        wait(cx, "the card again", |cx| drawn(cx, "build cards mail"));
+        click_on(cx, "build cards mail");
         wait(cx, "the mail", |_| yard.asked("Mail").len() == 1);
+        assert!(!carded(&view, cx));
         assert_eq!(
             yard.asked("Mail"),
             vec![json!({"to": "yardmaster", "actor": "jo", "text":
@@ -22759,6 +22830,7 @@ yardr.dev
         click_on(cx, "build cmd editor propose");
         wait(cx, "the third change", |cx| drawn(cx, "build save"));
         click_on(cx, "build save");
+        click_on(cx, "build cards mail");
         wait(cx, "the second mail", |_| yard.asked("Mail").len() == 2);
         yard.answer_for("Line", "depot", "yardr", &line("scripts/other"));
         wait(cx, "what was mailed again", |cx| {
@@ -22772,7 +22844,389 @@ yardr.dev
         view.read_with(cx, |v, _| {
             assert_eq!(v.model.as_ref().unwrap().changes("yardr").count(), 0)
         });
+
+        // Several words are proposed as they stand, and Save's card for them
+        // is the general card: the command whole, unchecked, said so, with
+        // the old line and the new in its change box. Mail the yardmaster
+        // asks for it with one `G:` line for each word of `group set
+        // assembly cmd=<the whole line>`.
+        click_on(cx, "build cmd edit");
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("scripts/other --squash");
+        assert!(drawn(cx, "build cmd editor general"));
+        click_on(cx, "build cmd editor propose");
+        wait(cx, "the change of several words", |cx| {
+            drawn(cx, "build cmd scripts/other --squash")
+        });
+        assert_eq!(counts(&view, cx), (1, 0));
+        click_on(cx, "build save");
+        wait(cx, "the general card", |cx| drawn(cx, "build card 0"));
+        view.read_with(cx, |v, _| {
+            let cards = v.model.as_ref().unwrap().build_to_file("yardr");
+            let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+            let card = &model::build_cards("yardr", &cards, line)[0];
+            assert_eq!(
+                card.command,
+                "yardr group set assembly 'cmd=scripts/other --squash'"
+            );
+            assert!(
+                card.weight
+                    .as_deref()
+                    .unwrap()
+                    .contains("shown whole and unchecked")
+            );
+            assert!(card.does.iter().any(|does| does.starts_with("4: (")));
+        });
+        assert!(drawn(cx, "build card does 0 1") && drawn(cx, "build card context 0 0"));
+        click_on(cx, "build cards mail");
+        wait(cx, "the general card's mail", |_| {
+            yard.asked("Mail").len() == 3
+        });
+        let general = yard.asked("Mail")[2]["text"].as_str().unwrap().to_string();
+        assert!(
+            general.contains("File a general card for this command"),
+            "{general}"
+        );
+        assert!(
+            general.ends_with("\n\nG: group\nG: set\nG: assembly\nG: cmd=scripts/other --squash\n"),
+            "{general}"
+        );
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+    }
+
+    /// What Build proposes beside a command: a group's prompt, edited in a
+    /// sheet; a command of several words; and a stage added at a "+", whose
+    /// name a question under the track asks for. Each stands on the line
+    /// marked proposed. Save lays out the three cards the yardmaster will be
+    /// asked for, each with its weight line, its command block and its change
+    /// box, and mails nothing; Mail the yardmaster then mails once, with all
+    /// three, and approves nothing. A repository flow's stage is a bead the
+    /// depot files, and the card for it says so.
+    #[gpui::test]
+    fn a_prompt_a_longer_command_and_an_added_stage_are_laid_out_as_cards_and_mailed_once(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        let mut line = panel_line(&numbered("the check", 12));
+        line["result"]["flows"][0]["stages"][3]["route"]["chain"][0]["cmd"] =
+            json!("scripts/assemble");
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        yard.answer("Mail", "{}");
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
+        };
+        let carded = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.build_cards.is_some())
+        };
+
+        // The prompt of the reviewers: Edit opens its sheet under the line's
+        // name, over the text that stands, and Propose is held while the text
+        // is that text.
+        click_on(cx, "build stage review");
+        wait(cx, "the panel", |cx| drawn(cx, "build read prompt edit"));
+        click_on(cx, "build read prompt edit");
+        wait(cx, "the sheet", |cx| drawn(cx, "build prompt editor"));
+        for part in ["kicker", "title", "path", "source"] {
+            assert!(drawn(cx, &format!("build sheet {part}")), "{part}");
+        }
+        let (sheet, name) = (bounds_of(cx, "build sheet"), bounds_of(cx, "build meta"));
+        assert!(sheet.top() >= name.bottom(), "{sheet:?} under {name:?}");
+        assert!(sheet.size.width <= px(756.) && sheet.size.height <= px(584.));
+        let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                v.build_prompt
+                    .as_ref()
+                    .map(|edit| edit.field.read(cx).text().to_string())
+            })
+        };
+        let rules = numbered("the rule", 10);
+        assert_eq!(typed(&view, cx).as_deref(), Some(rules.as_str()));
+        click_on(cx, "build prompt editor propose");
+        assert_eq!(counts(&view, cx), (0, 0));
+        view.read_with(cx, |v, _| assert!(v.build_prompt.is_some()));
+        // Esc leaves the field with the text kept, and the sheet stays.
+        click_on(cx, "build prompt editor");
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |v, _| assert!(v.build_prompt.is_some()));
+        // A line put in the text, and Propose keeps it on the line: the sheet
+        // shuts, the stage and the prompt's read carry the mark, and the head
+        // counts it.
+        let longer = format!("{rules}- the rule 11\n");
+        view.update(cx, |v, cx| {
+            let field = v.build_prompt.as_ref().unwrap().field.clone();
+            field.update(cx, |line, cx| line.set_text(&longer, cx));
+        });
+        click_on(cx, "build prompt editor propose");
+        wait(cx, "the proposed prompt", |cx| {
+            drawn(cx, "build read prompt proposed")
+        });
+        view.read_with(cx, |v, _| assert!(v.build_prompt.is_none()));
+        assert!(drawn(cx, "build stage proposed review"));
+        assert_eq!(counts(&view, cx), (1, 0));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+
+        // The script's command of two words: Propose is taken.
+        click_on(cx, "build stage merged");
+        wait(cx, "the script's panel", |cx| drawn(cx, "build cmd edit"));
+        click_on(cx, "build cmd edit");
+        wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("scripts/assemble --squash");
+        click_on(cx, "build cmd editor propose");
+        wait(cx, "the command", |cx| {
+            drawn(cx, "build cmd scripts/assemble --squash")
+        });
+        assert_eq!(counts(&view, cx), (2, 0));
+
+        // A "+" after review asks for a name under the track. Add is held
+        // while the name is blank, breaks the yard's rule for a stage's
+        // name, or is one of a stage of the flow; Enter adds the stage where
+        // it is not held, and it stands between review and approved, dashed
+        // with its pill, and takes no pick.
+        click_on(cx, "build plus 1");
+        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        assert!(drawn(cx, "build naming says") && drawn(cx, "build naming cancel"));
+        let (track, naming) = (bounds_of(cx, "build row"), bounds_of(cx, "build naming"));
+        assert!(naming.top() >= track.bottom(), "{naming:?} under {track:?}");
+        for held in ["", "security review", "review"] {
+            click_on(cx, "build naming field");
+            cx.simulate_keystrokes("secondary-a");
+            cx.simulate_input(held);
+            click_on(cx, "build naming add");
+            assert_eq!(counts(&view, cx), (2, 0), "{held:?}");
+            view.read_with(cx, |v, _| assert!(v.build_plus.is_some(), "{held:?}"));
+        }
+        click_on(cx, "build naming field");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("lint");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
+        view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
+        assert_eq!(counts(&view, cx), (3, 0));
+        let (review, lint, approved) = (
+            bounds_of(cx, "build stage review").center().x,
+            bounds_of(cx, "build stage lint").center().x,
+            bounds_of(cx, "build stage approved").center().x,
+        );
+        assert!(
+            review < lint && lint < approved,
+            "{review:?} {lint:?} {approved:?}"
+        );
+        click_on(cx, "build stage lint");
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.build_pick.as_ref().map(|pick| pick.stage.as_str()),
+                Some("merged")
+            )
+        });
+
+        // Save lays the three out and mails nothing: a card for each change,
+        // with its weight line, its command block and its change box, and
+        // under them Mail the yardmaster and Close.
+        click_on(cx, "build save");
+        wait(cx, "the cards", |cx| drawn(cx, "build card 2"));
+        assert!(carded(&view, cx));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        for n in 0..3 {
+            for part in [
+                "build card",
+                "build card weight",
+                "build card question",
+                "build card command",
+                "build card words",
+            ] {
+                assert!(drawn(cx, &format!("{part} {n}")), "{part} {n}");
+            }
+            assert!(drawn(cx, &format!("build card {n} change diff")), "{n}");
+        }
+        assert!(drawn(cx, "build card strip 2"));
+        assert!(drawn(cx, "build cards mail") && drawn(cx, "build cards close"));
+        let (sheet, foot) = (
+            bounds_of(cx, "build cards"),
+            bounds_of(cx, "build cards mail"),
+        );
+        assert!(sheet.contains(&foot.center()), "{foot:?} in {sheet:?}");
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let line = model.line_read_for("yardr").unwrap();
+            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
+            let asked: Vec<&str> = cards.iter().map(|card| card.question.as_str()).collect();
+            assert_eq!(
+                asked,
+                [
+                    "Change the prompt of reviewers?",
+                    "Change what assembly runs?",
+                    "Add lint to default?"
+                ]
+            );
+            assert_eq!(
+                cards[1].command,
+                "yardr group set assembly 'cmd=scripts/assemble --squash'"
+            );
+            assert_eq!(cards[2].command, "yardr flow set default");
+            assert!(cards.iter().all(|card| card.weight.is_some()));
+        });
+
+        // Mail the yardmaster mails once, with all three, and shuts the view.
+        click_on(cx, "build cards mail");
+        wait(cx, "the mail", |_| yard.asked("Mail").len() == 1);
+        let mail = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
+        assert!(
+            mail.starts_with(
+                "depot: yardr\n3 changes to the line, each filed on its own, as its own part below says.\n\n"
+            ),
+            "{mail}"
+        );
+        assert_eq!(mail.matches("\n\n---\n\n").count(), 2);
+        assert!(mail.contains(
+            "depot: yardr\ngroup: reviewers\nprompt file: /home/jo/.yardr/roles/reviewers."
+        ));
+        assert!(mail.contains("\n- the rule 11\n"));
+        assert!(
+            mail.contains("\nG: group\nG: set\nG: assembly\nG: cmd=scripts/assemble --squash\n")
+        );
+        assert!(
+            mail.contains("depot: yardr\nflow: default\n\nFile the flow card flow set default")
+        );
+        assert!(
+            mail.contains("\"stages\":[\"new\",\"review\",\"lint\",\"approved\",\"merged\"]"),
+            "{mail}"
+        );
+        wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
+        assert!(!carded(&view, cx));
+        assert_eq!(counts(&view, cx), (0, 3));
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.line_filed.as_ref().unwrap().words,
+                "Mailed the yardmaster to file 3 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
+            );
+        });
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+
+        // A repository flow's stage is a bead in the depot, which no card
+        // weighs: its view says so and its mail asks for the bead.
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "repo".into(), String::new()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the repository flow", |cx| {
+            drawn(cx, "build plus 0") && drawn(cx, "build others")
+        });
+        click_on(cx, "build plus 0");
+        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        cx.simulate_input("lint");
+        click_on(cx, "build naming add");
+        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
+        click_on(cx, "build save");
+        wait(cx, "the card", |cx| carded(&view, cx));
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let line = model.line_read_for("yardr").unwrap();
+            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].weight, None);
+            assert_eq!(cards[0].question, "Add lint to repo?");
+            assert_eq!(
+                cards[0].command,
+                "a bead in yardr that carries .yardr/flows/repo.flow"
+            );
+        });
+        click_on(cx, "build cards mail");
+        wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
+        let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
+        assert!(
+            bead.starts_with("depot: yardr\nflow: repo\nflow file: .yardr/flows/repo.flow\n\nFile a bead in depot yardr"),
+            "{bead}"
+        );
+        assert!(
+            bead.contains("# stage lint: added here, with no moves yet\n"),
+            "{bead}"
+        );
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+    }
+
+    /// A "+" stands only where a card or a bead can be filed for the flow: a
+    /// directory depot's flow is the folder's file, and a type's flow is not
+    /// edited in this window, so neither has one; a store flow has.
+    #[gpui::test]
+    fn a_directory_flow_and_a_type_s_flow_have_no_plus(cx: &mut TestAppContext) {
+        let stage = |name: &str| {
+            json!({"stage": name, "group": "builders", "human": false, "lamp": "none",
+                   "beads": [{"bead": "yd-a", "title": "A", "expected": "1h", "remark": "",
+                              "tone": "none", "working": false}]})
+        };
+        let flow = |name: &str, flow_type: &str, source: &str| {
+            json!({"name": name, "type": flow_type, "source": source,
+                   "stages": [stage("new"), stage("done")]})
+        };
+        let flows = json!({"result": {"travelling": 3, "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 3, "flows": [
+                flow("inbox", "", "repo (directory)"),
+                flow("design", "design", "store"),
+                flow("default", "", "store"),
+                flow("unknown", "", "future source"),
+            ], "elsewhere": []}], "unassigned": []}})
+        .to_string();
+        let read = |name: &str, flow_type: &str, source: &str| {
+            json!({"name": name, "type": flow_type, "source": source, "directory": "/home/jo/notes",
+                   "stages": [panel_stage("new", &["done"], None, None),
+                              panel_stage("done", &[], None, None)]})
+        };
+        let line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+            read("inbox", "", "repo (directory)"),
+            read("design", "design", "store"),
+            read("default", "", "store"),
+            read("unknown", "", "future source"),
+        ], "crew": []}})
+        .to_string();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &flows);
+        yard.answer_for("Line", "depot", "yardr", &line);
+        let (view, cx) = opened_in_build(&yard, "inbox", 1200., 800., cx);
+        // Nothing of a "+" was drawn for the folder's flow, nor for the
+        // type's, whose discs stand all the same.
+        assert!(drawn(cx, "build stage done"));
+        assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "design".into(), "design".into()),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "unknown".into(), String::new()),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        // A source this version does not know has no filing door either.
+        assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
+        // A store flow of the same stages has them, after each stage.
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "default".into(), String::new()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the store flow's plus", |cx| drawn(cx, "build plus 1"));
+        assert!(drawn(cx, "build plus 0"));
     }
 
     /// A repository flow's stage files are not the yard's own: the panel
@@ -22910,6 +23364,39 @@ yardr.dev
         cx.run_until_parked();
         click_on(cx, "build back");
         view.read_with(cx, |v, _| assert_eq!(v.build_pick, None));
+
+        // The cards a Save lays out fill the pane here, however many there
+        // are: the foot stands pinned inside it, Mail the yardmaster in reach,
+        // with the cards scrolling above it. Esc shuts the view.
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.propose(
+                    "yardr",
+                    model::ChangeKey::Cmd("assembly".into()),
+                    "scripts/assemble --squash",
+                    "scripts/land",
+                );
+                Vec::new()
+            })
+        });
+        click_on(cx, "build save");
+        wait(cx, "the cards", |cx| {
+            view.read_with(cx, |v, _| v.build_cards.is_some())
+        });
+        let (pane, sheet) = (bounds_of(cx, "flow build"), bounds_of(cx, "build cards"));
+        let (list, mail) = (
+            bounds_of(cx, "build cards list"),
+            bounds_of(cx, "build cards mail"),
+        );
+        assert_eq!(
+            (sheet.left(), sheet.size.width),
+            (pane.left(), pane.size.width)
+        );
+        assert!(sheet.bottom() <= pane.bottom(), "{sheet:?} in {pane:?}");
+        assert!(mail.bottom() <= pane.bottom(), "{mail:?} in {pane:?}");
+        assert!(list.bottom() <= mail.top(), "{list:?} over {mail:?}");
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |v, _| assert!(v.build_cards.is_none()));
     }
 
     /// With beads travelling with no flow the No flow row stands last,

@@ -516,8 +516,17 @@ bullet put in; `SHOT_SIZE=624x360` shoots either of the two at the floor),
 command whole), `build-command-edit` (that script's Edit pressed, with the
 kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
 (that command proposed: the disc and the read marked `proposed`, the head with
-`1 change`, Undo and Save), and `build-person` (approved picked, which a person
-works: its members and its stage file with its `## Ask`),
+`1 change`, Undo and Save), `build-person` (approved picked, which a person
+works: its members and its stage file with its `## Ask`), `build-hover` (the
+five-stage line with the "+" after review held in the fill the pointer gives it,
+since a shot has no pointer), `build-added` (a stage, `security`, added there:
+dashed and proposed, with no moves, the head with `1 change`),
+`build-prompt-edit` (review picked, the reviewers' prompt in its sheet with the
+kit's line typed in it), `build-prompt-card` (that prompt proposed and Save
+pressed: the card the yardmaster will be asked for, with its change box),
+`build-command-card` (the script's command proposed as `scripts/land` and Save
+pressed) and `build-flow-card` (the stage added and Save pressed: the flow card
+with the stage's change box and the flow as a route strip),
 `crew-context` (the yardmaster's conversation with the member's context
 drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories

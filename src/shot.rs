@@ -311,6 +311,12 @@ pub const STATES: &[&str] = &[
     "build-command-edit",
     "build-command-proposed",
     "build-person",
+    "build-hover",
+    "build-added",
+    "build-prompt-edit",
+    "build-prompt-card",
+    "build-command-card",
+    "build-flow-card",
     "crew-context",
     "crew-prime",
     "keys",
@@ -1709,6 +1715,12 @@ fn populate(yard: &Yard, state: &str) {
         | "build-command-edit"
         | "build-command-proposed"
         | "build-person"
+        | "build-hover"
+        | "build-added"
+        | "build-prompt-edit"
+        | "build-prompt-card"
+        | "build-command-card"
+        | "build-flow-card"
         | "crew-context"
         | "crew-prime"
         | "line-window"
@@ -3755,7 +3767,10 @@ fn populate(yard: &Yard, state: &str) {
 /// stand on its default flow in Build: the line at rest or of twelve stages,
 /// and a picked stage's panel (an agents', a script's and a person's) with
 /// the stage file's editor open over the first, or a script's command open
-/// in its editor in the panel, with a command typed, or proposed.
+/// in its editor in the panel, with a command typed, or proposed; and the
+/// changes Build proposes: a "+" under the pointer, a stage added at one, a
+/// group's prompt in its sheet and the cards a Save lays out for it, for a
+/// command and for the stage added.
 pub(crate) fn builds(state: &str) -> bool {
     matches!(
         state,
@@ -3767,6 +3782,12 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-command-edit"
             | "build-command-proposed"
             | "build-person"
+            | "build-hover"
+            | "build-added"
+            | "build-prompt-edit"
+            | "build-prompt-card"
+            | "build-command-card"
+            | "build-flow-card"
     )
 }
 
@@ -3928,6 +3949,9 @@ fn build_line(state: &str) -> serde_json::Value {
             | "build-command-edit"
             | "build-command-proposed"
             | "build-person"
+            | "build-prompt-edit"
+            | "build-prompt-card"
+            | "build-command-card"
     ) {
         build_texts(&mut default);
     }
@@ -5471,7 +5495,13 @@ mod tests {
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-proposed"
-                | "build-person" => {
+                | "build-person"
+                | "build-hover"
+                | "build-added"
+                | "build-prompt-edit"
+                | "build-prompt-card"
+                | "build-command-card"
+                | "build-flow-card" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
@@ -5527,7 +5557,10 @@ mod tests {
                             // The panel shots read the review stage's file and
                             // prompt, a person's members and its `## Ask`, and
                             // a script's command; the rest read none.
-                            let texts = *state != "build-rest";
+                            let texts = !matches!(
+                                *state,
+                                "build-rest" | "build-hover" | "build-added" | "build-flow-card"
+                            );
                             let review = &stages[2];
                             let file = review.stage_file.as_ref();
                             let group = review.route.as_ref().map(|route| &route.chain[0]);
