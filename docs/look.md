@@ -61,10 +61,11 @@ meta 12, code 12. The constants are `TYPE_QUESTION`, `TYPE_TITLE`,
 | meta | 12 | regular | counts, metadata, a lever's plate and consequence, a move button's key chip, the line over a question |
 | code | 12 | mono | commands, and a row's short id |
 
-The mono face is the machine's first of Menlo, Consolas, DejaVu Sans
-Mono (`select::mono`); no other face is set anywhere. The window's root
-text stands at the person's text setting over this scale; the rail's
-labels are fixed at 10 pixels, as the rail carries no reading text.
+The mono face is the first face in `select::MONO` that the machine has
+(Menlo first, Courier New last), picked by `select::mono`; no other face
+is set anywhere. The window's root text stands at the person's text
+setting over this scale; the rail's labels are fixed at 10 pixels, as
+the rail carries no reading text.
 
 ## Spacing and measures
 
