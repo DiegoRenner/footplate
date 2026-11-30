@@ -150,6 +150,36 @@ pub(crate) fn sendable(over: &str, proposed: &str) -> bool {
     !proposed.trim().is_empty() && proposed != input::line_breaks(over)
 }
 
+/// What a filing says once it was mailed: the words, and the yardmaster's
+/// answer where one has come, named `selector` and `selector answer` for a
+/// test. The Line window's row and Build's both stand on it.
+pub(crate) fn filed_said(
+    selector: &'static str,
+    words: &str,
+    answer: Option<&str>,
+    palette: Palette,
+) -> Div {
+    let mut row = div().flex().flex_col().gap_1().child(
+        div()
+            .text_sm()
+            .text_color(palette.faint)
+            .debug_selector(move || selector.to_string())
+            .child(words.to_string()),
+    );
+    if let Some(answer) = answer {
+        row = row.child(
+            div()
+                .text_sm()
+                .debug_selector(move || format!("{selector} answer"))
+                .child(format!(
+                    "The yardmaster wrote: {}",
+                    shorten(answer, ANSWER_CHARS)
+                )),
+        );
+    }
+    row
+}
+
 impl Footplate {
     /// Opens the editor over `over`, the prompt as the read named it, with
     /// the text that stands in the field and the focus in it. One editor
@@ -351,7 +381,10 @@ impl Footplate {
     /// is taken only once the mail has gone, and only where it still
     /// names the group the mail names: a send that did not go, and a
     /// pick made while one was on its way, keep the mark for another
-    /// try.
+    /// try. Where the mail files Build's changes, `changes` are them: they
+    /// stand mailed, and marked until the line says what became of them,
+    /// only once the mail has gone.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn file_line_mail(
         &mut self,
         depot: String,
@@ -359,6 +392,7 @@ impl Footplate {
         mail: String,
         words: String,
         served: Option<LineServedSending>,
+        changes: Vec<model::Change>,
         cx: &mut Context<Self>,
     ) {
         if self.reconnecting() || self.line_filing {
@@ -381,6 +415,19 @@ impl Footplate {
             move |client, me| client.mail(model::YARDMASTER, &mail, me, &[]),
             move |this, sent, cx| {
                 if this.session != session {
+                    // The mail still belongs to its yard, which is held
+                    // while another one is shown. Keep its in-flight guard
+                    // and mark the changes there if the yard took the mail.
+                    if let Some(held) = this.held.values_mut().find(|h| h.session == session) {
+                        held.line_filing = false;
+                    }
+                    if sent.is_ok() {
+                        let mailed = depot.clone();
+                        this.change_in(session, cx, |m| {
+                            m.filed(&mailed, &changes);
+                            m.sent(model::YARDMASTER)
+                        });
+                    }
                     return;
                 }
                 this.line_filing = false;
@@ -388,6 +435,7 @@ impl Footplate {
                 match sent {
                     Ok(()) => {
                         let after = this.model.as_ref().map_or(0, Model::events_seen);
+                        let mailed = depot.clone();
                         this.line_filed = Some(LineFiled {
                             depot,
                             stage,
@@ -405,7 +453,10 @@ impl Footplate {
                         {
                             this.line_served_marks.remove(&sent.key);
                         }
-                        this.change_in(session, cx, |m| m.sent(model::YARDMASTER));
+                        this.change_in(session, cx, |m| {
+                            m.filed(&mailed, &changes);
+                            m.sent(model::YARDMASTER)
+                        });
                     }
                     Err(err) => this.notice(format!("not sent: {err}"), cx),
                 }
@@ -466,6 +517,7 @@ impl Footplate {
             mail,
             words,
             Some(sending),
+            Vec::new(),
             cx,
         );
     }
@@ -490,7 +542,15 @@ impl Footplate {
                 "Mailed the yardmaster to file the flow card for flow {}. The card will stand in Decide; this window approves nothing.",
                 flow.name
             );
-            return self.file_line_mail(depot.to_string(), String::new(), mail, words, None, cx);
+            return self.file_line_mail(
+                depot.to_string(),
+                String::new(),
+                mail,
+                words,
+                None,
+                Vec::new(),
+                cx,
+            );
         }
         let flow_file = format!(".yardr/flows/{}.flow", flow.name);
         let mut text = model::line_flow_text(proposed);
@@ -521,7 +581,15 @@ impl Footplate {
             "Mailed the yardmaster to file a bead in depot {depot} for flow {}. It travels the depot's own flow and lands through its review; this window approves nothing.",
             flow.name
         );
-        self.file_line_mail(depot.to_string(), String::new(), mail, words, None, cx);
+        self.file_line_mail(
+            depot.to_string(),
+            String::new(),
+            mail,
+            words,
+            None,
+            Vec::new(),
+            cx,
+        );
     }
 
     /// The Line window for `depot`: the pickers over the depots
@@ -1420,6 +1488,7 @@ impl Footplate {
                                     mail,
                                     words,
                                     None,
+                                    Vec::new(),
                                     cx,
                                 );
                             })),
@@ -1715,25 +1784,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut row = div().flex().flex_col().gap_1().child(
-            div()
-                .text_sm()
-                .text_color(palette.faint)
-                .debug_selector(|| "line filed".to_string())
-                .child(filed.words.clone()),
-        );
-        if let Some(answer) = &filed.answer {
-            row = row.child(
-                div()
-                    .text_sm()
-                    .debug_selector(|| "line filed answer".to_string())
-                    .child(format!(
-                        "The yardmaster wrote: {}",
-                        shorten(answer, ANSWER_CHARS)
-                    )),
-            );
-        }
-        row.child(
+        filed_said("line filed", &filed.words, filed.answer.as_deref(), palette).child(
             small_button("Clear".to_string(), palette)
                 .id(SharedString::from("line filed clear"))
                 .debug_selector(|| "line filed clear".to_string())
@@ -2215,11 +2266,18 @@ impl Footplate {
                 | "build-agent"
                 | "build-agent-edit"
                 | "build-command"
+                | "build-command-edit"
+                | "build-command-proposed"
                 | "build-person"
         ) || self.line_edit.is_some()
             || self.line_sent.is_some()
             || self.stage_edit.is_some()
             || self.stage_copy.is_some()
+            || self.build_cmd.is_some()
+            || self
+                .model
+                .as_ref()
+                .is_some_and(|m| m.changes("yardr").next().is_some())
         {
             return;
         }
@@ -2238,14 +2296,21 @@ impl Footplate {
         // pack's on its flow's middle stage, where every control of the
         // Stages row is live: none needs a prompt.
         match shot {
-            "build-agent" | "build-agent-edit" | "build-command" | "build-person" => {
+            "build-agent"
+            | "build-agent-edit"
+            | "build-command"
+            | "build-command-edit"
+            | "build-command-proposed"
+            | "build-person" => {
                 // Build's panel stands on the stage the shot is of: review,
                 // which agents work, merged, a script's, or approved, a
                 // person's; and in `build-agent-edit` the stage file's editor
                 // is open over review, with the kit's change typed in it, in
-                // the sheet.
+                // the sheet. In `build-command-edit` the script's editor is
+                // open in the panel with the kit's `scripts/land` typed, and
+                // in `build-command-proposed` that command is proposed.
                 let stage = match shot {
-                    "build-command" => "merged",
+                    "build-command" | "build-command-edit" | "build-command-proposed" => "merged",
                     "build-person" => "approved",
                     _ => "review",
                 };
@@ -2273,6 +2338,16 @@ impl Footplate {
                             // Read from its top, as an editor opens.
                             line.set_cursor(0, cx);
                         });
+                    }
+                }
+                if matches!(shot, "build-command-edit" | "build-command-proposed") {
+                    self.build_edit_cmd("yardr", "assembly", "scripts/assemble", window, cx);
+                    if let Some(edit) = self.build_cmd.as_ref() {
+                        edit.field
+                            .update(cx, |line, cx| line.set_text("scripts/land", cx));
+                    }
+                    if shot == "build-command-proposed" {
+                        self.build_propose_cmd(cx);
                     }
                 }
                 cx.notify();

@@ -513,8 +513,11 @@ lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
 stage file open in the editor, in its sheet under the line's name, with a
 bullet put in; `SHOT_SIZE=624x360` shoots either of the two at the floor),
 `build-command` (the same line with merged picked, which a script works: its
-command whole) and `build-person` (approved picked, which a person works: its
-members and its stage file with its `## Ask`),
+command whole), `build-command-edit` (that script's Edit pressed, with the
+kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
+(that command proposed: the disc and the read marked `proposed`, the head with
+`1 change`, Undo and Save), and `build-person` (approved picked, which a person
+works: its members and its stage file with its `## Ask`),
 `crew-context` (the yardmaster's conversation with the member's context
 drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories

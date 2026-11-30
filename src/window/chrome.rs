@@ -795,6 +795,7 @@ impl Footplate {
             refused: HashMap::new(),
             ask_generation: 0,
             returns_read: None,
+            line_filing: false,
         };
         let client = match opening {
             Ok(client) => client,
@@ -920,6 +921,7 @@ impl Footplate {
             refused: std::mem::take(&mut self.refused),
             ask_generation: self.ask_generation,
             returns_read: self.returns_read.take(),
+            line_filing: self.line_filing,
         };
         let from = std::mem::replace(&mut self.yard, to.to_string());
         // The window before it had a yard has none to hold.
@@ -936,6 +938,7 @@ impl Footplate {
         // The Line window's editor and hand-off name a prompt of the yard
         // that is left.
         self.line_edit = None;
+        self.build_cmd = None;
         self.stage_edit = None;
         self.stage_copy = None;
         self.stage_saved = None;
@@ -970,6 +973,7 @@ impl Footplate {
         self.following = held.following.take();
         self.following_stop = held.following_stop.take();
         self.model = held.model.take();
+        self.line_filing = held.line_filing;
         self.down = held.down.take();
         self.away = held.away;
         self.said = held.said.take();
@@ -3979,12 +3983,14 @@ impl Footplate {
             return self.feedback_step(window, cx);
         }
         // So are the Line window's prompt editor's: a prompt is no list to
-        // step, and Tab in its field does nothing. Nor is a stage file's.
+        // step, and Tab in its field does nothing. Nor is a stage file's, nor
+        // Build's command field's.
         if self
             .line_edit
             .as_ref()
             .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
             || self.stage_field_focused(window, cx)
+            || self.build_cmd_focused(window, cx)
         {
             return;
         }
@@ -4138,12 +4144,14 @@ impl Footplate {
         }
         // Esc in the Line window's prompt editor leaves its field, and what
         // is typed stays: Cancel is what drops it. So it does in a stage
-        // file's editor and in the name its review takes back.
+        // file's editor, in the name its review takes back and in Build's
+        // command field.
         if self
             .line_edit
             .as_ref()
             .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
             || self.stage_field_focused(window, cx)
+            || self.build_cmd_focused(window, cx)
         {
             window.focus(&self.focus.clone());
             return;

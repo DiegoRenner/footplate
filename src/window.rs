@@ -410,6 +410,11 @@ pub struct Footplate {
     build_scroll: ScrollHandle,
     /// Whether the depot picker in Build's head stands open.
     build_depots: bool,
+    /// Build's command editor, while one is open: the group whose `cmd` it
+    /// proposes a change to, in its depot, and the field the command is
+    /// typed in. One stands at a time, and the pick of another stage drops
+    /// it.
+    build_cmd: Option<build::BuildCmd>,
     /// The Line window's texts standing open behind their Read, by
     /// their key (`stagefile:<flow>:<stage>`, `prompt:<group>`,
     /// `crew:<name>`): a text a yard no longer serves is not asked.
@@ -1057,6 +1062,7 @@ impl Footplate {
             build_whole: HashSet::new(),
             build_scroll: ScrollHandle::new(),
             build_depots: false,
+            build_cmd: None,
             line_reads: HashSet::new(),
             line_edit: None,
             stage_edit: None,
@@ -1286,8 +1292,11 @@ impl Render for Footplate {
                 CONTEXT
             }
             // Nor with the focus in the stage file editor's field or the
-            // name it takes back, which take any letter a card's keys are.
-            _ if self.stage_field_focused(window, cx) => CONTEXT,
+            // name it takes back, which take any letter a card's keys are,
+            // nor in Build's command field, whose words have such letters.
+            _ if self.stage_field_focused(window, cx) || self.build_cmd_focused(window, cx) => {
+                CONTEXT
+            }
             // Nor with the focus in the Line window's Add stage or New
             // group fields, whose names take any letter a card's keys
             // are.
@@ -22556,6 +22565,214 @@ yardr.dev
             )
         });
         assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
+    }
+
+    /// A script's command is proposed in its panel and saved by mail. Edit
+    /// opens the window's field in the code face, over the command the line
+    /// holds, and Propose is held while the line is blank, is what stands,
+    /// or has several words, which says why; Esc leaves the field with the
+    /// text kept and Cancel drops it. One word proposes: the stage's disc
+    /// and the command's read carry the mark, and the head offers Undo and
+    /// Save, which mails the yardmaster once with the request for the group
+    /// set card and approves nothing. The mark stays until a later read of
+    /// the line shows the proposed command (it landed) or another (it
+    /// moved, which the panel says).
+    #[gpui::test]
+    fn a_script_s_command_is_proposed_in_its_panel_and_saved_by_mail(cx: &mut TestAppContext) {
+        let line = |command: &str| {
+            let mut line = panel_line(&numbered("the check", 12));
+            line["result"]["flows"][0]["stages"][3]["route"]["chain"][0]["cmd"] = json!(command);
+            line.to_string()
+        };
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for("Line", "depot", "yardr", &line("scripts/assemble"));
+        yard.answer("Mail", "{}");
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                v.build_cmd
+                    .as_ref()
+                    .map(|edit| edit.field.read(cx).text().to_string())
+            })
+        };
+        let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
+        };
+
+        // Nothing is proposed: the head says so and offers no Undo or Save.
+        assert!(drawn(cx, "build changes"));
+        assert!(!drawn(cx, "build undo") && !drawn(cx, "build save"));
+        click_on(cx, "build stage merged");
+        wait(cx, "the script's panel", |cx| drawn(cx, "build cmd edit"));
+        assert!(drawn(cx, "build cmd scripts/assemble"));
+        assert!(!drawn(cx, "build cmd proposed"));
+
+        // Edit opens the field over the command that stands, in the panel,
+        // where Propose says what it does and is held: it is what stands.
+        click_on(cx, "build cmd edit");
+        wait(cx, "the editor", |cx| drawn(cx, "build cmd editor"));
+        assert!(drawn(cx, "build cmd editor words") && drawn(cx, "build cmd editor cancel"));
+        assert_eq!(typed(&view, cx).as_deref(), Some("scripts/assemble"));
+        let (panel, field) = (
+            bounds_of(cx, "build panel"),
+            bounds_of(cx, "build cmd editor"),
+        );
+        assert!(field.top() > panel.top() && field.bottom() < panel.bottom());
+        click_on(cx, "build cmd editor propose");
+        assert_eq!(counts(&view, cx), (0, 0));
+
+        // Several words hold Propose, and say why under the field.
+        assert!(!drawn(cx, "build cmd editor several"));
+        click_on(cx, "build cmd editor");
+        cx.simulate_input(" --squash");
+        assert_eq!(
+            typed(&view, cx).as_deref(),
+            Some("scripts/assemble --squash")
+        );
+        assert!(drawn(cx, "build cmd editor several"));
+        click_on(cx, "build cmd editor propose");
+        // A press on the held button took the focus from the field: a press
+        // in it has the focus again, and Enter there is held too.
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(counts(&view, cx), (0, 0));
+        assert!(typed(&view, cx).is_some());
+        // So does a blank line.
+        cx.simulate_keystrokes("secondary-a backspace");
+        assert_eq!(typed(&view, cx).as_deref(), Some(""));
+        click_on(cx, "build cmd editor propose");
+        assert_eq!(counts(&view, cx), (0, 0));
+        click_on(cx, "build cmd editor");
+
+        // Esc leaves the field with the text kept and the editor standing;
+        // Cancel drops both, and another Edit starts over the command.
+        cx.simulate_input("scripts/land");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(typed(&view, cx).as_deref(), Some("scripts/land"));
+        click_on(cx, "build cmd editor cancel");
+        view.read_with(cx, |v, _| assert!(v.build_cmd.is_none()));
+        click_on(cx, "build cmd edit");
+        assert_eq!(typed(&view, cx).as_deref(), Some("scripts/assemble"));
+
+        // One word proposes. The disc and the read carry the mark, the
+        // read shows the proposed command, and the head offers Undo and
+        // Save. Nothing was asked of the yard but to read the line.
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("scripts/land");
+        click_on(cx, "build cmd editor propose");
+        wait(cx, "the proposed mark", |cx| {
+            drawn(cx, "build stage proposed merged")
+        });
+        assert!(drawn(cx, "build cmd proposed") && drawn(cx, "build cmd scripts/land"));
+        assert!(drawn(cx, "build undo") && drawn(cx, "build save"));
+        view.read_with(cx, |v, _| assert!(v.build_cmd.is_none()));
+        assert_eq!(counts(&view, cx), (1, 0));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        // The disc stands dashed under its name, the pill under its words.
+        let (words, pill) = (
+            bounds_of(cx, "build who merged"),
+            bounds_of(cx, "build stage proposed merged"),
+        );
+        assert!(pill.top() >= words.bottom());
+
+        // Edit again opens over the proposed command, and Enter proposes
+        // a second change to the same group in place of the first.
+        click_on(cx, "build cmd edit");
+        assert_eq!(typed(&view, cx).as_deref(), Some("scripts/land"));
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("scripts/ship");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the second change", |cx| {
+            drawn(cx, "build cmd scripts/ship")
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let changes: Vec<_> = model
+                .changes("yardr")
+                .map(|change| (change.over.as_str(), change.proposed.as_str()))
+                .collect();
+            assert_eq!(changes, [("scripts/assemble", "scripts/ship")]);
+        });
+
+        // Undo takes the newest back, and the line stands as the yard has it.
+        click_on(cx, "build undo");
+        assert_eq!(counts(&view, cx), (0, 0));
+        wait(cx, "the command that stands", |cx| {
+            drawn(cx, "build cmd scripts/assemble")
+        });
+        click_on(cx, "build cmd edit");
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("scripts/land");
+        click_on(cx, "build cmd editor propose");
+        wait(cx, "the change again", |cx| drawn(cx, "build undo"));
+
+        // Save mails the yardmaster once: the depot, the group, the command
+        // it was read as and the one proposed, and the request for the
+        // group set card. It approves nothing, and says the card will stand
+        // in Decide; what was mailed stays marked, with no Undo or Save.
+        click_on(cx, "build save");
+        wait(cx, "the mail", |_| yard.asked("Mail").len() == 1);
+        assert_eq!(
+            yard.asked("Mail"),
+            vec![json!({"to": "yardmaster", "actor": "jo", "text":
+                "depot: yardr\ngroup: assembly\ncmd as read: scripts/assemble\ncmd proposed: scripts/land\n\nFile the group set card group set assembly cmd=scripts/land, which changes the command of the group assembly from scripts/assemble to scripts/land. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."})]
+        );
+        wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
+        assert!(drawn(cx, "build filed read") && drawn(cx, "build filed clear"));
+        view.read_with(cx, |v, _| {
+            let filed = v.line_filed.as_ref().unwrap();
+            assert_eq!(
+                filed.words,
+                "Mailed the yardmaster to file the group set card for the command of group assembly. The card will stand in Decide; this window approves nothing."
+            );
+        });
+        assert_eq!(counts(&view, cx), (0, 1));
+        assert!(drawn(cx, "build stage proposed merged") && drawn(cx, "build cmd proposed"));
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+
+        // Read again reads the line: it reads as it did, so the change
+        // stays marked; then it reads as proposed, so it landed and the
+        // mark goes with the change.
+        click_on(cx, "build filed read");
+        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
+        wait(cx, "the line drawn", |cx| drawn(cx, "build cmd read"));
+        assert_eq!(counts(&view, cx), (0, 1));
+        yard.answer_for("Line", "depot", "yardr", &line("scripts/land"));
+        click_on(cx, "build filed read");
+        wait(cx, "the landed line", |_| yard.asked("Line").len() == 3);
+        wait(cx, "the mark gone", |cx| {
+            counts(&view, cx) == (0, 0) && drawn(cx, "build cmd scripts/land")
+        });
+
+        // A change mailed and then found over another command moves: the
+        // mark goes, the panel says the command changed since it was
+        // proposed, and Clear lets go of the words.
+        click_on(cx, "build cmd edit");
+        click_on(cx, "build cmd editor");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("scripts/ship");
+        click_on(cx, "build cmd editor propose");
+        wait(cx, "the third change", |cx| drawn(cx, "build save"));
+        click_on(cx, "build save");
+        wait(cx, "the second mail", |_| yard.asked("Mail").len() == 2);
+        yard.answer_for("Line", "depot", "yardr", &line("scripts/other"));
+        wait(cx, "what was mailed again", |cx| {
+            drawn(cx, "build filed read")
+        });
+        click_on(cx, "build filed read");
+        wait(cx, "the moved words", |cx| drawn(cx, "build cmd moved"));
+        assert_eq!(counts(&view, cx), (0, 0));
+        assert!(drawn(cx, "build cmd scripts/other"));
+        click_on(cx, "build cmd moved clear");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().changes("yardr").count(), 0)
+        });
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
     /// A repository flow's stage files are not the yard's own: the panel

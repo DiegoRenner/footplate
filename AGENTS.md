@@ -124,8 +124,20 @@ The window, its state and the yard:
     other flows stand under it. Esc, Cancel, Save…, the review and Confirm
     save are that editor's, and a repository flow's file shows
     `stage_file_source` instead of an Edit. At the floor the panel is a page
-    with a way back (`build_page`) and the sheet covers the pane. No prompt
-    Edit, type change or card is drawn here: those are later beads'.
+    with a way back (`build_page`) and the sheet covers the pane. A script's
+    command has an Edit too (`build_command`), whose editor stands in the
+    panel in the read's place: the window's field in the code face
+    (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
+    `model::build_cmd_held`. What Propose keeps is a `model::Change` (below):
+    every stage its group serves stands dashed with a `proposed` pill
+    (`proposed_tag`, `border_dashed`) and the command's read in a dashed
+    frame, and the head (`build_changes`, beside the segmented) says how many
+    wait with Undo and Save. Save (`build_save`) mails the yardmaster once
+    through `file_line_mail`, which marks the changes mailed once the mail has
+    gone; under the line's name `build_filed` says so in the Line window's
+    words (`line.rs`'s `filed_said`) with Read again, which reads the line
+    again, and Clear. No prompt Edit, type change, "+" or card shown before
+    mailing is drawn here: those are later beads'.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
     badge. `told` takes in what the yard says, and `Footplate::run_in`
@@ -191,7 +203,9 @@ The window, its state and the yard:
     neighbours compose each); the stage's Last change line is the
     representative rule's latest route or group change from the
     stream (`Model::line_last_change`). No approval is drawn here:
-    every approval is Decide's.
+    every approval is Decide's. `file_line_mail` is that door for any
+    filing, and Build's Save goes through it too, with the changes the mail
+    files (`build.rs`).
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, the char budgets of the rows that end a long
     string in an ellipsis (`ui::shorten`), the small functions that fit a
@@ -292,7 +306,16 @@ The window, its state and the yard:
   stages fold into one stop from each stage's `next` and outcomes, and only
   once the pane has no room for them (`build_runs`, `build_stops`), what it
   draws of the outcomes (`build_routes`), and what stands under a disc
-  (`build_who`, `build_fold_words`, `build_meta`). So are the rules of
+  (`build_who`, `build_fold_words`, `build_meta`). Build's changes are one
+  list of the model's (`Change`, kept through a yard lost and found and
+  nowhere else): each is to one thing (`ChangeKey`, a group's `cmd`), names
+  its depot and holds the text the line had (`over`) and the one proposed;
+  `propose` puts the newest and replaces one to the same key, `undo` drops
+  the newest not mailed, `filed` marks what a Save's mail was of, and
+  `line_read` settles what was mailed by one comparison, `line_cmd_now`
+  beside `line_sent_now`: landed (the change goes), moved (it stands as
+  words until `forget`) or still waiting (it stays marked). The mails are
+  `line_cmd_mail` and `build_save_mail`. So are the rules of
   a stranger's text the operator reads: a body's lines and text through
   `letters` (`message`), where it folds (`fold`), and which card or
   delivery is asked for when (`Model::held_wanted`, once for each `held`

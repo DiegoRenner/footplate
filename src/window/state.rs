@@ -490,6 +490,10 @@ pub(crate) struct Held {
     pub(crate) refused: HashMap<(String, u64), String>,
     pub(crate) ask_generation: u64,
     pub(crate) returns_read: Option<chrono::DateTime<chrono::Utc>>,
+    /// Whether a mail to the yardmaster is still on its way for this yard.
+    /// It stays with the yard across a switch so a second filing cannot
+    /// send the same change while the first call is unresolved.
+    pub(crate) line_filing: bool,
 }
 
 /// A pairing approval's sitting: the transient the approval answered,

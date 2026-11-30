@@ -361,6 +361,25 @@ the track and panel stay under it. At the floor it covers the page and fills
 the pane, with no edge, radius or shadow, 12 of padding and 8 between its
 parts.
 
+What is proposed and not approved yet stands dashed in the accent, with the
+word `proposed` in a pill: 20 high at the least, a 1px `accent` edge, full
+radius, 8 of padding, the meta role in semibold in `text_accent`. A stage's disc
+takes a 2px dashed `accent` ring on the window's ground (the gpui shader lays
+the dashes as a browser does, two widths on and one off, round the corner), its
+glyph and name in `text_accent` as the picked one's, the proposed command in
+the code role where it stands under the name, and the pill 4 under that. A text
+read in place takes a 1px dashed `accent` frame, 8 outside its box (the padding
+is the margin taken back, so the mark moves nothing), with the pill after its
+title. Build's head holds, between its spacer and the segmented, the count of
+changes in the meta role (`1 change`, `Filed · waits in Decide`, `No changes`)
+and, while any waits for Save, Undo (the small button) and Save (the filled
+primary button). A script's command editor stands in the read's place: the
+title in the section role, the window's field in the code role, and under it a
+row with what Propose does in the meta role, Cancel (the small button) and
+Propose (the filled primary button, quiet where it is held). Under the line's
+name, while mailed changes wait, the Line window's words in the small role, the
+yardmaster's answer, Read again and Clear.
+
 A bead's detail pane opens from Lines or a mail reference with the bead's
 head, its body and its notes. Where the yard holds an open ask on the bead
 put to the viewer, each ask stands above the body on `raised` with a 1px

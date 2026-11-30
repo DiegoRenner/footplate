@@ -841,9 +841,9 @@ text whole until another view is chosen (the context drawer folds at 30):
 - an agents' stage reads its stage file and its group's prompt, side by side.
   A prompt has no Edit here: where the read says a card cannot carry it, its
   reason stands where an Edit would, and a group with no prompt says why;
-- a script's stage reads its command, whole and in the code face, with a line
-  that the yard holds the command and not the file it names, so a script file
-  is changed where it lives;
+- a script's stage reads its command, whole and in the code face, with an Edit
+  (below) and a line that the yard holds the command and not the file it
+  names, so a script file is changed where it lives;
 - a person's stage reads its members, one to a line, with what the list is
   (who may move a bead out of the stage, which no card carries), and its stage
   file, which holds its `## Ask`.
@@ -870,10 +870,45 @@ the place of the track, with a way back to the line; the sheet covers that
 page and fills the pane, where it is a few lines taller than the pane, which
 scrolls to Cancel and Save….
 
-Build files no card. Its one write is a stage file's, saved in place as the
-Line window saves it. The type tiles, a prompt's Edit, the "+" between two
-stages and the yardmaster's column are other beads'; the Line window keeps
-routes, the Rule line, quotas and Served-by.
+A script's command is changed from its panel, in two steps: it is proposed
+here, and filed by mail. Edit opens the window's field in the code face in the
+read's place, over the command the line holds, with what Propose does under it
+and Cancel and Propose beside that. Propose keeps the command on the line as a
+change, and is held while the line is blank, is what stands (the yard's command,
+or the one already on the line), or has more than one word, since a group set
+card carries a command of one word: the reason stands under the field then. Esc
+leaves the field with the text kept, Cancel drops it, Enter proposes where
+Propose is not held, and picking another stage drops it. A change on the line
+is marked, and nothing is filed: every stage its group serves stands with a
+dashed accent ring, the command it proposes under its name and a `proposed`
+pill, and the command's read stands in a dashed frame with the same pill. The
+head says how many changes wait (`1 change`; `No changes` where none does) and,
+while some do, offers Undo, which takes back the newest, and Save. The changes
+are the open depot's, one list for the window's life: another depot's wait for
+its return, a yard lost and found takes none away, and none is kept for the
+next start. A second change to the same group's command replaces the first.
+
+Save mails the yardmaster once, with every change of the depot that is not
+mailed: the depot, the group, the command it was read as and the one proposed,
+and the request for the group set card (`yardr group set <group> cmd=<command>`).
+Each becomes its own card in Decide, and this window approves nothing. Once the
+mail has gone the head says `Filed · waits in Decide`, and under the line's name
+stand the Line window's words (`Mailed the yardmaster to file the group set
+card… The card will stand in Decide; this window approves nothing.`), the
+yardmaster's next mail as the answer, Read again and Clear. A change that was
+mailed stays marked until a later read of the line says what became of it, which
+Read again makes, as does opening Build anew (leaving it for Decide to approve
+the card and coming back reads the line again): if the group's command now reads
+as proposed, the card was approved and the mark goes with the change; if it
+reads another, the change moved, the mark goes, and the panel says the command
+changed since it was proposed, with Clear. Clear under the line's name lets go
+of what was mailed.
+
+Build files nothing but that mail. Its other write is a stage file's, saved in
+place as the Line window saves it. The type tiles, a prompt's Edit, the "+"
+between two stages, a command of several words and the yardmaster's column are
+other beads'; the Line window keeps routes, the Rule line, quotas and
+Served-by.
 
 ## Settings
 

@@ -308,6 +308,8 @@ pub const STATES: &[&str] = &[
     "build-agent",
     "build-agent-edit",
     "build-command",
+    "build-command-edit",
+    "build-command-proposed",
     "build-person",
     "crew-context",
     "crew-prime",
@@ -1704,6 +1706,8 @@ fn populate(yard: &Yard, state: &str) {
         | "build-agent"
         | "build-agent-edit"
         | "build-command"
+        | "build-command-edit"
+        | "build-command-proposed"
         | "build-person"
         | "crew-context"
         | "crew-prime"
@@ -3750,7 +3754,8 @@ fn populate(yard: &Yard, state: &str) {
 /// Whether `state` is one of the Build shots, which read yardr's line and
 /// stand on its default flow in Build: the line at rest or of twelve stages,
 /// and a picked stage's panel (an agents', a script's and a person's) with
-/// the stage file's editor open over the first.
+/// the stage file's editor open over the first, or a script's command open
+/// in its editor in the panel, with a command typed, or proposed.
 pub(crate) fn builds(state: &str) -> bool {
     matches!(
         state,
@@ -3759,6 +3764,8 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-agent"
             | "build-agent-edit"
             | "build-command"
+            | "build-command-edit"
+            | "build-command-proposed"
             | "build-person"
     )
 }
@@ -3915,7 +3922,12 @@ fn build_line(state: &str) -> serde_json::Value {
     let mut default = default;
     if matches!(
         state,
-        "build-agent" | "build-agent-edit" | "build-command" | "build-person"
+        "build-agent"
+            | "build-agent-edit"
+            | "build-command"
+            | "build-command-edit"
+            | "build-command-proposed"
+            | "build-person"
     ) {
         build_texts(&mut default);
     }
@@ -5452,8 +5464,14 @@ mod tests {
                         "{state}"
                     );
                 }
-                "build-rest" | "build-twelve" | "build-agent" | "build-agent-edit"
-                | "build-command" | "build-person" => {
+                "build-rest"
+                | "build-twelve"
+                | "build-agent"
+                | "build-agent-edit"
+                | "build-command"
+                | "build-command-edit"
+                | "build-command-proposed"
+                | "build-person" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs

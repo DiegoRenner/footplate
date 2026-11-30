@@ -2257,6 +2257,9 @@ impl Footplate {
             .when(building, |el| {
                 el.child(self.build_depot_picker(model, depot, palette, cx))
                     .child(div().flex_1())
+                    // What Build holds unsaved, with Undo and Save, stands
+                    // beside the views so that they do not move with it.
+                    .child(self.build_changes(model, depot, palette, cx))
             })
             .when(!building, |el| {
                 el.child(

@@ -1985,6 +1985,11 @@ pub struct Model {
     /// line held and opening Build anew reads again, as the context
     /// drawer's reading does.
     build_read: Option<String>,
+    /// Build's pending changes: each names its depot, and Build shows,
+    /// undoes and saves those of the depot it stands on, so that a pick of
+    /// another depot in its head drops nothing. They live while the window
+    /// runs, through a yard lost and found, and are kept nowhere else.
+    changes: Vec<Change>,
     /// The depots whose quiet flows stand unfolded in the timetable
     /// list, by depot name.
     quiet_flows_open: HashSet<String>,
@@ -2354,6 +2359,9 @@ impl Model {
         // What the yard said of the ids mail names stays true: asking
         // them again for every reconnection would make a call each.
         m.looked = self.looked.clone();
+        // What Build holds proposed is the window's own, which a yard lost
+        // and found does not take away.
+        m.changes = self.changes.clone();
         // The timetable's news and when it was last looked at carry
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
@@ -4127,6 +4135,7 @@ impl Model {
         self.line = Some(line);
         self.line_notice = None;
         self.line_unserved = false;
+        self.settle_changes(depot);
     }
 
     /// The line could not be read. A yard without the call has none
@@ -7551,6 +7560,120 @@ impl Model {
         }]
     }
 
+    /// Build's changes of `depot`, oldest first.
+    pub fn changes(&self, depot: &str) -> impl Iterator<Item = &Change> {
+        self.changes
+            .iter()
+            .filter(move |change| change.depot == depot)
+    }
+
+    /// The change of `depot` to `key`, where one is pending.
+    pub fn change_of(&self, depot: &str, key: &ChangeKey) -> Option<&Change> {
+        self.changes(depot).find(|change| change.key == *key)
+    }
+
+    /// The change that marks `stage`'s disc, where one stands: one to the
+    /// command of the group that runs the stage, on the line or mailed and
+    /// waiting for its card.
+    pub fn marked_change(&self, depot: &str, stage: &LineStage) -> Option<&Change> {
+        let group = stage.route.as_ref()?.chain.first()?;
+        self.change_of(depot, &ChangeKey::Cmd(group.name.clone()))
+            .filter(|change| change.marked())
+    }
+
+    /// How many changes of `depot` wait for Save, and how many were mailed
+    /// and wait for their cards.
+    pub fn changes_count(&self, depot: &str) -> (usize, usize) {
+        let count = |now: ChangeNow| self.changes(depot).filter(|c| c.now == now).count();
+        (count(ChangeNow::Proposed), count(ChangeNow::Filed))
+    }
+
+    /// Puts the change of `depot` that sets `key` to `proposed`, read over
+    /// `over` as the line has it, on the line: the newest, in place of the
+    /// change to the same key that stood. Held where `build_cmd_held` holds
+    /// the text, and then nothing changes; says whether it was taken.
+    pub fn propose(&mut self, depot: &str, key: ChangeKey, over: &str, proposed: &str) -> bool {
+        let proposed = proposed.trim();
+        if build_cmd_held(proposed, &[over]).is_some() {
+            return false;
+        }
+        self.changes
+            .retain(|change| change.depot != depot || change.key != key);
+        self.changes.push(Change {
+            depot: depot.to_string(),
+            key,
+            over: over.to_string(),
+            proposed: proposed.to_string(),
+            now: ChangeNow::Proposed,
+        });
+        true
+    }
+
+    /// Drops the newest change of `depot` that is not mailed, which is what
+    /// Undo does, and says which. One mailed cannot be taken back here.
+    pub fn undo(&mut self, depot: &str) -> Option<Change> {
+        let at = self
+            .changes
+            .iter()
+            .rposition(|change| change.depot == depot && change.now == ChangeNow::Proposed)?;
+        Some(self.changes.remove(at))
+    }
+
+    /// The mail of `sent` went: each change of `depot` that is still on the
+    /// line as it was sent stands mailed, and stays marked until the line
+    /// is read again. A change put anew while the mail was on its way is
+    /// another, and goes with the next Save.
+    pub fn filed(&mut self, depot: &str, sent: &[Change]) {
+        for change in self.changes.iter_mut().filter(|c| c.depot == depot) {
+            if sent.iter().any(|sent| {
+                sent.key == change.key
+                    && sent.over == change.over
+                    && sent.proposed == change.proposed
+            }) && change.now == ChangeNow::Proposed
+            {
+                change.now = ChangeNow::Filed;
+            }
+        }
+    }
+
+    /// Lets go of the changes of `depot` that were mailed or moved, all of
+    /// them or those to `key`: what Clear does. A change on the line, not
+    /// mailed, stays.
+    pub fn forget(&mut self, depot: &str, key: Option<&ChangeKey>) {
+        self.changes.retain(|change| {
+            change.depot != depot
+                || change.now == ChangeNow::Proposed
+                || key.is_some_and(|key| change.key != *key)
+        });
+    }
+
+    /// Judges what was mailed of `depot` by the line as it was read: a
+    /// command that reads as proposed landed, so its change and its mark
+    /// go; one that reads as it did stays marked; one that reads another
+    /// moved, and stands as words until let go. A line that is not the
+    /// depot's judges nothing.
+    fn settle_changes(&mut self, depot: &str) {
+        let Some(line) = self.line.as_ref().filter(|line| line.depot == depot) else {
+            return;
+        };
+        self.changes.retain_mut(|change| {
+            if change.depot != depot || change.now != ChangeNow::Filed {
+                return true;
+            }
+            let now = match &change.key {
+                ChangeKey::Cmd(group) => line_group_cmd(line, group),
+            };
+            match line_cmd_now(&change.over, &change.proposed, now) {
+                EditNow::Waiting => true,
+                EditNow::Landed => false,
+                EditNow::Moved => {
+                    change.now = ChangeNow::Moved(now.map(str::to_string));
+                    true
+                }
+            }
+        });
+    }
+
     /// Stands the context drawer, where it is on the stage of the flow
     /// `from` of `flow_type` in `depot`, on the flow `to` instead: the
     /// store flow the yard copied it into, which the line read again
@@ -10117,6 +10240,165 @@ pub fn build_path_words(path: &str, parts: usize) -> String {
     line_path_words(&names[from..].join("/"))
 }
 
+/// What a pending change of Build's line changes: the thing itself, so
+/// that a second change to it replaces the first. A group's `cmd` is the
+/// one so far, and every stage the group serves runs what it is set to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangeKey {
+    Cmd(String),
+}
+
+impl ChangeKey {
+    /// The group a change is to.
+    pub fn group(&self) -> &str {
+        match self {
+            ChangeKey::Cmd(group) => group,
+        }
+    }
+}
+
+/// Where a pending change stands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChangeNow {
+    /// On the line and not mailed: Save takes it, Undo drops it.
+    Proposed,
+    /// Mailed: its card is to stand in Decide, and it stays marked until a
+    /// read of the line says what became of it.
+    Filed,
+    /// A read found another command than the one it was read over and the
+    /// one proposed (none, where the line reads no such group): no card of
+    /// it can be approved, and it stands as words, not as a mark, until
+    /// let go.
+    Moved(Option<String>),
+}
+
+/// One change Build holds for a depot until its card is approved: what it
+/// changes, the text it was read over (as the line read it, never the text
+/// of another change before it) and the text proposed. The list of them
+/// lives in the model while the window runs and is kept nowhere else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub depot: String,
+    pub key: ChangeKey,
+    pub over: String,
+    pub proposed: String,
+    pub now: ChangeNow,
+}
+
+impl Change {
+    /// Whether the line draws it marked, dashed and rust with "proposed":
+    /// it is on the line, or mailed and waiting for its card.
+    pub fn marked(&self) -> bool {
+        matches!(self.now, ChangeNow::Proposed | ChangeNow::Filed)
+    }
+}
+
+/// Why Propose is held for the command typed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CmdHeld {
+    /// Nothing is typed.
+    Blank,
+    /// More than one word: a card carries a command as one.
+    Several,
+    /// It is what stands already, on the yard or on the line.
+    Stands,
+}
+
+/// Why Propose is held for `typed`, or `None` where it takes it: held while
+/// the line is blank, has more than one word (so it says so even over a
+/// command of several words that stands), or is one of `stands`, the texts
+/// that stand already.
+pub fn build_cmd_held(typed: &str, stands: &[&str]) -> Option<CmdHeld> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Some(CmdHeld::Blank);
+    }
+    if typed.split_whitespace().nth(1).is_some() {
+        return Some(CmdHeld::Several);
+    }
+    stands
+        .iter()
+        .any(|text| text.trim() == typed)
+        .then_some(CmdHeld::Stands)
+}
+
+/// The command the line reads for `group`, whole: where its first chain
+/// names it as an exec group. `None` where no stage the line reads is
+/// served by it.
+pub fn line_group_cmd<'a>(line: &'a Line, group: &str) -> Option<&'a str> {
+    line.flows
+        .iter()
+        .flat_map(|flow| &flow.stages)
+        .filter_map(|stage| stage.route.as_ref())
+        .flat_map(|route| &route.chain)
+        .find(|served| served.name == group && served.runner == "exec")
+        .map(|served| served.cmd.as_str())
+}
+
+/// What Build's head says of its changes: how many wait for Save, else how
+/// many were mailed and wait in Decide, else that there are none.
+pub fn build_changes_words(proposed: usize, filed: usize) -> String {
+    match (proposed, filed) {
+        (0, 0) => "No changes".to_string(),
+        (0, 1) => "Filed · waits in Decide".to_string(),
+        (0, filed) => format!("Filed · {filed} cards wait in Decide"),
+        (1, _) => "1 change".to_string(),
+        (proposed, _) => format!("{proposed} changes"),
+    }
+}
+
+/// The one mail a Save sends for `changes`, each as its own mail has it;
+/// where there are several, a line says first that each is its own card.
+pub fn build_save_mail(depot: &str, changes: &[Change]) -> String {
+    let each: Vec<String> = changes
+        .iter()
+        .map(|change| match &change.key {
+            ChangeKey::Cmd(group) => line_cmd_mail(depot, group, &change.over, &change.proposed),
+        })
+        .collect();
+    match each.as_slice() {
+        [one] => one.clone(),
+        each => format!(
+            "depot: {depot}\n{} changes to the line, each its own card to file.\n\n{}",
+            each.len(),
+            each.join("\n\n---\n\n")
+        ),
+    }
+}
+
+/// What the window says once a Save's mail went, as the Line window says
+/// its filings: that the cards will stand in Decide and this window
+/// approves nothing.
+pub fn build_filed_words(changes: &[Change]) -> String {
+    match changes {
+        [change] => format!(
+            "Mailed the yardmaster to file the group set card for the command of group {}. The card will stand in Decide; this window approves nothing.",
+            change.key.group()
+        ),
+        changes => format!(
+            "Mailed the yardmaster to file {} cards, one for each change of the line. The cards will stand in Decide; this window approves nothing.",
+            changes.len()
+        ),
+    }
+}
+
+/// What the panel says of a command that moved since it was proposed,
+/// where `change` has: what it was read as, what was proposed and what
+/// stands now, with why no card of it is approved.
+pub fn build_moved_words(change: &Change) -> Option<String> {
+    let ChangeNow::Moved(now) = &change.now else {
+        return None;
+    };
+    let stands = match now {
+        Some(now) => format!("reads {now} now"),
+        None => "reads no such group now".to_string(),
+    };
+    Some(format!(
+        "The command changed since it was proposed. It read {} when you proposed {}, and the line {stands}. The yard refuses to approve a card over the old command as stale, so propose again over the command that stands.",
+        change.over, change.proposed
+    ))
+}
+
 /// What a group of a chain is, beside its name: its runner with, for
 /// a herdr group, its kind and model, for an exec group its `cmd`
 /// whole, for a manual group its members, and for a peer group its yard.
@@ -10224,6 +10506,16 @@ pub fn line_edit_mail(
     mail.push('\n');
     mail.push_str(proposed);
     mail
+}
+
+/// The mail that asks for the group set card of one command change: its
+/// first lines name the depot, the group, the command the line read and
+/// the one proposed (each whole), then what to file. The card shows both
+/// and will stand in Decide; this window approves nothing.
+pub fn line_cmd_mail(depot: &str, group: &str, over: &str, proposed: &str) -> String {
+    format!(
+        "depot: {depot}\ngroup: {group}\ncmd as read: {over}\ncmd proposed: {proposed}\n\nFile the group set card group set {group} cmd={proposed}, which changes the command of the group {group} from {over} to {proposed}. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."
+    )
 }
 
 /// Whether a prompt is another than the one an edit was written over:
@@ -10974,6 +11266,17 @@ pub fn line_sent_now(over: &LinePrompt, proposed: &str, now: Option<&LinePrompt>
     match now {
         Some(now) if !line_prompt_moved(over, now) => EditNow::Waiting,
         Some(now) if now.text == proposed => EditNow::Landed,
+        _ => EditNow::Moved,
+    }
+}
+
+/// Where the command change read over `over` and mailed as `proposed`
+/// stands, by the command the line reads for its group now (`None` where
+/// it reads none): the same, the one proposed, or another.
+pub fn line_cmd_now(over: &str, proposed: &str, now: Option<&str>) -> EditNow {
+    match now {
+        Some(now) if now == over => EditNow::Waiting,
+        Some(now) if now == proposed => EditNow::Landed,
         _ => EditNow::Moved,
     }
 }
@@ -19311,6 +19614,20 @@ mod tests {
         assert_eq!(line_sent_now(&prompt, sent, Some(&landed)), EditNow::Landed);
         assert_eq!(line_sent_now(&prompt, sent, Some(&other)), EditNow::Moved);
         assert_eq!(line_sent_now(&prompt, sent, None), EditNow::Moved);
+        // A command change is the same comparison over the command: still
+        // the one it was read as, the one proposed, or another (or none,
+        // where the line reads no such group).
+        let (read, proposed) = ("scripts/assemble", "scripts/land");
+        assert_eq!(line_cmd_now(read, proposed, Some(read)), EditNow::Waiting);
+        assert_eq!(
+            line_cmd_now(read, proposed, Some(proposed)),
+            EditNow::Landed
+        );
+        assert_eq!(
+            line_cmd_now(read, proposed, Some("scripts/ship")),
+            EditNow::Moved
+        );
+        assert_eq!(line_cmd_now(read, proposed, None), EditNow::Moved);
         // What moved is said by the digest, else the file, else the text.
         assert_eq!(
             line_moved_words(&prompt, Some(&landed)),
@@ -19846,6 +20163,195 @@ mod tests {
         assert!(m.line_read_for("yardr").is_some());
         assert_eq!(m.set_flow_view(FlowView::Board), Vec::new());
         assert_eq!(m.reread_line("yardr"), Vec::new());
+        // Build's changes: one list, each to what it changes and read over
+        // the command the line had. Propose puts a change on the line, the
+        // newest; a second to the same key replaces the first and stands
+        // newest, over the same read; a text Propose holds (blank, what
+        // stands, several words) changes nothing; the list is a depot's own.
+        let cmd = |group: &str| ChangeKey::Cmd(group.into());
+        let line_with = |command: &str| Line {
+            depot: "yardr".into(),
+            flows: vec![LineFlow {
+                name: "default".into(),
+                stages: vec![LineStage {
+                    stage: "merged".into(),
+                    route: Some(crate::api::LineRoute {
+                        chain: vec![crate::api::LineGroup {
+                            name: "assembly".into(),
+                            runner: "exec".into(),
+                            cmd: command.into(),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let proposals = |m: &Model, depot: &str| -> Vec<(String, String)> {
+            m.changes(depot)
+                .map(|change| (change.key.group().to_string(), change.proposed.clone()))
+                .collect()
+        };
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        m.line_read("yardr", 1, line_with("scripts/assemble"));
+        let line = m.line_read_for("yardr").unwrap();
+        assert_eq!(line_group_cmd(line, "assembly"), Some("scripts/assemble"));
+        assert_eq!(line_group_cmd(line, "nobody"), None);
+        assert_eq!(m.changes_count("yardr"), (0, 0));
+        for held in ["", "  ", "scripts/assemble", "scripts/assemble --squash"] {
+            let read = "scripts/assemble";
+            assert!(!m.propose("yardr", cmd("assembly"), read, held), "{held:?}");
+        }
+        assert_eq!(m.changes("yardr").count(), 0);
+        assert!(m.propose(
+            "yardr",
+            cmd("assembly"),
+            "scripts/assemble",
+            " scripts/land "
+        ));
+        assert!(m.propose("yardr", cmd("checks"), "scripts/test", "scripts/check"));
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/ship"));
+        assert_eq!(
+            proposals(&m, "yardr"),
+            [
+                ("checks".to_string(), "scripts/check".to_string()),
+                ("assembly".to_string(), "scripts/ship".to_string())
+            ]
+        );
+        let shipped = m.change_of("yardr", &cmd("assembly")).unwrap();
+        assert_eq!(shipped.over, "scripts/assemble");
+        assert!(shipped.marked());
+        assert!(m.propose("notes", cmd("assembly"), "a", "b"));
+        assert_eq!(m.changes_count("yardr"), (2, 0));
+        assert_eq!(m.changes_count("notes"), (1, 0));
+        // Undo drops the newest of the depot's that is not mailed, and a
+        // yard lost and found takes none away.
+        let (resumed, _) = m.resumed(line_state(), Mode::Timetable);
+        assert_eq!(resumed.changes_count("yardr"), (2, 0));
+        assert_eq!(
+            m.undo("yardr").map(|change| change.proposed),
+            Some("scripts/ship".to_string())
+        );
+        assert_eq!(m.changes_count("yardr"), (1, 0));
+        assert_eq!(m.changes_count("notes"), (1, 0));
+        // Save's mail went: what it was of, as it stands now, is mailed and
+        // stays marked, and cannot be undone; a change put anew while the
+        // mail was on its way is another, which goes with the next Save.
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/land"));
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/ship"));
+        m.filed("yardr", &sent);
+        assert_eq!(m.changes_count("yardr"), (1, 1));
+        assert_eq!(
+            m.undo("yardr").map(|change| change.proposed),
+            Some("scripts/ship".to_string())
+        );
+        assert_eq!(m.undo("yardr"), None);
+        assert_eq!(m.changes_count("yardr"), (0, 1));
+        // A replacement over a different read is not the change the mail
+        // carried, even when its group and proposed command are the same.
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/land"));
+        let sent = vec![m.change_of("yardr", &cmd("assembly")).unwrap().clone()];
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/other", "scripts/land"));
+        m.filed("yardr", &sent);
+        assert_eq!(m.changes_count("yardr"), (1, 1));
+        assert_eq!(
+            m.change_of("yardr", &cmd("assembly")).unwrap().now,
+            ChangeNow::Proposed
+        );
+        assert_eq!(m.undo("yardr").unwrap().over, "scripts/other");
+        assert_eq!(m.changes_count("yardr"), (0, 1));
+        // A read of the line judges what was mailed: a command that reads
+        // as it was read stays marked, one that reads another moves (the
+        // mark goes and the words say so, until let go), and one that
+        // reads as proposed landed (the change goes with its mark).
+        let mut m = build_model(build_state());
+        m.select(flow("yardr", "default"));
+        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
+        m.line_read("yardr", 1, line_with("scripts/assemble"));
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/assemble", "scripts/land"));
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        // Not mailed, a change is judged by no read.
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
+        m.line_read("yardr", 2, line_with("scripts/other"));
+        assert_eq!(m.changes_count("yardr"), (1, 0));
+        m.filed("yardr", &sent);
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 3));
+        m.line_read("yardr", 3, line_with("scripts/assemble"));
+        assert_eq!(m.changes_count("yardr"), (0, 1));
+        assert!(m.change_of("yardr", &cmd("assembly")).unwrap().marked());
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
+        m.line_read("yardr", 4, line_with("scripts/other"));
+        let moved = m.change_of("yardr", &cmd("assembly")).unwrap();
+        assert!(!moved.marked());
+        assert_eq!(moved.now, ChangeNow::Moved(Some("scripts/other".into())));
+        assert_eq!(
+            build_moved_words(moved).as_deref(),
+            Some(
+                "The command changed since it was proposed. It read scripts/assemble when you proposed scripts/land, and the line reads scripts/other now. The yard refuses to approve a card over the old command as stale, so propose again over the command that stands."
+            )
+        );
+        assert_eq!(m.changes_count("yardr"), (0, 0));
+        m.forget("yardr", Some(&cmd("assembly")));
+        assert!(m.change_of("yardr", &cmd("assembly")).is_none());
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/other", "scripts/land"));
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        m.filed("yardr", &sent);
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 5));
+        m.line_read("yardr", 5, line_with("scripts/land"));
+        assert_eq!(m.changes("yardr").count(), 0);
+        // A group the line no longer has is moved too, and Clear lets go of
+        // what was mailed or moved and leaves what is still on the line.
+        assert!(m.propose("yardr", cmd("assembly"), "scripts/land", "scripts/ship"));
+        assert!(m.propose("yardr", cmd("checks"), "scripts/test", "scripts/check"));
+        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
+        m.filed("yardr", &sent[..1]);
+        assert_eq!(m.reread_line("yardr"), ask("yardr", 6));
+        m.line_read("yardr", 6, line_of("yardr"));
+        let gone = m.change_of("yardr", &cmd("assembly")).unwrap();
+        assert_eq!(gone.now, ChangeNow::Moved(None));
+        assert!(
+            build_moved_words(gone)
+                .unwrap()
+                .contains("the line reads no such group now")
+        );
+        assert_eq!(m.changes_count("yardr"), (1, 0));
+        m.forget("yardr", None);
+        assert_eq!(proposals(&m, "yardr").len(), 1);
+        assert_eq!(m.changes_count("yardr"), (1, 0));
+        // What Propose holds, and what Build's head says of the changes.
+        let stands = ["scripts/assemble", "scripts/land"];
+        for (typed, held) in [
+            ("", Some(CmdHeld::Blank)),
+            ("   ", Some(CmdHeld::Blank)),
+            ("scripts/assemble --squash", Some(CmdHeld::Several)),
+            ("a\tb", Some(CmdHeld::Several)),
+            (" scripts/assemble ", Some(CmdHeld::Stands)),
+            ("scripts/land", Some(CmdHeld::Stands)),
+            ("scripts/ship", None),
+        ] {
+            assert_eq!(build_cmd_held(typed, &stands), held, "{typed:?}");
+        }
+        // Several words are said even where they are what stands.
+        assert_eq!(
+            build_cmd_held("scripts/assemble --squash", &["scripts/assemble --squash"]),
+            Some(CmdHeld::Several)
+        );
+        for (proposed, filed, words) in [
+            (0, 0, "No changes"),
+            (1, 0, "1 change"),
+            (3, 0, "3 changes"),
+            (2, 1, "2 changes"),
+            (0, 1, "Filed · waits in Decide"),
+            (0, 2, "Filed · 2 cards wait in Decide"),
+        ] {
+            assert_eq!(build_changes_words(proposed, filed), words);
+        }
         // Seats are the limit with how many live sessions hold, and
         // none where the yard serves neither.
         assert_eq!(
@@ -20111,6 +20617,44 @@ mod tests {
         assert_eq!(
             line_group_mail("yardr", "checkers", "exec"),
             "depot: yardr\ngroup: checkers\nrunner: exec\n\nFile the group card group add checkers --runner exec. The card will stand in Decide; nothing changes until it is approved there, and the group does nothing until a route sends it work."
+        );
+        // A command change names the depot, the group, the command it was
+        // read as and the one proposed, and asks for the group set card; a
+        // Save of several is one mail, each as its own has it.
+        let land = line_cmd_mail("yardr", "assembly", "scripts/assemble", "scripts/land");
+        assert_eq!(
+            land,
+            "depot: yardr\ngroup: assembly\ncmd as read: scripts/assemble\ncmd proposed: scripts/land\n\nFile the group set card group set assembly cmd=scripts/land, which changes the command of the group assembly from scripts/assemble to scripts/land. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."
+        );
+        let change = |group: &str, over: &str, proposed: &str| Change {
+            depot: "yardr".into(),
+            key: ChangeKey::Cmd(group.into()),
+            over: over.into(),
+            proposed: proposed.into(),
+            now: ChangeNow::Proposed,
+        };
+        let one = change("assembly", "scripts/assemble", "scripts/land");
+        let two = change("checks", "scripts/test", "scripts/check");
+        assert_eq!(build_save_mail("yardr", std::slice::from_ref(&one)), land);
+        let both = build_save_mail("yardr", &[one.clone(), two.clone()]);
+        assert!(
+            both.starts_with("depot: yardr\n2 changes to the line, each its own card to file.\n\n")
+        );
+        assert!(both.contains(&land));
+        assert!(both.contains(&line_cmd_mail(
+            "yardr",
+            "checks",
+            "scripts/test",
+            "scripts/check"
+        )));
+        assert_eq!(both.matches("File the group set card").count(), 2);
+        assert_eq!(
+            build_filed_words(std::slice::from_ref(&one)),
+            "Mailed the yardmaster to file the group set card for the command of group assembly. The card will stand in Decide; this window approves nothing."
+        );
+        assert_eq!(
+            build_filed_words(&[one, two]),
+            "Mailed the yardmaster to file 2 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
         );
         // A flow copied from a line says what the flow card says of it,
         // copied verbatim from yardr's `flowPackWords`: the line and the
