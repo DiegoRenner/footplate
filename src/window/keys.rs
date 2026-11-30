@@ -45,6 +45,9 @@ pub(crate) enum KeysView {
     Pairing,
     Yard,
     Timetable,
+    /// Build, which draws no list: no row is stepped, and the yardmaster's
+    /// line beside the pane is a conversation's.
+    Build,
     Away,
 }
 
@@ -63,6 +66,7 @@ impl KeysView {
             KeysView::Pairing => "Pair a phone",
             KeysView::Yard => "the yard row",
             KeysView::Timetable => "Lines",
+            KeysView::Build => "Build",
             KeysView::Away => "this screen",
         }
     }
@@ -222,6 +226,18 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("pageup · pagedown".into(), "scroll by a page".into()),
             ("?".into(), "this list".into()),
         ],
+        KeysView::Build => vec![
+            (
+                "enter".into(),
+                "in the yardmaster's line, sends the draft as one mail".into(),
+            ),
+            ("shift+enter".into(), "breaks the line".into()),
+            (
+                "pageup · pagedown".into(),
+                "scroll by a page, the yardmaster's conversation with its line focused".into(),
+            ),
+            ("?".into(), "this list".into()),
+        ],
         KeysView::Away => vec![
             (
                 "enter".into(),
@@ -242,7 +258,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             | KeysView::Teammates
             | KeysView::Pairing
             | KeysView::Yard
-            | KeysView::Timetable => {
+            | KeysView::Timetable
+            | KeysView::Build => {
                 rows.insert(0, ("esc".into(), "shuts the bead drawer".into()));
             }
             KeysView::Card => {

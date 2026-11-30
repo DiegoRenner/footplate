@@ -56,6 +56,38 @@ pub(crate) fn hover_clock(head: bool, hover: Option<(u64, Piece)>, seq: u64) -> 
 /// line above the oldest mail, which `talk_conversation` puts first.
 pub(crate) const ROWS_BEFORE_MAIL: usize = 1;
 
+/// Where a conversation is drawn: in the pane, as the Crew view has it, or
+/// in the column beside Build's line, which takes the list's place. The one
+/// conversation, and the one composer, in either: the column only sizes them
+/// to itself and has the composer ask what to change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Thread {
+    Pane,
+    Column,
+}
+
+/// What the composer's line says while it is empty. In Build's column it asks
+/// what to change, the words the drawing gives the field; elsewhere it names
+/// who the mail is written to, or says the conversation is being read where
+/// that is not known yet.
+pub(crate) fn composer_words(
+    thread: Thread,
+    with: &str,
+    target: Option<&Target>,
+    reading: bool,
+) -> String {
+    match (thread, target) {
+        (Thread::Column, _) => "Say what to change…".to_string(),
+        _ if reading => format!("Reading {with}"),
+        (Thread::Pane, Some(Target::Peer { name, peer })) => format!("Write to {name}@{peer}"),
+        (Thread::Pane, _) => format!("Write to {with}"),
+    }
+}
+
+/// The words under the column's head, which say what the conversation is
+/// for there: the drawing's, in the quiet colour.
+pub(crate) const COLUMN_ABOUT: &str = "changes this line from plain words";
+
 /// How often a voice session that stands looks at itself: the state words it
 /// draws from the speaker's queue, the minutes it counts, and whether it has
 /// stood idle too long. The update loop's own timer.
@@ -600,7 +632,7 @@ impl Footplate {
     /// A session belongs to it, and ends when another is open.
     pub(crate) fn voice_is_here(&self) -> bool {
         self.voice.as_ref().is_none_or(|talk| {
-            self.model.as_ref().and_then(|m| m.selected_conversation()) == Some(talk.with.as_str())
+            self.model.as_ref().and_then(|m| m.thread_name()) == Some(talk.with.as_str())
         })
     }
 
@@ -2502,10 +2534,16 @@ impl Footplate {
         &self,
         model: &Model,
         with: &str,
+        thread: Thread,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
+        let pane = match thread {
+            Thread::Pane => div().flex_1().min_w_0().h_full().flex().flex_col(),
+            // The column's shell has the height; the conversation takes
+            // what is left under its status row.
+            Thread::Column => div().flex_1().min_h_0().w_full().flex().flex_col(),
+        };
         let about = model.about();
         let head = div()
             .p_3()
@@ -2550,9 +2588,12 @@ impl Footplate {
                             // Who is no member of this yard's crew has no
                             // role prompt, and the header carries no button,
                             // nor where the window is not the operator's.
+                            // Nor in Build's column: the drawer reads the
+                            // line of a depot, which is the line Build is
+                            // drawing, and the role it opens on is not for
+                            // changing the line.
                             .children(
-                                model
-                                    .crew_context_offered(with)
+                                (thread == Thread::Pane && model.crew_context_offered(with))
                                     .then(|| self.context_button(with, palette, cx)),
                             )
                             // The crew member's screen, at the header's right
@@ -2564,6 +2605,15 @@ impl Footplate {
                     ),
             )
             .children(self.voice_refusal_line("voice refusal", palette))
+            // What the conversation is for beside the line, where it stands
+            // in Build's column.
+            .children((thread == Thread::Column).then(|| {
+                div()
+                    .debug_selector(|| "column about".to_string())
+                    .text_sm()
+                    .text_color(palette.faint)
+                    .child(COLUMN_ABOUT)
+            }))
             .children(about.into_iter().enumerate().map(|(i, line)| {
                 // The first says who that is; what follows keeps mail from
                 // arriving.
@@ -2645,14 +2695,22 @@ impl Footplate {
         });
         let reasons = self.drafts.reasons(with);
         let button = self.composer_button(model, with, cx);
-        pane.children(self.reconnect_strip(palette))
+        // The flow's pane carries the strip of a yard reconnecting, where the
+        // column stands beside it.
+        let strip = match thread {
+            Thread::Pane => self.reconnect_strip(palette),
+            Thread::Column => None,
+        };
+        pane.children(strip)
             .child(head)
             .children(self.voice_caption(palette))
             .child(mail)
             // The notice stands in the reading column with the composer
             // under it, and has the side margins the composer's frame has,
             // so that its line starts where the frame does at any width.
-            .when(!model.notice.is_empty(), |el| {
+            // The flow's pane says it where the column stands beside it: one
+            // notice, not two.
+            .when(!model.notice.is_empty() && thread == Thread::Pane, |el| {
                 el.child(
                     reading_column(
                         div()

@@ -497,10 +497,10 @@ its card under "Decided".
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
 | a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
 | `backspace` in an empty line | removes the last attachment |
-| `tab`, `shift+tab` | the next, the previous row |
+| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step |
 | a click on a row | opens it |
 | a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
-| `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere |
+| `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
 | `cmd+home` (`ctrl+home` on Linux) | the oldest loaded message; the newest is `cmd+end`, on a card or the yard row too |
 | a click on "Decided" | folds it open, shut |
 | a click on the "Beads to move" head | folds the rows of the section away, leaving the head with its count, or stands them again |
@@ -840,10 +840,31 @@ folder's file, and a type's flow, which this window does not edit, have none.
 Under the track, "Other flows in <depot>" lists each other flow of the line
 as a route strip, with where it comes from and how many stages and groups it
 has, and a Build that opens it where the timetable lists it too. At the
-window's floor, where the pane is at its narrowest, the track is one row of
-100 pixel steps that scrolls, the head's picker and segmented stand in two
-rows, and the other flows are left out. The list of lines keeps its place
-beside Build.
+window's floor, where the pane is at its narrowest (the 560 pixels the
+window's 624 leaves it), the track is one row of 100 pixel steps, which holds
+five stages inside the pane and scrolls past that, and the other flows are
+left out.
+
+While Build is open the list of lines gives way to the yardmaster's
+conversation, in a column of 300 pixels in the list's place, so that what to
+change can be said with the line in view. It is the conversation Crew opens
+and not a copy of it: the same mail, read once, with the same unread count
+(what the column shows is marked read, as in Crew), the same draft in its line
+and the same send, to the yardmaster. Its head names the yardmaster and its
+state, with `changes this line from plain words` under it and the Screen
+control; it has no Context button, since that drawer reads a depot's line of
+its own, which Build is drawing. Its composer asks `Say what to change…`, the
+field ending in an ellipsis where those words run out, and its button is Voice
+until something is typed, as it is everywhere. What is typed there is the
+yardmaster's draft, which goes with the column and comes back with it, and
+which Crew has too. A Save in Build mails the yardmaster, so that mail and
+what comes back stand in the column; nothing else is sent to it, and the line's
+state goes nowhere by itself. The column is drawn where the pane keeps more
+than its floor beside it: from 925 pixels wide at the usual text size, and
+wider with larger text. Where the window is narrower, none is drawn and
+nothing takes the list's place, so the pane has all the room the rail leaves;
+the rail's Crew opens the same conversation, with the draft and the unread
+mail the column did not show. List gives the list of lines back.
 
 The panel of the picked stage stands under the track, in from the pane's
 sides by 40 pixels (16 where the pane is under 600), with a notch at the

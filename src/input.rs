@@ -991,6 +991,43 @@ impl EntityInputHandler for Line {
     }
 }
 
+/// What the empty line says, as it fits the box: its words whole, or cut
+/// where the box ends and an ellipsis in place of the rest, so that a field
+/// narrower than its words ends in `…` and not mid-glyph at its frame. With
+/// the run that colours it.
+fn fitted_placeholder(
+    placeholder: &SharedString,
+    room: Pixels,
+    color: gpui::Rgba,
+    look: &Look,
+    window: &Window,
+) -> (SharedString, TextRun) {
+    let run = |len: usize| TextRun {
+        len,
+        font: look.style.font(),
+        color: color.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let system = window.text_system();
+    let width = system
+        .layout_line(placeholder, look.font_size, &[run(placeholder.len())], None)
+        .width;
+    if width <= room {
+        return (placeholder.clone(), run(placeholder.len()));
+    }
+    let mut runs = vec![run(placeholder.len())];
+    let words = system
+        .line_wrapper(look.style.font(), look.font_size)
+        .truncate_line(placeholder.clone(), room, ELLIPSIS, &mut runs);
+    let len = words.len();
+    (words, run(len))
+}
+
+/// The mark that ends a placeholder cut where its box ends.
+const ELLIPSIS: &str = "…";
+
 struct LineElement {
     input: Entity<Line>,
 }
@@ -1069,17 +1106,16 @@ impl Element for LineElement {
         let layout = input.shape(Some(bounds.size.width), &look, window);
 
         let placeholder = input.content.is_empty().then(|| {
-            let run = TextRun {
-                len: input.placeholder.len(),
-                font: look.style.font(),
-                color: palette.faint.into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
+            let (words, run) = fitted_placeholder(
+                &input.placeholder,
+                bounds.size.width,
+                palette.faint,
+                &look,
+                window,
+            );
             window
                 .text_system()
-                .shape_line(input.placeholder.clone(), look.font_size, &[run], None)
+                .shape_line(words, look.font_size, &[run], None)
         });
 
         let cursor = layout.position(input.cursor_offset());
@@ -1350,6 +1386,39 @@ mod tests {
         let (line, cx) = boxed(cx, false);
         let (rows, row, high, _) = shown(&line, cx);
         assert_eq!((rows, high), (1, row));
+    }
+
+    /// An empty line says its placeholder whole where the box holds it, and
+    /// where it does not the words are cut short and end in an ellipsis, with
+    /// the colour's run as long as what is drawn.
+    #[gpui::test]
+    fn a_placeholder_wider_than_the_box_ends_in_an_ellipsis(cx: &mut TestAppContext) {
+        let (_line, cx) = opened(cx);
+        let words = SharedString::from("Say what to change…");
+        cx.update(|window, _| {
+            let look = Look::now(window);
+            let color = gpui::rgba(0xaaaaaaff);
+            let run = TextRun {
+                len: words.len(),
+                font: look.style.font(),
+                color: color.into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let wide = window
+                .text_system()
+                .layout_line(&words, look.font_size, &[run], None)
+                .width;
+            let (shown, run) = fitted_placeholder(&words, wide, color, &look, window);
+            assert_eq!((shown, run.len), (words.clone(), words.len()));
+            let (shown, run) = fitted_placeholder(&words, wide / 2., color, &look, window);
+            assert!(
+                shown.ends_with(ELLIPSIS) && shown.len() < words.len(),
+                "{shown:?}"
+            );
+            assert_eq!(run.len, shown.len());
+        });
     }
 
     #[gpui::test]

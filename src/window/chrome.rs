@@ -26,8 +26,8 @@ use crate::draft;
 use crate::fetch::Seen;
 use crate::input;
 use crate::model::{
-    self, Effect, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row, Selected, Target,
-    Top, Width,
+    self, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
+    Selected, Target, Top, Width,
 };
 use crate::notify::{self, Permission};
 use crate::select;
@@ -42,12 +42,13 @@ use crate::yard::{self, Env};
 use super::Footplate;
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
-use super::bead::ROWS_BEFORE_MAIL;
+use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
-    DRAWER_WIDTH, HEAD_INSET, INPUT_KEPT, INPUT_NAME, INPUT_NOTE, LIST, MAIL_NEAR_TOP, RAIL,
-    RAIL_LABEL, RAIL_TILE, VOICE_LABEL, VOICE_NOTE, grown, list_cap, pane_width,
+    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, INPUT_KEPT, INPUT_NAME, INPUT_NOTE, LIST,
+    MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE, VOICE_LABEL, VOICE_NOTE, build_column_fits,
+    build_pane, grown, list_cap, pane_width,
 };
 use super::rail::{PROBE_AGAIN, Picture, Probe, RailTip, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
@@ -866,7 +867,10 @@ impl Footplate {
                 let place = self.place(mode, from.clone(), kept);
                 self.places.insert(self.yard.clone(), place);
             }
-            self.keep_typed(&from, cx);
+            // What stands in the line is the draft of the row it is typed
+            // in, which beside Build is not the open row.
+            let typed_in = self.model.as_ref().and_then(Self::line_row).unwrap_or(from);
+            self.keep_typed(&typed_in, cx);
         }
         self.returning = None;
         // The pointer's mark on a letter is of the yard that is left: a
@@ -1841,11 +1845,15 @@ impl Footplate {
             return;
         };
         let before_sel = model.selected().cloned();
+        // The row the line is typed in: the open row, or the yardmaster's
+        // conversation where it stands beside Build.
+        let before_row = Self::line_row(model);
         let before_span = model.span();
         let before_notices = model.notices().len() + model.yard_mail().len();
         let before_files = model.delivered_count();
         let effects = f(model);
         let after_sel = model.selected().cloned();
+        let after_row = Self::line_row(model);
         if let (Some(Selected::Conversation(name)), Some(Selected::Decision(_))) =
             (&before_sel, &after_sel)
         {
@@ -1917,9 +1925,14 @@ impl Footplate {
                     self.scroll_to_newest();
                 }
             }
+        } else if before_row != after_row && model.thread().is_some() {
+            // The yardmaster's conversation came to stand beside Build, or
+            // another took its place: it shows its newest, as it opens.
+            self.new_below = 0;
+            self.scroll_to_newest();
         } else {
             match &after_sel {
-                Some(Selected::Conversation(_)) => {
+                _ if model.thread().is_some() => {
                     // What is older than the oldest shown before was put in
                     // above it, what is newer than the newest below.
                     let (above, below) = match before_span {
@@ -1981,7 +1994,7 @@ impl Footplate {
                 let _ = handle.update(cx, |_, window, _| window.focus(&focus));
             });
         }
-        self.turned(before_sel.clone(), cx);
+        self.turned(before_row, cx);
         // The selection leads and the mode follows: a row of another mode
         // opens its mode, and the yard remembers it. The row left is the
         // old mode's again when the person steps back.
@@ -2005,14 +2018,11 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether the open row is a conversation of mail, whose view is the
-    /// list's. The yard row's notices are a column that scrolls, and a card
-    /// scrolls as it did.
+    /// Whether the window shows a conversation of mail, whose view is the
+    /// list's: the open row, or the yardmaster's beside Build. The yard row's
+    /// notices are a column that scrolls, and a card scrolls as it did.
     pub(crate) fn mail_open(&self) -> bool {
-        self.model
-            .as_ref()
-            .and_then(|m| m.selected_conversation())
-            .is_some()
+        self.model.as_ref().and_then(|m| m.thread_name()).is_some()
     }
 
     /// Whether the conversation stands at its newest: the list was told to,
@@ -2049,14 +2059,7 @@ impl Footplate {
     /// is open, the settings are not over it, and its view is above its
     /// newest.
     pub(crate) fn shows_jump(&self) -> bool {
-        !self.bottom_pending
-            && !self.settings_open
-            && self
-                .model
-                .as_ref()
-                .and_then(|m| m.selected_conversation())
-                .is_some()
-            && !self.at_bottom()
+        !self.bottom_pending && !self.settings_open && self.mail_open() && !self.at_bottom()
     }
 
     /// Puts the conversation at its newest: the list is told to stand past
@@ -2226,10 +2229,11 @@ impl Footplate {
         // it. One scrolled up is not moved. A jump the layout has not
         // put there yet counts as standing there. What a card shows is no
         // part of it: the conversation stands as it stood, behind the card.
-        let shown = matches!(
-            self.model.as_ref().and_then(|m| m.selected()),
-            Some(Selected::Conversation(_) | Selected::Yard)
-        );
+        let shown = self.mail_open()
+            || matches!(
+                self.model.as_ref().and_then(|m| m.selected()),
+                Some(Selected::Yard)
+            );
         if shown {
             let size = match self.mail_open() {
                 true => self.mail.viewport_bounds().size,
@@ -2479,7 +2483,7 @@ impl Footplate {
             return;
         };
         let (Some(name), Some((oldest, _)), Top::Older) =
-            (model.selected_conversation(), model.span(), model.top())
+            (model.thread_name(), model.span(), model.top())
         else {
             return;
         };
@@ -2526,6 +2530,18 @@ impl Footplate {
         cx.notify();
     }
 
+    /// Whether the keys that move a view (the page keys, the ends, the jump)
+    /// move the mail: a conversation is the open row, or the yardmaster's
+    /// stands beside Build and its line has the focus. With the focus
+    /// elsewhere they move the flow's pane, as they did before the column.
+    pub(crate) fn keys_move_mail(&self, window: &Window, cx: &App) -> bool {
+        let open = self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.selected_conversation().is_some());
+        self.mail_open() && (open || self.line.focus_handle(cx).is_focused(window))
+    }
+
     /// The scroll of what is shown, where it is a scroll handle's: the open
     /// card's, the board's or the bead's, or the yard row's. None under the
     /// settings, where none of those is shown, with nothing open, and for a
@@ -2559,7 +2575,7 @@ impl Footplate {
     /// lines, so the eye keeps its place; at an end the view stops.
     pub(crate) fn page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let line = window.line_height();
-        if self.mail_open() && !self.settings_open {
+        if self.keys_move_mail(window, cx) && !self.settings_open {
             let step = (self.mail.viewport_bounds().size.height - line - line).max(px(0.));
             self.mail.scroll_by(if down { step } else { px(0.) - step });
             // The reader chose a place since the yard was opened.
@@ -2589,8 +2605,13 @@ impl Footplate {
     /// card's top, the yard row's first notice. The focus stays where
     /// it is: unlike the jump to the newest, this is no return to
     /// writing.
-    pub(crate) fn jump_oldest(&mut self, _: &JumpOldest, _: &mut Window, cx: &mut Context<Self>) {
-        if self.mail_open() && !self.settings_open {
+    pub(crate) fn jump_oldest(
+        &mut self,
+        _: &JumpOldest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.keys_move_mail(window, cx) && !self.settings_open {
             self.mail.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
@@ -2616,7 +2637,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.mail_open() {
+        if self.keys_move_mail(window, cx) {
             self.jump(window, cx);
         } else if let Some(shown) = self.scrolled() {
             Self::to_newest(shown);
@@ -2875,7 +2896,7 @@ impl Footplate {
     /// with the conversation or the ask it was typed in, and the line has
     /// what was typed in the one that is open, if one is.
     pub(crate) fn turned(&mut self, from: Option<Selected>, cx: &mut Context<Self>) {
-        let to = self.model.as_ref().and_then(|m| m.selected().cloned());
+        let to = self.model.as_ref().and_then(Self::line_row);
         // A voice session belongs to the conversation it was started in.
         if !self.voice_is_here() {
             self.end_voice(cx);
@@ -2893,6 +2914,14 @@ impl Footplate {
         self.keep_typed(&from, cx);
         let text = self.typed_for(to.as_ref());
         self.line.update(cx, |line, cx| line.set_text(&text, cx));
+    }
+
+    /// The row the line is typed in: the open row, or the conversation the
+    /// window shows beside Build, whose draft the line holds while it
+    /// stands. The line is one, and what is typed in it is kept with this
+    /// row when another takes it.
+    pub(crate) fn line_row(model: &Model) -> Option<Selected> {
+        model.thread().or_else(|| model.selected().cloned())
     }
 
     /// What is typed in the line stays with `from`, the row it was typed
@@ -3881,10 +3910,12 @@ impl Footplate {
         }
     }
 
-    /// Whom the open conversation is with, and where what is typed goes.
+    /// Whom the open conversation is with, and where what is typed goes: the
+    /// conversation the window shows, which beside Build is the
+    /// yardmaster's.
     pub(crate) fn open(&self) -> Option<(String, Target)> {
         let model = self.model.as_ref()?;
-        Some((model.selected_conversation()?.to_string(), model.target()?))
+        Some((model.thread_name()?.to_string(), model.target()?))
     }
 
     /// Nothing of a draft is lost to a failed send: what did not go is back
@@ -3907,7 +3938,7 @@ impl Footplate {
         if let Some(id) = unsent.at {
             self.drafts.refuse(id, &unsent.why);
         }
-        let shown = self.model.as_ref().and_then(|m| m.selected_conversation()) == Some(to);
+        let shown = self.model.as_ref().and_then(|m| m.thread_name()) == Some(to);
         if here && shown {
             self.line.update(cx, |line, cx| {
                 let back = draft::rejoin(unsent.text, line.text().to_string());
@@ -3995,6 +4026,11 @@ impl Footplate {
             || self.stage_field_focused(window, cx)
             || self.build_field_focused(window, cx)
         {
+            return;
+        }
+        // The list is not drawn while Build is open: there are no rows to
+        // step, and a step would leave Build for a row nobody can see.
+        if self.model.as_ref().is_some_and(Model::building) {
             return;
         }
         self.settings_open = false;
@@ -4657,6 +4693,9 @@ impl Footplate {
             Some(Selected::Teammates) => KeysView::Teammates,
             Some(Selected::Pairing) => KeysView::Pairing,
             Some(Selected::Yard) => KeysView::Yard,
+            Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::building) => {
+                KeysView::Build
+            }
             Some(_) => KeysView::Timetable,
             None => match self.mode() {
                 Mode::Decisions => KeysView::Card,
@@ -7078,8 +7117,6 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let status = self.switch_rows(palette, cx);
-        let banded = top > 0.;
         // The list is LIST wide, capped so the pane beside it keeps
         // its 290 at the usual size (grown with the text as the list
         // is): at the usual 960 the cap is 606 and the list stands at
@@ -7087,9 +7124,24 @@ impl Footplate {
         // pane. metrics::LIST says why 352.
         let rem = f32::from(window.rem_size());
         let cap = list_cap(window.viewport_size().width, rem);
-        div()
-            .w(rems(LIST / 16.))
-            .max_w(px(cap))
+        let width = div().w(rems(LIST / 16.)).max_w(px(cap));
+        self.column_of(width, body, palette, top, cx)
+    }
+
+    /// The left column's shell at `width`: the status row at its head and
+    /// `body` beneath it, as [`Footplate::column`] says. Build's column of
+    /// the yardmaster's conversation stands in it at its own width.
+    pub(crate) fn column_of(
+        &self,
+        width: Div,
+        body: impl IntoElement,
+        palette: Palette,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let status = self.switch_rows(palette, cx);
+        let banded = top > 0.;
+        width
             .flex_none()
             .h_full()
             .flex()
@@ -7139,9 +7191,57 @@ impl Footplate {
             Mode::Decisions => self
                 .list_decisions(model, palette, top, window, cx)
                 .into_any_element(),
+            // While Build is open the list of lines gives way: to the
+            // yardmaster's conversation where the window has the room for
+            // it, to the pane where it has not.
+            Mode::Timetable if model.building() => self
+                .list_building(model, palette, top, cx)
+                .into_any_element(),
             Mode::Timetable => self
                 .list_timetable(model, palette, top, window, cx)
                 .into_any_element(),
+        }
+    }
+
+    /// What stands in the list's place while Build is open: the yardmaster's
+    /// conversation in a column of its own, the one the Crew view draws with
+    /// the composer asking what to change, or nothing where the window is
+    /// too narrow for it and the line has the width instead.
+    pub(crate) fn list_building(
+        &self,
+        model: &Model,
+        palette: Palette,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if !model.beside() {
+            return div();
+        }
+        let thread = self
+            .talk_conversation(model, model::YARDMASTER, Thread::Column, palette, cx)
+            .into_any_element();
+        self.column_of(grown(BUILD_COLUMN), thread, palette, top, cx)
+            .debug_selector(|| "build column".to_string())
+    }
+
+    /// The window says whether it is wide enough for the yardmaster's column
+    /// beside a flow in Build, whenever it draws: a resize, a yard found
+    /// again with a model that does not know yet.
+    pub(crate) fn sync_room(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let room = build_column_fits(window.viewport_size().width, f32::from(window.rem_size()));
+        if self.model.as_ref().is_some_and(|m| m.room() != room) {
+            self.change(cx, |m| m.set_room(room));
+        }
+    }
+
+    /// The width of a flow's pane in the window `window` draws: what the
+    /// list leaves it, and in Build what the column does, since the list is
+    /// not beside it then.
+    pub(crate) fn flow_pane(model: &Model, window: &Window) -> f32 {
+        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
+        match model.flow_view() == FlowView::Build {
+            true => build_pane(wide, rem, model.beside()),
+            false => pane_width(wide, rem),
         }
     }
 
@@ -7433,7 +7533,7 @@ impl Footplate {
     ) -> impl IntoElement {
         match model.selected() {
             Some(Selected::Conversation(with)) => self
-                .talk_conversation(model, with, palette, cx)
+                .talk_conversation(model, with, Thread::Pane, palette, cx)
                 .into_any_element(),
             Some(Selected::Yard) => self.talk_yard(model, palette, cx).into_any_element(),
             Some(Selected::Arrivals) => self
@@ -7454,7 +7554,7 @@ impl Footplate {
                     depot,
                     name,
                     flow_type,
-                    pane_width(window.viewport_size().width, f32::from(window.rem_size())),
+                    Self::flow_pane(model, window),
                     f32::from(window.rem_size()),
                     palette,
                     cx,

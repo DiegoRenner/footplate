@@ -96,7 +96,12 @@ The window, its state and the yard:
     made by `mail_item` for the rows in view alone: what a frame costs does
     not grow with the mail the window holds, which typing in a long
     conversation had paid (footplate-0v97). The yard row's notices stay a
-    div with a `ScrollHandle` (`Footplate::conversation`).
+    div with a `ScrollHandle` (`Footplate::conversation`). `talk_conversation`
+    draws it in a `Thread`: the pane, or Build's column of the yardmaster's
+    conversation, which is the same conversation and the same composer with
+    the column's width, its words under the head and no Context button or
+    reconnect strip (the flow's pane has that); `composer_words` is the line's
+    placeholder for either (`Write to jo`, `Say what to change…`).
   - `src/window/build.rs`: Build, the flow pane's third view
     (`Model::flow_view`, `FlowView`): the depot's line as one track of round
     stages, read through `Line` as the context drawer reads it
@@ -168,7 +173,16 @@ The window, its state and the yard:
     conversation), and a view that stands in the list is counted in what the
     list measures: rows are measured as they come into view and a view and
     more beyond it (`MAIL_OVERDRAW`), so a place is exact over the ground
-    the view has covered.
+    the view has covered. `list` is the mode's list column, and while Build is
+    open (`Model::building`) it is `list_building`'s instead: the yardmaster's
+    conversation in a column of 300 px (`column_of` is the list column's shell
+    at another width), or nothing where the window has no room for it, and the
+    pane then has the width (`flow_pane`). `sync_room` tells the model at each
+    frame whether the window has that room (`Model::set_room`); the model
+    follows it as `Model::beside`, and `Model::thread` is the conversation the
+    window shows, the open row's or that one, which everything that reads,
+    marks read, types in or sends to "the open conversation" goes through
+    (`line_row` is the row the line's draft belongs to).
   - `src/window/context.rs`: the context drawer at the window's
     right: a stage's (its head and three tabs — the stage file, the
     serving group, the group's prompt — opened from a pressed station)
@@ -234,7 +248,12 @@ The window, its state and the yard:
     beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and Build's track:
     the step and where it starts (`build_track`), how many stops the pane
     holds at the least step (`build_room`), the words' budgets and the levels
-    its curves stand at (`build_levels`), and the "+" (`BUILD_PLUS`).
+    its curves stand at (`build_levels`), and the "+" (`BUILD_PLUS`). The
+    column of the yardmaster's conversation beside Build is `BUILD_COLUMN`
+    wide where the pane keeps more than its floor (`build_column_fits`), and
+    Build's pane is what the rail and the column leave (`build_pane`); its
+    floor (`build_floor`, `BUILD_PANE`) is the pane the window's minimum
+    leaves with neither the list nor the column beside it.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
@@ -306,7 +325,11 @@ The window, its state and the yard:
   them and keeps only the text and its SGR styling.
 - `src/model.rs`: what the window shows, without the window (rows, the open
   conversation, unread); never calls the yard, it answers an `Effect` the
-  window performs. The open conversation is laid out as `MailRows` from its
+  window performs. The open conversation is the open row where it is one, or
+  the yardmaster's while Build is open and the window has the room for the
+  column beside it (`Model::thread`, `beside`, `set_room`): one conversation
+  shown in either place, so its mail is read, marked read and written to as
+  the open row's is. It is laid out as `MailRows` from its
   letters alone (`Model::mail_rows`, asked again only when `Model::mail_key`
   says a mail was put in), and each mail's `Entry` is made when its row is in
   view (`Model::entry`), since it depends on the crew's state, the beads and
@@ -453,7 +476,9 @@ Text and drawing helpers:
 - `src/input.rs`: the line typed in (gpui has no text field).
   `Line::editor` is the same line for a long text that a button sends,
   where Enter breaks the line, and which takes the height a flex column of
-  its own gives it (Build's sheet), scrolling inside.
+  its own gives it (Build's sheet), scrolling inside. An empty line's
+  placeholder ends in an ellipsis where the box runs out
+  (`fitted_placeholder`).
 - `src/select.rs`: a message's text with mouse selection, one at a time.
 - `src/markdown.rs`: the light Markdown messages draw with (code, one-level
   lists, headings to h3, tables, quotes, rules, bold/italic, named links);

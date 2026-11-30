@@ -441,12 +441,47 @@ pub(crate) const BUILD_STEP_FLOOR: f32 = 100.;
 /// its corner, the words under it and a gap.
 pub(crate) const BUILD_LEVEL: f32 = 40.;
 
+/// The yardmaster's column beside a flow in Build, in pixels at the usual
+/// text size, drawn through [`grown`]: the drawing's 300, the list's place
+/// while Build is open.
+pub(crate) const BUILD_COLUMN: f32 = 300.;
+
+/// A flow's pane in Build at its narrowest, in pixels at the usual text
+/// size: what the window's minimum leaves it, 560, with neither the list
+/// nor the column beside it. The drawing's floor is this pane.
+pub(crate) const BUILD_PANE: f32 = WINDOW_MIN - RAIL;
+
+/// How wide the yardmaster's column stands in Build, in pixels, at a rem of
+/// `rem` pixels: [`grown`]'s width.
+pub(crate) fn build_column(rem: f32) -> f32 {
+    BUILD_COLUMN.max(BUILD_COLUMN / 16. * rem)
+}
+
+/// Whether the window `window` pixels wide holds the yardmaster's column
+/// beside a flow in Build: the pane keeps more than its floor. Where it does
+/// not the column is not drawn, and nothing takes the list's place, since
+/// the line needs the width: at the window's 624 the pane has all 560, and
+/// the rail's Crew opens the same conversation. `rem` is the window's rem in
+/// pixels.
+pub(crate) fn build_column_fits(window: Pixels, rem: f32) -> bool {
+    f32::from(window) - RAIL - build_column(rem) > BUILD_PANE * rem / 16.
+}
+
+/// The width of a flow's pane in Build in a window `window` pixels wide:
+/// what the rail leaves, less the column where one stands. The list is not
+/// beside it while Build is open.
+pub(crate) fn build_pane(window: Pixels, rem: f32, column: bool) -> f32 {
+    let column = if column { build_column(rem) } else { 0. };
+    f32::from(window) - RAIL - column
+}
+
 /// Whether the pane is at its floor, which the window's minimum width
-/// leaves it at, 290 at the usual text size: Build draws one row at a fixed
-/// step and leaves the other flows out. The usual width of the list holds
-/// the pane there for a little past the minimum.
+/// leaves it at, 560 at the usual text size ([`BUILD_PANE`]): Build draws
+/// one row at a fixed step and leaves the other flows out. The column
+/// beside the pane is drawn only where it keeps the pane past this
+/// ([`build_column_fits`]).
 pub(crate) fn build_floor(pane: f32, rem: f32) -> bool {
-    pane <= 300. * rem / 16.
+    pane <= BUILD_PANE * rem / 16.
 }
 
 /// Where the first stop's centre stands from the pane's left, and how far
@@ -968,44 +1003,55 @@ mod tests {
     /// scrolls and holds two stops.
     #[test]
     fn build_fits_its_stops_to_the_pane() {
-        // 1200 wide, the list beside: the pane is 784. Five stages stand at
-        // the widest step; seven are the most that fit at the least.
-        let wide = pane_width(px(1200.), 16.);
-        assert_eq!(wide, 784.);
+        // 1200 wide, the yardmaster's column beside: the pane is the
+        // drawing's 836. Five stages stand at the widest step; eight are the
+        // most that fit at the least.
+        let wide = build_pane(px(1200.), 16., true);
+        assert_eq!(wide, 836.);
         assert!(!build_floor(wide, 16.));
         let five = build_track(wide, 16., 5);
         assert_eq!(
             (five.left, five.step, five.width),
             (84., BUILD_STEP_MOST, wide)
         );
-        assert_eq!(build_room(wide, 16.), 7);
+        assert_eq!(build_room(wide, 16.), 8);
         let seven = build_track(wide, 16., 7);
-        assert!((seven.step - (784. - 116.) / 6.5).abs() < 1e-4 && seven.step > BUILD_STEP_LEAST);
-        // At the usual window's 960 the five-stage line has four stops' room
-        // at the least step and is five stops long, yet stands inside the
-        // pane with a few pixels short of its margin: it does not scroll.
-        let usual = pane_width(px(960.), 16.);
-        assert_eq!(build_room(usual, 16.), 4);
+        assert!((seven.step - (836. - 116.) / 6.5).abs() < 1e-4 && seven.step > BUILD_STEP_LEAST);
+        // At the usual window's 960 the column leaves the pane 596: the
+        // five-stage line has its five stops' room at the least step, and
+        // stands inside the pane: it does not scroll.
+        let usual = build_pane(px(960.), 16., true);
+        assert_eq!(usual, 596.);
+        assert!(!build_floor(usual, 16.));
+        assert_eq!(build_room(usual, 16.), 5);
         assert_eq!(build_track(usual, 16., 5).width, usual);
         // Twelve stops do not fit: the step stops at the least and the
         // track runs on past the pane.
         let twelve = build_track(wide, 16., 12);
         assert_eq!(twelve.step, BUILD_STEP_LEAST);
         assert!(twelve.width > wide);
-        // At the drawing's own 836 pane its twelve-stage line, folded to
-        // eight stops, is the most that fits.
-        assert_eq!(build_room(836., 16.), 8);
-        // A larger text widens the floor's bound with it.
-        assert!(build_floor(pane_width(px(624.), 16.), 16.));
-        assert!(!build_floor(pane_width(px(960.), 16.), 16.));
-        assert!(build_floor(360., 20.) && !build_floor(400., 16.));
-        // At the floor: a fixed step, two stops, and a line that scrolls.
-        let floor = pane_width(px(624.), 16.);
-        assert_eq!(floor, 290.);
-        assert_eq!(build_room(floor, 16.), 2);
+        // The column stands where the pane keeps more than its floor: not
+        // at the window's 624, nor up to 924, and from 925 on. A larger
+        // text widens the column and the floor with it.
+        assert!(!build_column_fits(px(WINDOW_MIN), 16.) && !build_column_fits(px(924.), 16.));
+        assert!(build_column_fits(px(925.), 16.) && build_column_fits(px(960.), 16.));
+        assert_eq!((build_column(16.), build_column(20.)), (300., 375.));
+        assert!(!build_column_fits(px(1139.), 20.) && build_column_fits(px(1140.), 20.));
+        // Where it does not, nothing stands beside the pane, which has all
+        // the rail leaves: at the window's minimum that is the floor, 560.
+        let floor = build_pane(px(WINDOW_MIN), 16., false);
+        assert_eq!(floor, 560.);
+        assert!(build_floor(floor, 16.));
+        assert!(!build_floor(build_pane(px(700.), 16., false), 16.));
+        assert!(build_floor(700., 20.) && !build_floor(701., 20.));
+        // At the floor: a fixed step, the five stops of the drawing's floor
+        // shot, a line of five that stands inside the pane and one of six
+        // that scrolls.
+        assert_eq!(build_room(floor, 16.), 5);
         let track = build_track(floor, 16., 5);
         assert_eq!((track.left, track.step), (56., BUILD_STEP_FLOOR));
-        assert!(track.width > floor);
+        assert_eq!(track.width, floor);
+        assert!(build_track(floor, 16., 6).width > floor);
         assert_eq!(build_track(floor, 16., 1).width, floor);
         // The names under a disc are cut to the step and to the text.
         assert_eq!(build_name_budget(BUILD_STEP_LEAST, 16.), 9);

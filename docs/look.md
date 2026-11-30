@@ -327,10 +327,24 @@ reaches, its words in the meta role under it; curves that would cross
 stack in levels of 40. The word over a stage's exit is the meta role in
 semibold. Margins are 84 at the left of the first stop's centre and 32
 past the line's end, and the step is held between 96 and 148.4; at the
-floor they are 56, 16 and a fixed 100. Under the track, a hairline, the
+floor they are 56, 16 and a fixed 100; the floor is the pane the window's
+minimum leaves with no list or column beside it, 560 (`BUILD_PANE`). Under the
+track, a hairline, the
 section head "Other flows in <depot>" with its count, and one row for each
 other flow: its name in the section role, its stages as a route strip with
 every stop open, what it is in the meta role and a small Build.
+
+The list's place while Build is open is the yardmaster's column, 300 wide
+(`BUILD_COLUMN`, grown with the text as the list is) with the list's own
+shell: the band and status row at its head and a 1px `line` edge at its right.
+In it stands the Crew conversation as the pane draws it, at the column's
+width: the head is the name in semibold with its state after it in the quiet
+colour and the Screen control at the right, `changes this line from plain
+words` in the small role under it, the mail under that and the composer at the
+foot, whose field asks `Say what to change…` and ends in an ellipsis where
+those words run out.
+It is drawn where the window leaves the pane more than the floor beside it
+(`build_column_fits`), and is not where it does not.
 
 The picked stage's panel is the kit's drawing too (`BUILD_MARGIN` and its
 neighbours in `metrics.rs`). It stands under the track in from the pane's

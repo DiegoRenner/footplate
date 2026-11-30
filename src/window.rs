@@ -1279,6 +1279,9 @@ impl Render for Footplate {
         // A file's or page's row sets it where one is drawn: a "no" from
         // the view or the sandbox origin is asked again only while one is.
         self.rows_shown.set(false);
+        // Whether the yardmaster's column has the room is the window's to
+        // say, before what it changes is laid out.
+        self.sync_room(window, cx);
         self.reconcile_scroll(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -1339,6 +1342,13 @@ impl Render for Footplate {
             // letters of it, and Enter is the field's. One that is
             // reconnecting keeps its card, and its keys.
             _ if self.down.is_some() && !self.reconnecting() => CONTEXT,
+            // The yardmaster's conversation beside Build's line is one like
+            // any: with the focus in its line the keys are text.
+            _ if self.model.as_ref().is_some_and(Model::beside)
+                && self.line.focus_handle(cx).is_focused(window) =>
+            {
+                CONTEXT
+            }
             Some(Selected::Conversation(_)) => CONTEXT,
             // With the focus in the history's filter its keys are text,
             // whatever is open: a `d` or `/` typed there is no card's.
@@ -1670,6 +1680,37 @@ mod tests {
             expanded_text_key(1, "note", 0, "same note"),
             expanded_text_key(2, "note", 0, "same note")
         );
+    }
+
+    /// The line says whom it writes to, in the pane, as the Crew view has it,
+    /// or says the conversation is still being read where who wrote last is
+    /// not known; in Build's column it asks what to change, whoever that is.
+    #[test]
+    fn the_composer_says_whom_it_writes_to_or_what_to_change() {
+        use super::bead::{Thread, composer_words};
+        let peer = Target::Peer {
+            name: "mckean".into(),
+            peer: "north".into(),
+        };
+        let crew = Target::Crew("jo".into());
+        assert_eq!(
+            composer_words(Thread::Pane, "jo", Some(&crew), false),
+            "Write to jo"
+        );
+        assert_eq!(
+            composer_words(Thread::Pane, "mckean", Some(&peer), false),
+            "Write to mckean@north"
+        );
+        assert_eq!(
+            composer_words(Thread::Pane, "mckean", Some(&peer), true),
+            "Reading mckean"
+        );
+        for target in [None, Some(&crew), Some(&peer)] {
+            assert_eq!(
+                composer_words(Thread::Column, "yardmaster", target, false),
+                "Say what to change…"
+            );
+        }
     }
 
     #[test]
@@ -5166,6 +5207,16 @@ mod tests {
         );
         assert_eq!(does(KeysView::Yard, true), ["shuts the bead drawer"]);
         assert_eq!(does(KeysView::Timetable, true), ["shuts the bead drawer"]);
+        assert_eq!(does(KeysView::Build, true), ["shuts the bead drawer"]);
+        // Build draws no list: its cheatsheet names no row to step.
+        let keys = |view: KeysView| {
+            keys_for(view, false)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>()
+        };
+        assert!(keys(KeysView::Timetable).contains(&"tab · shift+tab".to_string()));
+        assert!(!keys(KeysView::Build).contains(&"tab · shift+tab".to_string()));
         assert_eq!(does(KeysView::Grants, true), ["shuts the bead drawer"]);
         assert_eq!(
             does(KeysView::Card, true),
@@ -22245,7 +22296,9 @@ yardr.dev
             vec![json!({"depot": "yardr"}), json!({"depot": "notes"})]
         );
         // The list again, and Build once more on a fresh window at the
-        // floor: one row at a fixed step, and no other flows.
+        // floor: the pane has all the width the rail leaves, with no list
+        // and no column beside it, one row at a fixed step, and no other
+        // flows.
         click_on(cx, "flow list");
         wait(cx, "the list", |cx| drawn(cx, "flow strip inbox"));
         view.read_with(cx, |v, _| assert!(v.build_open.is_empty()));
@@ -22264,22 +22317,170 @@ yardr.dev
         wait(cx, "the floor's line", |cx| drawn(cx, "build stage a"));
         assert!(drawn(cx, "build name"));
         assert!(!drawn(cx, "build others"));
-        // Four stages are more than the floor holds, so b and c, with one
-        // way in and one way out each, are one stop; the stops stand a
-        // fixed hundred pixels apart.
-        assert!(drawn(cx, "build fold b"));
-        // The head holds both: the segmented stands under the picker where
-        // the pane has no room beside it.
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert!(model.building() && !model.beside());
+        });
+        let pane = bounds_of(cx, "flow build");
+        assert_eq!(pane.left(), px(RAIL));
+        assert_eq!(pane.right(), px(WINDOW_MIN));
+        // Four stages are what the floor holds with room to spare: a disc
+        // each, a fixed hundred pixels apart, and none folded.
+        assert!(!drawn(cx, "build fold b"));
+        let centers: Vec<Pixels> = ["a", "b", "c", "d"]
+            .map(|stage| bounds_of(cx, &format!("build stage {stage}")).center().x)
+            .to_vec();
+        assert!(
+            centers.windows(2).all(|pair| pair[1] - pair[0] == px(100.)),
+            "{centers:?}"
+        );
+        // The head holds both: the picker and the segmented stand clear of
+        // one another.
         assert!(
             !bounds_of(cx, "build depot").intersects(&bounds_of(cx, "flow list")),
             "the picker and the segmented meet"
         );
-        let (a, fold, d) = (
-            bounds_of(cx, "build stage a").center().x,
-            bounds_of(cx, "build fold b").center().x,
-            bounds_of(cx, "build stage d").center().x,
+        // The twelve do not: past the floor's five stops the middle of the
+        // line is one stop, and the line scrolls no further than its end.
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "default".into(), String::new()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the twelve", |cx| drawn(cx, "build fold s1"));
+        assert!(drawn(cx, "build stage s11"));
+    }
+
+    /// While Build is open the yardmaster's conversation takes the list's
+    /// place, in a column of 300 pixels beside the line: the one the Crew
+    /// view draws, read as it is there, with a composer that asks what to
+    /// change. What is typed in it goes to the yardmaster as mail, and what
+    /// the yardmaster writes back is shown and marked read there. The line
+    /// holds the yardmaster's draft while the column stands: it goes with
+    /// the column and comes back with it, and Crew has it too. List gives
+    /// the list of lines back. Where the window is too narrow for the column
+    /// none is drawn and the pane has the width, which is the drawing's
+    /// floor at the window's minimum.
+    #[gpui::test]
+    fn build_stands_the_yardmasters_conversation_where_the_list_was(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
         );
-        assert_eq!((fold - a, d - fold), (px(100.), px(100.)));
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        let beside = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                (model.building(), model.beside(), v.mail_open())
+            })
+        };
+
+        // The column stands against the rail where the list did, 300 wide,
+        // and the pane has the rest of the window.
+        assert_eq!(beside(&view, cx), (true, true, true));
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Build);
+        let column = bounds_of(cx, "build column");
+        assert_eq!((column.left(), column.size.width), (px(RAIL), px(300.)));
+        let pane = bounds_of(cx, "flow build");
+        assert_eq!(pane.left(), column.right());
+        assert_eq!(pane.right(), px(1200.));
+        // The conversation is the yardmaster's, as the Crew view has it: its
+        // mail, read once for both, and what it is for under its head.
+        wait(cx, "the yardmaster's mail", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        assert!(drawn(cx, "column about"));
+        assert_eq!(yard.asked("Conversation").len(), 1);
+        // Its composer stands in the column and asks what to change.
+        let composer = bounds_of(cx, "composer");
+        assert!(column.contains(&composer.origin) && composer.right() <= column.right());
+        assert_eq!(placeholder(&view, cx), "Say what to change…");
+
+        // Typed in the column and sent, it is mail to the yardmaster, and
+        // the line is empty while it goes.
+        click_on(cx, "composer");
+        let words = "Send a bead back to new when review fails.";
+        cx.simulate_input(words);
+        assert_eq!(typed(&view, cx), words);
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the mail to the yardmaster", |_| {
+            yard.asked("Mail") == [json!({"to": "yardmaster", "text": words, "actor": "jo"})]
+        });
+        assert_eq!(typed(&view, cx), "");
+        // The yardmaster's answer comes into the column, and is marked read
+        // as it is shown: it is the open conversation.
+        yard.emit(r#"{"seq": 21, "kind": "mail", "actor": "jo", "data": {"to": "yardmaster", "text": "Send a bead back to new when review fails."}, "at": "2026-10-08T09:31:00Z"}"#);
+        yard.emit(r#"{"seq": 22, "kind": "mail", "actor": "yardmaster", "data": {"to": "jo", "to_user": true, "text": "Filed."}, "at": "2026-10-08T09:32:00Z"}"#);
+        wait(cx, "the answer in the column", |cx| {
+            texts(&view, cx) == ["Shall I land it?", words, "Filed."]
+        });
+        wait(cx, "the answer marked read", |_| {
+            yard.asked("AckUserInbox").last() == Some(&json!({"name": "jo", "through": 22}))
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().unread("yardmaster"), 0)
+        });
+        let reads = yard.asked("Conversation").len();
+        // Tab steps the rows of a list, and none is drawn: Build stays.
+        cx.simulate_keystrokes("tab");
+        assert_eq!(beside(&view, cx), (true, true, true));
+
+        // What is typed stays in the yardmaster's draft with the column: the
+        // window narrowed past it has none and an empty line, and wide
+        // again has it back. Crew opens the same conversation with it.
+        cx.simulate_input("Mind the hotfix flow too");
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(beside(&view, cx), (true, false, false));
+        assert_eq!(typed(&view, cx), "");
+        assert_eq!(placeholder(&view, cx), "");
+        assert_eq!(bounds_of(cx, "flow build").left(), px(RAIL));
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(beside(&view, cx), (true, true, true));
+        assert_eq!(typed(&view, cx), "Mind the hotfix flow too");
+        assert_eq!(placeholder(&view, cx), "Say what to change…");
+        click_on(cx, "rail chat");
+        wait(cx, "the yardmaster's conversation in Crew", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().selected_conversation() == Some("yardmaster")
+            })
+        });
+        assert_eq!(typed(&view, cx), "Mind the hotfix flow too");
+        assert_eq!(placeholder(&view, cx), "Write to yardmaster");
+        // The conversation is the one, and is read no more for being shown
+        // in Crew than in the column.
+        assert_eq!(yard.asked("Conversation").len(), reads);
+        click_on(cx, "rail timetable");
+        wait(cx, "Build again", |cx| drawn(cx, "build stage new"));
+        assert_eq!(beside(&view, cx), (true, true, true));
+        assert_eq!(typed(&view, cx), "Mind the hotfix flow too");
+
+        // List gives the list of lines back: the yardmaster's conversation
+        // is the Crew view's alone again, and what is typed stays its draft.
+        click_on(cx, "flow list");
+        wait(cx, "the flow's list", |cx| drawn(cx, "flow strip default"));
+        assert_eq!(beside(&view, cx), (false, false, false));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.keys_view()),
+            KeysView::Timetable
+        );
+        assert_eq!(typed(&view, cx), "");
+        assert_eq!(placeholder(&view, cx), "");
+        let (rows, strip) = (bounds_of(cx, "rows"), bounds_of(cx, "flow strip default"));
+        assert_eq!(rows.left(), px(RAIL));
+        assert!(rows.size.width > px(300.) && strip.left() >= rows.right());
     }
 
     /// The board's flows of the Build panel's tests: yardr's default flow,

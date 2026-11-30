@@ -25,6 +25,7 @@ use super::ask::{
     teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user, texts_label,
     typeback_line, typeback_mismatch, words_send,
 };
+use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
 use super::keys::{APPROVE_KEY, SETUP_SECRET_CONTEXT};
 use super::metrics::{
@@ -41,7 +42,7 @@ use crate::draft::{self, Attachment};
 use crate::input::Line;
 use crate::model::{
     self, AnswerAction, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk, DecisionDetail,
-    DecisionRow, Effect, Mode, Model, Outcome, Selected, Sending, Taken, Target, Width, Write,
+    DecisionRow, Effect, Mode, Model, Outcome, Selected, Sending, Taken, Width, Write,
 };
 use crate::select::{self};
 use crate::theme::{
@@ -59,13 +60,18 @@ impl Footplate {
             // Before all of such a row is read, who wrote last is not
             // known, and the line names nobody.
             Some(Selected::Conversation(name)) => {
-                match self.model.as_ref().and_then(|m| m.target()) {
-                    _ if self.model.as_ref().is_some_and(Model::reading) => {
-                        format!("Reading {name}")
-                    }
-                    Some(Target::Peer { name, peer }) => format!("Write to {name}@{peer}"),
-                    _ => format!("Write to {name}"),
-                }
+                let model = self.model.as_ref();
+                composer_words(
+                    Thread::Pane,
+                    &name,
+                    model.and_then(|m| m.target()).as_ref(),
+                    model.is_some_and(Model::reading),
+                )
+            }
+            // The yardmaster's conversation beside Build's line asks what to
+            // change.
+            Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::beside) => {
+                composer_words(Thread::Column, model::YARDMASTER, None, false)
             }
             Some(Selected::Decision(_)) => {
                 let asking = self

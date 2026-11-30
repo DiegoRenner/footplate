@@ -503,7 +503,9 @@ context drawer open on footplate's default flow at new, over the pane),
 default flow at new, its serving picker open with a group marked),
 `build-rest` (yardr's default flow open from that tree in Build: its line of
 five stages as a track of discs, the way back from review to new, and the
-depot's other flows under it as route strips), `build-twelve` (that pane
+depot's other flows under it as route strips, with the yardmaster's
+conversation in the list's column; `SHOT_SIZE=624x360` shoots it without the
+column, which the floor has no room for), `build-twelve` (that pane
 with a line of twelve stages, whose runs the pane has no room for folded
 into two stops, a way on from approved to decide, and the same other
 flows; `SHOT_SIZE=624x360` shoots either at the window's floor),
@@ -511,7 +513,8 @@ flows; `SHOT_SIZE=624x360` shoots either at the window's floor),
 its panel under the track, its stage file folded at eight of its twelve
 lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
 stage file open in the editor, in its sheet under the line's name, with a
-bullet put in; `SHOT_SIZE=624x360` shoots either of the two at the floor),
+bullet put in, the yardmaster's column readable beside it;
+`SHOT_SIZE=624x360` shoots either of the two at the floor),
 `build-command` (the same line with merged picked, which a script works: its
 command whole), `build-command-edit` (that script's Edit pressed, with the
 kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`

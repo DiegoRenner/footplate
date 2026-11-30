@@ -1980,6 +1980,10 @@ pub struct Model {
     /// Which view a flow's pane shows: the head's segmented, the list at
     /// first.
     flow_view: FlowView,
+    /// Whether the window is wide enough for a column beside a flow's pane
+    /// in Build, which the window says ([`Model::set_room`]): the width is
+    /// its to know, and the model follows it as [`Model::beside`].
+    room: bool,
     /// The depot whose line Build last asked for while it stood on a flow
     /// of it, so that moving to another flow of the same depot uses the
     /// line held and opening Build anew reads again, as the context
@@ -2577,10 +2581,10 @@ impl Model {
     /// names of linked yards are trusted as. Who wrote last is not known
     /// until then, and a guess would be the user in this yard.
     pub fn reading(&self) -> bool {
-        let Some(sel @ Selected::Conversation(_)) = self.selected.as_ref() else {
+        let Some(sel) = self.thread() else {
             return false;
         };
-        let sources = self.sources(sel);
+        let sources = self.sources(&sel);
         sources.len() > 1 && sources.iter().any(|s| !self.loaded.contains(s))
     }
 
@@ -2640,12 +2644,13 @@ impl Model {
         row.then_some(from)
     }
 
-    /// Whether the open row shows the mail `from` sent.
+    /// Whether the window shows the mail `from` sent: in the open row, or
+    /// in the yardmaster's conversation beside the line.
     fn shows(&self, from: &str) -> bool {
         match self.selected.as_ref() {
             Some(Selected::Conversation(name)) => self.row_of(from) == Some(name.as_str()),
             Some(Selected::Yard) => self.row_of(from).is_none(),
-            _ => false,
+            _ => self.beside() && self.row_of(from) == Some(YARDMASTER),
         }
     }
 
@@ -3500,7 +3505,84 @@ impl Model {
         self.flow_view = view;
         // A line asked for stays asked for only while Build stands on it.
         self.build_read = None;
-        self.read_build_line()
+        let mut effects = self.read_build_line();
+        // Build opened stands the yardmaster's conversation beside the
+        // line, which is read as an open row is.
+        effects.extend(self.open_beside());
+        effects
+    }
+
+    /// Whether Build is open: the open row is a flow with Build for its
+    /// view. The list of lines gives way while it is.
+    pub fn building(&self) -> bool {
+        self.flow_view == FlowView::Build && matches!(self.selected, Some(Selected::Flow(_, _, _)))
+    }
+
+    /// Whether the yardmaster's conversation stands in the list's column
+    /// while Build is open: the window has the room for it, and the yard has
+    /// the yardmaster to talk to. It is the conversation the Crew view opens,
+    /// shown beside another row.
+    pub fn beside(&self) -> bool {
+        self.room && self.building() && self.member(YARDMASTER).is_some()
+    }
+
+    /// Whether the window said it has the room for the column.
+    pub fn room(&self) -> bool {
+        self.room
+    }
+
+    /// The window says whether it is wide enough for the column beside
+    /// the flow's pane. The conversation is read when the column stands.
+    pub fn set_room(&mut self, room: bool) -> Vec<Effect> {
+        if self.room == room {
+            return Vec::new();
+        }
+        self.room = room;
+        self.open_beside()
+    }
+
+    /// The row whose mail the window shows: the open row where it is a
+    /// conversation, else the yardmaster's while it stands beside Build.
+    /// What is read, marked read and written of "the open conversation"
+    /// follows this and not the open row, which is the flow then, so that
+    /// the column is the one conversation the Crew view draws and no second
+    /// kind.
+    pub fn thread(&self) -> Option<Selected> {
+        match self.selected.as_ref() {
+            Some(sel @ Selected::Conversation(_)) => Some(sel.clone()),
+            _ if self.beside() => Some(Selected::Conversation(YARDMASTER.to_string())),
+            _ => None,
+        }
+    }
+
+    /// The name of the conversation [`Model::thread`] is.
+    pub fn thread_name(&self) -> Option<&str> {
+        match self.selected.as_ref() {
+            Some(Selected::Conversation(name)) => Some(name),
+            _ if self.beside() => Some(YARDMASTER),
+            _ => None,
+        }
+    }
+
+    /// Reads the yardmaster's conversation as opening it reads: what the
+    /// window has not asked of it, with what that shows acknowledged.
+    /// Nothing where it does not stand beside the line.
+    fn open_beside(&mut self) -> Vec<Effect> {
+        if !self.beside() {
+            return Vec::new();
+        }
+        self.see();
+        let sel = Selected::Conversation(YARDMASTER.to_string());
+        let mut effects: Vec<Effect> = self
+            .sources(&sel)
+            .iter()
+            .filter(|from| !self.loaded.contains(*from))
+            .map(|from| self.read(from))
+            .collect();
+        effects.extend(self.ack());
+        effects.extend(self.lookups());
+        effects.extend(self.read_back());
+        effects
     }
 
     /// Whether the depot's quiet flows stand unfolded in the timetable
@@ -6535,7 +6617,7 @@ impl Model {
     /// and for one of a linked yard who that is there, then whatever keeps
     /// the mail from arriving.
     pub fn about(&self) -> Vec<String> {
-        let Some(name) = self.selected_conversation() else {
+        let Some(name) = self.thread_name() else {
             return Vec::new();
         };
         let Some(p) = self.party(name) else {
@@ -6626,7 +6708,10 @@ impl Model {
     /// list. The yard can answer for `bead@peer` too: a closed question
     /// another yard asked falls out of the same lists.
     fn lookups(&mut self) -> Vec<Effect> {
-        let Some(sel @ (Selected::Conversation(_) | Selected::Yard)) = self.selected.clone() else {
+        let Some(sel) = self
+            .thread()
+            .or_else(|| self.selected.clone().filter(|sel| *sel == Selected::Yard))
+        else {
             return Vec::new();
         };
         if self.aside {
@@ -6838,9 +6923,9 @@ impl Model {
     /// it by. A frame asks for the mails in view alone ([`Model::entry`]).
     #[cfg(test)]
     pub fn entries(&self) -> Vec<Entry> {
-        match self.selected.as_ref() {
-            Some(sel @ Selected::Conversation(_)) => self.entries_of(sel),
-            _ => Vec::new(),
+        match self.thread() {
+            Some(sel) => self.entries_of(&sel),
+            None => Vec::new(),
         }
     }
 
@@ -6859,15 +6944,12 @@ impl Model {
     /// conversation out again only when it is not the one it laid out
     /// ([`Model::mail_rows`]). None where no conversation is open.
     pub fn mail_key(&self) -> Option<MailKey> {
-        let sel = self
-            .selected
-            .as_ref()
-            .filter(|sel| matches!(sel, Selected::Conversation(_)))?;
+        let sel = self.thread()?;
         Some(MailKey {
-            sel: sel.clone(),
-            names: self.sources(sel),
-            horizon: self.horizon(sel),
+            names: self.sources(&sel),
+            horizon: self.horizon(&sel),
             mails: self.mail_gen,
+            sel,
         })
     }
 
@@ -6875,11 +6957,8 @@ impl Model {
     /// mail alone: the walk over every mail that a frame must not make. None
     /// where no conversation is open.
     pub fn mail_rows(&self) -> Option<MailRows> {
-        let sel = self
-            .selected
-            .as_ref()
-            .filter(|sel| matches!(sel, Selected::Conversation(_)))?;
-        Some(self.mail_rows_of(sel))
+        let sel = self.thread()?;
+        Some(self.mail_rows_of(&sel))
     }
 
     fn mail_rows_of(&self, sel: &Selected) -> MailRows {
@@ -7002,8 +7081,8 @@ impl Model {
     /// from a linked yard or for a delivery, is none it has.
     pub fn images(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
-        let letters = match self.selected.as_ref() {
-            Some(sel @ (Selected::Conversation(_) | Selected::Yard)) => self.letters(sel),
+        let letters = match self.thread().or_else(|| self.selected.clone()) {
+            Some(sel @ (Selected::Conversation(_) | Selected::Yard)) => self.letters(&sel),
             _ => Vec::new(),
         };
         for f in letters.into_iter().flat_map(|l| &l.files) {
@@ -7101,8 +7180,8 @@ impl Model {
     /// at its yard: any other row goes to the one it is with, whoever else
     /// wrote in it.
     pub fn target(&self) -> Option<Target> {
-        let sel = self.selected.as_ref()?;
-        let name = self.selected_conversation()?;
+        let sel = &self.thread()?;
+        let name = self.thread_name()?;
         if let Some(p) = self.party(name) {
             return Some(Target::Peer {
                 name: p.name.clone(),
@@ -7211,7 +7290,7 @@ impl Model {
     /// and holds the acknowledgement back until its page is read
     /// ([`Model::read_back`] asks for it).
     fn see(&mut self) {
-        let horizon = self.selected.as_ref().map_or(0, |sel| self.horizon(sel));
+        let horizon = self.thread().map_or(0, |sel| self.horizon(&sel));
         let shown: Vec<u64> = self.unseen().filter(|seq| *seq >= horizon).collect();
         for seq in shown {
             if let Some(w) = self.unread.get_mut(&seq) {
@@ -7229,7 +7308,7 @@ impl Model {
     /// ([`Model::page`]), and it ends where that mail is shown or the yard
     /// has no older.
     fn read_back(&mut self) -> Vec<Effect> {
-        let horizon = self.selected.as_ref().map_or(0, |sel| self.horizon(sel));
+        let horizon = self.thread().map_or(0, |sel| self.horizon(&sel));
         if self.unseen().any(|seq| seq < horizon) {
             self.older()
         } else {
@@ -7275,8 +7354,16 @@ impl Model {
     /// revoke, which the yard tells no event of, is seen, and the
     /// teammates and the pairing whenever theirs opens. The board, a line
     /// and No line need no call: their rows came with the state, and
-    /// events re-read them.
+    /// events re-read them. The yardmaster's conversation, where it stands
+    /// beside the line, is read with the row it stands beside.
     fn open(&mut self) -> Vec<Effect> {
+        let mut effects = self.open_row();
+        effects.extend(self.open_beside());
+        effects
+    }
+
+    /// What opening the open row itself reads, as [`Model::open`] says.
+    fn open_row(&mut self) -> Vec<Effect> {
         // Build's read is held while it stays on a flow of its depot, and
         // only then.
         if !matches!(self.selected, Some(Selected::Flow(_, _, _))) {
@@ -7981,10 +8068,10 @@ impl Model {
 
     /// What stands above the oldest mail of the open conversation.
     pub fn top(&self) -> Top {
-        let Some(sel @ Selected::Conversation(_)) = self.selected.as_ref() else {
+        let Some(sel) = self.thread() else {
             return Top::Unread;
         };
-        let sources = self.sources(sel);
+        let sources = self.sources(&sel);
         if sources.iter().any(|name| self.older.contains(name)) {
             Top::Older
         } else if sources.iter().all(|name| self.loaded.contains(name)) {
@@ -7997,15 +8084,13 @@ impl Model {
     /// The seq of the oldest and of the newest mail the open conversation
     /// shows.
     pub fn span(&self) -> Option<(u64, u64)> {
-        let Some(sel @ Selected::Conversation(_)) = self.selected.as_ref() else {
-            return None;
-        };
+        let sel = self.thread()?;
         // Each source holds its mail in order of seq, so its oldest shown
         // and its newest are found without walking the rest.
-        let horizon = self.horizon(sel);
+        let horizon = self.horizon(&sel);
         let mut span: Option<(u64, u64)> = None;
         for held in self
-            .sources(sel)
+            .sources(&sel)
             .iter()
             .filter_map(|name| self.convo.get(name))
         {
@@ -8022,12 +8107,12 @@ impl Model {
 
     /// How many mails of the open conversation are newer than `seq`.
     pub fn mails_after(&self, seq: u64) -> usize {
-        let Some(sel @ Selected::Conversation(_)) = self.selected.as_ref() else {
+        let Some(sel) = self.thread() else {
             return 0;
         };
         // What the row shows is from its horizon on.
-        let after = seq.max(self.horizon(sel).saturating_sub(1));
-        self.sources(sel)
+        let after = seq.max(self.horizon(&sel).saturating_sub(1));
+        self.sources(&sel)
             .iter()
             .filter_map(|name| self.convo.get(name))
             .map(|held| held.len() - held.partition_point(|l| l.seq <= after))
@@ -8039,7 +8124,7 @@ impl Model {
     /// that stops there and has older. Nothing while that is asked for
     /// already, and nothing once the yard said there is no more.
     pub fn older(&mut self) -> Vec<Effect> {
-        let Some(sel @ Selected::Conversation(_)) = self.selected.clone() else {
+        let Some(sel) = self.thread() else {
             return Vec::new();
         };
         let horizon = self.horizon(&sel);
@@ -8584,9 +8669,9 @@ impl Model {
 
     /// Whose mail the open row shows.
     fn open_sources(&self) -> Vec<String> {
-        self.selected
-            .as_ref()
-            .map_or(Vec::new(), |sel| self.sources(sel))
+        self.thread()
+            .or_else(|| self.selected.clone())
+            .map_or(Vec::new(), |sel| self.sources(&sel))
     }
 
     /// The window's own user is one of the yard's whatever was read: their
@@ -13555,6 +13640,105 @@ mod tests {
         assert_eq!(effects, [page("yardmaster", 0)]);
         assert!(m.rows()[1].selected);
         assert!(!m.rows()[0].selected);
+    }
+
+    /// The yardmaster's conversation stands beside a flow's pane while Build
+    /// is open and the window says it has the room: the one conversation of
+    /// Crew, read once and marked read as it is shown, with the line's text
+    /// and what is written going to the yardmaster. Without the room it is
+    /// not shown, so its unread mail stays unread; without a yardmaster there
+    /// is none to stand; and the list is back where Build is not open.
+    #[test]
+    fn the_yardmasters_conversation_stands_beside_build_while_the_window_has_the_room() {
+        let flow = || Selected::Flow("yardr".into(), "default".into(), String::new());
+        let mut state = yard(&[(14, "yardmaster")]);
+        state.flows = flow_view();
+        let (mut m, _) = Model::new(state, Mode::Timetable, None);
+        // The list stands, and no conversation is shown, until Build is open.
+        assert_eq!(m.select(flow()), []);
+        assert!(!m.building() && !m.beside() && m.thread().is_none());
+        assert_eq!(
+            (m.span(), m.top(), m.mail_rows().is_none()),
+            (None, Top::Unread, true)
+        );
+        // Build is open, but the window has not said it has the room: the
+        // list gives way, and nothing stands in its place.
+        assert_eq!(m.set_flow_view(FlowView::Build), []);
+        assert!(m.building() && !m.beside() && m.thread().is_none());
+        assert_eq!(m.unread("yardmaster"), 1);
+        // The room: the yardmaster's conversation is read, as opening it is.
+        assert_eq!(m.set_room(true), [page("yardmaster", 0)]);
+        assert_eq!(m.set_room(true), []);
+        assert!(m.beside());
+        let thread = Selected::Conversation("yardmaster".into());
+        assert_eq!(m.thread(), Some(thread.clone()));
+        assert_eq!(m.thread_name(), Some("yardmaster"));
+        // It is not the open row, which is the flow: only what shows it
+        // follows the thread.
+        assert_eq!(m.selected(), Some(&flow()));
+        assert_eq!(m.selected_conversation(), None);
+        // The yard answers: the mail is shown, so it is marked read.
+        let mail = vec![letter(14, "yardmaster", "jo", "Shall I land it?")];
+        assert_eq!(
+            m.page("yardmaster", 0, mail, false),
+            [Effect::Ack { through: 14 }]
+        );
+        assert_eq!(m.unread("yardmaster"), 0);
+        assert_eq!(m.mail_key().map(|key| key.sel), Some(thread.clone()));
+        assert_eq!(m.mail_rows().map(|rows| rows.mails()), Some(1));
+        assert_eq!(
+            m.entries()
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Shall I land it?"]
+        );
+        assert_eq!((m.span(), m.top()), (Some((14, 14)), Top::Start));
+        assert_eq!(m.target(), Some(Target::Crew("yardmaster".into())));
+        assert!(m.about().is_empty());
+        // What the yardmaster writes next is shown as it comes, and acked.
+        let said = event(
+            21,
+            "mail",
+            "yardmaster",
+            json!({"to": "jo", "to_user": true, "text": "Filed."}),
+        );
+        assert_eq!(m.event(&said), [Effect::Ack { through: 21 }]);
+        assert_eq!(m.mails_after(14), 1);
+        // What is written goes to the conversation read again, as Crew does.
+        assert_eq!(m.sent("yardmaster"), [read("yardmaster", 21)]);
+        // The window too narrow again: the thread is gone, and mail that
+        // comes is not seen, so it stays unread and unacknowledged.
+        assert_eq!(m.set_room(false), []);
+        assert!(!m.beside() && m.thread().is_none());
+        let later = event(
+            22,
+            "mail",
+            "yardmaster",
+            json!({"to": "jo", "to_user": true, "text": "Anything else?"}),
+        );
+        assert_eq!(m.event(&later), []);
+        assert_eq!(m.unread("yardmaster"), 1);
+        // The room again: the mail is read and marked read, the
+        // conversation once more.
+        assert_eq!(m.set_room(true), [Effect::Ack { through: 22 }]);
+        assert_eq!(m.unread("yardmaster"), 0);
+        // Another view of the flow gives the list back and the thread goes.
+        assert_eq!(m.set_flow_view(FlowView::List), []);
+        assert!(!m.building() && !m.beside() && m.thread().is_none());
+        // Another row open: Crew's own, whatever the window says of the room.
+        assert_eq!(m.select(thread.clone()), []);
+        assert_eq!(m.thread(), Some(thread));
+        assert!(!m.building());
+        // No yardmaster, no column: Build stands alone.
+        let mut state = yard(&[]);
+        state.flows = flow_view();
+        state.crew.remove(1);
+        let (mut m, _) = Model::new(state, Mode::Timetable, None);
+        m.select(flow());
+        m.set_flow_view(FlowView::Build);
+        assert_eq!(m.set_room(true), []);
+        assert!(m.building() && !m.beside() && m.thread().is_none());
     }
 
     #[test]
