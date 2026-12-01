@@ -4,6 +4,7 @@
 
 use gpui::{Div, Pixels, div, prelude::*, px, rems};
 
+use super::providers;
 use crate::titlebar;
 
 /// How high an image of a mail stands in the conversation, whatever its own
@@ -121,6 +122,31 @@ pub(crate) fn list_cap(window: Pixels, rem: f32) -> f32 {
 pub(crate) fn pane_width(window: Pixels, rem: f32) -> f32 {
     let list = (LIST * rem / 16.).min(list_cap(window, rem));
     f32::from(window) - RAIL - list
+}
+
+/// The least pane the Providers view's table of providers stands in, in
+/// rems: the pane's sides (24 pixels each), the card's (16 and its border),
+/// the two gaps between the columns (16 each), the provider's and the
+/// harness's columns, and a usage line at its least: the label, the bar's
+/// least, the percent and the reset, with the gaps between them. A narrower
+/// pane stacks each provider instead, as the window's floor leaves it (290)
+/// and any window short of about 1150 at the usual text size; at 1200 the
+/// pane is 784, and holds the table.
+pub(crate) const LEDGER_LEAST: f32 = 3.
+    + 2.125
+    + 2.
+    + providers::LEDGER_PROVIDER
+    + providers::LEDGER_HARNESS
+    + providers::WINDOW_LABEL_WIDTH
+    + providers::WINDOW_BAR_MIN
+    + providers::WINDOW_PERCENT_WIDTH
+    + providers::WINDOW_RESET_WIDTH
+    + 1.5;
+
+/// Whether a pane `pane` pixels wide, at a rem of `rem` pixels, holds the
+/// table of providers ([`LEDGER_LEAST`]).
+pub(crate) fn ledger_fits(pane: f32, rem: f32) -> bool {
+    pane >= LEDGER_LEAST * rem
 }
 
 /// A list row's lamp, in pixels: the dot before a row's title that says
@@ -865,6 +891,17 @@ mod tests {
         assert_eq!(list_cap(px(624.), 16.), 270.);
         assert_eq!(pane_width(px(624.), 16.), 290.);
         assert_eq!(pane_width(px(960.), 16.), 544.);
+    }
+
+    /// The table of providers stands in the pane a window of 1200 leaves
+    /// beside the list, and a pane at the window's floor, or the usual
+    /// window's, stacks each provider; a larger text needs a wider pane.
+    #[test]
+    fn the_providers_table_stands_from_a_wide_pane_and_stacks_below_it() {
+        assert!(ledger_fits(pane_width(px(1200.), 16.), 16.));
+        assert!(!ledger_fits(pane_width(px(WINDOW_MIN), 16.), 16.));
+        assert!(!ledger_fits(pane_width(px(960.), 16.), 16.));
+        assert!(!ledger_fits(pane_width(px(1200.), 20.), 20.));
     }
 
     #[test]

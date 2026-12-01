@@ -4335,10 +4335,12 @@ impl Model {
 
     /// What needs the person in the Providers view, one [`Need`] for each
     /// cause and in the order the causes stand: a sign-in lost, a window
-    /// used up, a group paused, then a kind in use whose agent could not
-    /// list its models. The rail's count and dot, the "Providers" entry's dot
-    /// and the sheet's first section are all this list, so that what else
-    /// needs the person is decided here alone. A kind that is signed out
+    /// used up, then a kind in use whose agent could not list its models.
+    /// The rail's count and dot, the "Providers" entry's dot and the pane's
+    /// "N need you" and tinted rows are all this list, so that what else
+    /// needs the person is decided here alone. A group with a limit of 0 is
+    /// not in it: the person paused it, and the view shows it as a state
+    /// from `ProviderStatus::paused`. A kind that is signed out
     /// stands once, as that, though its agent lists no models either: the
     /// sign-in is why. `now` is when a window's reset is held against: a
     /// window whose reset has passed is no longer used up, whether or not the
@@ -4369,15 +4371,6 @@ impl Model {
                 }
             }
         }
-        needing.extend(
-            status
-                .iter()
-                .flat_map(|status| &status.paused)
-                .map(|paused| Need::Paused {
-                    group: &paused.group,
-                    kind: &paused.kind,
-                }),
-        );
         needing.extend(
             self.providers
                 .iter()
@@ -10327,9 +10320,6 @@ pub enum Need<'a> {
         model: &'a str,
         resets_at: &'a str,
     },
-    /// A group that starts agents and has a limit of 0, so that it claims no
-    /// bead; `kind` is its agents' harness.
-    Paused { group: &'a str, kind: &'a str },
     /// A kind in use whose agent could not list its models: a sign-in lost
     /// that the yard did not see, or an agent that is not there.
     ModelsUnknown(&'a ProviderKind),
@@ -23154,14 +23144,15 @@ mod tests {
 
     /// What needs the person in the Providers view is one thing for each
     /// cause, in the order the causes stand: a sign-in lost, a window used up,
-    /// a group paused, then a kind in use whose agent lists no models. A kind
+    /// then a kind in use whose agent lists no models. A group the person
+    /// paused is not one: it is a state, which the view shows apart. A kind
     /// signed out that lists no models counts once, as signed out; a window
     /// is used up by its percent or by its count and only while its reset is
     /// ahead; one provider read under two logins is used up in one window
     /// once. Read before the yard has answered `Providers`, or by a yard that
     /// has no `ProviderStatus`, the causes it has are those it answered.
     #[test]
-    fn what_needs_the_person_is_a_lost_sign_in_a_used_up_window_a_paused_group_or_a_kind_with_no_models()
+    fn what_needs_the_person_is_a_lost_sign_in_a_used_up_window_or_a_kind_with_no_models_and_never_a_paused_group()
      {
         let now: DateTime<Utc> = "2026-10-08T12:00:00Z".parse().unwrap();
         let (ahead, behind) = ("2026-10-08T14:30:00Z", "2026-10-08T09:30:00Z");
@@ -23316,15 +23307,12 @@ mod tests {
                     model: "Fable",
                     resets_at: ahead
                 },
-                Need::Paused {
-                    group: "reviewers",
-                    kind: "codex"
-                },
                 Need::ModelsUnknown(&m.providers().unwrap().kinds[1]),
             ]
         );
-        // The count the rail's tile and the entry's dot say is the list's.
-        assert_eq!(needing.len(), 7);
+        // The count the rail's tile and the entry's dot say is the list's;
+        // the group the person paused is not in it.
+        assert_eq!(needing.len(), 6);
 
         // What the status says stands before the list of providers has
         // answered, and what only the list says is not there.
@@ -23341,7 +23329,7 @@ mod tests {
         early.ask_providers();
         early.provider_status_read(early.provider_status_generation, status.clone());
         assert!(early.providers().is_none());
-        assert_eq!(early.providers_needing(&now).len(), 6);
+        assert_eq!(early.providers_needing(&now).len(), 5);
         assert!(
             early
                 .providers_needing(&now)
@@ -23352,10 +23340,10 @@ mod tests {
         // Time moves it: once the resets have passed, no window is used up,
         // though the yard has not told so.
         let later: DateTime<Utc> = "2026-10-08T15:00:00Z".parse().unwrap();
-        assert_eq!(m.providers_needing(&later).len(), 5);
+        assert_eq!(m.providers_needing(&later).len(), 4);
         // A window of exactly the reset's time is not ahead.
         let at_reset: DateTime<Utc> = ahead.parse().unwrap();
-        assert_eq!(m.providers_needing(&at_reset).len(), 5);
+        assert_eq!(m.providers_needing(&at_reset).len(), 4);
 
         // Where the status is not read, or was refused, the list is the
         // models alone as it was, and the status asked again.

@@ -244,7 +244,8 @@ The window, its state and the yard:
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, the char budgets of the rows that end a long
     string in an ellipsis (`ui::shorten`), the small functions that fit a
-    pane or a drawer to them, what the conversation's list measures
+    pane or a drawer to them (the Providers table's least pane,
+    `LEDGER_LEAST` and `ledger_fits`), what the conversation's list measures
     beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and Build's track:
     the step and where it starts (`build_track`), how many stops the pane
     holds at the least step (`build_room`), the words' budgets and the levels
@@ -273,19 +274,30 @@ The window, its state and the yard:
     of their own and not in `list_body`, whose handle keeps where the modes'
     lists stood and would be clamped to the top by a list of two) and the
     chosen entry's pane beside it to the window's right edge, drawn as
-    Decide's Grants is (`talk_providers`, root `providers content`: a plain
-    head with the entry's name alone; no band of its own, the column has the
-    one; no button and no foot). `ProvidersEntry`,
+    Decide's Grants is (`talk_providers`, root `providers content`: a head
+    with the entry's name and its counts as pills (`pill`); no band of its
+    own, the column has the one; no button and no foot), drawn as the
+    design's "ledger". `ProvidersEntry`,
     kept in `Footplate::providers_entry` for the run of the window and not
-    written to disk, is "Providers" (what is available: what needs the person
-    first, a block for each provider that a group or crew member burns with
-    its plan and "as of" on its head line and its usage windows as rows with
-    a bar under it, and each kind that reaches it as a row, its label then the
-    models its agent lists in the code type or why none (`kind_row`), and the
-    kinds not in use on one line) or "Assignments" (what is assigned: the
-    groups, then the crew members, that run a harness kind, each part under
-    its head (`assigned_part`), with the provider it burns, its harness and
-    its model; the name on one line, shortened, whole in its tooltip). Tab moves between the
+    written to disk, is "Providers" (what is available, `providers_available`:
+    one `card` holding a table, a `Ledger` row for each provider that a group
+    or crew member burns, drawn by `ledger_shell` (the accent's tint and left
+    bar where the row needs the person), `provider_cell` (lamp, name, plan,
+    and the cause or "as of" under them), `usage_cell` (a `window_line` per
+    usage window: label, bar with its target tick, percent and reset, each a
+    `WINDOW_*` width shared by every row so they stand in columns) and
+    `harness_cell` (a `kind_chip` per kind with its counts, the models
+    under it), a row of its own above them for a need no provider's row
+    shows, and the kinds not in use on one line under the card; where the
+    pane is narrower than `metrics::LEDGER_LEAST` (`ledger_fits`), as at the
+    window's floor, each provider is a stack instead) or "Assignments" (what
+    is assigned, `providers_assigned`: a card of the groups, then one of the
+    crew members, that run a harness kind (`assigned_part`), each row with
+    its lamp, the provider it burns, its harness, its model and, for a group
+    in `ProviderStatus::paused`, a hollow lamp, quiet words and
+    `paused · limit 0` at its end; the name on one line, shortened, whole in
+    its tooltip). Paused groups are a state and not a need: both heads count
+    them in a quiet pill read from the status. Tab moves between the
     two, in `step`, ahead of Build's check, since Build may stand under the
     view. The provider is the use's own, since a harness may reach several:
     `blocks` stands a kind in the block of each provider its uses burn, and
@@ -297,16 +309,18 @@ The window, its state and the yard:
     `block_limits` (which rows of the yard's `ProviderStatus` a block shows:
     a provider word's block those of the word, a maker's or a harness's
     those of the words its kinds map to through the status's own table, each
-    once), `window_row` (a window's row: its label, percent, whether it is
-    used up and `resets 14:30` or `until 14:30`, drawn by `window_bar_row`),
-    `limits_rows` (an answer's head line and rows, or `usage not read` with
-    the source's words in its tooltip), `as_of_line` (`as of 5m ago`: `at` is when
+    once), `window_row` (a window's line: its label, percent, target, whether
+    it is used up or `over` its target, and its reset or `until 14:30`),
+    `as_of_line` (`as of 5m ago`: `at` is when
     the answer last changed, not when it was read), `no_usage_line` and
-    `unread_by_sources` (a kind no source reads) and `need_words` (a cause's
-    row of "Needs you"). Times are `model::clock_time` for today and after
+    `unread_by_sources` (a kind no source reads), `needs_by_block` (which
+    needs stand in which provider's row and which in none), `need_words` and
+    `cause_line` (a row's causes, by a middle dot), `need_head` (the name of
+    a need's own row), `uses_line` (`6 groups, 3 crew`) and `models_count`.
+    Times are `model::clock_time` for today and after
     `model::decided_day` (Decide's day words, `4 Dec`) for another day, ages
-    `model::waits`. The "Needs you"
-    section stands from the status alone, before `Providers` has answered.
+    `model::waits`. What needs the person stands from the status alone, in
+    rows of its own, before `Providers` has answered.
     Opening the view asks `Providers` again, and with it the status; the
     other asks are the model's.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
@@ -448,10 +462,12 @@ The window, its state and the yard:
   (`Model::status_changed`): one read at once, then one more when it is back
   if events came meanwhile. `providers_needing` returns a `Need` for each
   cause that needs the person, in the order a lost sign-in, a used-up window
-  (`window_used_up`, held against the time it is asked at), a paused group,
-  then a kind whose agent lists no models, which stands once, as signed out,
-  for a kind that is both; the rail's dot and count and the "Providers" entry's dot and section
-  are all that one list.
+  (`window_used_up`, held against the time it is asked at), then a kind
+  whose agent lists no models, which stands once, as signed out, for a kind
+  that is both; a paused group is none (the person paused it, and the view
+  reads it from `ProviderStatus::paused`); the rail's dot and count, the
+  "Providers" entry's dot, the pane's "N need you" and its tinted rows are
+  all that one list.
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by
   socket (unix alone) or at an address over TCP+TLS; HTTP hand-written, no
   client library. `Client::user_open_asks` reads the open asks alone and

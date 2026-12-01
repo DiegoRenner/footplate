@@ -376,125 +376,133 @@ pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 /// no red.
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
-/// What the yard answers `Providers` in the Providers shots, in yardr's own
-/// order of kinds: the ones the yard runs with their groups and crew, each
-/// use with the provider it burns, the makers of those words, and the rest
-/// as the yard words a kind it does not run. opencode reaches two providers
-/// and Antigravity's group names none, which the table shows as a dash; the
-/// longest group name is the yard's own, which the Name column holds.
+/// What the yard answers `Providers` in the Providers shots, as this yard
+/// runs them: Claude Code by six groups and three crew members, Codex by two
+/// groups and a crew member, Copilot, Kimi and Muse Code by two groups each,
+/// every use naming the provider it burns, with the makers of those words;
+/// every kind's agent lists its models, and the rest are words of a kind the
+/// yard does not run. The longest group name is the yard's own, which the
+/// Name column holds.
 fn providers_shot() -> String {
     let idle = |kind: &str, label: &str, provider: &str| {
         json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
             "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
     };
+    let used = |name: &str, model: &str, provider: &str| json!({"name": name, "model": model, "provider": provider});
     json!({"result": {"kinds": [
         {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
          "groups": [
-            {"name": "builders", "model": "opus", "provider": "claude"},
-            {"name": "keepers", "model": "", "provider": "claude"},
-            {"name": "reviewers", "model": "sonnet", "provider": "claude"},
-            {"name": "workers", "model": "", "provider": "claude"},
-            {"name": "yardr-design-visual-designers", "model": "opus", "provider": "claude"}],
+            used("builders", "opus", "claude"),
+            used("keepers", "", "claude"),
+            used("reviewers", "sonnet", "claude"),
+            used("shapers", "fable", "claude"),
+            used("workers", "", "claude"),
+            used("yardr-design-visual-designers", "opus", "claude")],
          "crew": [
-            {"name": "signalman", "model": "sonnet", "provider": "claude"},
-            {"name": "yardmaster", "model": "opus", "provider": "claude"}],
+            used("yardmaster", "opus", "claude"),
+            used("signalman", "sonnet", "claude"),
+            used("shaper", "opus", "claude")],
          "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
         {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
-         "groups": [{"name": "neon-reviewers", "model": "gpt-5.5", "provider": "codex"}],
-         "crew": [],
-         "models": null, "models_unknown": "codex: not signed in"},
-        idle("grok", "Grok", "xAI"),
-        idle("kimi", "Kimi", "Moonshot"),
-        {"kind": "opencode", "label": "opencode", "provider": "", "in_use": true,
          "groups": [
-            {"name": "sonnet-reviewers", "model": "anthropic/sonnet", "provider": "claude"},
-            {"name": "gpt-reviewers", "model": "openai/gpt-5.5", "provider": "codex"}],
+            used("codex-builders", "gpt-5.5", "codex"),
+            used("neon-reviewers", "gpt-5.5", "codex")],
+         "crew": [used("lampman", "gpt-5.5", "codex")],
+         "models": ["gpt-5.5", "gpt-5.5-mini"], "models_unknown": ""},
+        {"kind": "copilot", "label": "Copilot", "provider": "GitHub", "in_use": true,
+         "groups": [
+            used("copilot-reviewers", "claude-sonnet", "copilot"),
+            used("copilot-workers", "gpt-5.5", "copilot")],
          "crew": [],
-         "models": ["anthropic/sonnet", "ollama/qwen3", "openai/gpt-5.5"],
-         "models_unknown": ""},
-        idle("pi", "pi", ""),
-        {"kind": "agy", "label": "Antigravity", "provider": "Google", "in_use": true,
-         "groups": [{"name": "agy-opus-builders", "model": "", "provider": ""}],
-         "crew": [], "models": ["gemini-3-pro"], "models_unknown": ""},
-        idle("copilot", "Copilot", "GitHub"),
+         "models": ["claude-sonnet", "gpt-5.5", "gemini-3-pro"], "models_unknown": ""},
+        {"kind": "kimi", "label": "Kimi", "provider": "Moonshot", "in_use": true,
+         "groups": [
+            used("kimi-builders", "", "kimi"),
+            used("kimi-security", "kimi-k2.5", "kimi")],
+         "crew": [], "models": ["kimi-k2.5"], "models_unknown": ""},
+        {"kind": "muse", "label": "Muse Code", "provider": "Meta", "in_use": true,
+         "groups": [
+            used("muse-builders", "", "muse"),
+            used("muse-security", "muse-spark", "muse")],
+         "crew": [], "models": ["muse-spark"], "models_unknown": ""},
+        idle("grok", "Grok", "xAI"),
         idle("kiro", "Kiro", "AWS"),
-        idle("muse", "Muse Code", "Meta")],
+        idle("agy", "Antigravity", "Google"),
+        idle("opencode", "opencode", ""),
+        idle("pi", "pi", "")],
         "providers": [
             {"name": "claude", "label": "Anthropic"},
             {"name": "codex", "label": "OpenAI"},
-            {"name": "kimi", "label": "Moonshot"}]}})
+            {"name": "copilot", "label": "GitHub"},
+            {"name": "kimi", "label": "Moonshot"},
+            {"name": "muse", "label": "Meta"}]}})
     .to_string()
 }
 
-/// What the yard answers `Providers` in the two shots of the status: the
-/// answer of the other Providers shots, with Codex's agent listing its models
-/// where nothing is to need the person (`providers-windows`), and Antigravity's
-/// not, where the kind that lists none is one of the four causes
-/// (`providers-needs`).
-fn providers_status_shot(state: &str) -> String {
-    let mut answer: serde_json::Value = serde_json::from_str(&providers_shot()).unwrap();
-    let kinds = answer["result"]["kinds"].as_array_mut().unwrap();
-    let kind = |kinds: &mut Vec<serde_json::Value>, name: &str| {
-        kinds
-            .iter()
-            .position(|kind| kind["kind"] == name)
-            .unwrap_or_else(|| panic!("no {name} in the shot's kinds"))
-    };
-    match state {
-        "providers-windows" => {
-            let codex = kind(kinds, "codex");
-            kinds[codex]["models"] = json!(["gpt-5.5"]);
-            kinds[codex]["models_unknown"] = json!("");
-        }
-        _ => {
-            let agy = kind(kinds, "agy");
-            kinds[agy]["models"] = json!(null);
-            kinds[agy]["models_unknown"] = json!("agy: not signed in");
-        }
-    }
-    answer.to_string()
-}
-
-/// What the yard answers `ProviderStatus` in the two shots of the status,
-/// with its times from now: Claude's plan and windows (a percent, and a count
-/// for one model) told a few minutes ago, Codex's answer that failed, and no
-/// source that reads the rest. `providers-needs` has the yard say the 5h
-/// window is used up, Codex's sign-in lost in a group's session and a group
-/// paused.
+/// What the yard answers `ProviderStatus` in the Providers shots, with its
+/// times from now: the plans and usage windows the daemon told of Anthropic,
+/// OpenAI and GitHub, each window with its target, Moonshot's answer that
+/// failed, no source that reads Muse Code's, and the five groups the person
+/// paused. Every state but `providers-windows`, where nothing needs the
+/// person, has the yard say Claude Code's sign-in was lost in crew shaper's
+/// session and Codex's 5h window used up.
 fn provider_status_shot(state: &str) -> String {
     let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
-    let needs = state == "providers-needs";
+    let needs = state != "providers-windows";
     let none = "no source of this yard says the limits of the kind (a source with a limits key whose kinds list it: yardr source --help)";
     let unmapped =
         |kind: &str| json!({"kind": kind, "source": "", "provider": "", "unknown": none});
+    let mapped =
+        |kind: &str| json!({"kind": kind, "source": "aiquokka", "provider": kind, "unknown": ""});
+    let window = |label: &str, used: u32, target: u32, resets: i64| {
+        json!({"label": label, "used_percent": used, "target_percent": target,
+            "resets_at": at(resets)})
+    };
+    let paused = |group: &str, kind: &str| json!({"group": group, "kind": kind});
     json!({"result": {
         "limits": [
             {"source": "aiquokka", "provider": "claude", "login": "ambient",
              "at": at(-4), "plan": "Max",
              "windows": [
-                {"label": "5h", "used_percent": if needs { 100 } else { 46 },
-                 "target_percent": 38, "resets_at": at(95)},
-                {"label": "weekly", "used_percent": 61, "resets_at": at(60 * 52)},
+                window("weekly", 61, 57, 60 * 52),
                 {"label": "weekly", "model": "Fable", "used": 38, "limit": 100,
-                 "resets_at": at(60 * 52)}],
+                 "target_percent": 57, "resets_at": at(60 * 52)}],
              "unknown": ""},
             {"source": "aiquokka", "provider": "codex", "login": "ambient",
-             "at": at(-190), "plan": "", "windows": [],
-             "unknown": "source aiquokka: limits command aiquokka-limits codex --json: exit status 1; its stderr ended: not logged in"}],
+             "at": at(-2), "plan": "Pro",
+             "windows": [
+                window("5h", if needs { 100 } else { 41 }, 62, 95),
+                window("weekly", if needs { 52 } else { 44 }, 58, 60 * 60)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "copilot", "login": "ambient",
+             "at": at(-31), "plan": "Pro+",
+             "windows": [
+                window("monthly premium", 31, 45, 60 * 24 * 16),
+                window("monthly chat", 12, 45, 60 * 24 * 16),
+                window("monthly code", 6, 45, 60 * 24 * 16)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "kimi", "login": "ambient",
+             "at": at(-60), "plan": "", "windows": [],
+             "unknown": "source aiquokka: limits command aiquokka-limits kimi --json: exit status 1; its stderr ended: no usage endpoint"}],
         "kinds": [
-            {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
-            {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""},
+            mapped("claude"),
+            mapped("codex"),
+            mapped("copilot"),
+            mapped("kimi"),
+            unmapped("muse"),
             unmapped("grok"),
-            unmapped("kimi"),
-            unmapped("opencode"),
-            unmapped("pi"),
-            unmapped("agy"),
-            unmapped("copilot"),
             unmapped("kiro"),
-            unmapped("muse")],
-        "paused": if needs { json!([{"group": "keepers", "kind": "claude"}]) } else { json!([]) },
+            unmapped("agy"),
+            unmapped("opencode"),
+            unmapped("pi")],
+        "paused": [
+            paused("codex-builders", "codex"),
+            paused("kimi-builders", "kimi"),
+            paused("kimi-security", "kimi"),
+            paused("muse-builders", "muse"),
+            paused("muse-security", "muse")],
         "signed_out": if needs {
-            json!([{"kind": "codex", "at": at(-130), "crew": "", "group": "neon-reviewers"}])
+            json!([{"kind": "claude", "at": at(-120), "crew": "shaper", "group": ""}])
         } else {
             json!([])
         }}})
@@ -1971,28 +1979,18 @@ fn populate(yard: &Yard, state: &str) {
                     &json!({"error": {"code": "error", "message": SCREEN_REFUSAL}}).to_string(),
                 );
             }
-            // What the yard says of its providers in the Providers shots:
-            // Claude Code in use by groups and crew with its models listed,
-            // Codex in use whose agent could not list its models (which is
-            // what puts the dot on the rail's item and on the view's first
-            // entry, and the first section in its sheet), opencode in use
-            // with no provider of its own, by two groups that burn two,
-            // Antigravity in use by a group that names none, and the rest
-            // not in use.
-            if matches!(
-                state,
-                "providers" | "providers-pane" | "providers-assignments"
-            ) {
+            // What the yard says of its providers in the Providers shots: the
+            // kinds it runs, and in every state but `providers-pane`, which
+            // shows the pane before the status is read, the status of their
+            // providers: a lost sign-in and a used-up window, which put the
+            // dot on the rail's item and the view's first entry, and the five
+            // groups paused (`providers-windows` has neither of the first two,
+            // so that nothing needs the person).
+            if state.starts_with("providers") {
                 yard.answer("Providers", &providers_shot());
-            }
-            // The Providers entry with the yard's status: the plans and
-            // windows the daemon told, or each cause that needs the person.
-            // The first has Codex list its models, so that nothing does; the
-            // second adds a lost sign-in, a window used up, a paused group
-            // and a kind that lists no models, each of the four.
-            if matches!(state, "providers-windows" | "providers-needs") {
-                yard.answer("Providers", &providers_status_shot(state));
-                yard.answer("ProviderStatus", &provider_status_shot(state));
+                if state != "providers-pane" {
+                    yard.answer("ProviderStatus", &provider_status_shot(state));
+                }
             }
             // The switch the telemetry shots open on: on with the
             // install id and the next payload, off with the consent

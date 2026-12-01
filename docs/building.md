@@ -541,23 +541,25 @@ naming footplate's version and the yardr's, with its path), `about-missing`
 the yardmaster's conversation, with a message typed, against a capture of
 this machine's that stands in for PostHog), `providers` (the yardmaster's
 conversation with the rail's foot as an operator's window has it: Providers
-above Feedback's place and the gear, with its dot, since the yard's Codex
-could not list its models; `SHOT_SIZE=624x389` shoots it at the window's
-floor), `providers-pane` (that window with the Providers view open in
-place of the list and the conversation, on its "Providers" entry: what needs
-the person first, a block for each provider that a group or crew member
-burns, headed by its maker, and the kinds not in use on a line),
-`providers-assignments` (the same view on its "Assignments" entry: the table
-of every group and crew member with its provider, harness and model, with
-opencode's two groups burning two providers and Antigravity's naming none;
-`SHOT_SIZE=624x389` shoots it with the table scrolling sideways),
-`providers-windows` (the "Providers" entry with the yard's status: each
-provider's plan and usage windows under its head with when the yard told
-them, a provider's failed answer in the yard's words, and the kinds no source
-reads saying so under their models; nothing needs the person),
-`providers-needs` (that entry with each of the four causes in "Needs you": a
-sign-in lost, a window used up, a group paused and a kind whose agent lists no
-models, and the used-up window in the accent in its block),
+above Feedback's place and the gear, with its dot, since the yard says Claude
+Code's sign-in was lost and Codex's 5h window used up; `SHOT_SIZE=624x389`
+shoots it at the window's floor), `providers-pane` (that window with the
+Providers view open in place of the list and the conversation, on its
+"Providers" entry, before the yard's status is read: a row for each provider
+that a group or crew member burns, named by its maker, with each kind's chip
+and models, and the kinds not in use on a line),
+`providers-assignments` (the same view on its "Assignments" entry: a card of
+every group and one of every crew member, each with its provider, harness and
+model, five groups paused, quiet with their state at the row's end, and the
+head's pills; `SHOT_SIZE=624x389` shoots it with the tables scrolling
+sideways), `providers-windows` (the "Providers" entry with the yard's status,
+nothing needing the person: each provider's plan, age and usage windows in
+its row, aligned with their target ticks, Moonshot's failed answer, and no
+source reading Muse Code; the design's state 1), `providers-needs` (that entry
+with Claude Code's sign-in lost in crew shaper's session and Codex's 5h window
+used up, each in its provider's tinted row and counted in the head's
+`2 need you`; the design's state 2, and at `SHOT_SIZE=624x800` its state 4,
+each provider stacked),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one

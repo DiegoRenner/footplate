@@ -26,7 +26,7 @@ use gpui::{
 
 use super::Footplate;
 use super::chrome::row_shell;
-use super::metrics::{RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP};
+use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
 use super::rail::RailTip;
 use super::ui::shorten;
 use crate::api::{
@@ -34,7 +34,7 @@ use crate::api::{
 };
 use crate::model::{self, Model, Need};
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
 
 /// What a group's or a crew member's model says where it names none: the
 /// harness's own default applies.
@@ -50,6 +50,18 @@ const USAGE_NOT_READ: &str = "usage not read";
 /// What the Provider column says of a use that names no provider.
 const NO_PROVIDER: &str = "\u{2014}";
 
+/// What a provider's row says under its name where the yard's status has no
+/// answer for it, since no source reads its kinds.
+const NO_SOURCE: &str = "no usage source";
+
+/// The one quiet line over the providers card: what the pane is, and how
+/// to read a window's bar.
+const EXPLAIN: &str = "Who provides the agents of this yard, as it last answered. Windows show how far each is spent, the tick where the yard would have it by now.";
+
+/// What the state cell of a paused group's row says: the person set its
+/// limit to 0, so it claims no bead.
+const PAUSED_STATE: &str = "paused \u{b7} limit 0";
+
 /// The assignments' columns, in rems: fixed, so that the cells of every row
 /// stand under the head's. The model takes what is left of the table, which
 /// is [`TABLE_MIN`] at the least: in a pane narrower than that, as the
@@ -57,31 +69,64 @@ const NO_PROVIDER: &str = "\u{2014}";
 /// column is crushed. The name's holds a group's name of [`NAME_CHARS`] at
 /// the body size (`yardr-design-visual-designers`, 29), at about 7.5 pixels
 /// a char as DejaVu Sans draws them, the widest face the window meets.
-pub(crate) const NAME_WIDTH: f32 = 14.;
+/// The name's cell holds the row's lamp before the name, too. The state's
+/// is the last, where a paused group says so (`paused · limit 0` at the
+/// meta size).
+pub(crate) const NAME_WIDTH: f32 = 15.;
 pub(crate) const PROVIDER_WIDTH: f32 = 5.;
 pub(crate) const HARNESS_WIDTH: f32 = 5.5;
-const TABLE_MIN: f32 = 34.5;
+const STATE_WIDTH: f32 = 6.5;
+const TABLE_MIN: f32 = 42.5;
 
 /// How many chars of a name its cell shows before an ellipsis
 /// (`ui::shorten`): the cell never wraps, and the whole name is in its
 /// tooltip.
 const NAME_CHARS: usize = 29;
 
-/// A kind's label column under a block's head, in rems, with the models
-/// beside it: `Claude Code` at the label size, with room.
-const KIND_WIDTH: f32 = 7.;
+/// The providers table's two fixed columns, in rems: the provider's (its
+/// name and plan, and the cause under them, which wraps) and the harness's
+/// (a chip with its counts, and the models under it, which wrap). The usage
+/// column between them takes the rest, the same in every row.
+/// [`LEDGER_LEAST`](super::metrics::LEDGER_LEAST) is the pane that holds them.
+pub(crate) const LEDGER_PROVIDER: f32 = 11.5;
+pub(crate) const LEDGER_HARNESS: f32 = 9.5;
 
-/// A usage window's row, in rems: its label (`weekly Fable`), the bar (at
-/// most [`WINDOW_BAR_WIDTH`], at least [`WINDOW_BAR_MIN`] where the pane is
-/// narrow), and the percent (`used up` at the most) after it; the reset
-/// takes the rest, at the right.
-const WINDOW_LABEL_WIDTH: f32 = 6.;
-const WINDOW_BAR_WIDTH: f32 = 8.;
-const WINDOW_BAR_MIN: f32 = 2.;
-const WINDOW_PERCENT_WIDTH: f32 = 3.5;
+/// A usage window's line, in rems: its label (`monthly premium`), the bar
+/// (at most [`WINDOW_BAR_WIDTH`], at least [`WINDOW_BAR_MIN`], the same in
+/// every row since the usage column is), the percent (`used up` at the
+/// most) and the reset (`18 Dec 00:00`), each at the right of its own. The
+/// table's label has room for `monthly premium`. In the narrow pane's stack
+/// the label and the percent are a little narrower and there is no reset;
+/// its label still shows enough of a shared prefix to tell windows apart.
+/// Every line of the table has these widths, so its bars and numbers stand
+/// in columns across the providers.
+pub(crate) const WINDOW_LABEL_WIDTH: f32 = 8.;
+pub(crate) const WINDOW_BAR_WIDTH: f32 = 7.5;
+pub(crate) const WINDOW_BAR_MIN: f32 = 2.;
+pub(crate) const WINDOW_PERCENT_WIDTH: f32 = 3.25;
+pub(crate) const WINDOW_RESET_WIDTH: f32 = 5.5;
+const WINDOW_LABEL_NARROW: f32 = 6.;
+const WINDOW_PERCENT_NARROW: f32 = 3.375;
 
-/// The bar's height in pixels: a quiet measure, thinner than a line.
+/// How many chars of a window's label its cell shows before an ellipsis, in
+/// the table and in the narrow pane's stack. The latter leaves enough of
+/// `monthly premium`, `monthly chat` and `monthly code` to tell them apart.
+const WINDOW_LABEL_CHARS: usize = 16;
+const WINDOW_LABEL_NARROW_CHARS: usize = 12;
+
+/// The bar's height in pixels: a quiet measure, thinner than a line. The
+/// target's tick stands 3 pixels over it at each end.
 const WINDOW_BAR_HEIGHT: f32 = 4.;
+
+/// The pane's head, in pixels: as high as the list column's head beside it.
+const PANE_HEAD: f32 = 44.;
+
+/// The head's pills and a harness's chip, in pixels.
+const PILL_HEIGHT: f32 = 22.;
+const CHIP_HEIGHT: f32 = 20.;
+
+/// The gap between a row's lamp and its text, in pixels.
+const LAMP_GAP: f32 = 9.;
 
 /// The view's two entries: what is available and what is assigned. Which one
 /// shows is the window's, kept while it runs.
@@ -194,12 +239,6 @@ impl<'a> Block<'a> {
     pub fn head(&self) -> &'a str {
         self.head
     }
-
-    /// Whether the head already names the kind, so that a line of the
-    /// kind's own label under it would say the same word twice.
-    pub fn names(&self, kind: &ProviderKind) -> bool {
-        self.head == label(kind)
-    }
 }
 
 /// The blocks a kind in use stands in, each with its head: one for each
@@ -308,15 +347,16 @@ pub(crate) fn assignments(providers: &Providers) -> (Vec<Use<'_>>, Vec<Use<'_>>)
     (groups.collect(), crew.collect())
 }
 
-/// What stands beside a kind's label: the models its agent lists, joined as
-/// one line that wraps, or why it lists none, in the yard's words. The bool
+/// What stands under a kind's chip: the models its agent lists, joined by a
+/// middle dot as one line that wraps, or why it lists none, in the yard's
+/// words. The bool
 /// says which: true for the models, which are typed as the yard's config has
 /// them, false for the words.
 pub(crate) fn models_line(kind: &ProviderKind) -> (String, bool) {
     match (kind.models_unknown.is_empty(), kind.models.is_empty()) {
         (false, _) => (format!("not listed ({})", kind.models_unknown), false),
         (true, true) => ("none listed".to_string(), false),
-        (true, false) => (kind.models.join(", "), true),
+        (true, false) => (kind.models.join(" \u{b7} "), true),
     }
 }
 
@@ -339,16 +379,7 @@ pub(crate) fn block_limits<'a>(
     block: &Block<'_>,
     status: &'a ProviderStatus,
 ) -> Vec<&'a ProviderLimits> {
-    let words: Vec<&str> = match block.key {
-        Key::Word(word) => vec![word],
-        Key::Maker(_) | Key::Kind(_) => block
-            .kinds
-            .iter()
-            .filter_map(|kind| status.kinds.iter().find(|row| row.kind == kind.kind))
-            .map(|row| row.provider.as_str())
-            .filter(|word| !word.is_empty())
-            .collect(),
-    };
+    let words = block_words(block, Some(status));
     status
         .limits
         .iter()
@@ -356,14 +387,159 @@ pub(crate) fn block_limits<'a>(
         .collect()
 }
 
-/// A kind's line where no source of the yard says its limits, so that its
-/// block has no windows for it: not a thing that needs the person, and said
-/// in the yard's own terms of what is missing.
+/// The provider words whose rows a block shows, as [`block_limits`] says:
+/// its own word, or the words its kinds map to through the status's table,
+/// none where there is no status to say.
+fn block_words<'a>(block: &Block<'a>, status: Option<&'a ProviderStatus>) -> Vec<&'a str> {
+    match block.key {
+        Key::Word(word) => vec![word],
+        Key::Maker(_) | Key::Kind(_) => block
+            .kinds
+            .iter()
+            .filter_map(|kind| {
+                status.and_then(|status| status.kinds.iter().find(|row| row.kind == kind.kind))
+            })
+            .map(|row| row.provider.as_str())
+            .filter(|word| !word.is_empty())
+            .collect(),
+    }
+}
+
+/// Which of the things that need the person stand in which block's row, and
+/// which in none: a lost sign-in and a kind that lists no models in each
+/// block the kind stands in, a used-up window in each block that shows its
+/// provider's rows. The first part has one list for each block, in the
+/// blocks' order; the second is what no block shows (a kind not in use, or
+/// not in the read of the providers at all, a provider no use burns), which
+/// stands as a row of its own above the rest.
+pub(crate) fn needs_by_block<'n, 'a>(
+    blocks: &[Block<'_>],
+    needing: &'n [Need<'a>],
+    providers: &Providers,
+    status: Option<&ProviderStatus>,
+) -> (Vec<Vec<&'n Need<'a>>>, Vec<&'n Need<'a>>) {
+    let mut by_block: Vec<Vec<&Need>> = blocks.iter().map(|_| Vec::new()).collect();
+    let mut alone = Vec::new();
+    for need in needing {
+        let keys: Vec<Key> = match need {
+            Need::SignedOut { kind, .. } => providers
+                .kinds
+                .iter()
+                .find(|known| known.kind == *kind && known.in_use)
+                .map(|known| {
+                    stands_in(providers, known)
+                        .into_iter()
+                        .map(|(key, _)| key)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Need::ModelsUnknown(kind) => stands_in(providers, kind)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect(),
+            Need::UsedUp { provider, .. } => blocks
+                .iter()
+                .filter(|block| block_words(block, status).contains(provider))
+                .map(|block| block.key)
+                .collect(),
+        };
+        let mut placed = false;
+        for (n, block) in blocks.iter().enumerate() {
+            if keys.contains(&block.key) {
+                by_block[n].push(need);
+                placed = true;
+            }
+        }
+        if !placed {
+            alone.push(need);
+        }
+    }
+    (by_block, alone)
+}
+
+/// What a row that needs the person says under its name: each cause's
+/// words, joined by a middle dot.
+pub(crate) fn cause_line<Tz: TimeZone>(
+    needs: &[&Need],
+    providers: &Providers,
+    now: &DateTime<Tz>,
+) -> String
+where
+    Tz::Offset: Display,
+{
+    needs
+        .iter()
+        .map(|need| need_words(need, providers, now))
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
+/// The name a row of its own is headed by, for a need that no block shows:
+/// the kind's label (its word where the read of the providers has not got
+/// it), or the provider by its maker.
+pub(crate) fn need_head<'a>(need: &Need<'a>, providers: &'a Providers) -> &'a str {
+    match need {
+        Need::SignedOut { kind, .. } => providers
+            .kinds
+            .iter()
+            .find(|known| known.kind == *kind)
+            .map_or(*kind, label),
+        Need::UsedUp { provider, .. } => provider_label(providers, provider),
+        Need::ModelsUnknown(kind) => label(kind),
+    }
+}
+
+/// Whether a need is about `kind`, so that its chip in the row takes the
+/// accent: a lost sign-in or a kind that lists no models. A used-up window
+/// is the provider's, not a harness's.
+fn concerns(need: &Need, kind: &ProviderKind) -> bool {
+    match need {
+        Need::SignedOut { kind: out, .. } => *out == kind.kind,
+        Need::ModelsUnknown(silent) => silent.kind == kind.kind,
+        Need::UsedUp { .. } => false,
+    }
+}
+
+/// How many of a kind's groups and crew members burn the provider of
+/// `block`, as the chip's words beside it say: `6 groups, 3 crew`, `1 group`,
+/// `1 crew`, nothing where none does. A block of a provider word counts the
+/// uses that name it; one of a maker or of a harness alone counts the uses
+/// that name no word, which is why the kind stands there.
+pub(crate) fn uses_line(block: &Block<'_>, kind: &ProviderKind) -> String {
+    let burns = |used: &&ProviderUse| match block.key {
+        Key::Word(word) => used.provider == word,
+        Key::Maker(_) | Key::Kind(_) => used.provider.is_empty(),
+    };
+    let groups = kind.groups.iter().filter(burns).count();
+    let crew = kind.crew.iter().filter(burns).count();
+    let mut parts = Vec::new();
+    match groups {
+        0 => {}
+        1 => parts.push("1 group".to_string()),
+        n => parts.push(format!("{n} groups")),
+    }
+    if crew > 0 {
+        parts.push(format!("{crew} crew"));
+    }
+    parts.join(", ")
+}
+
+/// What the narrow pane's chip says in place of the models: how many the
+/// agent lists, or that it lists none.
+pub(crate) fn models_count(kind: &ProviderKind) -> String {
+    match (kind.models_unknown.is_empty(), kind.models.len()) {
+        (false, _) => "not listed".to_string(),
+        (true, 0) => "none listed".to_string(),
+        (true, 1) => "1 model".to_string(),
+        (true, n) => format!("{n} models"),
+    }
+}
+
+/// A kind's line in the usage column where no source of the yard says its
+/// limits, so that its row has no windows: not a thing that needs the
+/// person, and said in the yard's own terms of what is missing.
 pub(crate) fn no_usage_line(kind: &ProviderKind) -> String {
-    format!(
-        "no usage reported: no source of this yard reads {}'s limits",
-        label(kind)
-    )
+    format!("no source of this yard reads {}'s limits", label(kind))
 }
 
 /// Whether the status says no source reads the limits of `kind`.
@@ -427,17 +603,20 @@ fn used_percent(window: &LimitWindow) -> Option<u32> {
     })
 }
 
-/// One usage window as its row says it, in four parts: the label (with the
+/// One usage window as its row says it, in five parts: the label (with the
 /// model after it where the window counts for one alone), how far it is used
-/// as a whole percent where the provider says, whether it is used up, and
-/// the reset's words.
+/// as a whole percent where the provider says, where the yard would have it
+/// by now (the target's tick), whether it is used up, and the reset's words.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WindowRow {
     pub label: String,
     pub percent: Option<u32>,
+    /// The share of the window that has passed, as a whole percent up to
+    /// 100, where the provider says.
+    pub target: Option<u32>,
     pub used_up: bool,
-    /// `resets 14:30`, or `until 14:30` while it is used up; empty where
-    /// the provider names no reset.
+    /// When it resets (`14:30`, `4 Dec 01:53`), or `until 14:30` while it
+    /// is used up; empty where the provider names no reset.
     pub reset: String,
 }
 
@@ -449,6 +628,13 @@ impl WindowRow {
             (false, Some(percent)) => format!("{percent}%"),
             (false, None) => String::new(),
         }
+    }
+
+    /// Whether it is used further than the target, so that its fill and
+    /// percent stand in the ink: not while used up, which says more.
+    pub fn over(&self) -> bool {
+        !self.used_up
+            && matches!((self.percent, self.target), (Some(percent), Some(target)) if percent > target)
     }
 
     /// How much of the bar is filled, from 0 to 1: all of it while used
@@ -476,13 +662,15 @@ where
     let reset = when(&window.resets_at, now);
     let used_up = model::window_used_up(window, &now.with_timezone(&Utc));
     let reset = match (used_up, reset.is_empty()) {
-        (_, true) => String::new(),
         (true, false) => format!("until {reset}"),
-        (false, false) => format!("resets {reset}"),
+        _ => reset,
     };
     WindowRow {
         label: label.trim().to_string(),
         percent: used_percent(window),
+        target: window
+            .target_percent
+            .map(|target| target.round().clamp(0., 100.) as u32),
         used_up,
         reset,
     }
@@ -502,8 +690,11 @@ where
     }
 }
 
-/// What a cause says in its row of "Needs you". A kind that lists no models
-/// has its label here and the yard's words for why on a line of its own.
+/// What a cause says under the name of the row it stands in, which names
+/// the provider already: a lost sign-in by the kind's label, how long ago
+/// and whose session it was, a window used up by its label and until when,
+/// and a kind that lists no models by its label (the yard's words for why
+/// stand where its models would).
 pub(crate) fn need_words<Tz: TimeZone>(
     need: &Need,
     providers: &Providers,
@@ -519,40 +710,39 @@ where
                 .iter()
                 .find(|known| known.kind == *kind)
                 .map_or(*kind, label);
-            let told: Vec<String> = [who.clone(), ago(at, now)]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect();
-            match told.is_empty() {
-                true => format!("{name}: sign-in lost"),
-                false => format!("{name}: sign-in lost ({})", told.join(", ")),
+            let mut words = format!("{name} sign-in lost");
+            let ago = ago(at, now);
+            if !ago.is_empty() {
+                words = format!("{words} {ago}");
             }
+            if !who.is_empty() {
+                words = format!("{words} \u{b7} {who}");
+            }
+            words
         }
         Need::UsedUp {
-            provider,
             window,
             model,
             resets_at,
+            ..
         } => {
             let window = [*window, *model]
                 .into_iter()
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let provider = provider_label(providers, provider);
-            format!(
-                "{provider} {window}: used up until {}",
-                when(resets_at, now)
-            )
+            match when(resets_at, now).as_str() {
+                "" => format!("{window} used up"),
+                until => format!("{window} used up until {until}"),
+            }
         }
-        Need::Paused { group, .. } => format!("group {group} is paused (limit 0)"),
-        Need::ModelsUnknown(kind) => label(kind).to_string(),
+        Need::ModelsUnknown(kind) => format!("{} lists no models", label(kind)),
     }
 }
 
-/// What names a cause among the rows of "Needs you", for the debug selectors
-/// of the tests: a kind that lists no models by its kind, as the rows were
-/// before the other causes, and each of the others by what it is about.
+/// What names a cause that stands as a row of its own, for the debug
+/// selectors of the tests: a kind that lists no models by its kind, and each
+/// of the others by what it is about.
 fn need_key(need: &Need) -> String {
     match need {
         Need::SignedOut { kind, .. } => format!("signed out {kind}"),
@@ -565,13 +755,12 @@ fn need_key(need: &Need) -> String {
             true => format!("used up {provider} {window}"),
             false => format!("used up {provider} {window} {model}"),
         },
-        Need::Paused { group, .. } => format!("paused {group}"),
         Need::ModelsUnknown(kind) => kind.kind.clone(),
     }
 }
 
-/// A line of small words in the faint colour, as the models under a kind
-/// and what the yard says of its providers' answers are.
+/// A line of small words in the faint colour, as the quiet lines of the
+/// pane and the words under a provider's name are.
 fn meta_line(words: String, palette: Palette) -> Div {
     div()
         .text_size(rems(TYPE_META))
@@ -585,157 +774,718 @@ fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
     meta_line(words, palette).debug_selector(move || selector.to_string())
 }
 
-/// One provider's answer: its head line, then a row for each usage window,
-/// or one quiet line where its read failed. The head line names it, says
-/// its plan beside the name and, at the right in the meta type, when the
-/// yard last told of it. `name` is what stands first on that line: the
-/// block's head where the block has this answer alone, so that the block has
-/// one head and not two, and the login it is of where the block has several
-/// (the section head then names the provider). `at` is the answer's place
-/// among the block's, which the debug selectors name it by.
-fn limits_rows<Tz: TimeZone>(
-    row: &ProviderLimits,
-    name: Div,
-    at: usize,
+/// The ground of a row that needs the person: the accent at a tenth over the
+/// card's raised ground, as Build's picked stage mixes the accent over the
+/// window's. The palette has no token for it, and a mix needs no value of
+/// its own in either look.
+fn tint(palette: Palette) -> Rgba {
+    mix(palette.accent, 0.10, palette.raised)
+}
+
+/// The edge of what is drawn in the accent's outline (the "need you" pill, a
+/// chip of a kind that needs the person): the accent short of its full
+/// strength over the raised ground, so that it is an edge and not a fill.
+fn tint_edge(palette: Palette) -> Rgba {
+    mix(palette.accent, 0.45, palette.raised)
+}
+
+/// A row's state lamp: green where nothing on the row needs the person, the
+/// accent where something does, and hollow where it is paused, the person's
+/// own doing.
+fn lamp(state: Lamp, palette: Palette) -> Div {
+    let dot = div().flex_none().size(px(ROW_LAMP)).rounded_full();
+    match state {
+        Lamp::Ok => dot.bg(palette.ok),
+        Lamp::Needs => dot.bg(palette.accent),
+        Lamp::Paused => dot.border_1().border_color(palette.disabled),
+    }
+}
+
+/// What a row's lamp says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lamp {
+    Ok,
+    Needs,
+    Paused,
+}
+
+/// A pill of the pane's head: a count in a rounded outline, quiet; with the
+/// green lamp before it for what is in use, or in the accent for what needs
+/// the person.
+fn pill(selector: &'static str, words: String, green: bool, needs: bool, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || selector.to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(PILL_HEIGHT))
+        .px(px(9.))
+        .rounded_full()
+        .border_1()
+        .border_color(match needs {
+            true => tint_edge(palette),
+            false => palette.strong,
+        })
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(match needs {
+            true => palette.text_accent,
+            false => palette.faint,
+        })
+        .whitespace_nowrap()
+        .when(green, |el| {
+            el.child(div().flex_none().size(px(7.)).rounded_full().bg(palette.ok))
+        })
+        .child(words)
+}
+
+/// A count of things as a pill says it: `1 group`, `2 groups`.
+fn counted(n: usize, one: &str, many: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    }
+}
+
+/// A harness's chip: its label in a small rounded outline on the hover
+/// ground, in the accent's outline where the row's need is about it.
+fn chip(selector: String, words: String, needs: bool, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(CHIP_HEIGHT))
+        .px_2()
+        .rounded_full()
+        .bg(palette.hover)
+        .border_1()
+        .border_color(match needs {
+            true => tint_edge(palette),
+            false => palette.strong,
+        })
+        .text_size(rems(TYPE_META))
+        .text_color(match needs {
+            true => palette.text_accent,
+            false => palette.text,
+        })
+        .whitespace_nowrap()
+        .child(words)
+}
+
+/// A card of the pane: the raised ground in a hairline, its head a bold
+/// name and a quiet subtitle after a middle dot, with what stands at the
+/// head's right; the rows under it.
+fn card(
+    selector: String,
+    name: &'static str,
+    subtitle: &'static str,
+    right: Option<Div>,
+    palette: Palette,
+) -> Div {
+    let head = div()
+        .debug_selector({
+            let selector = format!("{selector} head");
+            move || selector.clone()
+        })
+        .flex()
+        .items_baseline()
+        .gap(px(6.))
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(palette.line)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .child(
+            div()
+                .flex_none()
+                .text_size(rems(TYPE_LABEL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(format!("\u{b7} {subtitle}")),
+        )
+        .children(right.map(|right| div().flex_1().flex().justify_end().child(right)));
+    div()
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .flex()
+        .flex_col()
+        .bg(palette.raised)
+        .border_1()
+        .border_color(palette.line)
+        .rounded(px(RADIUS_CARD))
+        .overflow_hidden()
+        .child(head)
+}
+
+/// One usage window as a line of the usage column: its label, a bar of how
+/// far it is used with a tick where the yard would have it by now, the
+/// percent at the right of its column, and the reset after it; where
+/// `reset` is false (the narrow pane) the reset is left out. Each part has
+/// a width of its own that every line of the table shares, so the bars and
+/// the numbers stand in columns down the providers. The fill is quiet, in
+/// the ink past the target, and full in the accent while the window is used
+/// up; a window with no percent has an empty bar.
+fn window_line(shown: &WindowRow, selector: String, reset: bool, palette: Palette) -> Div {
+    let fill = match (shown.used_up, shown.over()) {
+        (true, _) => palette.accent,
+        (false, true) => palette.text,
+        (false, false) => palette.disabled,
+    };
+    let strong = shown.used_up || shown.over();
+    let words = match shown.used_up {
+        true => palette.text_accent,
+        false if shown.over() => palette.text,
+        false => palette.faint,
+    };
+    let bar = {
+        let bar_selector = format!("{selector} bar");
+        let tick_selector = format!("{selector} tick");
+        div()
+            .debug_selector(move || bar_selector.clone())
+            .relative()
+            .flex_1()
+            .min_w(rems(WINDOW_BAR_MIN))
+            .max_w(rems(WINDOW_BAR_WIDTH))
+            .h(px(WINDOW_BAR_HEIGHT))
+            .rounded_full()
+            .bg(palette.open)
+            .child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .bg(fill)
+                    .w(relative(shown.filled())),
+            )
+            .children(shown.target.map(|target| {
+                div()
+                    .debug_selector(move || tick_selector.clone())
+                    .absolute()
+                    .top(px(-3.))
+                    .h(px(WINDOW_BAR_HEIGHT + 6.))
+                    .w(px(1.))
+                    .left(relative(target as f32 / 100.))
+                    .bg(palette.text)
+            }))
+    };
+    let percent_selector = format!("{selector} percent");
+    let reset_selector = format!("{selector} reset");
+    let (label_width, percent_width) = match reset {
+        true => (WINDOW_LABEL_WIDTH, WINDOW_PERCENT_WIDTH),
+        false => (WINDOW_LABEL_NARROW, WINDOW_PERCENT_NARROW),
+    };
+    div()
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .child(
+            div()
+                .flex_none()
+                .w(rems(label_width))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(shorten(
+                    &shown.label,
+                    match reset {
+                        true => WINDOW_LABEL_CHARS,
+                        false => WINDOW_LABEL_NARROW_CHARS,
+                    },
+                )),
+        )
+        .child(bar)
+        .child(
+            div()
+                .debug_selector(move || percent_selector.clone())
+                .flex_none()
+                .w(rems(percent_width))
+                .flex()
+                .justify_end()
+                .whitespace_nowrap()
+                .text_color(words)
+                .when(strong, |el| el.font_weight(FontWeight::MEDIUM))
+                .child(shown.amount()),
+        )
+        .when(reset, |el| {
+            el.child(
+                // A reset on another day while used up (`until 2 Dec
+                // 00:05`) is longer than the column: it wraps in it, at the
+                // right, rather than run into the percent.
+                div()
+                    .debug_selector(move || reset_selector.clone())
+                    .flex_none()
+                    .w(rems(WINDOW_RESET_WIDTH))
+                    .text_right()
+                    .text_color(match shown.used_up {
+                        true => palette.text_accent,
+                        false => palette.faint,
+                    })
+                    .when(shown.used_up, |el| el.font_weight(FontWeight::MEDIUM))
+                    .child(shown.reset.clone()),
+            )
+        })
+}
+
+/// The key at the right of the providers card's head: a bar with its tick,
+/// and what the two say.
+fn bar_key(palette: Palette) -> Div {
+    div()
+        .debug_selector(|| "providers key".to_string())
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .w(px(22.))
+                .h(px(WINDOW_BAR_HEIGHT))
+                .rounded_full()
+                .bg(palette.open)
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(0.55))
+                        .rounded_full()
+                        .bg(palette.disabled),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .h(px(WINDOW_BAR_HEIGHT + 6.))
+                        .w(px(1.))
+                        .left(relative(0.7))
+                        .bg(palette.text),
+                ),
+        )
+        .child("used \u{b7} target")
+}
+
+/// One provider's row of the ledger, as the providers card has it whether
+/// the pane is wide or narrow: what it needs of the person, its answers from
+/// the yard's status, and the kinds that reach it.
+struct Ledger<'a> {
+    /// The row's name: the provider's maker, or a harness alone.
+    head: &'a str,
+    /// The block it is, where it is one; none for a need that no block
+    /// shows, which is a row of its own.
+    block: Option<&'a Block<'a>>,
+    needs: Vec<&'a Need<'a>>,
+    limits: Vec<&'a ProviderLimits>,
+    /// The kinds of the block that no source reads the limits of.
+    unread: Vec<&'a ProviderKind>,
+}
+
+impl<'a> Ledger<'a> {
+    /// The plan beside the name: the first answer's that names one.
+    fn plan(&self) -> Option<&'a str> {
+        self.limits
+            .iter()
+            .map(|row| row.plan.as_str())
+            .find(|plan| !plan.is_empty())
+    }
+
+    /// The quiet line under the name where nothing needs the person: when
+    /// the yard last told of the provider, or that no source reads it where
+    /// the status has no answer for it and says so of its kinds.
+    fn told<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> String
+    where
+        Tz::Offset: Display,
+    {
+        let told = self
+            .limits
+            .iter()
+            .map(|row| as_of_line(&row.at, now))
+            .find(|told| !told.is_empty());
+        match told {
+            Some(told) => told,
+            None if self.limits.is_empty() && !self.unread.is_empty() => NO_SOURCE.to_string(),
+            None => String::new(),
+        }
+    }
+}
+
+/// The ledger's provider cell: the lamp, the name with the plan after it in
+/// quiet words, and under them the cause in the accent where the row needs
+/// the person, else when the yard last told of it; the narrow pane's stack
+/// has no room to spare for the last, and leaves it out.
+fn provider_cell<Tz: TimeZone>(
+    row: &Ledger<'_>,
+    narrow: bool,
+    providers: &Providers,
     now: &DateTime<Tz>,
     palette: Palette,
 ) -> Div
 where
     Tz::Offset: Display,
 {
-    let word = row.provider.clone();
-    let named = |what: &'static str| format!("providers {what} {word} {at}");
-    let plan = row.plan.clone();
-    let as_of = as_of_line(&row.at, now);
-    let head = div()
-        .debug_selector({
-            let selector = named("head");
-            move || selector.clone()
-        })
-        .flex()
-        .items_baseline()
-        .gap_2()
-        .child(name)
-        .children((!plan.is_empty()).then(|| {
-            let selector = named("plan");
-            div()
-                .debug_selector(move || selector.clone())
-                .text_size(rems(TYPE_BODY))
-                .text_color(palette.faint)
-                .child(plan)
-        }))
-        .child(div().flex_1())
-        .children((!as_of.is_empty()).then(|| {
-            let selector = named("as of");
-            meta_line(as_of, palette)
-                .flex_none()
-                .debug_selector(move || selector.clone())
-        }));
-    let mut column = div()
-        .debug_selector({
-            let selector = named("limits");
-            move || selector.clone()
-        })
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(head);
-    // A failed read: the person's words, and the source's whole behind the
-    // pointer, as they came. They are not read for a cause.
-    if !row.unknown.is_empty() {
-        let selector = named("unknown");
-        let words = row.unknown.clone();
-        column = column.child(
-            div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
-                .child(USAGE_NOT_READ),
-        );
-    }
-    for (n, window) in row.windows.iter().enumerate() {
-        let shown = window_row(window, now);
-        if shown.label.is_empty() && shown.percent.is_none() && shown.reset.is_empty() {
-            continue;
+    let head = row.head.to_string();
+    let named = |what: &str| format!("providers {what} {head}");
+    let under = match row.needs.is_empty() {
+        true if narrow => None,
+        true => {
+            let told = row.told(now);
+            (!told.is_empty()).then(|| {
+                let selector = named("as of");
+                meta_line(told, palette).debug_selector(move || selector.clone())
+            })
         }
-        column = column.child(window_bar_row(
-            &shown,
-            format!("{} {n}", named("window")),
-            palette,
-        ));
+        false => {
+            let selector = named("cause");
+            Some(
+                div()
+                    .debug_selector(move || selector.clone())
+                    .mt(px(1.))
+                    .text_size(rems(TYPE_META))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text_accent)
+                    .child(cause_line(&row.needs, providers, now)),
+            )
+        }
+    };
+    let state = match row.needs.is_empty() {
+        true => Lamp::Ok,
+        false => Lamp::Needs,
+    };
+    div()
+        .flex()
+        .items_start()
+        .gap(px(LAMP_GAP))
+        .min_w_0()
+        // On the first line of the text beside it.
+        .child(lamp(state, palette).mt(px(5.)).debug_selector({
+            let selector = named("dot");
+            move || selector.clone()
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_x(px(4.))
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_LABEL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(head.clone()),
+                        )
+                        .children(row.plan().map(|plan| {
+                            let selector = named("plan");
+                            meta_line(plan.to_string(), palette)
+                                .debug_selector(move || selector.clone())
+                        })),
+                )
+                .children(under),
+        )
+}
+
+/// The ledger's usage cell: a line for each window of each answer, a login's
+/// name over its windows where the row has several answers, "usage not
+/// read" where the source could not read one (its words behind the
+/// pointer), and where the row has no answer, what no source reads.
+fn usage_cell<Tz: TimeZone>(
+    row: &Ledger<'_>,
+    reset: bool,
+    now: &DateTime<Tz>,
+    palette: Palette,
+) -> Div
+where
+    Tz::Offset: Display,
+{
+    let mut column = div().flex().flex_col().gap(px(5.)).min_w_0();
+    let logins = row.limits.len() > 1;
+    for (at, limits) in row.limits.iter().enumerate() {
+        let word = limits.provider.clone();
+        let named = |what: &str| format!("providers {what} {word} {at}");
+        if logins {
+            let selector = named("login");
+            column = column.child(
+                meta_line(limits.login.clone(), palette).debug_selector(move || selector.clone()),
+            );
+        }
+        // A failed read: the person's words, and the source's whole behind
+        // the pointer, as they came. They are not read for a cause.
+        if !limits.unknown.is_empty() {
+            let selector = named("unknown");
+            let words = limits.unknown.clone();
+            column = column.child(
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
+                    .child(USAGE_NOT_READ),
+            );
+        }
+        for (n, window) in limits.windows.iter().enumerate() {
+            let shown = window_row(window, now);
+            if shown.label.is_empty() && shown.percent.is_none() && shown.reset.is_empty() {
+                continue;
+            }
+            column = column.child(window_line(
+                &shown,
+                format!("{} {n}", named("window")),
+                reset,
+                palette,
+            ));
+        }
+    }
+    if row.limits.is_empty() {
+        for kind in &row.unread {
+            let selector = format!("providers usage {}", kind.kind);
+            column = column
+                .child(meta_line(no_usage_line(kind), palette).debug_selector(move || selector));
+        }
     }
     column
 }
 
-/// A usage window drawn as a row: its label in a column of its own, a quiet
-/// bar of its percent with the percent after it, and the reset at the right.
-/// The bar's fill and words take the accent text while the window is used
-/// up, which is something that needs the person; a window with no percent
-/// has no bar.
-fn window_bar_row(shown: &WindowRow, selector: String, palette: Palette) -> Div {
-    let fill = match shown.used_up {
-        true => palette.text_accent,
-        false => palette.faint,
-    };
-    let bar_selector = format!("{selector} bar");
-    // The bar gives way first where the pane is narrow, down to a stub.
-    let bar = div()
-        .flex_1()
-        .min_w(rems(WINDOW_BAR_MIN))
-        .max_w(rems(WINDOW_BAR_WIDTH))
-        .children(shown.percent.or(shown.used_up.then_some(100)).map(|_| {
-            div()
-                .debug_selector(move || bar_selector.clone())
-                .h(px(WINDOW_BAR_HEIGHT))
-                .w_full()
-                .rounded_full()
-                .bg(palette.line)
-                .child(
-                    div()
-                        .h_full()
-                        .rounded_full()
-                        .bg(fill)
-                        .w(relative(shown.filled())),
-                )
-        }));
-    // Where even that leaves the reset no room, as at the window's floor,
-    // it wraps to a line of its own, still at the right.
+/// A kind's chip in a row, in the accent's outline where the row's need is
+/// about it, with `words` beside it.
+fn kind_chip(kind: &ProviderKind, needs: &[&Need], words: String, palette: Palette) -> Div {
+    let name = kind.kind.clone();
+    let hot = needs.iter().any(|need| concerns(need, kind));
     div()
-        .debug_selector(move || selector.clone())
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x_2()
-        .text_size(rems(TYPE_BODY))
-        .child(
+        .gap(px(4.))
+        .child(chip(
+            format!("providers chip {name}"),
+            label(kind).to_string(),
+            hot,
+            palette,
+        ))
+        .when(!words.is_empty(), |el| {
+            el.child(meta_line(words, palette).debug_selector({
+                let name = name.clone();
+                move || format!("providers uses {name}")
+            }))
+        })
+}
+
+/// The ledger's harness cell: for each kind that reaches the provider, its
+/// chip with how many groups and crew members burn the provider by it, and
+/// under them the models its agent lists, typed as the yard's config has
+/// them, or why it lists none.
+fn harness_cell(row: &Ledger<'_>, mono: Option<&SharedString>, palette: Palette) -> Div {
+    let mut column = div().flex().flex_col().gap_2().min_w_0();
+    let Some(block) = row.block else {
+        return column;
+    };
+    for kind in &block.kinds {
+        let (words, listed) = models_line(kind);
+        let name = kind.kind.clone();
+        let mut models = div()
+            .debug_selector({
+                let name = name.clone();
+                move || format!("providers models {name}")
+            })
+            .text_color(palette.faint)
+            .child(words);
+        models = match (listed, mono) {
+            (false, _) => models.text_size(rems(TYPE_META)),
+            (true, Some(mono)) => models.text_size(rems(TYPE_CODE)).font_family(mono.clone()),
+            (true, None) => models.text_size(rems(TYPE_CODE)),
+        };
+        column = column.child(
             div()
-                .flex_none()
-                .w(rems(WINDOW_LABEL_WIDTH))
-                .child(shown.label.clone()),
-        )
-        .child(bar)
-        .child(
-            div()
-                .flex_none()
-                .w(rems(WINDOW_PERCENT_WIDTH))
-                .when(shown.used_up, |el| el.text_color(palette.text_accent))
-                .child(shown.amount()),
-        )
-        .child(
-            div()
-                .flex_1()
+                .debug_selector(move || format!("providers kind {name}"))
                 .flex()
-                .justify_end()
-                .whitespace_nowrap()
+                .flex_col()
+                .gap_1()
+                .child(kind_chip(kind, &row.needs, uses_line(block, kind), palette))
+                .child(models),
+        );
+    }
+    column
+}
+
+/// A row of the providers card, tinted with the accent's bar at its left
+/// edge where it needs the person, and parted from the next by a hairline.
+fn ledger_shell(row: &Ledger<'_>, last: bool, palette: Palette) -> Div {
+    let selector = match (row.block, row.needs.first()) {
+        (None, Some(need)) => format!("providers need {}", need_key(need)),
+        _ => format!("providers block {}", row.head),
+    };
+    let needs = !row.needs.is_empty();
+    div()
+        .debug_selector(move || selector.clone())
+        .relative()
+        .px_4()
+        .py(px(11.))
+        .when(!last, |el| el.border_b_1().border_color(palette.line))
+        .when(needs, |el| {
+            el.bg(tint(palette)).child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(2.))
+                    .bg(palette.accent),
+            )
+        })
+}
+
+/// One part of the assignments: a card with its head and subtitle, then a
+/// table of its rows under the columns' names, each with its lamp and, at
+/// its end, its state where it is paused. The table keeps [`TABLE_MIN`] and
+/// scrolls sideways in a pane narrower than that.
+fn assigned_part(
+    part: (&'static str, &'static str, &'static str),
+    rows: Vec<Use<'_>>,
+    providers: &Providers,
+    paused: &[&str],
+    mono: Option<&SharedString>,
+    palette: Palette,
+) -> Div {
+    let (words, key, subtitle) = part;
+    // A cell of a fixed width, so that the columns line up down the rows
+    // and under the head's words.
+    let cell = |width: f32| div().flex_none().w(rems(width));
+    let head = div()
+        .debug_selector(move || format!("providers assignments head {key}"))
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(cell(NAME_WIDTH).child("Name"))
+        .child(cell(PROVIDER_WIDTH).child("Provider"))
+        .child(cell(HARNESS_WIDTH).child("Harness"))
+        .child(div().flex_1().min_w_0().child("Model"))
+        .child(cell(STATE_WIDTH));
+    let mut table = div().flex().flex_col().child(head);
+    let count = rows.len();
+    for (n, used) in rows.into_iter().enumerate() {
+        let selector = format!("providers assignment {} {}", used.kind.kind, used.name);
+        let model_selector = format!("{selector} model");
+        let name_selector = format!("{selector} name");
+        let state_selector = format!("{selector} state");
+        // A crew member is never paused: the status lists groups.
+        let stopped = key == "groups" && paused.contains(&used.name);
+        let ink = match stopped {
+            true => palette.faint,
+            false => palette.text,
+        };
+        let default = used.model.is_empty();
+        let mut model_words = div()
+            .debug_selector(move || model_selector.clone())
+            .child(used.model_words().to_string());
+        // A model is typed as the yard's config has it: the code role, in
+        // the ink. The harness's default is words, in the meta, quiet.
+        model_words = match (default, mono) {
+            (true, _) => model_words
                 .text_size(rems(TYPE_META))
-                .text_color(match shown.used_up {
-                    true => palette.text_accent,
-                    false => palette.faint,
+                .text_color(palette.faint),
+            (false, Some(mono)) => model_words
+                .text_size(rems(TYPE_CODE))
+                .text_color(ink)
+                .font_family(mono.clone()),
+            (false, None) => model_words.text_size(rems(TYPE_CODE)).text_color(ink),
+        };
+        // The provider as its maker, quiet, or a dash where the use names
+        // none.
+        let provider = cell(PROVIDER_WIDTH)
+            .text_size(rems(TYPE_BODY))
+            .text_color(palette.faint)
+            .child(
+                used.provider_words(providers)
+                    .unwrap_or(NO_PROVIDER)
+                    .to_string(),
+            );
+        // The name never wraps: past what the cell holds it ends in an
+        // ellipsis, and the whole name is under the pointer.
+        let whole = used.name.to_string();
+        let state = match stopped {
+            true => Lamp::Paused,
+            false => Lamp::Ok,
+        };
+        let name = cell(NAME_WIDTH)
+            .id(SharedString::from(name_selector.clone()))
+            .debug_selector(move || name_selector.clone())
+            .flex()
+            .items_center()
+            .gap(px(LAMP_GAP))
+            .text_size(rems(TYPE_BODY))
+            .text_color(ink)
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .child(lamp(state, palette))
+            .child(div().min_w_0().child(shorten(used.name, NAME_CHARS)))
+            .tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into());
+        table = table.child(
+            div()
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py(px(6.))
+                .when(n + 1 < count, |el| {
+                    el.border_b_1().border_color(palette.line)
                 })
-                .child(shown.reset.clone()),
-        )
+                .child(name)
+                .child(provider)
+                .child(
+                    cell(HARNESS_WIDTH)
+                        .text_size(rems(TYPE_BODY))
+                        .text_color(ink)
+                        .child(label(used.kind).to_string()),
+                )
+                .child(model_words.flex_1().min_w_0())
+                .child(
+                    cell(STATE_WIDTH)
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .whitespace_nowrap()
+                        .when(stopped, |el| {
+                            el.debug_selector(move || state_selector.clone())
+                                .child(PAUSED_STATE)
+                        }),
+                ),
+        );
+    }
+    card(
+        format!("providers assignments {key}"),
+        words,
+        subtitle,
+        None,
+        palette,
+    )
+    .child(
+        div()
+            .id(SharedString::from(format!("providers table {key}")))
+            .flex()
+            .flex_none()
+            .overflow_x_scroll()
+            .child(table.flex_1().min_w(rems(TABLE_MIN))),
+    )
 }
 
 impl Footplate {
@@ -894,32 +1644,107 @@ impl Footplate {
 
     /// The chosen entry's pane, beside the list column and to the window's
     /// right edge, as a mode's pane stands beside its list (Decide's
-    /// Grants): a plain head with the entry's name, then what the yard last
-    /// read of its providers as the entry shows it, as one column that
-    /// scrolls. It starts at the window's top as a mode's pane does, its
-    /// head in the title bar's strip: the column beside it has the band that
-    /// keeps the traffic lights clear. It has no way back of its own: esc,
-    /// the rail's item, the gear, a mode or a row shut the view; and no
-    /// foot.
+    /// Grants): a head with the entry's name and its counts as pills at the
+    /// right, then what the yard last read of its providers as the entry
+    /// shows it, as one column that scrolls. It starts at the window's top
+    /// as a mode's pane does, its head in the title bar's strip: the column
+    /// beside it has the band that keeps the traffic lights clear. It has no
+    /// way back of its own: esc, the rail's item, the gear, a mode or a row
+    /// shut the view; and no foot. `pane` is its width in pixels and `rem`
+    /// the window's rem, which choose the providers' table or, where the
+    /// table has no room, as at the window's floor, a stack for each.
     pub(crate) fn talk_providers(
         &self,
         model: &Model,
+        pane: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        // The head holds only the entry's name.
+        let now = chrono::Local::now();
+        let needing = model.providers_needing(&now.with_timezone(&Utc));
+        let providers = model.providers();
+        let status = model.provider_status();
+        let paused: Vec<&str> = status
+            .iter()
+            .flat_map(|status| &status.paused)
+            .map(|paused| paused.group.as_str())
+            .collect();
+        // The head's counts: on "Providers" those in use, those that need the
+        // person and the groups paused; on "Assignments" the groups working
+        // and those paused. A count of nothing is not drawn, but for the
+        // first, which says what the pane is of.
+        let narrow = !ledger_fits(pane, rem);
+        let mut pills = Vec::new();
+        match self.providers_entry {
+            ProvidersEntry::Providers => {
+                if let Some(providers) = providers {
+                    pills.push(pill(
+                        "providers pill in use",
+                        format!("{} in use", blocks(providers).len()),
+                        true,
+                        false,
+                        palette,
+                    ));
+                }
+                if !needing.is_empty() {
+                    pills.push(pill(
+                        "providers pill needs",
+                        format!("{} need you", needing.len()),
+                        false,
+                        true,
+                        palette,
+                    ));
+                }
+            }
+            ProvidersEntry::Assignments => {
+                if let Some(providers) = providers {
+                    let (groups, _) = assignments(providers);
+                    let working = groups
+                        .iter()
+                        .filter(|used| !paused.contains(&used.name))
+                        .count();
+                    // The narrow pane's head has room for the count alone.
+                    let words = match narrow {
+                        true => format!("{working} working"),
+                        false => format!("{} working", counted(working, "group", "groups")),
+                    };
+                    pills.push(pill("providers pill working", words, true, false, palette));
+                }
+            }
+        }
+        // The narrow pane's head has no room for a third pill on
+        // "Providers", and the paused groups are the other entry's to show.
+        let crowded = narrow && self.providers_entry == ProvidersEntry::Providers;
+        if !paused.is_empty() && !crowded {
+            pills.push(pill(
+                "providers pill paused",
+                format!("{} paused", paused.len()),
+                false,
+                false,
+                palette,
+            ));
+        }
         let head = div()
-            .p_3()
+            .h(px(PANE_HEAD))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(narrow, |el| el.px(px(14.)))
+            .when(!narrow, |el| el.px_6())
             .border_b_1()
             .border_color(palette.line)
-            .flex()
-            .items_baseline()
             .child(
                 div()
                     .debug_selector(|| "providers head".to_string())
+                    .flex_none()
+                    .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.providers_entry.name()),
-            );
+            )
+            .child(div().flex_1())
+            .children(pills);
         // Each entry's body has an id of its own, so that a scroll in one is
         // not carried to the other.
         let mut body = div()
@@ -929,14 +1754,14 @@ impl Footplate {
             .min_h_0()
             .min_w_0()
             .overflow_y_scroll()
-            .p_4()
+            .when(narrow, |el| el.px(px(14.)).py_4())
+            .when(!narrow, |el| el.px_6().py_5())
             .flex()
             .flex_col()
             .gap_4();
         // The quiet line, over what was read or alone before any read; and
         // a read that failed says so over what it left, in the Line
         // window's way: plain words, no red.
-        let providers = model.providers();
         if asking(
             model.providers_asking(),
             providers.is_some(),
@@ -959,10 +1784,10 @@ impl Footplate {
         // the rail's dot says so already.
         body = match (self.providers_entry, providers) {
             (ProvidersEntry::Providers, providers) => {
-                self.providers_available(body, model, providers, palette, cx)
+                providers_available(body, &needing, providers, status, narrow, palette, cx)
             }
             (ProvidersEntry::Assignments, Some(providers)) => {
-                self.providers_assigned(body, providers, palette, cx)
+                providers_assigned(body, providers, &paused, palette, cx)
             }
             (ProvidersEntry::Assignments, None) => body,
         };
@@ -977,354 +1802,187 @@ impl Footplate {
             .child(head)
             .child(body)
     }
+}
 
-    /// The "Providers" entry's rows: what needs the person where anything
-    /// does, and from the read of `Providers`, once there is one, a block for
-    /// each provider that a kind in use reaches and the kinds not in use on a
-    /// line. A block's head is followed by the plan and usage windows the
-    /// yard's status has for its provider, where it has any, and each kind
-    /// that no source reads the limits of says so under its models.
-    fn providers_available(
-        &self,
-        body: Stateful<Div>,
-        model: &Model,
-        providers: Option<&Providers>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let section = |words: &str, color: Rgba| {
-            div()
-                .text_size(rems(TYPE_SECTION))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color)
-                .child(words.to_string())
-        };
-        let now = chrono::Local::now();
-        // The sections in the order they stand, each parted from the one
-        // above by a hairline, as a window's sections are.
-        let mut sections = Vec::new();
-        let needing = model.providers_needing(&now.with_timezone(&Utc));
-        if !needing.is_empty() {
-            let none = Providers::default();
-            let known = providers.unwrap_or(&none);
-            let mut rows = div()
-                .debug_selector(|| "providers needs".to_string())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(section("Needs you", palette.text_accent));
-            for need in &needing {
-                let selector = format!("providers needs {}", need_key(need));
-                // A kind that lists no models says why in the yard's words,
-                // under its label; the other causes are one line.
-                let because = match need {
-                    Need::ModelsUnknown(kind) => Some(kind.models_unknown.clone()),
-                    _ => None,
-                };
-                rows = rows.child(
-                    div()
-                        .debug_selector(move || selector.clone())
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_none()
-                                .mt(px(5.))
-                                .size(px(ROW_LAMP))
-                                .rounded_full()
-                                .bg(palette.accent),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_size(rems(TYPE_LABEL))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(need_words(need, known, &now)),
-                                )
-                                .children(because.map(|words| {
-                                    div()
-                                        .text_size(rems(TYPE_META))
-                                        .text_color(palette.text_accent)
-                                        .child(words)
-                                })),
-                        ),
-                );
-            }
-            sections.push(rows);
-        }
-        if let Some(providers) = providers {
-            let status = model.provider_status();
-            let mono = select::mono(cx);
-            for block in blocks(providers) {
-                let head = block.head().to_string();
-                let limits: Vec<&ProviderLimits> = status
-                    .iter()
-                    .flat_map(|status| block_limits(&block, status))
-                    .collect();
-                let mut column = div()
-                    .debug_selector({
-                        let head = head.clone();
-                        move || format!("providers block {head}")
-                    })
-                    .flex()
-                    .flex_col()
-                    .gap_2();
-                // One head line: where the block has one provider's answer,
-                // that answer's line is the block's head, with the plan and
-                // when it was told beside the name; where it has several (two
-                // logins of one word), the name heads the block and each
-                // answer's line names its login.
-                match &limits[..] {
-                    [row] => {
-                        column = column.child(limits_rows(
-                            row,
-                            section(&head, palette.text),
-                            0,
-                            &now,
-                            palette,
-                        ))
-                    }
-                    rows => {
-                        column = column.child(section(&head, palette.text));
-                        for (at, row) in rows.iter().enumerate() {
-                            let login = meta_line(row.login.clone(), palette);
-                            column = column.child(limits_rows(row, login, at, &now, palette));
-                        }
-                    }
-                }
-                for kind in &block.kinds {
-                    column = column.child(self.kind_row(
-                        kind,
-                        !block.names(kind),
-                        status.is_some_and(|status| unread_by_sources(status, kind)),
-                        mono.as_ref(),
-                        palette,
-                    ));
-                }
-                sections.push(column);
-            }
-            let idle = idle(providers);
-            if !idle.is_empty() {
-                sections.push(quiet("providers idle", idle_line(&idle), palette));
-            }
-            if providers.kinds.is_empty() {
-                sections.push(quiet(
-                    "providers none",
-                    "The yard names no harness kinds".to_string(),
-                    palette,
-                ));
-            }
-        }
-        body.children(sections.into_iter().enumerate().map(|(n, section)| {
-            section.when(n > 0, |el| {
-                el.pt_4().border_t_1().border_color(palette.line)
-            })
-        }))
-    }
-
-    /// One kind under a block's head, as a row: its label in a column of
-    /// its own (left out where the head names it already) and beside it the
-    /// models its agent lists, as one line that wraps, typed as the yard's
-    /// config has them, or the yard's words for why there are none. A kind
-    /// that no source reads the limits of says so under its models.
-    fn kind_row(
-        &self,
-        kind: &ProviderKind,
-        labelled: bool,
-        unread: bool,
-        mono: Option<&SharedString>,
-        palette: Palette,
-    ) -> Div {
-        let (words, listed) = models_line(kind);
-        let name = kind.kind.clone();
-        let mut models = div()
-            .debug_selector({
-                let name = name.clone();
-                move || format!("providers models {name}")
-            })
-            .text_color(palette.faint)
-            .child(words);
-        models = match (listed, mono) {
-            (false, _) => models.text_size(rems(TYPE_META)),
-            (true, Some(mono)) => models.text_size(rems(TYPE_CODE)).font_family(mono.clone()),
-            (true, None) => models.text_size(rems(TYPE_CODE)),
-        };
-        let usage = unread.then(|| {
-            meta_line(no_usage_line(kind), palette).debug_selector({
-                let name = name.clone();
-                move || format!("providers usage {name}")
-            })
+/// The "Providers" entry's rows: one card of the providers, a row for each
+/// that a kind in use reaches with what needs the person on it, its usage
+/// windows and the kinds that reach it, under a row of its own for each
+/// thing that needs the person and stands in no provider's row; and the
+/// kinds not in use on a line under the card. Before the read of
+/// `Providers`, the card holds those rows of their own alone, which the
+/// status says. Where the pane is `narrow` the card is a stack for each
+/// provider instead of a table.
+fn providers_available(
+    body: Stateful<Div>,
+    needing: &[Need<'_>],
+    providers: Option<&Providers>,
+    status: Option<&ProviderStatus>,
+    narrow: bool,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Stateful<Div> {
+    let now = chrono::Local::now();
+    let none = Providers::default();
+    let known = providers.unwrap_or(&none);
+    let blocks = blocks(known);
+    let (by_block, alone) = needs_by_block(&blocks, needing, known, status);
+    let mut rows: Vec<Ledger> = alone
+        .into_iter()
+        .map(|need| Ledger {
+            head: need_head(need, known),
+            block: None,
+            needs: vec![need],
+            limits: Vec::new(),
+            unread: Vec::new(),
+        })
+        .collect();
+    for (block, needs) in blocks.iter().zip(by_block) {
+        rows.push(Ledger {
+            head: block.head(),
+            block: Some(block),
+            needs,
+            limits: status
+                .map(|status| block_limits(block, status))
+                .unwrap_or_default(),
+            unread: block
+                .kinds
+                .iter()
+                .copied()
+                .filter(|kind| status.is_some_and(|status| unread_by_sources(status, kind)))
+                .collect(),
         });
-        div()
-            .debug_selector(move || format!("providers kind {name}"))
-            .flex()
-            .items_start()
-            .gap_2()
-            .when(labelled, |el| {
-                let selector = format!("providers kind label {}", kind.kind);
-                el.child(
-                    div()
-                        .debug_selector(move || selector)
-                        .flex_none()
-                        .w(rems(KIND_WIDTH))
-                        .text_size(rems(TYPE_LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label(kind).to_string()),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(models)
-                    .children(usage),
-            )
     }
-
-    /// The "Assignments" entry from one read: the groups that run a harness
-    /// kind, then the crew members, each part under its section head with
-    /// the columns' names, and a part with no rows left out. Where none runs
-    /// one, one quiet line.
-    fn providers_assigned(
-        &self,
-        body: Stateful<Div>,
-        providers: &Providers,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let (groups, crew) = assignments(providers);
-        if groups.is_empty() && crew.is_empty() {
-            return body.child(quiet(
-                "providers assignments none",
-                "No group or crew member runs a harness kind".to_string(),
+    let mut body = body;
+    if !narrow && providers.is_some() {
+        body = body.child(quiet("providers explain", EXPLAIN.to_string(), palette));
+    }
+    if !rows.is_empty() {
+        let mono = select::mono(cx);
+        let count = rows.len();
+        let mut table = match narrow {
+            true => card(
+                "providers card".to_string(),
+                "Providers",
+                "what the yard burns",
+                None,
+                palette,
+            ),
+            false => card(
+                "providers card".to_string(),
+                "Providers",
+                "where the models and the bill live",
+                Some(bar_key(palette)),
+                palette,
+            ),
+        };
+        // A cell of the table's fixed columns: the provider's and the
+        // harness's, with the usage between them taking the rest.
+        let column = |width: f32| div().flex_none().w(rems(width));
+        if !narrow {
+            table = table.child(
+                div()
+                    .debug_selector(|| "providers columns".to_string())
+                    .flex()
+                    .gap_4()
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(column(LEDGER_PROVIDER).child("Provider"))
+                    .child(div().flex_1().min_w_0().child("Usage windows"))
+                    .child(column(LEDGER_HARNESS).child("Harness \u{b7} models it lists")),
+            );
+        }
+        for (n, row) in rows.iter().enumerate() {
+            let shell = ledger_shell(row, n + 1 == count, palette);
+            let cell = provider_cell(row, narrow, known, &now, palette);
+            table = table.child(match narrow {
+                false => shell
+                    .flex()
+                    .items_start()
+                    .gap_4()
+                    .child(column(LEDGER_PROVIDER).child(cell))
+                    .child(usage_cell(row, true, &now, palette).flex_1())
+                    .child(column(LEDGER_HARNESS).child(harness_cell(row, mono.as_ref(), palette))),
+                // The narrow pane: the name and the cause, then the windows
+                // with no reset, then each kind's chip with how many models
+                // it lists in place of the list, both under the name.
+                true => {
+                    let indent = px(ROW_LAMP + LAMP_GAP);
+                    let usage = usage_cell(row, false, &now, palette);
+                    let kinds = row.block.map(|block| {
+                        div().flex().flex_wrap().gap_2().children(
+                            block.kinds.iter().map(|kind| {
+                                kind_chip(kind, &row.needs, models_count(kind), palette)
+                            }),
+                        )
+                    });
+                    shell
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(cell)
+                        .child(usage.ml(indent))
+                        .children(kinds.map(|kinds| kinds.ml(indent)))
+                }
+            });
+        }
+        body = body.child(table);
+    }
+    if let Some(providers) = providers {
+        let idle = idle(providers);
+        if !idle.is_empty() {
+            body = body.child(quiet("providers idle", idle_line(&idle), palette).mx(px(2.)));
+        }
+        if providers.kinds.is_empty() {
+            body = body.child(quiet(
+                "providers none",
+                "The yard names no harness kinds".to_string(),
                 palette,
             ));
         }
-        let mono = select::mono(cx);
-        let parts = [("Groups", "groups", groups), ("Crew", "crew", crew)];
-        body.children(
-            parts
-                .into_iter()
-                .filter(|(_, _, rows)| !rows.is_empty())
-                .enumerate()
-                .map(|(n, (words, key, rows))| {
-                    assigned_part(words, key, rows, providers, mono.as_ref(), palette)
-                        .when(n > 0, |el| {
-                            el.pt_4().border_t_1().border_color(palette.line)
-                        })
-                }),
-        )
     }
+    body
 }
 
-/// One part of the assignments: its section head, then a table of its rows
-/// under the columns' names. The table keeps [`TABLE_MIN`] and scrolls
-/// sideways in a pane narrower than that.
-fn assigned_part(
-    words: &'static str,
-    key: &'static str,
-    rows: Vec<Use<'_>>,
+/// The "Assignments" entry from one read: a card of the groups that run a
+/// harness kind, then one of the crew members, each a table with the
+/// columns' names, a group the person paused quiet with its state at the
+/// row's end, and a part with no rows left out. Where none runs one, one
+/// quiet line.
+fn providers_assigned(
+    body: Stateful<Div>,
     providers: &Providers,
-    mono: Option<&SharedString>,
+    paused: &[&str],
     palette: Palette,
-) -> Div {
-    // A cell of a fixed width, so that the columns line up down the rows
-    // and under the head's words.
-    let cell = |width: f32| div().flex_none().w(rems(width));
-    let head = div()
-        .debug_selector(move || format!("providers assignments head {key}"))
-        .flex()
-        .items_baseline()
-        .gap_2()
-        .text_size(rems(TYPE_META))
-        .text_color(palette.faint)
-        .child(cell(NAME_WIDTH).child("Name"))
-        .child(cell(PROVIDER_WIDTH).child("Provider"))
-        .child(cell(HARNESS_WIDTH).child("Harness"))
-        .child(div().flex_1().min_w_0().child("Model"));
-    let mut table = div().flex().flex_col().gap_1().child(head);
-    for used in rows {
-        let selector = format!("providers assignment {} {}", used.kind.kind, used.name);
-        let model_selector = format!("{selector} model");
-        let name_selector = format!("{selector} name");
-        let default = used.model.is_empty();
-        let mut model_words = div()
-            .debug_selector(move || model_selector.clone())
-            .text_color(palette.faint)
-            .child(used.model_words().to_string());
-        // A model is typed as the yard's config has it: the code role.
-        // The harness's default is words, in the meta.
-        model_words = match (default, mono) {
-            (true, _) => model_words.text_size(rems(TYPE_META)),
-            (false, Some(mono)) => model_words
-                .text_size(rems(TYPE_CODE))
-                .font_family(mono.clone()),
-            (false, None) => model_words.text_size(rems(TYPE_CODE)),
-        };
-        // The provider as its maker, or a dash where the use names none.
-        let provider = match used.provider_words(providers) {
-            Some(words) => cell(PROVIDER_WIDTH)
-                .text_size(rems(TYPE_BODY))
-                .child(words.to_string()),
-            None => cell(PROVIDER_WIDTH)
-                .text_size(rems(TYPE_BODY))
-                .text_color(palette.faint)
-                .child(NO_PROVIDER),
-        };
-        // The name never wraps: past what the cell holds it ends in an
-        // ellipsis, and the whole name is under the pointer.
-        let whole = used.name.to_string();
-        let name = cell(NAME_WIDTH)
-            .id(SharedString::from(name_selector.clone()))
-            .debug_selector(move || name_selector.clone())
-            .text_size(rems(TYPE_BODY))
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .child(shorten(used.name, NAME_CHARS))
-            .tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into());
-        table = table.child(
-            div()
-                .debug_selector(move || selector.clone())
-                .flex()
-                .items_baseline()
-                .gap_2()
-                .child(name)
-                .child(provider)
-                .child(
-                    cell(HARNESS_WIDTH)
-                        .text_size(rems(TYPE_BODY))
-                        .child(label(used.kind).to_string()),
-                )
-                .child(model_words.flex_1().min_w_0()),
-        );
+    cx: &mut Context<Footplate>,
+) -> Stateful<Div> {
+    let (groups, crew) = assignments(providers);
+    if groups.is_empty() && crew.is_empty() {
+        return body.child(quiet(
+            "providers assignments none",
+            "No group or crew member runs a harness kind".to_string(),
+            palette,
+        ));
     }
-    let section = div()
-        .text_size(rems(TYPE_SECTION))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(words);
-    div()
-        .debug_selector(move || format!("providers assignments {key}"))
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(section)
-        .child(
-            div()
-                .id(SharedString::from(format!("providers table {key}")))
-                .flex()
-                .flex_none()
-                .overflow_x_scroll()
-                .child(table.flex_1().min_w(rems(TABLE_MIN))),
-        )
+    let mono = select::mono(cx);
+    let parts = [
+        (
+            ("Groups", "groups", "a name, a provider, a harness, a model"),
+            groups,
+        ),
+        (("Crew", "crew", "the yard\u{2019}s named members"), crew),
+    ];
+    body.children(
+        parts
+            .into_iter()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(part, rows)| {
+                assigned_part(part, rows, providers, paused, mono.as_ref(), palette)
+            }),
+    )
 }
 
 #[cfg(test)]
@@ -1419,7 +2077,7 @@ mod tests {
     /// A block for each provider with a kind in use, in the order its first
     /// such kind comes, the kinds under it in the yard's order; a kind not
     /// in use is in none, and a harness with no provider is its own block
-    /// under its label, which its line does not say twice.
+    /// under its label.
     #[test]
     fn the_blocks_are_the_providers_that_have_a_kind_in_use() {
         let providers = Providers {
@@ -1440,8 +2098,6 @@ mod tests {
         assert_eq!(heads, ["Anthropic", "opencode", "pi"]);
         let anthropic: Vec<&str> = blocks[0].kinds.iter().map(|k| k.kind.as_str()).collect();
         assert_eq!(anthropic, ["claude", "claude-two"]);
-        assert!(!blocks[0].names(blocks[0].kinds[0]));
-        assert!(blocks[1].names(blocks[1].kinds[0]));
         let idle = idle(&providers);
         assert_eq!(
             idle.iter().map(|k| k.kind.as_str()).collect::<Vec<_>>(),
@@ -1512,12 +2168,6 @@ mod tests {
                 ("kimi", vec!["pi"]),
             ]
         );
-        // A kind keeps its label line under a head that does not name it,
-        // in each block it stands in, and not under the one that does.
-        let all = blocks(&providers);
-        assert!(!all[0].names(all[0].kinds[1]));
-        assert!(all[3].names(all[3].kinds[0]));
-
         // From a yard that names no provider, every use is bare: each kind
         // stands once, under its maker or its label.
         for kind in &mut providers.kinds {
@@ -1623,7 +2273,7 @@ mod tests {
         // word before them.
         assert_eq!(
             models_line(&claude),
-            ("fable, opus, sonnet".to_string(), true)
+            ("fable \u{b7} opus \u{b7} sonnet".to_string(), true)
         );
         // The agent could not list them: the yard's words, whole, as words.
         claude.models.clear();
@@ -1767,12 +2417,12 @@ mod tests {
         assert!(!unread_by_sources(&ProviderStatus::default(), pi));
         assert_eq!(
             no_usage_line(&kind("codex", "Codex", "OpenAI", true)),
-            "no usage reported: no source of this yard reads Codex's limits"
+            "no source of this yard reads Codex's limits"
         );
         // A yard that sent no label is named by the kind.
         assert_eq!(
             no_usage_line(&kind("agy", "", "", true)),
-            "no usage reported: no source of this yard reads agy's limits"
+            "no source of this yard reads agy's limits"
         );
     }
 
@@ -1841,18 +2491,18 @@ mod tests {
                 window("daily", None, ""),
             ]),
             [
-                row("5h", "46%", "resets 14:30"),
-                row("weekly Fable", "38%", "resets 9 Oct 09:30"),
-                row("weekly", "76%", "resets 9 Oct 09:30"),
-                row("weekly", "61%", "resets 4 Dec 01:27"),
+                row("5h", "46%", "14:30"),
+                row("weekly Fable", "38%", "9 Oct 09:30"),
+                row("weekly", "76%", "9 Oct 09:30"),
+                row("weekly", "61%", "4 Dec 01:27"),
                 row("5h", "used up", "until 14:30"),
                 row("weekly Fable", "used up", "until 9 Oct 09:30"),
-                row("5h", "100%", "resets 09:30"),
-                row("5h", "120%", "resets Yesterday 09:30"),
-                row("5h", "46%", "resets 14:30"),
-                row("5h", "47%", "resets 14:30"),
-                row("5h", "99%", "resets 14:30"),
-                row("5h", "", "resets 14:30"),
+                row("5h", "100%", "09:30"),
+                row("5h", "120%", "Yesterday 09:30"),
+                row("5h", "46%", "14:30"),
+                row("5h", "47%", "14:30"),
+                row("5h", "99%", "14:30"),
+                row("5h", "", "14:30"),
                 row("5h", "12%", ""),
                 row("daily", "", ""),
             ]
@@ -1872,8 +2522,38 @@ mod tests {
         let late = east.with_ymd_and_hms(2026, 10, 9, 8, 0, 0).unwrap();
         assert_eq!(
             window_row(&window("5h", Some(46.), "2026-10-09T09:30:00Z"), &late).reset,
-            "resets 15:00"
+            "15:00"
         );
+
+        // The target's tick: the share that has passed, whole, never past
+        // the bar's end, and none where the provider says none. A window
+        // used further than its target stands in the ink; one used up says
+        // more than that, and one with no target or no percent is never
+        // past it.
+        let targeted = |percent: f64, target: f64| LimitWindow {
+            target_percent: Some(target),
+            ..window("weekly", Some(percent), tomorrow)
+        };
+        let shown = window_row(&targeted(61., 57.4), &now);
+        assert_eq!((shown.target, shown.over()), (Some(57), true));
+        let shown = window_row(&targeted(38., 57.), &now);
+        assert_eq!((shown.target, shown.over()), (Some(57), false));
+        assert!(!window_row(&targeted(57., 57.), &now).over());
+        assert_eq!(window_row(&targeted(12., 140.), &now).target, Some(100));
+        let used_up = LimitWindow {
+            target_percent: Some(40.),
+            ..window("5h", Some(100.), today)
+        };
+        assert!(!window_row(&used_up, &now).over());
+        let shown = window_row(&window("5h", Some(46.), today), &now);
+        assert_eq!((shown.target, shown.over()), (None, false));
+        let shown = window_row(&targeted(0., 50.), &now);
+        assert!(!shown.over());
+        let unsaid = LimitWindow {
+            target_percent: Some(50.),
+            ..window("5h", None, today)
+        };
+        assert!(!window_row(&unsaid, &now).over());
 
         // When the yard last told: how long ago, for a quiet provider as for
         // a busy one, and nothing for a time it cannot read.
@@ -1885,11 +2565,10 @@ mod tests {
         assert_eq!(as_of_line("long ago", &now), "");
     }
 
-    /// Each cause of "Needs you" is a row in its own words: a sign-in lost
-    /// by the kind's label with whose session it was and how long ago, a
-    /// window used up by its provider's maker and until when, a group paused
-    /// by its limit, and a kind that lists no models by its label alone, its
-    /// words being a line of their own.
+    /// Each cause says its own words under the name of its row: a sign-in
+    /// lost by the kind's label, how long ago and whose session it was, a
+    /// window used up by its label and until when, and a kind that lists no
+    /// models by its label.
     #[test]
     fn each_cause_of_needing_the_person_says_its_own_words() {
         let now = noon();
@@ -1905,22 +2584,22 @@ mod tests {
         };
         assert_eq!(
             words(signed_out("codex", "group reviewers")),
-            "Codex: sign-in lost (group reviewers, 2h ago)"
+            "Codex sign-in lost 2h ago \u{b7} group reviewers"
         );
         assert_eq!(
             words(signed_out("codex", "crew yardmaster")),
-            "Codex: sign-in lost (crew yardmaster, 2h ago)"
+            "Codex sign-in lost 2h ago \u{b7} crew yardmaster"
         );
         // A kind the read of the providers has not (or not yet) stands by
         // its word, and a session the yard names neither for says no more.
-        assert_eq!(words(signed_out("kimi", "")), "kimi: sign-in lost (2h ago)");
+        assert_eq!(words(signed_out("kimi", "")), "kimi sign-in lost 2h ago");
         assert_eq!(
             words(Need::SignedOut {
                 kind: "codex",
                 at: "",
                 who: String::new()
             }),
-            "Codex: sign-in lost"
+            "Codex sign-in lost"
         );
         let used_up =
             |provider: &'static str, window: &'static str, model: &'static str| Need::UsedUp {
@@ -1929,28 +2608,27 @@ mod tests {
                 model,
                 resets_at: "2026-10-09T09:30:00Z",
             };
+        // The row names the provider: the window says its label alone.
         assert_eq!(
             words(used_up("claude", "5h", "")),
-            "Anthropic 5h: used up until 9 Oct 09:30"
+            "5h used up until 9 Oct 09:30"
         );
         assert_eq!(
             words(used_up("claude", "weekly", "Fable")),
-            "Anthropic weekly Fable: used up until 9 Oct 09:30"
+            "weekly Fable used up until 9 Oct 09:30"
         );
-        // The provider's word as it comes where the table names no maker.
-        assert_eq!(
-            words(used_up("moonshot", "5h", "")),
-            "moonshot 5h: used up until 9 Oct 09:30"
-        );
-        assert_eq!(
-            words(Need::Paused {
-                group: "reviewers",
-                kind: "codex"
-            }),
-            "group reviewers is paused (limit 0)"
-        );
+        let today = Need::UsedUp {
+            provider: "codex",
+            window: "5h",
+            model: "",
+            resets_at: "2026-10-08T14:21:00Z",
+        };
+        assert_eq!(words(today), "5h used up until 14:21");
         let silent = kind("opencode", "opencode", "", true);
-        assert_eq!(words(Need::ModelsUnknown(&silent)), "opencode");
+        assert_eq!(
+            words(Need::ModelsUnknown(&silent)),
+            "opencode lists no models"
+        );
 
         // The rows are keyed by what they are about: the old rows by their
         // kind, as before.
@@ -1961,12 +2639,191 @@ mod tests {
             need_key(&used_up("claude", "weekly", "Fable")),
             "used up claude weekly Fable"
         );
+
+        // A row of its own is headed by the kind's label, its word where the
+        // read has no such kind, or the provider by its maker.
+        assert_eq!(need_head(&signed_out("codex", ""), &providers), "Codex");
+        assert_eq!(need_head(&signed_out("kimi", ""), &providers), "kimi");
         assert_eq!(
-            need_key(&Need::Paused {
-                group: "reviewers",
-                kind: "codex"
-            }),
-            "paused reviewers"
+            need_head(&used_up("claude", "5h", ""), &providers),
+            "Anthropic"
         );
+        assert_eq!(
+            need_head(&used_up("moonshot", "5h", ""), &providers),
+            "moonshot"
+        );
+        assert_eq!(
+            need_head(&Need::ModelsUnknown(&silent), &providers),
+            "opencode"
+        );
+    }
+
+    /// What needs the person stands in the row of each provider it is
+    /// about: a lost sign-in and a kind that lists no models in every block
+    /// the kind stands in, a used-up window in each block that shows its
+    /// provider's rows (by its word, or through the status's table of kinds
+    /// for a block of a maker); what no block shows (a kind not in use or
+    /// not read, a provider no use burns) stands alone. A row's cause line
+    /// joins its causes' words, and a chip takes the accent for a cause about
+    /// its kind alone.
+    #[test]
+    fn each_need_stands_in_the_rows_of_the_providers_it_is_about_and_the_rest_alone() {
+        let now = noon();
+        let mut claude = kind("claude", "Claude Code", "Anthropic", true);
+        claude.groups = vec![used("builders", "", "claude")];
+        claude.crew = vec![used("shaper", "", "claude")];
+        let mut codex = kind("codex", "Codex", "OpenAI", true);
+        codex.groups = vec![used("workers", "", "codex")];
+        // Burns both: its causes stand in both rows.
+        let mut opencode = kind("opencode", "opencode", "", true);
+        opencode.groups = vec![used("a", "", "claude"), used("b", "", "codex")];
+        opencode.models_unknown = "no lister".into();
+        // A kind of a maker that no use names a word for: a block of the
+        // maker, whose rows come through the status's table.
+        let gemini = kind("gemini", "Gemini", "Google", true);
+        let providers = Providers {
+            kinds: vec![
+                claude,
+                codex,
+                opencode.clone(),
+                gemini,
+                kind("grok", "Grok", "xAI", false),
+            ],
+            providers: vec![maker("claude", "Anthropic"), maker("codex", "OpenAI")],
+        };
+        let status = ProviderStatus {
+            kinds: vec![mapped("gemini", "google", "")],
+            ..Default::default()
+        };
+        let signed_out = |kind: &'static str| Need::SignedOut {
+            kind,
+            at: "2026-10-08T10:00:00Z",
+            who: "crew shaper".into(),
+        };
+        let used_up = |provider: &'static str| Need::UsedUp {
+            provider,
+            window: "5h",
+            model: "",
+            resets_at: "2026-10-08T14:21:00Z",
+        };
+        let silent = &providers.kinds[2];
+        let needing = vec![
+            signed_out("claude"),
+            // Not in use, and not read at all: rows of their own.
+            signed_out("grok"),
+            signed_out("kimi"),
+            used_up("codex"),
+            used_up("google"),
+            // Burned by no use: a row of its own.
+            used_up("moonshot"),
+            Need::ModelsUnknown(silent),
+        ];
+        let blocks = blocks(&providers);
+        let heads: Vec<&str> = blocks.iter().map(Block::head).collect();
+        assert_eq!(heads, ["Anthropic", "OpenAI", "Google"]);
+        let (by_block, alone) = needs_by_block(&blocks, &needing, &providers, Some(&status));
+        assert_eq!(
+            by_block,
+            [
+                vec![&needing[0], &needing[6]],
+                vec![&needing[3], &needing[6]],
+                vec![&needing[4]],
+            ]
+        );
+        assert_eq!(alone, [&needing[1], &needing[2], &needing[5]]);
+        // Before the status is read a block of a maker shows no rows, so
+        // its used-up window stands alone.
+        let (by_block, alone) = needs_by_block(&blocks, &needing, &providers, None);
+        assert!(by_block[2].is_empty());
+        assert_eq!(alone, [&needing[1], &needing[2], &needing[4], &needing[5]]);
+        // Before the providers are read nothing has a block.
+        let (by_block, alone) = needs_by_block(&[], &needing, &Providers::default(), None);
+        assert!(by_block.is_empty());
+        assert_eq!(alone.len(), needing.len());
+
+        // The cause line: each cause's words, by a middle dot; none, none.
+        assert_eq!(
+            cause_line(&[&needing[0]], &providers, &now),
+            "Claude Code sign-in lost 2h ago \u{b7} crew shaper"
+        );
+        assert_eq!(
+            cause_line(&[&needing[3], &needing[6]], &providers, &now),
+            "5h used up until 14:21 \u{b7} opencode lists no models"
+        );
+        assert_eq!(cause_line(&[], &providers, &now), "");
+
+        // A chip is lit by a cause about its own kind, never by a window.
+        assert!(concerns(&needing[0], &providers.kinds[0]));
+        assert!(!concerns(&needing[0], &providers.kinds[1]));
+        assert!(concerns(&needing[6], &opencode));
+        assert!(!concerns(&needing[3], &providers.kinds[1]));
+    }
+
+    /// A chip's words count the kind's groups and crew members that burn
+    /// the row's provider: by its word for a block of a word, and those
+    /// that name none for a block of a maker or of a harness alone; one
+    /// group is one, crew is crew however many, and none is nothing. The
+    /// narrow pane says how many models in place of the list.
+    #[test]
+    fn a_chip_counts_the_groups_and_crew_that_burn_the_row_s_provider_by_its_kind() {
+        let mut claude = kind("claude", "Claude Code", "Anthropic", true);
+        claude.groups = (0..6)
+            .map(|n| used(&format!("g{n}"), "", "claude"))
+            .collect();
+        claude.crew = (0..3)
+            .map(|n| used(&format!("c{n}"), "", "claude"))
+            .collect();
+        let mut codex = kind("codex", "Codex", "OpenAI", true);
+        codex.groups = vec![used("workers", "", "codex")];
+        codex.crew = vec![used("lampman", "", "codex")];
+        let mut opencode = kind("opencode", "opencode", "", true);
+        opencode.groups = vec![
+            used("a", "", "claude"),
+            used("b", "", "codex"),
+            used("c", "", "codex"),
+            used("d", "", ""),
+        ];
+        let mut lone = kind("pi", "pi", "", true);
+        lone.crew = vec![used("e", "", "")];
+        let unused = kind("agy", "Antigravity", "Google", true);
+        let providers = Providers {
+            kinds: vec![claude, codex, opencode, lone, unused],
+            providers: vec![maker("claude", "Anthropic"), maker("codex", "OpenAI")],
+        };
+        let shown: Vec<(&str, Vec<String>)> = blocks(&providers)
+            .iter()
+            .map(|block| {
+                (
+                    block.head(),
+                    block
+                        .kinds
+                        .iter()
+                        .map(|kind| uses_line(block, kind))
+                        .collect(),
+                )
+            })
+            .collect();
+        let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            shown,
+            [
+                ("Anthropic", words(&["6 groups, 3 crew", "1 group"])),
+                ("OpenAI", words(&["1 group, 1 crew", "2 groups"])),
+                ("opencode", words(&["1 group"])),
+                ("pi", words(&["1 crew"])),
+                ("Google", words(&[""])),
+            ]
+        );
+
+        let mut listed = kind("claude", "Claude Code", "Anthropic", true);
+        assert_eq!(models_count(&listed), "none listed");
+        listed.models = vec!["opus".into()];
+        assert_eq!(models_count(&listed), "1 model");
+        listed.models = vec!["fable".into(), "opus".into(), "sonnet".into()];
+        assert_eq!(models_count(&listed), "3 models");
+        listed.models_unknown = "claude: not signed in".into();
+        assert_eq!(models_count(&listed), "not listed");
+        assert_eq!(counted(1, "group", "groups"), "1 group");
+        assert_eq!(counted(9, "group", "groups"), "9 groups");
     }
 }

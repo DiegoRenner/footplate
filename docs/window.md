@@ -1004,8 +1004,8 @@ agents that work in the open yard, built as the modes are: a list column with
 two entries, "Providers" and "Assignments", and the chosen entry's content
 beside it, where the conversation was. The content stands as a mode's pane
 does (Decide's Grants): from the list column to the window's right edge, a
-plain head with the entry's name, and under it a body that scrolls, with no
-button of its own or foot. A press on an entry chooses it, and
+head with the entry's name and its counts as pills at the right, and under it
+a body that scrolls, with no button of its own or foot. A press on an entry chooses it, and
 `tab` and `shift+tab` move between the two, around the ends, without
 stepping a row of the mode under the view or shutting the view. The view opens
 on the entry last shown in this run of the window, "Providers" the first
@@ -1018,96 +1018,116 @@ entries are drawn from what the yard last answered.
 The item carries one mark. Quiet, its word is in the faint colour, as the
 gear's is. Where something needs you it carries a small dot in the accent at
 its top right, with no count, and its tooltip says how many
-(`Providers: 1 needs you`). Four causes need you: a harness kind whose
-sign-in was lost, a usage window that is used up, a group that is paused, and
-a kind that a group or a crew member runs and whose agent could not list its
-models (an agent that is not there). A kind that is signed out and lists no
-models counts once, as signed out. The same dot stands at the right end of the
-"Providers" entry, where the same is so; "Assignments" has none, and shows no
-paused mark or window. Both dots follow the yard as its events arrive, with the
-view shut or open. While the yard is away the item stands dimmed and inert,
-with no dot, as the modes do. The item's tile takes 29 pixels of the rail's
-foot, so the window's least height is 389 pixels where it was 360.
+(`Providers: 1 needs you`). Three causes need you: a harness kind whose
+sign-in was lost, a usage window that is used up, and a kind that a group or
+a crew member runs and whose agent could not list its models (an agent that
+is not there). A kind that is signed out and lists no models counts once, as
+signed out. A window is used up where its provider says it is used to 100% or
+more, or has used all of its limit, and the reset it names is still ahead:
+one whose reset has passed stops counting at the next frame, before the yard
+tells so. A group that is paused (one that starts agents and has a limit of
+0, so it claims no bead) is not a cause: you paused it, and the view shows it
+as a state, in a quiet pill of each head and in its row of "Assignments". The
+same dot stands at the right end of the "Providers" entry, where the same is
+so; "Assignments" has none. Both dots follow the yard as its events arrive,
+with the view shut or open. While the yard is away the item stands dimmed and
+inert, with no dot, as the modes do. The item's tile takes 29 pixels of the
+rail's foot, so the window's least height is 389 pixels where it was 360.
 
-"Providers" is what is available, as the yard last answered `Providers`:
+"Providers" is what is available, as the yard last answered `Providers` and
+`ProviderStatus`. Its head has the pills `5 in use` (with the green lamp: the
+providers a group or a crew member burns), `2 need you` in the accent where
+anything needs you, and a quiet `5 paused` where a group is paused. Under the
+head one quiet line says what the pane is and how to read a window's bar.
+Then one card, "Providers · where the models and the bill live", with a key
+at its head's right (a bar and its tick: `used · target`), holds one table of
+three columns, Provider, Usage windows, and Harness · models it lists, and a
+row for each provider that a group or a crew member burns:
 
-- "Needs you", first, where anything does: a row for each cause, the causes
-  in this order, each in its own words:
-  - a sign-in lost: `Codex: sign-in lost (group reviewers, 2h ago)`, the
-    kind's label, whose session it was (the crew member's, else the group's)
-    and how long ago its harness stopped at its login screen;
-  - a window used up: `Anthropic 5h: used up until 14:30`, the provider by
-    its maker as the blocks name it, the window's label (and the model after
-    it where it counts for one alone) and when it resets, as a time of day
-    for today and after its day for another, in the words Decide's history
-    heads a day with (`Yesterday 09:30`, `4 Dec 09:30`). A window is used
-    up where its provider says it is used to 100% or more, or has used all of
-    its limit, and the reset it names is still ahead: one whose reset has
-    passed stops counting at the next frame, before the yard tells so;
-  - a group paused: `group reviewers is paused (limit 0)`, a group that
-    starts agents and has a limit of 0, which claims no bead until the limit
-    is raised;
-  - a kind that a group or a crew member runs and whose agent could not list
-    its models: its label and the yard's own words for why.
-- Then a block for each provider that a group or a crew member burns, in the
-  order its first such kind comes, the provider by its maker as its head
-  (Anthropic for `claude`, as the yard's own table of makers says; a word the
-  table has no maker for is shown as it comes). A harness may reach several
-  providers, as pi and opencode do, which bring others' models and leave a
-  group to say which it burns, so a kind in use stands under each provider its
-  groups and crew members burn, and in two blocks where they burn two. A group
-  or crew member that names no provider leaves its kind where it stood before
-  the yard named any: under the harness's own maker, or, for a harness with
-  none of its own, in a block of its own under its label. A yard from before
-  the call named providers leaves every use without one, and its kinds all
-  stand so.
-  - The head is one line, with what the yard's store says of the provider
-    where it says anything: the name, the plan beside it (`Max`), and at the
-    right, in the quiet type, `as of 5m ago`: when the yard last told of the
-    answer, which is when it last changed, so for a provider that stays quiet
-    it is long ago, and is not when the yard last read it. Where the block
-    has two answers (two logins of one word) the name heads it alone and each
-    answer has such a line of its own, named by its login.
-  - Under the head, a row for each usage window as the yard last told it: the
-    label (and the model it counts for where it counts for one alone) in a
-    column of its own, a quiet bar of how far it is used, the percent after
-    it, and when it resets at the right (`5h` ▬ `46%` … `resets 14:30`,
-    `weekly Fable` ▬ `38%` … `resets 4 Dec 09:30`). One that is used up has
-    its bar full and its words in the accent: `used up` … `until 14:30`. What
-    a provider leaves out is left out, and a window with no percent has no
-    bar. A provider whose usage the source could not read says
-    `usage not read` in the quiet type, with the source's own words, whole,
-    under the pointer.
-  - A block of a provider word shows the rows of that word; a block of a maker
-    or of a harness alone, the rows of the words its kinds map to in the
-    yard's own table of which source reads which kind. Each row shows once in
-    a block, though two kinds of it stand there. The yard maps by kind and
-    provider word alone, so a group's own login is not told apart from the
-    machine's: every row of the word shows.
-  - Then each such kind as a row: its label in a column of its own, and
-    beside it the models its agent lists, as one line that wraps, typed as
-    the yard's config has them (`fable, opus, sonnet`), or "not listed" with
-    the yard's words, or "none listed". A kind that no source
-    of the yard reads the limits of says so in one more quiet line under its
-    models: `no usage reported: no source of this yard reads Codex's limits`.
-    That is no reason to need you.
-- Below the blocks, one quiet line names the kinds not in use, by label.
+- The rows come in the order the provider's first such kind comes, each named
+  by the provider's maker (Anthropic for `claude`, as the yard's own table of
+  makers says; a word the table has no maker for is shown as it comes). A
+  harness may reach several providers, as pi and opencode do, which bring
+  others' models and leave a group to say which it burns, so a kind in use
+  stands in the row of each provider its groups and crew members burn. A
+  group or crew member that names no provider leaves its kind where it stood
+  before the yard named any: under the harness's own maker, or, for a harness
+  with none of its own, in a row of its own under its label. A yard from
+  before the call named providers leaves every use without one, and its kinds
+  all stand so.
+- Provider: a lamp, green where nothing on the row needs you; the name with
+  the plan after it in quiet words (`Anthropic Max`); and under them
+  `as of 5m ago`, when the yard last told of the answer, which is when it last
+  changed, so for a provider that stays quiet it is long ago and is not when
+  the yard last read it; or `no usage source` where the yard has no answer for
+  it and no source reads its kinds. A row that needs you has its lamp in the
+  accent, its ground tinted with the accent and a bar of it at its left edge,
+  and in place of the age the causes in the accent, joined by a middle dot:
+  `Claude Code sign-in lost 2h ago · crew shaper` (the kind's label, how long
+  ago its harness stopped at its login screen, and whose session it was, the
+  crew member's else the group's), `5h used up until 02:21` (the window's
+  label, and the model after it where it counts for one alone, and when it
+  resets), `opencode lists no models`. A sign-in lost and a kind that lists no
+  models stand in each row the kind stands in, a window used up in the row of
+  its provider. What stands in no provider's row (a kind not in use, or that
+  the read has not, a provider no use burns) is a tinted row of its own at the
+  top of the table, named by the kind's label or the provider.
+- Usage windows: a line for each window as the yard last told it: its label,
+  a bar of how far it is used with a thin tick in the ink where the yard would
+  have it by now (the share of the window that has passed, where the provider
+  says), the percent at the right of its column, and the reset after it, as a
+  time of day for today and after its day for another, in the words Decide's
+  history heads a day with (`Yesterday 09:30`, `4 Dec 01:53`). Each of the four
+  has the same width in every line of the table, so the bars and numbers stand
+  in columns down the providers. The bar's fill is quiet, in the ink where the
+  window is used further than its tick, and full in the accent where it is
+  used up, which reads `used up` … `until 02:21`. What a provider leaves out is
+  left out: a window with no percent has an empty bar, and one with no target
+  no tick. A row of two answers (two logins of one word) names each login over
+  its windows. A provider whose usage the source could not read says
+  `usage not read`, with the source's own words, whole, under the pointer; a
+  row with no answer whose kinds no source reads says
+  `no source of this yard reads Muse Code's limits`, which is no reason to
+  need you. A row of a provider word shows the answers of that word; one of a
+  maker or of a harness alone, those of the words its kinds map to in the
+  yard's own table of which source reads which kind. The yard maps by kind and
+  provider word alone, so a group's own login is not told apart from the
+  machine's.
+- Harness · models it lists: a chip for each kind that reaches the provider,
+  in the accent's outline where the row's sign-in or models are about it,
+  with how many of its groups and crew members burn the provider after it
+  (`6 groups, 3 crew`), and under it the models its agent lists, joined by a
+  middle dot, typed as the yard's config has them (`fable · opus · sonnet`),
+  or "not listed" with the yard's words, or "none listed".
 
-"Assignments" is what is assigned, in two parts: "Groups", a row for each
-group that runs a harness kind, then "Crew", a row for each crew member that
-does, each in the yard's order of kinds and each kind's own order. A part with
-no rows is left out. Each part has a head row that names its columns, and
-every row keeps them in line:
+Under the card one quiet line names the kinds not in use, by label. Where the
+pane has no room for the three columns (about 1150 pixels wide at the usual
+text size, and the window's least size beside the list), the card, now
+"Providers · what the yard burns", stacks each provider instead: the lamp,
+name, plan and causes, then its windows as label, bar and percent with no
+reset, then each kind's chip with how many models it lists in place of the
+list; the line over the card, the key and the age are left out, and so is
+the head's paused pill, which "Assignments" still shows.
+
+"Assignments" is what is assigned, in two cards: "Groups · a name, a
+provider, a harness, a model", a row for each group that runs a harness kind,
+then "Crew · the yard's named members", a row for each crew member that does,
+each in the yard's order of kinds and each kind's own order. A card with no
+rows is left out. Its head has the pills `9 groups working` (with the green
+lamp: the groups that run a kind and are not paused; `9 working` in a narrow
+pane) and a quiet `5 paused` where a group is paused. Each card has a head row
+that names its columns, and every row keeps them in line:
 
 | Column | Says |
 |---|---|
-| Name | the group's or the crew member's, on one line: a name longer than the column ends in an ellipsis, and the whole name is under the pointer |
-| Provider | what it burns, by its maker as above; a dash where the yard names none for it, and never the harness's own provider, which is who provides the harness, not what a use of it burns |
+| Name | a lamp, green, or hollow where the group is paused; then the group's or the crew member's name, on one line: a name longer than the column ends in an ellipsis, and the whole name is under the pointer |
+| Provider | what it burns, by its maker as above, quiet; a dash where the yard names none for it, and never the harness's own provider, which is who provides the harness, not what a use of it burns |
 | Harness | the kind's label |
 | Model | what it asks for, typed as the yard's config has it; "harness default" where its config names none |
+| (state) | `paused · limit 0` where the group is paused, its row's words quiet; empty otherwise |
 
 Where no group or crew member runs a harness kind it says so in one quiet
-line. Where the pane is too narrow for the four columns, which the window's
+line. Where the pane is too narrow for the five columns, which the window's
 least size leaves beside the list, the table scrolls sideways.
 
 It is read in two calls. `Providers` is read when the window becomes the
@@ -1126,7 +1146,8 @@ back, never once for each event. Choosing an entry asks nothing.
 While the yard is asked the pane shows what it last read with one quiet line,
 "asking the yard", or that line alone before any read; the same line stands
 over either entry. What `ProviderStatus` says stands before `Providers` has
-answered, so that "Needs you" shows at once and the blocks follow. A read that
+answered, so that what needs you shows at once, in rows of its own, and the
+providers' rows follow. A read that
 fails says so in plain words over what was last read, in no red: `Providers`
 is tried again when the view opens, and `ProviderStatus` by the next read,
 which clears the words. A yard from before `Providers` says it has no such
@@ -1136,10 +1157,10 @@ with no plans or windows and no cause but a kind that lists no models, and no
 event asks it again until the yard is read whole. A window that is not the
 operator's draws no item and asks nothing.
 
-It leaves out what comes after it: signing in, connecting a provider or fixing
-a key, any card, any write, a paused mark or windows in "Assignments", usage
-for a kind that no source of the yard reads, and sorting or filtering the
-table.
+It leaves out what comes after it: signing in again on a lost sign-in,
+connecting a provider or fixing a key, any card, any write, rows that open,
+usage windows in "Assignments", usage for a kind that no source of the yard
+reads, and sorting or filtering the tables.
 
 ## Settings
 
