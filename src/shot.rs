@@ -374,9 +374,6 @@ pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 /// no red.
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
-/// What the yard says to a screen asked of it in plain HTTP from another
-/// machine, as it words it: the `screen-refused` state's answer, a refusal
-/// of many words that stays red and has to wrap inside the card.
 /// What the yard answers `Providers` in the Providers shots, in yardr's own
 /// order of kinds: the ones the yard runs with their groups and crew, each
 /// use with the provider it burns, the makers of those words, and the rest
@@ -425,6 +422,9 @@ fn providers_shot() -> String {
     .to_string()
 }
 
+/// What the yard says to a screen asked of it in plain HTTP from another
+/// machine, as it words it: the `screen-refused` state's answer, a refusal
+/// of many words that stays red and has to wrap inside the card.
 const SCREEN_REFUSAL: &str = "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm).";
 
 /// The mail the `held-message`, `delivered-message` and `hook-message`
