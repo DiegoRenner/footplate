@@ -1522,7 +1522,7 @@ impl Render for Footplate {
             }
             // The Providers view stands where the list and the conversation
             // do, for a yard that answers: its own list column, with the
-            // two entries, and the chosen entry's sheet beside it.
+            // two entries, and the chosen entry's pane beside it.
             (None, Some(model)) if self.providers_shown() => {
                 let entries = self.providers_list(model, palette, cx);
                 root.child(self.column(entries, palette, top, window, cx))
@@ -21536,7 +21536,9 @@ yardr.dev
              "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
             {"kind": "codex", "label": "Codex", "provider": "OpenAI",
              "in_use": true,
-             "groups": [{"name": "workers", "model": "", "provider": "codex"}], "crew": [],
+             "groups": [{"name": "workers", "model": "", "provider": "codex"},
+                        {"name": "yardr-design-visual-designers-of-the-west-yard",
+                         "model": "", "provider": "codex"}], "crew": [],
              "models": models, "models_unknown": unknown},
             {"kind": "opencode", "label": "opencode", "provider": "", "in_use": true,
              "groups": [
@@ -21800,7 +21802,8 @@ yardr.dev
 
     /// The view stands in place of the list and the conversation, as the
     /// modes do: a list column of two entries, "Providers" chosen, and its
-    /// sheet beside it. The sheet lists, for what the yard last read: what
+    /// pane beside it to the window's right edge, as Decide's Grants stands,
+    /// with a plain head and no way back or foot of its own. The pane lists, for what the yard last read: what
     /// needs the person first, a block for each provider that a kind in use
     /// reaches, in the order its first kind comes, headed by the provider's
     /// maker, each kind that reaches it with the models its agent lists or
@@ -21820,7 +21823,7 @@ yardr.dev
             providers_of(&view, cx).is_some()
         });
         assert!(!providers_open(&view, cx));
-        assert!(!drawn(cx, "providers sheet"));
+        assert!(!drawn(cx, "providers content"));
         assert!(!drawn(cx, "providers rows"));
 
         click_on(cx, "providers tile");
@@ -21833,8 +21836,12 @@ yardr.dev
             })
         });
         assert!(providers_open(&view, cx));
-        assert!(drawn(cx, "providers sheet"));
+        assert!(drawn(cx, "providers content"));
         assert!(drawn(cx, "providers head"));
+        // A mode's pane: its head is only the entry's name, with no way back
+        // beside it, and no foot or other control of its own.
+        assert!(!drawn(cx, "providers back"));
+        assert!(!drawn(cx, "keys hint providers"));
         // Nothing of the settings stands with it, and no notice of a read
         // that failed: the line of asking was there while the read was out,
         // and `drawn` cannot say it went, so the model does.
@@ -21846,16 +21853,35 @@ yardr.dev
         assert!(drawn(cx, "providers rows"));
         assert!(drawn(cx, "providers entry providers"));
         assert!(drawn(cx, "providers entry assignments"));
-        let (rail, entries, providers_entry_row, assignments_entry_row, sheet) = (
+        let (rail, entries, providers_entry_row, assignments_entry_row, sheet, head, pane) = (
             bounds_of(cx, "rail"),
             bounds_of(cx, "providers rows"),
             bounds_of(cx, "providers entry providers"),
             bounds_of(cx, "providers entry assignments"),
-            bounds_of(cx, "providers sheet"),
+            bounds_of(cx, "providers content"),
+            bounds_of(cx, "providers head"),
+            bounds_of(cx, "providers pane"),
         );
         assert!(
             rail.right() <= entries.left() + px(1.) && entries.right() <= sheet.left() + px(1.),
             "the view is out of order: {rail:?} {entries:?} {sheet:?}"
+        );
+        // The pane runs from the list column to the window's right edge and
+        // from its top to its foot, with no margin of the side colour: its
+        // body is as wide as it is, under the head.
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(
+            (sheet.right() - window.width).abs() < px(1.)
+                && sheet.left() <= entries.right() + px(1.)
+                && sheet.top() <= px(1.)
+                && (sheet.bottom() - window.height).abs() < px(1.),
+            "the pane does not fill the window's right: {sheet:?} in {window:?}"
+        );
+        assert!(
+            (pane.left() - sheet.left()).abs() < px(1.)
+                && (pane.right() - sheet.right()).abs() < px(1.)
+                && head.bottom() <= pane.top() + px(1.),
+            "the body is not the pane's width under its head: {pane:?} {head:?} {sheet:?}"
         );
         assert!(
             entries.left() <= providers_entry_row.left()
@@ -21901,7 +21927,7 @@ yardr.dev
         assert!(drawn(cx, "providers idle"));
         // Who runs a kind is the other entry's: no row of it is drawn here,
         // in a window that never drew that entry.
-        assert!(!drawn(cx, "providers assignments"));
+        assert!(!drawn(cx, "providers assignments groups"));
         assert!(!drawn(cx, "providers assignment claude builders"));
         assert!(!drawn(cx, "providers assignment claude yardmaster"));
         let (needs, anthropic, openai, idle) = (
@@ -21916,19 +21942,29 @@ yardr.dev
                 && openai.bottom() <= idle.top(),
             "the pane is out of order: {needs:?} {anthropic:?} {openai:?} {idle:?}"
         );
-        // A kind's lines stand in its block, its models under the label.
-        let (claude, claude_models) = (
+        // A kind is a row in its block: its label at the left in a column
+        // of its own and its models beside it, on the label's line, and the
+        // models of every kind start in one column.
+        let (claude, claude_label, claude_models, codex_label, codex_models) = (
             bounds_of(cx, "providers kind claude"),
+            bounds_of(cx, "providers kind label claude"),
             bounds_of(cx, "providers models claude"),
+            bounds_of(cx, "providers kind label codex"),
+            bounds_of(cx, "providers models codex"),
         );
         assert!(
             anthropic.top() <= claude.top() && claude.bottom() <= anthropic.bottom(),
             "the kind leaves its block: {claude:?} {anthropic:?}"
         );
         assert!(
-            claude.top() <= claude_models.top() && claude_models.bottom() <= claude.bottom(),
-            "the models leave their kind: {claude_models:?} {claude:?}"
+            claude_label.right() <= claude_models.left()
+                && claude_models.top() < claude_label.bottom()
+                && claude_label.top() < claude_models.bottom()
+                && claude_models.right() <= claude.right() + px(1.),
+            "the models are not beside the label: {claude_models:?} {claude_label:?}"
         );
+        assert_eq!(claude_label.size.width, codex_label.size.width);
+        assert_eq!(claude_models.left(), codex_models.left());
 
         // Where the yard says every kind in use lists its models, nothing
         // needs the person: the first section and the entry's dot are not
@@ -21949,9 +21985,11 @@ yardr.dev
     }
 
     /// The "Providers" entry shows what the yard's status says of each
-    /// provider under its head and above its kinds: its plan, a line for each
-    /// usage window and when the yard last told of it, or the yard's words
-    /// for why the provider gave none. A kind that two providers' blocks both
+    /// provider above its kinds: one head line with the provider's name, its
+    /// plan and, at the right, when the yard last told of it, then a row for
+    /// each usage window with its label, a bar of its percent and its reset
+    /// at the right; or, where the source could not read it, "usage not
+    /// read", with the source's words behind the pointer. A kind that two providers' blocks both
     /// hold does not repeat a provider's row, and a kind that no source reads
     /// the limits of says so under its models, which is no reason to need the
     /// person.
@@ -21990,46 +22028,79 @@ yardr.dev
         assert!(!drawn(cx, "providers needs"));
         assert!(!drawn(cx, "providers status notice"));
 
-        // Anthropic's block: the plan, then the two windows, then when it was
-        // told, in a column under the head and above the kinds.
-        let (block, limits, plan, five, weekly, as_of, claude) = (
+        // Anthropic's block has the one answer, so its head line is the
+        // block's: the name, the plan beside it and when it was told at the
+        // right, then the two windows, above the kinds.
+        let (block, limits, head, plan, as_of, five, weekly, claude) = (
             bounds_of(cx, "providers block Anthropic"),
             bounds_of(cx, "providers limits claude 0"),
+            bounds_of(cx, "providers head claude 0"),
             bounds_of(cx, "providers plan claude 0"),
+            bounds_of(cx, "providers as of claude 0"),
             bounds_of(cx, "providers window claude 0 0"),
             bounds_of(cx, "providers window claude 0 1"),
-            bounds_of(cx, "providers as of claude 0"),
             bounds_of(cx, "providers kind claude"),
         );
         assert!(
-            block.top() <= limits.top() && limits.bottom() <= claude.top() + px(1.),
-            "the windows are not between the head and the kinds: {block:?} {limits:?} {claude:?}"
+            (block.top() - limits.top()).abs() < px(1.) && limits.bottom() <= claude.top() + px(1.),
+            "the head and windows do not open the block: {block:?} {limits:?} {claude:?}"
+        );
+        for part in [plan, as_of] {
+            assert!(
+                head.top() <= part.top() && part.bottom() <= head.bottom() + px(1.),
+                "{part:?} is not on the head line {head:?}"
+            );
+        }
+        assert!(
+            head.left() < plan.left()
+                && plan.right() < as_of.left()
+                && (as_of.right() - head.right()).abs() < px(1.),
+            "the head line is not name, plan, then as of at the right: {plan:?} {as_of:?} {head:?}"
         );
         assert!(
-            limits.top() <= plan.top()
-                && plan.bottom() <= five.top() + px(1.)
-                && five.bottom() <= weekly.top() + px(1.)
-                && weekly.bottom() <= as_of.top() + px(1.)
-                && as_of.bottom() <= limits.bottom() + px(1.),
-            "the lines are out of order: {plan:?} {five:?} {weekly:?} {as_of:?} in {limits:?}"
+            head.bottom() <= five.top() + px(1.) && five.bottom() <= weekly.top() + px(1.),
+            "the windows are not under the head in turn: {head:?} {five:?} {weekly:?}"
         );
+        // Each window has its bar, the bars in one column, and the windows
+        // run to the block's right, where their resets stand.
+        let (five_bar, weekly_bar) = (
+            bounds_of(cx, "providers window claude 0 0 bar"),
+            bounds_of(cx, "providers window claude 0 1 bar"),
+        );
+        assert_eq!(five_bar.left(), weekly_bar.left());
+        assert_eq!(five_bar.size.width, weekly_bar.size.width);
+        assert!(
+            five.left() < five_bar.left()
+                && five_bar.top() >= five.top()
+                && five_bar.bottom() <= five.bottom() + px(1.)
+                && five_bar.size.height < five.size.height,
+            "the bar is not a quiet measure in its row: {five_bar:?} {five:?}"
+        );
+        assert!((five.right() - block.right()).abs() < px(1.));
         // Opencode burns Claude too and stands in the block, and the row is
         // the provider's, shown once: a second would be drawn as `1`.
         assert!(!drawn(cx, "providers limits claude 1"));
-        // OpenAI's block has the words the source gave for Codex and no
-        // windows, and the time they were told.
-        let (openai, codex) = (
+        // OpenAI's block: Codex's read failed, so the head line with when it
+        // was told and "usage not read" under it, and no plan or window.
+        let (openai, codex, unread) = (
             bounds_of(cx, "providers block OpenAI"),
             bounds_of(cx, "providers limits codex 0"),
+            bounds_of(cx, "providers unknown codex 0"),
         );
         assert!(
             openai.top() <= codex.top() && codex.bottom() <= openai.bottom(),
             "the answer leaves its block: {codex:?} {openai:?}"
         );
-        assert!(drawn(cx, "providers unknown codex 0"));
+        assert!(bounds_of(cx, "providers head codex 0").bottom() <= unread.top() + px(1.));
         assert!(drawn(cx, "providers as of codex 0"));
         assert!(!drawn(cx, "providers plan codex 0"));
         assert!(!drawn(cx, "providers window codex 0 0"));
+        // The source's words are one line's tooltip, not lines of the block:
+        // it is one line high.
+        assert!(
+            unread.size.height < five.size.height * 1.5,
+            "the failed read is more than a line: {unread:?}"
+        );
         // Anthropic's block is above OpenAI's, as it was.
         assert!(block.bottom() <= openai.top() + px(1.));
 
@@ -22293,12 +22364,13 @@ yardr.dev
         assert_eq!(yard.asked("Providers").len(), 2);
     }
 
-    /// The other entry is the table of what is assigned: a row for each
-    /// group, then for each crew member, that runs a harness kind, under a
-    /// head, with its name, what it is, the provider it burns by its maker,
-    /// its harness and its model; the entry chosen stays chosen where the
-    /// view is shut and opened again; and a yard that runs no kind has the
-    /// one quiet line.
+    /// The other entry is what is assigned: the groups, then the crew
+    /// members, that run a harness kind, each part under its head ("Groups",
+    /// "Crew") and the columns' names, a row each with its name (on one
+    /// line, however long), the provider it burns by its maker, its harness
+    /// and its model; the entry chosen stays chosen where the view is shut
+    /// and opened again; and a yard that runs no kind has the one quiet
+    /// line.
     #[gpui::test]
     fn the_providers_assignments_list_each_group_and_crew_member_with_its_provider_harness_and_model(
         cx: &mut TestAppContext,
@@ -22317,40 +22389,79 @@ yardr.dev
             })
         });
         assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
-        assert!(!drawn(cx, "providers assignments"));
+        assert!(!drawn(cx, "providers assignments groups"));
 
         // A press on the second entry chooses it and shows its table.
         click_on(cx, "providers entry assignments");
         assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
         assert!(providers_open(&view, cx));
-        assert!(drawn(cx, "providers assignments"));
-        assert!(drawn(cx, "providers assignments head"));
-        let rows = [
+        assert!(drawn(cx, "providers assignments groups"));
+        assert!(drawn(cx, "providers assignments crew"));
+        assert!(drawn(cx, "providers assignments head groups"));
+        assert!(drawn(cx, "providers assignments head crew"));
+        let long = "yardr-design-visual-designers-of-the-west-yard";
+        let groups = [
             ("claude", "builders"),
             ("codex", "workers"),
+            ("codex", long),
             ("opencode", "sonnet-reviewers"),
             ("opencode", "gpt-reviewers"),
-            ("claude", "yardmaster"),
         ];
-        for (kind, name) in rows {
+        let crew = [("claude", "yardmaster")];
+        let rows: Vec<(&str, &str)> = groups.iter().chain(&crew).copied().collect();
+        for &(kind, name) in &rows {
             assert!(drawn(cx, &format!("providers assignment {kind} {name}")));
             assert!(drawn(
                 cx,
                 &format!("providers assignment {kind} {name} model")
             ));
         }
-        // Every group, the kinds in the yard's order, then every crew
-        // member, each in a row of its own under the head.
-        let head = bounds_of(cx, "providers assignments head");
-        let mut last = head.bottom();
-        for (kind, name) in rows {
-            let row = bounds_of(cx, &format!("providers assignment {kind} {name}"));
-            assert!(
-                last <= row.top() + px(1.),
-                "{kind} {name} is out of order: {row:?} under {last:?}"
-            );
-            last = row.bottom();
+        // Every group, the kinds in the yard's order, in a row of its own
+        // under the Groups head, then every crew member under Crew's.
+        let (groups_part, crew_part) = (
+            bounds_of(cx, "providers assignments groups"),
+            bounds_of(cx, "providers assignments crew"),
+        );
+        assert!(groups_part.bottom() <= crew_part.top() + px(1.));
+        for (head, part) in [
+            ("providers assignments head groups", &groups[..]),
+            ("providers assignments head crew", &crew[..]),
+        ] {
+            let mut last = bounds_of(cx, head).bottom();
+            for &(kind, name) in part {
+                let row = bounds_of(cx, &format!("providers assignment {kind} {name}"));
+                assert!(
+                    last <= row.top() + px(1.),
+                    "{kind} {name} is out of order: {row:?} under {last:?}"
+                );
+                last = row.bottom();
+            }
         }
+        // A name never wraps: the longest is one line, as high as a short
+        // one's row, and its cell keeps its width.
+        let (short_row, long_row, short_name, long_name) = (
+            bounds_of(cx, "providers assignment codex workers"),
+            bounds_of(cx, &format!("providers assignment codex {long}")),
+            bounds_of(cx, "providers assignment codex workers name"),
+            bounds_of(cx, &format!("providers assignment codex {long} name")),
+        );
+        assert_eq!(long_row.size.height, short_row.size.height);
+        assert_eq!(long_name.size.width, short_name.size.width);
+        // No column stands between the name and the provider, harness and
+        // model: the model starts where those three columns and their gaps
+        // end, in the rems the name's cell is measured in.
+        let rem = short_name.size.width / providers::NAME_WIDTH;
+        let model = bounds_of(cx, "providers assignment codex workers model");
+        let expected = short_name.left()
+            + rem
+                * (providers::NAME_WIDTH
+                    + providers::PROVIDER_WIDTH
+                    + providers::HARNESS_WIDTH
+                    + 3. * 0.5);
+        assert!(
+            (model.left() - expected).abs() < px(1.),
+            "a column stands before the model: {model:?}, not at {expected:?}"
+        );
         // Its model stands in its row, and the models line up in a column
         // down the rows.
         let (builders, builders_model) = (
@@ -22359,7 +22470,7 @@ yardr.dev
         );
         assert!(builders.left() <= builders_model.left());
         assert!(builders_model.right() <= builders.right() + px(1.));
-        for (kind, name) in rows {
+        for &(kind, name) in &rows {
             let model = bounds_of(cx, &format!("providers assignment {kind} {name} model"));
             assert_eq!(
                 model.left(),
@@ -22399,8 +22510,8 @@ yardr.dev
         click_on(cx, "providers entry assignments");
         assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
         assert!(drawn(cx, "providers assignments none"));
-        assert!(!drawn(cx, "providers assignments"));
-        assert!(!drawn(cx, "providers assignments head"));
+        assert!(!drawn(cx, "providers assignments groups"));
+        assert!(!drawn(cx, "providers assignments crew"));
     }
 
     /// While the yard is asked, the pane shows the last read with one
@@ -22453,7 +22564,7 @@ yardr.dev
         // The item is offered still, and opening the pane again tries
         // again: the notice goes with the read that follows it.
         yard.answer("Providers", &providers_answer("codex: not signed in"));
-        click_on(cx, "providers back");
+        cx.simulate_keystrokes("escape");
         assert!(!providers_open(&view, cx));
         click_on(cx, "providers tile");
         wait(cx, "the read again", |_| yard.asked("Providers").len() == 3);
@@ -22517,9 +22628,9 @@ yardr.dev
         assert!(!drawn(cx, "providers none"));
     }
 
-    /// The pane is a sheet like the settings: the window holds the keys
-    /// while it shows, esc and its back button go back, and one sheet
-    /// stands at a time. A mode opened, or a row, shuts it, and a yard
+    /// The view holds the keys as the settings do, though it has no way
+    /// back of its own: the window holds the keys while it shows, esc and
+    /// the rail's item go back, and one sheet stands at a time. A mode opened, or a row, shuts it, and a yard
     /// that goes away does too, and does not bring it back.
     #[gpui::test]
     fn the_providers_pane_holds_the_keys_and_shuts_as_the_settings_do(cx: &mut TestAppContext) {
@@ -22588,13 +22699,6 @@ yardr.dev
                 .and_then(|m| m.selected().cloned())),
             row
         );
-        // Its foot opens the cheatsheet of its own keys, which esc shuts
-        // before it shuts the pane.
-        click_on(cx, "keys hint providers");
-        assert!(view.read_with(cx, |v, _| v.show_keys));
-        cx.simulate_keystrokes("escape");
-        assert!(view.read_with(cx, |v, _| !v.show_keys));
-        assert!(providers_open(&view, cx));
         cx.simulate_keystrokes("escape");
         assert!(!providers_open(&view, cx));
         cx.simulate_input("lt");
@@ -22606,7 +22710,7 @@ yardr.dev
         click_on(cx, "providers tile");
         assert!(!providers_open(&view, cx));
         click_on(cx, "providers tile");
-        click_on(cx, "providers back");
+        cx.simulate_keystrokes("escape");
         assert!(!providers_open(&view, cx));
 
         // One sheet stands at a time, whichever opens last.

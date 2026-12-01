@@ -3,14 +3,15 @@
 //! of its providers as `ProviderStatus` does, read only. The item is a word at
 //! the rail's foot with one mark, a dot where something needs the person. The
 //! view is built as the modes are: a list column of two entries and the chosen
-//! entry's sheet beside it, in the settings' place. "Providers" is what is
+//! entry's pane beside it, to the window's right edge, as Decide's panes
+//! stand beside its list. "Providers" is what is
 //! available: what needs the person first (a sign-in lost, a usage window used
 //! up, a group paused, a kind whose agent lists no models), then one block for
 //! each provider that a group or crew member burns, with its plan and usage
 //! windows under its head and each kind that reaches it with the models its
 //! agent lists, and one line for the kinds not in use. "Assignments" is what
-//! is assigned: one table, a row for each group and crew member that runs a
-//! harness kind, with the provider it burns, the harness and the model. The
+//! is assigned: a table of the groups, then one of the crew members, that run
+//! a harness kind, with the provider each burns, the harness and the model. The
 //! rows are plain functions of the reads, tested with no screen; the model
 //! decides what needs the person ([`Model::providers_needing`]) and when the
 //! yard is asked.
@@ -19,14 +20,15 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    Context, Div, Focusable, FontWeight, Rgba, Stateful, Window, div, prelude::*, px, rems,
+    Context, Div, Focusable, FontWeight, Rgba, SharedString, Stateful, Window, div, prelude::*, px,
+    relative, rems,
 };
 
 use super::Footplate;
 use super::chrome::row_shell;
 use super::metrics::{RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP};
 use super::rail::RailTip;
-use super::ui::{keys_hint, small_button};
+use super::ui::shorten;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
@@ -41,6 +43,10 @@ const DEFAULT_MODEL: &str = "harness default";
 /// The one quiet line while the yard is asked, over what was read or alone.
 const ASKING: &str = "asking the yard";
 
+/// What a provider's block says where the source could not read its usage:
+/// the source's own words stand behind the pointer.
+const USAGE_NOT_READ: &str = "usage not read";
+
 /// What the Provider column says of a use that names no provider.
 const NO_PROVIDER: &str = "\u{2014}";
 
@@ -48,12 +54,34 @@ const NO_PROVIDER: &str = "\u{2014}";
 /// stand under the head's. The model takes what is left of the table, which
 /// is [`TABLE_MIN`] at the least: in a pane narrower than that, as the
 /// window's floor leaves beside the list, the table scrolls sideways and no
-/// column is crushed.
-const NAME_WIDTH: f32 = 8.;
-const IS_WIDTH: f32 = 2.5;
-const PROVIDER_WIDTH: f32 = 5.;
-const HARNESS_WIDTH: f32 = 5.5;
-const TABLE_MIN: f32 = 31.;
+/// column is crushed. The name's holds a group's name of [`NAME_CHARS`] at
+/// the body size (`yardr-design-visual-designers`, 29), at about 7.5 pixels
+/// a char as DejaVu Sans draws them, the widest face the window meets.
+pub(crate) const NAME_WIDTH: f32 = 14.;
+pub(crate) const PROVIDER_WIDTH: f32 = 5.;
+pub(crate) const HARNESS_WIDTH: f32 = 5.5;
+const TABLE_MIN: f32 = 34.5;
+
+/// How many chars of a name its cell shows before an ellipsis
+/// (`ui::shorten`): the cell never wraps, and the whole name is in its
+/// tooltip.
+const NAME_CHARS: usize = 29;
+
+/// A kind's label column under a block's head, in rems, with the models
+/// beside it: `Claude Code` at the label size, with room.
+const KIND_WIDTH: f32 = 7.;
+
+/// A usage window's row, in rems: its label (`weekly Fable`), the bar (at
+/// most [`WINDOW_BAR_WIDTH`], at least [`WINDOW_BAR_MIN`] where the pane is
+/// narrow), and the percent (`used up` at the most) after it; the reset
+/// takes the rest, at the right.
+const WINDOW_LABEL_WIDTH: f32 = 6.;
+const WINDOW_BAR_WIDTH: f32 = 8.;
+const WINDOW_BAR_MIN: f32 = 2.;
+const WINDOW_PERCENT_WIDTH: f32 = 3.5;
+
+/// The bar's height in pixels: a quiet measure, thinner than a line.
+const WINDOW_BAR_HEIGHT: f32 = 4.;
 
 /// The view's two entries: what is available and what is assigned. Which one
 /// shows is the window's, kept while it runs.
@@ -73,7 +101,7 @@ impl ProvidersEntry {
     /// The entries in the order the list has them.
     pub const ALL: [ProvidersEntry; 2] = [ProvidersEntry::Providers, ProvidersEntry::Assignments];
 
-    /// The entry's name, as its row and its sheet's head say it.
+    /// The entry's name, as its row and its pane's head say it.
     pub fn name(self) -> &'static str {
         match self {
             ProvidersEntry::Providers => "Providers",
@@ -230,8 +258,6 @@ pub(crate) fn idle(providers: &Providers) -> Vec<&ProviderKind> {
 pub(crate) struct Use<'a> {
     pub kind: &'a ProviderKind,
     pub name: &'a str,
-    /// What it is: `group` or `crew`.
-    pub is: &'static str,
     /// The provider it burns, as the yard names it (`claude`): the use's
     /// own, not the kind's, since a harness may reach several. Empty where
     /// the yard names none.
@@ -241,11 +267,10 @@ pub(crate) struct Use<'a> {
 }
 
 impl<'a> Use<'a> {
-    fn of(kind: &'a ProviderKind, used: &'a ProviderUse, is: &'static str) -> Use<'a> {
+    fn of(kind: &'a ProviderKind, used: &'a ProviderUse) -> Use<'a> {
         Use {
             kind,
             name: &used.name,
-            is,
             provider: &used.provider,
             model: &used.model,
         }
@@ -268,27 +293,30 @@ impl<'a> Use<'a> {
     }
 }
 
-/// The assignments of one read: every group, the kinds in the yard's order
-/// and each kind's groups in theirs, then every crew member the same way.
-pub(crate) fn assignments(providers: &Providers) -> Vec<Use<'_>> {
+/// The assignments of one read, in two parts: every group, the kinds in the
+/// yard's order and each kind's groups in theirs, then every crew member the
+/// same way.
+pub(crate) fn assignments(providers: &Providers) -> (Vec<Use<'_>>, Vec<Use<'_>>) {
     let groups = providers
         .kinds
         .iter()
-        .flat_map(|kind| kind.groups.iter().map(|used| Use::of(kind, used, "group")));
+        .flat_map(|kind| kind.groups.iter().map(|used| Use::of(kind, used)));
     let crew = providers
         .kinds
         .iter()
-        .flat_map(|kind| kind.crew.iter().map(|used| Use::of(kind, used, "crew")));
-    groups.chain(crew).collect()
+        .flat_map(|kind| kind.crew.iter().map(|used| Use::of(kind, used)));
+    (groups.collect(), crew.collect())
 }
 
-/// The one line of a kind in use under its label: the models its agent
-/// lists, or why it lists none, in the yard's words.
-pub(crate) fn models_line(kind: &ProviderKind) -> String {
+/// What stands beside a kind's label: the models its agent lists, joined as
+/// one line that wraps, or why it lists none, in the yard's words. The bool
+/// says which: true for the models, which are typed as the yard's config has
+/// them, false for the words.
+pub(crate) fn models_line(kind: &ProviderKind) -> (String, bool) {
     match (kind.models_unknown.is_empty(), kind.models.is_empty()) {
-        (false, _) => format!("Models: not listed ({})", kind.models_unknown),
-        (true, true) => "Models: none listed".to_string(),
-        (true, false) => format!("Models: {}", kind.models.join(", ")),
+        (false, _) => (format!("not listed ({})", kind.models_unknown), false),
+        (true, true) => ("none listed".to_string(), false),
+        (true, false) => (kind.models.join(", "), true),
     }
 }
 
@@ -347,18 +375,26 @@ pub(crate) fn unread_by_sources(status: &ProviderStatus, kind: &ProviderKind) ->
 }
 
 /// A time as the view says it, in the zone of `now`: the time of day alone
-/// where it is today's, and with its day (`12-04 09:30`) where it is not, as
-/// the window's other times are. Nothing for a time that cannot be read.
+/// where it is today's, and after the day where it is not, in the words
+/// Decide's history heads a day with (`Yesterday 09:30`, `4 Dec 01:27`).
+/// Nothing for a time that cannot be read.
 fn when<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
 where
     Tz::Offset: Display,
 {
     let zone = now.timezone();
     match DateTime::parse_from_rfc3339(at) {
-        Ok(time) if time.with_timezone(&zone).date_naive() == now.date_naive() => {
-            model::clock_time(at, &zone)
+        Ok(time) => {
+            let day = time.with_timezone(&zone).date_naive();
+            let clock = model::clock_time(at, &zone);
+            match day == now.date_naive() {
+                true => clock,
+                false => format!(
+                    "{} {clock}",
+                    model::decided_day(Some(day), now.date_naive())
+                ),
+            }
         }
-        Ok(_) => model::clock(at, &zone),
         Err(_) => String::new(),
     }
 }
@@ -391,36 +427,69 @@ fn used_percent(window: &LimitWindow) -> Option<u32> {
     })
 }
 
-/// One usage window as its line says it: its label, and the model after it
-/// where it counts for one alone, then `46% · resets 14:30`, or `used up ·
-/// until 14:30` while it is used up and the reset is ahead. What the provider
-/// does not say is left out: a window with no percent says its reset alone,
-/// and one with neither is its label.
-pub(crate) fn window_line<Tz: TimeZone>(window: &LimitWindow, now: &DateTime<Tz>) -> String
+/// One usage window as its row says it, in four parts: the label (with the
+/// model after it where the window counts for one alone), how far it is used
+/// as a whole percent where the provider says, whether it is used up, and
+/// the reset's words.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WindowRow {
+    pub label: String,
+    pub percent: Option<u32>,
+    pub used_up: bool,
+    /// `resets 14:30`, or `until 14:30` while it is used up; empty where
+    /// the provider names no reset.
+    pub reset: String,
+}
+
+impl WindowRow {
+    /// What stands after the bar: the percent, or `used up`.
+    pub fn amount(&self) -> String {
+        match (self.used_up, self.percent) {
+            (true, _) => "used up".to_string(),
+            (false, Some(percent)) => format!("{percent}%"),
+            (false, None) => String::new(),
+        }
+    }
+
+    /// How much of the bar is filled, from 0 to 1: all of it while used
+    /// up, none where there is no percent.
+    pub fn filled(&self) -> f32 {
+        match (self.used_up, self.percent) {
+            (true, _) => 1.,
+            (false, Some(percent)) => percent.min(100) as f32 / 100.,
+            (false, None) => 0.,
+        }
+    }
+}
+
+/// A usage window's row. What the provider does not say is left out: a
+/// window with no percent has no bar and says its reset alone, and one with
+/// neither is its label.
+pub(crate) fn window_row<Tz: TimeZone>(window: &LimitWindow, now: &DateTime<Tz>) -> WindowRow
 where
     Tz::Offset: Display,
 {
-    let mut line = window.label.clone();
-    if !window.model.is_empty() {
-        line.push(' ');
-        line.push_str(&window.model);
-    }
+    let label = match window.model.is_empty() {
+        true => window.label.clone(),
+        false => format!("{} {}", window.label, window.model),
+    };
     let reset = when(&window.resets_at, now);
-    if model::window_used_up(window, &now.with_timezone(&Utc)) {
-        line.push_str(&format!(" used up · until {reset}"));
-    } else {
-        if let Some(percent) = used_percent(window) {
-            line.push_str(&format!(" {percent}%"));
-        }
-        if !reset.is_empty() {
-            line.push_str(&format!(" · resets {reset}"));
-        }
+    let used_up = model::window_used_up(window, &now.with_timezone(&Utc));
+    let reset = match (used_up, reset.is_empty()) {
+        (_, true) => String::new(),
+        (true, false) => format!("until {reset}"),
+        (false, false) => format!("resets {reset}"),
+    };
+    WindowRow {
+        label: label.trim().to_string(),
+        percent: used_percent(window),
+        used_up,
+        reset,
     }
-    line.trim().to_string()
 }
 
-/// The meta line under a provider's windows: when the yard last told of
-/// them. That is `at`, when the answer last changed, which for a provider
+/// The meta words at the right of a provider's head line: when the yard
+/// last told of its windows. That is `at`, when the answer last changed, which for a provider
 /// that stays quiet is long ago and is not when it was last read, so it says
 /// "as of" and not "read".
 pub(crate) fn as_of_line<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
@@ -516,13 +585,17 @@ fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
     meta_line(words, palette).debug_selector(move || selector.to_string())
 }
 
-/// One provider's answer under its block's head: its plan, then a line for
-/// each usage window (in the accent text where one is used up, which is
-/// something that needs the person), or the yard's words for why the provider
-/// gave none, then when the yard last told of it. `at` is the answer's place
+/// One provider's answer: its head line, then a row for each usage window,
+/// or one quiet line where its read failed. The head line names it, says
+/// its plan beside the name and, at the right in the meta type, when the
+/// yard last told of it. `name` is what stands first on that line: the
+/// block's head where the block has this answer alone, so that the block has
+/// one head and not two, and the login it is of where the block has several
+/// (the section head then names the provider). `at` is the answer's place
 /// among the block's, which the debug selectors name it by.
 fn limits_rows<Tz: TimeZone>(
     row: &ProviderLimits,
+    name: Div,
     at: usize,
     now: &DateTime<Tz>,
     palette: Palette,
@@ -532,6 +605,32 @@ where
 {
     let word = row.provider.clone();
     let named = |what: &'static str| format!("providers {what} {word} {at}");
+    let plan = row.plan.clone();
+    let as_of = as_of_line(&row.at, now);
+    let head = div()
+        .debug_selector({
+            let selector = named("head");
+            move || selector.clone()
+        })
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .child(name)
+        .children((!plan.is_empty()).then(|| {
+            let selector = named("plan");
+            div()
+                .debug_selector(move || selector.clone())
+                .text_size(rems(TYPE_BODY))
+                .text_color(palette.faint)
+                .child(plan)
+        }))
+        .child(div().flex_1())
+        .children((!as_of.is_empty()).then(|| {
+            let selector = named("as of");
+            meta_line(as_of, palette)
+                .flex_none()
+                .debug_selector(move || selector.clone())
+        }));
     let mut column = div()
         .debug_selector({
             let selector = named("limits");
@@ -539,43 +638,104 @@ where
         })
         .flex()
         .flex_col()
-        .gap_1();
-    if !row.plan.is_empty() {
-        let selector = named("plan");
-        column = column.child(
-            div()
-                .debug_selector(move || selector.clone())
-                .text_size(rems(TYPE_BODY))
-                .child(format!("Plan: {}", row.plan)),
-        );
-    }
+        .gap_1()
+        .child(head);
+    // A failed read: the person's words, and the source's whole behind the
+    // pointer, as they came. They are not read for a cause.
     if !row.unknown.is_empty() {
         let selector = named("unknown");
+        let words = row.unknown.clone();
         column = column.child(
-            meta_line(row.unknown.clone(), palette).debug_selector(move || selector.clone()),
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
+                .child(USAGE_NOT_READ),
         );
     }
     for (n, window) in row.windows.iter().enumerate() {
-        let line = window_line(window, now);
-        if line.is_empty() {
+        let shown = window_row(window, now);
+        if shown.label.is_empty() && shown.percent.is_none() && shown.reset.is_empty() {
             continue;
         }
-        let used_up = model::window_used_up(window, &now.with_timezone(&Utc));
-        let selector = format!("{} {n}", named("window"));
-        column = column.child(
-            div()
-                .debug_selector(move || selector.clone())
-                .text_size(rems(TYPE_BODY))
-                .when(used_up, |el| el.text_color(palette.text_accent))
-                .child(line),
-        );
-    }
-    let as_of = as_of_line(&row.at, now);
-    if !as_of.is_empty() {
-        let selector = named("as of");
-        column = column.child(meta_line(as_of, palette).debug_selector(move || selector.clone()));
+        column = column.child(window_bar_row(
+            &shown,
+            format!("{} {n}", named("window")),
+            palette,
+        ));
     }
     column
+}
+
+/// A usage window drawn as a row: its label in a column of its own, a quiet
+/// bar of its percent with the percent after it, and the reset at the right.
+/// The bar's fill and words take the accent text while the window is used
+/// up, which is something that needs the person; a window with no percent
+/// has no bar.
+fn window_bar_row(shown: &WindowRow, selector: String, palette: Palette) -> Div {
+    let fill = match shown.used_up {
+        true => palette.text_accent,
+        false => palette.faint,
+    };
+    let bar_selector = format!("{selector} bar");
+    // The bar gives way first where the pane is narrow, down to a stub.
+    let bar = div()
+        .flex_1()
+        .min_w(rems(WINDOW_BAR_MIN))
+        .max_w(rems(WINDOW_BAR_WIDTH))
+        .children(shown.percent.or(shown.used_up.then_some(100)).map(|_| {
+            div()
+                .debug_selector(move || bar_selector.clone())
+                .h(px(WINDOW_BAR_HEIGHT))
+                .w_full()
+                .rounded_full()
+                .bg(palette.line)
+                .child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .bg(fill)
+                        .w(relative(shown.filled())),
+                )
+        }));
+    // Where even that leaves the reset no room, as at the window's floor,
+    // it wraps to a line of its own, still at the right.
+    div()
+        .debug_selector(move || selector.clone())
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_2()
+        .text_size(rems(TYPE_BODY))
+        .child(
+            div()
+                .flex_none()
+                .w(rems(WINDOW_LABEL_WIDTH))
+                .child(shown.label.clone()),
+        )
+        .child(bar)
+        .child(
+            div()
+                .flex_none()
+                .w(rems(WINDOW_PERCENT_WIDTH))
+                .when(shown.used_up, |el| el.text_color(palette.text_accent))
+                .child(shown.amount()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_end()
+                .whitespace_nowrap()
+                .text_size(rems(TYPE_META))
+                .text_color(match shown.used_up {
+                    true => palette.text_accent,
+                    false => palette.faint,
+                })
+                .child(shown.reset.clone()),
+        )
 }
 
 impl Footplate {
@@ -732,38 +892,33 @@ impl Footplate {
             .children(entries)
     }
 
-    /// The chosen entry's sheet, beside the list column: the head with its
-    /// way back and the entry's name, then what the yard last read of its
-    /// providers as the entry shows it, as one column that scrolls. It
-    /// starts at the window's top as a mode's pane does, its head in the
-    /// title bar's strip: the column beside it has the band that keeps the
-    /// traffic lights clear.
+    /// The chosen entry's pane, beside the list column and to the window's
+    /// right edge, as a mode's pane stands beside its list (Decide's
+    /// Grants): a plain head with the entry's name, then what the yard last
+    /// read of its providers as the entry shows it, as one column that
+    /// scrolls. It starts at the window's top as a mode's pane does, its
+    /// head in the title bar's strip: the column beside it has the band that
+    /// keeps the traffic lights clear. It has no way back of its own: esc,
+    /// the rail's item, the gear, a mode or a row shut the view; and no
+    /// foot.
     pub(crate) fn talk_providers(
         &self,
         model: &Model,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        // The head holds only the entry's name.
         let head = div()
             .p_3()
             .border_b_1()
             .border_color(palette.line)
             .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
+            .items_baseline()
             .child(
                 div()
                     .debug_selector(|| "providers head".to_string())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.providers_entry.name()),
-            )
-            .child(
-                small_button("back (esc)".to_string(), palette)
-                    .id("providers back")
-                    .debug_selector(|| "providers back".to_string())
-                    .flex_none()
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_providers(window, cx))),
             );
         // Each entry's body has an id of its own, so that a scroll in one is
         // not carried to the other.
@@ -804,53 +959,23 @@ impl Footplate {
         // the rail's dot says so already.
         body = match (self.providers_entry, providers) {
             (ProvidersEntry::Providers, providers) => {
-                self.providers_available(body, model, providers, palette)
+                self.providers_available(body, model, providers, palette, cx)
             }
             (ProvidersEntry::Assignments, Some(providers)) => {
                 self.providers_assigned(body, providers, palette, cx)
             }
             (ProvidersEntry::Assignments, None) => body,
         };
-        // The foot, as the settings' has it: the way back, and the
-        // cheatsheet's door.
-        let foot = div()
-            .px_4()
-            .py_2()
-            .border_t_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_row()
-            .items_baseline()
-            .gap_1()
-            .text_sm()
-            .text_color(palette.faint)
-            .child("esc goes back")
-            .child("·")
-            .child(keys_hint("keys hint providers", palette, cx));
         div()
-            .debug_selector(|| "providers sheet".to_string())
+            .debug_selector(|| "providers content".to_string())
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
-            .justify_center()
-            .bg(palette.side)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .max_w(rems(56.))
-                    .flex()
-                    .flex_col()
-                    .bg(palette.ground)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(palette.line)
-                    .child(head)
-                    .child(body)
-                    .child(foot),
-            )
+            .flex_col()
+            .children(self.reconnect_strip(palette))
+            .child(head)
+            .child(body)
     }
 
     /// The "Providers" entry's rows: what needs the person where anything
@@ -865,6 +990,7 @@ impl Footplate {
         model: &Model,
         providers: Option<&Providers>,
         palette: Palette,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let section = |words: &str, color: Rgba| {
             div()
@@ -934,8 +1060,13 @@ impl Footplate {
         }
         if let Some(providers) = providers {
             let status = model.provider_status();
+            let mono = select::mono(cx);
             for block in blocks(providers) {
                 let head = block.head().to_string();
+                let limits: Vec<&ProviderLimits> = status
+                    .iter()
+                    .flat_map(|status| block_limits(&block, status))
+                    .collect();
                 let mut column = div()
                     .debug_selector({
                         let head = head.clone();
@@ -943,52 +1074,38 @@ impl Footplate {
                     })
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(section(&head, palette.text));
-                // The plan and windows of the provider, above its kinds.
-                for (at, row) in status
-                    .iter()
-                    .flat_map(|status| block_limits(&block, status))
-                    .enumerate()
-                {
-                    column = column.child(limits_rows(row, at, &now, palette));
+                    .gap_2();
+                // One head line: where the block has one provider's answer,
+                // that answer's line is the block's head, with the plan and
+                // when it was told beside the name; where it has several (two
+                // logins of one word), the name heads the block and each
+                // answer's line names its login.
+                match &limits[..] {
+                    [row] => {
+                        column = column.child(limits_rows(
+                            row,
+                            section(&head, palette.text),
+                            0,
+                            &now,
+                            palette,
+                        ))
+                    }
+                    rows => {
+                        column = column.child(section(&head, palette.text));
+                        for (at, row) in rows.iter().enumerate() {
+                            let login = meta_line(row.login.clone(), palette);
+                            column = column.child(limits_rows(row, login, at, &now, palette));
+                        }
+                    }
                 }
                 for kind in &block.kinds {
-                    let mut one = div()
-                        .debug_selector({
-                            let name = kind.kind.clone();
-                            move || format!("providers kind {name}")
-                        })
-                        .flex()
-                        .flex_col()
-                        .gap_1();
-                    if !block.names(kind) {
-                        one = one.child(
-                            div()
-                                .text_size(rems(TYPE_LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(label(kind).to_string()),
-                        );
-                    }
-                    one = one.child(
-                        meta_line(models_line(kind), palette)
-                            .debug_selector({
-                                let name = kind.kind.clone();
-                                move || format!("providers models {name}")
-                            })
-                            .pl_3(),
-                    );
-                    if status.is_some_and(|status| unread_by_sources(status, kind)) {
-                        one = one.child(
-                            meta_line(no_usage_line(kind), palette)
-                                .debug_selector({
-                                    let name = kind.kind.clone();
-                                    move || format!("providers usage {name}")
-                                })
-                                .pl_3(),
-                        );
-                    }
-                    column = column.child(one);
+                    column = column.child(self.kind_row(
+                        kind,
+                        !block.names(kind),
+                        status.is_some_and(|status| unread_by_sources(status, kind)),
+                        mono.as_ref(),
+                        palette,
+                    ));
                 }
                 sections.push(column);
             }
@@ -1011,9 +1128,72 @@ impl Footplate {
         }))
     }
 
-    /// The "Assignments" entry's table from one read: a row for each group,
-    /// then for each crew member, that runs a harness kind, under a head of
-    /// the columns' names. Where none does, one quiet line.
+    /// One kind under a block's head, as a row: its label in a column of
+    /// its own (left out where the head names it already) and beside it the
+    /// models its agent lists, as one line that wraps, typed as the yard's
+    /// config has them, or the yard's words for why there are none. A kind
+    /// that no source reads the limits of says so under its models.
+    fn kind_row(
+        &self,
+        kind: &ProviderKind,
+        labelled: bool,
+        unread: bool,
+        mono: Option<&SharedString>,
+        palette: Palette,
+    ) -> Div {
+        let (words, listed) = models_line(kind);
+        let name = kind.kind.clone();
+        let mut models = div()
+            .debug_selector({
+                let name = name.clone();
+                move || format!("providers models {name}")
+            })
+            .text_color(palette.faint)
+            .child(words);
+        models = match (listed, mono) {
+            (false, _) => models.text_size(rems(TYPE_META)),
+            (true, Some(mono)) => models.text_size(rems(TYPE_CODE)).font_family(mono.clone()),
+            (true, None) => models.text_size(rems(TYPE_CODE)),
+        };
+        let usage = unread.then(|| {
+            meta_line(no_usage_line(kind), palette).debug_selector({
+                let name = name.clone();
+                move || format!("providers usage {name}")
+            })
+        });
+        div()
+            .debug_selector(move || format!("providers kind {name}"))
+            .flex()
+            .items_start()
+            .gap_2()
+            .when(labelled, |el| {
+                let selector = format!("providers kind label {}", kind.kind);
+                el.child(
+                    div()
+                        .debug_selector(move || selector)
+                        .flex_none()
+                        .w(rems(KIND_WIDTH))
+                        .text_size(rems(TYPE_LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label(kind).to_string()),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(models)
+                    .children(usage),
+            )
+    }
+
+    /// The "Assignments" entry from one read: the groups that run a harness
+    /// kind, then the crew members, each part under its section head with
+    /// the columns' names, and a part with no rows left out. Where none runs
+    /// one, one quiet line.
     fn providers_assigned(
         &self,
         body: Stateful<Div>,
@@ -1021,98 +1201,130 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let rows = assignments(providers);
-        if rows.is_empty() {
+        let (groups, crew) = assignments(providers);
+        if groups.is_empty() && crew.is_empty() {
             return body.child(quiet(
                 "providers assignments none",
                 "No group or crew member runs a harness kind".to_string(),
                 palette,
             ));
         }
-        // A cell of a fixed width, so that the columns line up down the
-        // rows and under the head's words.
-        let cell = |width: f32| div().flex_none().w(rems(width));
-        let head = div()
-            .debug_selector(|| "providers assignments head".to_string())
-            .flex()
-            .items_baseline()
-            .gap_2()
-            .text_size(rems(TYPE_META))
-            .text_color(palette.faint)
-            .child(cell(NAME_WIDTH).child("Name"))
-            .child(cell(IS_WIDTH).child("Is"))
-            .child(cell(PROVIDER_WIDTH).child("Provider"))
-            .child(cell(HARNESS_WIDTH).child("Harness"))
-            .child(div().flex_1().min_w_0().child("Model"));
         let mono = select::mono(cx);
-        let mut table = div()
-            .debug_selector(|| "providers assignments".to_string())
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(head);
-        for used in rows {
-            let selector = format!("providers assignment {} {}", used.kind.kind, used.name);
-            let model_selector = format!("{selector} model");
-            let default = used.model.is_empty();
-            let mut model_words = div()
-                .debug_selector(move || model_selector.clone())
+        let parts = [("Groups", "groups", groups), ("Crew", "crew", crew)];
+        body.children(
+            parts
+                .into_iter()
+                .filter(|(_, _, rows)| !rows.is_empty())
+                .enumerate()
+                .map(|(n, (words, key, rows))| {
+                    assigned_part(words, key, rows, providers, mono.as_ref(), palette)
+                        .when(n > 0, |el| {
+                            el.pt_4().border_t_1().border_color(palette.line)
+                        })
+                }),
+        )
+    }
+}
+
+/// One part of the assignments: its section head, then a table of its rows
+/// under the columns' names. The table keeps [`TABLE_MIN`] and scrolls
+/// sideways in a pane narrower than that.
+fn assigned_part(
+    words: &'static str,
+    key: &'static str,
+    rows: Vec<Use<'_>>,
+    providers: &Providers,
+    mono: Option<&SharedString>,
+    palette: Palette,
+) -> Div {
+    // A cell of a fixed width, so that the columns line up down the rows
+    // and under the head's words.
+    let cell = |width: f32| div().flex_none().w(rems(width));
+    let head = div()
+        .debug_selector(move || format!("providers assignments head {key}"))
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(cell(NAME_WIDTH).child("Name"))
+        .child(cell(PROVIDER_WIDTH).child("Provider"))
+        .child(cell(HARNESS_WIDTH).child("Harness"))
+        .child(div().flex_1().min_w_0().child("Model"));
+    let mut table = div().flex().flex_col().gap_1().child(head);
+    for used in rows {
+        let selector = format!("providers assignment {} {}", used.kind.kind, used.name);
+        let model_selector = format!("{selector} model");
+        let name_selector = format!("{selector} name");
+        let default = used.model.is_empty();
+        let mut model_words = div()
+            .debug_selector(move || model_selector.clone())
+            .text_color(palette.faint)
+            .child(used.model_words().to_string());
+        // A model is typed as the yard's config has it: the code role.
+        // The harness's default is words, in the meta.
+        model_words = match (default, mono) {
+            (true, _) => model_words.text_size(rems(TYPE_META)),
+            (false, Some(mono)) => model_words
+                .text_size(rems(TYPE_CODE))
+                .font_family(mono.clone()),
+            (false, None) => model_words.text_size(rems(TYPE_CODE)),
+        };
+        // The provider as its maker, or a dash where the use names none.
+        let provider = match used.provider_words(providers) {
+            Some(words) => cell(PROVIDER_WIDTH)
+                .text_size(rems(TYPE_BODY))
+                .child(words.to_string()),
+            None => cell(PROVIDER_WIDTH)
+                .text_size(rems(TYPE_BODY))
                 .text_color(palette.faint)
-                .child(used.model_words().to_string());
-            // A model is typed as the yard's config has it: the code role.
-            // The harness's default is words, in the meta.
-            model_words = match (default, &mono) {
-                (true, _) => model_words.text_size(rems(TYPE_META)),
-                (false, Some(mono)) => model_words
-                    .text_size(rems(TYPE_CODE))
-                    .font_family(mono.clone()),
-                (false, None) => model_words.text_size(rems(TYPE_CODE)),
-            };
-            // The provider as its maker, or a dash where the use names none.
-            let provider = match used.provider_words(providers) {
-                Some(words) => cell(PROVIDER_WIDTH)
-                    .text_size(rems(TYPE_BODY))
-                    .child(words.to_string()),
-                None => cell(PROVIDER_WIDTH)
-                    .text_size(rems(TYPE_BODY))
-                    .text_color(palette.faint)
-                    .child(NO_PROVIDER),
-            };
-            table = table.child(
-                div()
-                    .debug_selector(move || selector.clone())
-                    .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .child(
-                        cell(NAME_WIDTH)
-                            .text_size(rems(TYPE_BODY))
-                            .child(used.name.to_string()),
-                    )
-                    .child(
-                        cell(IS_WIDTH)
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(used.is),
-                    )
-                    .child(provider)
-                    .child(
-                        cell(HARNESS_WIDTH)
-                            .text_size(rems(TYPE_BODY))
-                            .child(label(used.kind).to_string()),
-                    )
-                    .child(model_words.flex_1().min_w_0()),
-            );
-        }
-        body.child(
+                .child(NO_PROVIDER),
+        };
+        // The name never wraps: past what the cell holds it ends in an
+        // ellipsis, and the whole name is under the pointer.
+        let whole = used.name.to_string();
+        let name = cell(NAME_WIDTH)
+            .id(SharedString::from(name_selector.clone()))
+            .debug_selector(move || name_selector.clone())
+            .text_size(rems(TYPE_BODY))
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .child(shorten(used.name, NAME_CHARS))
+            .tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into());
+        table = table.child(
             div()
-                .id("providers table")
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_baseline()
+                .gap_2()
+                .child(name)
+                .child(provider)
+                .child(
+                    cell(HARNESS_WIDTH)
+                        .text_size(rems(TYPE_BODY))
+                        .child(label(used.kind).to_string()),
+                )
+                .child(model_words.flex_1().min_w_0()),
+        );
+    }
+    let section = div()
+        .text_size(rems(TYPE_SECTION))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(words);
+    div()
+        .debug_selector(move || format!("providers assignments {key}"))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(section)
+        .child(
+            div()
+                .id(SharedString::from(format!("providers table {key}")))
                 .flex()
                 .flex_none()
                 .overflow_x_scroll()
                 .child(table.flex_1().min_w(rems(TABLE_MIN))),
         )
-    }
 }
 
 #[cfg(test)]
@@ -1350,62 +1562,79 @@ mod tests {
             ],
             providers: vec![maker("claude", "Anthropic")],
         };
-        let listed = assignments(&providers);
-        let rows: Vec<(&str, &str, &str, &str, Option<&str>)> = listed
-            .iter()
-            .map(|row| {
-                (
-                    row.kind.kind.as_str(),
-                    row.name,
-                    row.is,
-                    row.model_words(),
-                    row.provider_words(&providers),
-                )
-            })
-            .collect();
+        let (groups, crew) = assignments(&providers);
+        let rows = |listed: &[Use]| -> Vec<(String, String, String, Option<String>)> {
+            listed
+                .iter()
+                .map(|row| {
+                    (
+                        row.kind.kind.clone(),
+                        row.name.to_string(),
+                        row.model_words().to_string(),
+                        row.provider_words(&providers).map(str::to_string),
+                    )
+                })
+                .collect()
+        };
+        let row = |kind: &str, name: &str, model: &str, provider: Option<&str>| {
+            (
+                kind.to_string(),
+                name.to_string(),
+                model.to_string(),
+                provider.map(str::to_string),
+            )
+        };
         assert_eq!(
-            rows,
+            rows(&groups),
             [
-                ("claude", "builders", "group", "opus", Some("Anthropic")),
-                (
-                    "claude",
-                    "keepers",
-                    "group",
-                    "harness default",
-                    Some("Anthropic")
-                ),
-                ("codex", "workers", "group", "harness default", None),
-                (
+                row("claude", "builders", "opus", Some("Anthropic")),
+                row("claude", "keepers", "harness default", Some("Anthropic")),
+                row("codex", "workers", "harness default", None),
+                row(
                     "opencode",
                     "sonnet-reviewers",
-                    "group",
                     "anthropic/sonnet",
                     Some("Anthropic")
                 ),
-                ("claude", "yardmaster", "crew", "sonnet", Some("Anthropic")),
-                ("opencode", "signalman", "crew", "harness default", None),
             ]
         );
-        // A yard that runs nothing has no row.
-        assert!(assignments(&Providers::default()).is_empty());
+        assert_eq!(
+            rows(&crew),
+            [
+                row("claude", "yardmaster", "sonnet", Some("Anthropic")),
+                row("opencode", "signalman", "harness default", None),
+            ]
+        );
+        // A yard that runs nothing has no row in either part.
+        let none = Providers::default();
+        let (groups, crew) = assignments(&none);
+        assert!(groups.is_empty() && crew.is_empty());
         // The word as it comes where the yard's table has no maker for it.
         let bare = Providers {
             kinds: providers.kinds.clone(),
             ..Default::default()
         };
-        assert_eq!(assignments(&bare)[0].provider_words(&bare), Some("claude"));
+        assert_eq!(
+            assignments(&bare).0[0].provider_words(&bare),
+            Some("claude")
+        );
 
-        assert_eq!(models_line(&claude), "Models: fable, opus, sonnet");
-        // The agent could not list them: the yard's words, whole.
+        // The models stand beside the label as they are typed, with no
+        // word before them.
+        assert_eq!(
+            models_line(&claude),
+            ("fable, opus, sonnet".to_string(), true)
+        );
+        // The agent could not list them: the yard's words, whole, as words.
         claude.models.clear();
         claude.models_unknown = "claude: not signed in".into();
         assert_eq!(
             models_line(&claude),
-            "Models: not listed (claude: not signed in)"
+            ("not listed (claude: not signed in)".to_string(), false)
         );
         // Listed, and none: said as that.
         claude.models_unknown.clear();
-        assert_eq!(models_line(&claude), "Models: none listed");
+        assert_eq!(models_line(&claude), ("none listed".to_string(), false));
         // A yard that sent no label is named by the kind.
         assert_eq!(label(&kind("codex", "", "OpenAI", true)), "codex");
     }
@@ -1549,31 +1778,39 @@ mod tests {
 
     /// A window says its label, the one model it counts for where it counts
     /// for one, how far it is used (the provider's percent, or what it has
-    /// used of its limit) and when it resets, in today's time of day or with
-    /// its day; used up and the reset ahead, it says so and until when.
-    /// What the provider leaves out is left out, and a window never says 100
-    /// until it is used up.
+    /// used of its limit, which fills its bar) and when it resets, in today's
+    /// time of day or after its day as Decide heads a day; used up and the
+    /// reset ahead, it says so and until when, with its bar full. What the
+    /// provider leaves out is left out, and a window never says 100 until it
+    /// is used up.
     #[test]
     fn a_window_says_how_far_it_is_used_and_when_it_resets_or_that_it_is_used_up_until_then() {
         let now = noon();
-        let (today, tomorrow, earlier) = (
+        let (today, tomorrow, earlier, later) = (
             "2026-10-08T14:30:00Z",
             "2026-10-09T09:30:00Z",
             "2026-10-08T09:30:00Z",
+            "2026-12-04T01:27:00Z",
         );
         let counted = |used: f64, limit: f64| LimitWindow {
             used: Some(used),
             limit: Some(limit),
             ..window("weekly", None, tomorrow)
         };
-        let lines = |windows: Vec<LimitWindow>| -> Vec<String> {
+        let rows = |windows: Vec<LimitWindow>| -> Vec<(String, String, String)> {
             windows
                 .iter()
-                .map(|window| window_line(window, &now))
+                .map(|window| {
+                    let row = window_row(window, &now);
+                    (row.label.clone(), row.amount(), row.reset)
+                })
                 .collect()
         };
+        let row = |label: &str, amount: &str, reset: &str| {
+            (label.to_string(), amount.to_string(), reset.to_string())
+        };
         assert_eq!(
-            lines(vec![
+            rows(vec![
                 window("5h", Some(46.), today),
                 // The one model it counts for, after the label; a count
                 // is its share of the limit.
@@ -1582,6 +1819,8 @@ mod tests {
                     ..counted(38., 100.)
                 },
                 counted(38., 50.),
+                // A day further off, by its day and month, never `12-04`.
+                window("weekly", Some(61.), later),
                 // Used up while its reset is ahead.
                 window("5h", Some(100.), today),
                 LimitWindow {
@@ -1589,9 +1828,9 @@ mod tests {
                     ..counted(100., 100.)
                 },
                 // Used up and its reset gone: the answer is stale, so it
-                // says what it said.
+                // says what it said, the day before by its word.
                 window("5h", Some(100.), earlier),
-                window("5h", Some(120.), earlier),
+                window("5h", Some(120.), "2026-10-07T09:30:00Z"),
                 // Whole percents, and none says 100 that is not.
                 window("5h", Some(46.4), today),
                 window("5h", Some(46.5), today),
@@ -1602,28 +1841,38 @@ mod tests {
                 window("daily", None, ""),
             ]),
             [
-                "5h 46% · resets 14:30",
-                "weekly Fable 38% · resets 10-09 09:30",
-                "weekly 76% · resets 10-09 09:30",
-                "5h used up · until 14:30",
-                "weekly Fable used up · until 10-09 09:30",
-                "5h 100% · resets 09:30",
-                "5h 120% · resets 09:30",
-                "5h 46% · resets 14:30",
-                "5h 47% · resets 14:30",
-                "5h 99% · resets 14:30",
-                "5h · resets 14:30",
-                "5h 12%",
-                "daily",
+                row("5h", "46%", "resets 14:30"),
+                row("weekly Fable", "38%", "resets 9 Oct 09:30"),
+                row("weekly", "76%", "resets 9 Oct 09:30"),
+                row("weekly", "61%", "resets 4 Dec 01:27"),
+                row("5h", "used up", "until 14:30"),
+                row("weekly Fable", "used up", "until 9 Oct 09:30"),
+                row("5h", "100%", "resets 09:30"),
+                row("5h", "120%", "resets Yesterday 09:30"),
+                row("5h", "46%", "resets 14:30"),
+                row("5h", "47%", "resets 14:30"),
+                row("5h", "99%", "resets 14:30"),
+                row("5h", "", "resets 14:30"),
+                row("5h", "12%", ""),
+                row("daily", "", ""),
             ]
         );
+        // The bar: the percent's share, full past 100 or used up, and none
+        // to fill where there is no percent.
+        let filled = |window: LimitWindow| window_row(&window, &now).filled();
+        assert_eq!(filled(window("5h", Some(46.), today)), 0.46);
+        assert_eq!(filled(window("5h", Some(100.), today)), 1.);
+        assert_eq!(filled(window("5h", Some(120.), earlier)), 1.);
+        assert_eq!(filled(window("5h", None, today)), 0.);
+        assert!(window_row(&window("5h", Some(100.), today), &now).used_up);
+        assert!(!window_row(&window("5h", Some(100.), earlier), &now).used_up);
         // The day is the reader's, in the zone of `now`: late in the evening
         // of UTC is the next morning east of it.
         let east = chrono::FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
         let late = east.with_ymd_and_hms(2026, 10, 9, 8, 0, 0).unwrap();
         assert_eq!(
-            window_line(&window("5h", Some(46.), "2026-10-09T09:30:00Z"), &late),
-            "5h 46% · resets 15:00"
+            window_row(&window("5h", Some(46.), "2026-10-09T09:30:00Z"), &late).reset,
+            "resets 15:00"
         );
 
         // When the yard last told: how long ago, for a quiet provider as for
@@ -1682,16 +1931,16 @@ mod tests {
             };
         assert_eq!(
             words(used_up("claude", "5h", "")),
-            "Anthropic 5h: used up until 10-09 09:30"
+            "Anthropic 5h: used up until 9 Oct 09:30"
         );
         assert_eq!(
             words(used_up("claude", "weekly", "Fable")),
-            "Anthropic weekly Fable: used up until 10-09 09:30"
+            "Anthropic weekly Fable: used up until 9 Oct 09:30"
         );
         // The provider's word as it comes where the table names no maker.
         assert_eq!(
             words(used_up("moonshot", "5h", "")),
-            "moonshot 5h: used up until 10-09 09:30"
+            "moonshot 5h: used up until 9 Oct 09:30"
         );
         assert_eq!(
             words(Need::Paused {

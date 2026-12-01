@@ -380,7 +380,8 @@ const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link
 /// order of kinds: the ones the yard runs with their groups and crew, each
 /// use with the provider it burns, the makers of those words, and the rest
 /// as the yard words a kind it does not run. opencode reaches two providers
-/// and Antigravity's group names none, which the table shows as a dash.
+/// and Antigravity's group names none, which the table shows as a dash; the
+/// longest group name is the yard's own, which the Name column holds.
 fn providers_shot() -> String {
     let idle = |kind: &str, label: &str, provider: &str| {
         json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
@@ -392,7 +393,8 @@ fn providers_shot() -> String {
             {"name": "builders", "model": "opus", "provider": "claude"},
             {"name": "keepers", "model": "", "provider": "claude"},
             {"name": "reviewers", "model": "sonnet", "provider": "claude"},
-            {"name": "workers", "model": "", "provider": "claude"}],
+            {"name": "workers", "model": "", "provider": "claude"},
+            {"name": "yardr-design-visual-designers", "model": "opus", "provider": "claude"}],
          "crew": [
             {"name": "signalman", "model": "sonnet", "provider": "claude"},
             {"name": "yardmaster", "model": "opus", "provider": "claude"}],

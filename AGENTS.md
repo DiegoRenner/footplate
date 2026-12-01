@@ -272,16 +272,20 @@ The window, its state and the yard:
     `chrome.rs`'s `row_shell`, the shell of a list row, standing in a scroll
     of their own and not in `list_body`, whose handle keeps where the modes'
     lists stood and would be clamped to the top by a list of two) and the
-    chosen entry's sheet beside it (`talk_providers`, its head the entry's
-    name, with no band of its own: the column has the one). `ProvidersEntry`,
+    chosen entry's pane beside it to the window's right edge, drawn as
+    Decide's Grants is (`talk_providers`, root `providers content`: a plain
+    head with the entry's name alone; no band of its own, the column has the
+    one; no button and no foot). `ProvidersEntry`,
     kept in `Footplate::providers_entry` for the run of the window and not
     written to disk, is "Providers" (what is available: what needs the person
     first, a block for each provider that a group or crew member burns with
-    its plan and usage windows under its head and each kind that reaches it
-    and the models its agent lists or why none, and the kinds not in use on
-    one line) or "Assignments" (what is assigned: one
-    table, every group then every crew member that runs a harness kind, with
-    the provider it burns, its harness and its model). Tab moves between the
+    its plan and "as of" on its head line and its usage windows as rows with
+    a bar under it, and each kind that reaches it as a row, its label then the
+    models its agent lists in the code type or why none (`kind_row`), and the
+    kinds not in use on one line) or "Assignments" (what is assigned: the
+    groups, then the crew members, that run a harness kind, each part under
+    its head (`assigned_part`), with the provider it burns, its harness and
+    its model; the name on one line, shortened, whole in its tooltip). Tab moves between the
     two, in `step`, ahead of Build's check, since Build may stand under the
     view. The provider is the use's own, since a harness may reach several:
     `blocks` stands a kind in the block of each provider its uses burn, and
@@ -293,12 +297,15 @@ The window, its state and the yard:
     `block_limits` (which rows of the yard's `ProviderStatus` a block shows:
     a provider word's block those of the word, a maker's or a harness's
     those of the words its kinds map to through the status's own table, each
-    once), `window_line` (a window as a line, `5h 46% · resets 14:30` or
-    `5h used up · until 14:30`), `as_of_line` (`as of 5m ago`: `at` is when
+    once), `window_row` (a window's row: its label, percent, whether it is
+    used up and `resets 14:30` or `until 14:30`, drawn by `window_bar_row`),
+    `limits_rows` (an answer's head line and rows, or `usage not read` with
+    the source's words in its tooltip), `as_of_line` (`as of 5m ago`: `at` is when
     the answer last changed, not when it was read), `no_usage_line` and
     `unread_by_sources` (a kind no source reads) and `need_words` (a cause's
-    row of "Needs you"). Times are `model::clock_time` for today and
-    `model::clock` for another day, ages `model::waits`. The "Needs you"
+    row of "Needs you"). Times are `model::clock_time` for today and after
+    `model::decided_day` (Decide's day words, `4 Dec`) for another day, ages
+    `model::waits`. The "Needs you"
     section stands from the status alone, before `Providers` has answered.
     Opening the view asks `Providers` again, and with it the status; the
     other asks are the model's.

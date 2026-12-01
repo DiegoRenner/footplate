@@ -9894,7 +9894,7 @@ fn look_alike(a: &DecidedAsk, b: &DecidedAsk) -> bool {
 /// A decided day's head: `Today`, `Yesterday`, else the day and the month
 /// (`17 Oct`, with the year where it is not this one); `Earlier` for an
 /// ask whose time cannot be read.
-fn decided_day(day: Option<NaiveDate>, today: NaiveDate) -> String {
+pub(crate) fn decided_day(day: Option<NaiveDate>, today: NaiveDate) -> String {
     let Some(day) = day else {
         return "Earlier".to_string();
     };

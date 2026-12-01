@@ -526,7 +526,7 @@ its card under "Decided".
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
 | a click on "Feedback", at the rail's foot above "settings", where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| a click on "Providers", at the rail's foot above "Feedback" (above "settings" where none is offered), where the yard serves it to the operator | opens [the Providers view](#providers) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, its "back" button or another click on the item goes back |
+| a click on "Providers", at the rail's foot above "Feedback" (above "settings" where none is offered), where the yard serves it to the operator | opens [the Providers view](#providers) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc` or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
@@ -1001,16 +1001,18 @@ Where the window runs as the yard's operator, a word stands at the rail's
 foot, "Providers", above Feedback where that is offered and above the
 settings' gear where it is not. It opens an overview of who provides the
 agents that work in the open yard, built as the modes are: a list column with
-two entries, "Providers" and "Assignments", and the chosen entry's sheet
-beside it, where the conversation was. A press on an entry chooses it, and
+two entries, "Providers" and "Assignments", and the chosen entry's content
+beside it, where the conversation was. The content stands as a mode's pane
+does (Decide's Grants): from the list column to the window's right edge, a
+plain head with the entry's name, and under it a body that scrolls, with no
+button of its own or foot. A press on an entry chooses it, and
 `tab` and `shift+tab` move between the two, around the ends, without
 stepping a row of the mode under the view or shutting the view. The view opens
 on the entry last shown in this run of the window, "Providers" the first
 time; the choice is not written to the settings. The settings are across yards
 and this is one yard's, so it stands apart from them, and the two never stand
-together. It shuts as they do: `esc`, its "back" button, a press on the item
-or on the gear, a mode or a row opened, and a yard that goes away. Its foot
-says so, with "? all keys" for the cheatsheet. It only reads, and both
+together. It shuts as they do: `esc`, a press on the item or on the gear, a
+mode or a row opened, and a yard that goes away. It only reads, and both
 entries are drawn from what the yard last answered.
 
 The item carries one mark. Quiet, its word is in the faint colour, as the
@@ -1037,7 +1039,8 @@ foot, so the window's least height is 389 pixels where it was 360.
   - a window used up: `Anthropic 5h: used up until 14:30`, the provider by
     its maker as the blocks name it, the window's label (and the model after
     it where it counts for one alone) and when it resets, as a time of day
-    for today and with its day for another (`12-04 09:30`). A window is used
+    for today and after its day for another, in the words Decide's history
+    heads a day with (`Yesterday 09:30`, `4 Dec 09:30`). A window is used
     up where its provider says it is used to 100% or more, or has used all of
     its limit, and the reset it names is still ahead: one whose reset has
     passed stops counting at the next frame, before the yard tells so;
@@ -1058,46 +1061,53 @@ foot, so the window's least height is 389 pixels where it was 360.
   none of its own, in a block of its own under its label. A yard from before
   the call named providers leaves every use without one, and its kinds all
   stand so.
-  - Under the head, what the yard's store says of the provider, where it says
-    anything: the plan (`Plan: Max`), then a line for each usage window as the
-    yard last told it, and under them one quiet line saying when. A window
-    says its label, the model it counts for where it counts for one alone,
-    how far it is used and when it resets: `5h 46% · resets 14:30`,
-    `weekly Fable 38% · resets 12-04 09:30`; one that is used up says so in
-    the accent, with the reset: `5h used up · until 14:30`. What a provider
-    leaves out is left out. The quiet line is `as of 5m ago`: when the yard
-    last told of the answer, which is when it last changed, so for a provider
-    that stays quiet it is long ago, and is not when the yard last read it. A
-    provider that gave no answer shows the yard's words for why, in the same
-    quiet type, in place of its windows.
+  - The head is one line, with what the yard's store says of the provider
+    where it says anything: the name, the plan beside it (`Max`), and at the
+    right, in the quiet type, `as of 5m ago`: when the yard last told of the
+    answer, which is when it last changed, so for a provider that stays quiet
+    it is long ago, and is not when the yard last read it. Where the block
+    has two answers (two logins of one word) the name heads it alone and each
+    answer has such a line of its own, named by its login.
+  - Under the head, a row for each usage window as the yard last told it: the
+    label (and the model it counts for where it counts for one alone) in a
+    column of its own, a quiet bar of how far it is used, the percent after
+    it, and when it resets at the right (`5h` ▬ `46%` … `resets 14:30`,
+    `weekly Fable` ▬ `38%` … `resets 4 Dec 09:30`). One that is used up has
+    its bar full and its words in the accent: `used up` … `until 14:30`. What
+    a provider leaves out is left out, and a window with no percent has no
+    bar. A provider whose usage the source could not read says
+    `usage not read` in the quiet type, with the source's own words, whole,
+    under the pointer.
   - A block of a provider word shows the rows of that word; a block of a maker
     or of a harness alone, the rows of the words its kinds map to in the
     yard's own table of which source reads which kind. Each row shows once in
     a block, though two kinds of it stand there. The yard maps by kind and
     provider word alone, so a group's own login is not told apart from the
     machine's: every row of the word shows.
-  - Then each such kind by its label, and under that one line: the models its
-    agent lists, or "not listed" with the yard's words. A kind that no source
+  - Then each such kind as a row: its label in a column of its own, and
+    beside it the models its agent lists, as one line that wraps, typed as
+    the yard's config has them (`fable, opus, sonnet`), or "not listed" with
+    the yard's words, or "none listed". A kind that no source
     of the yard reads the limits of says so in one more quiet line under its
     models: `no usage reported: no source of this yard reads Codex's limits`.
     That is no reason to need you.
 - Below the blocks, one quiet line names the kinds not in use, by label.
 
-"Assignments" is what is assigned: one table with a row for each group, then
-for each crew member, that runs a harness kind, in the yard's order of kinds
-and each kind's own order. A head row names its columns, and every row keeps
-them in line:
+"Assignments" is what is assigned, in two parts: "Groups", a row for each
+group that runs a harness kind, then "Crew", a row for each crew member that
+does, each in the yard's order of kinds and each kind's own order. A part with
+no rows is left out. Each part has a head row that names its columns, and
+every row keeps them in line:
 
 | Column | Says |
 |---|---|
-| Name | the group's or the crew member's |
-| Is | `group` or `crew` |
+| Name | the group's or the crew member's, on one line: a name longer than the column ends in an ellipsis, and the whole name is under the pointer |
 | Provider | what it burns, by its maker as above; a dash where the yard names none for it, and never the harness's own provider, which is who provides the harness, not what a use of it burns |
 | Harness | the kind's label |
 | Model | what it asks for, typed as the yard's config has it; "harness default" where its config names none |
 
 Where no group or crew member runs a harness kind it says so in one quiet
-line. Where the pane is too narrow for the five columns, which the window's
+line. Where the pane is too narrow for the four columns, which the window's
 least size leaves beside the list, the table scrolls sideways.
 
 It is read in two calls. `Providers` is read when the window becomes the
@@ -1107,13 +1117,13 @@ no event, clock or refresh asks for it, and what is read stands until the next
 of those. `ProviderStatus` answers from the yard's store and runs nothing: the
 plans and windows, the groups paused and the sign-ins lost. It is read with
 `Providers`, and again on each event that changes what it says, so that both
-dots and the sheet follow the yard as it happens, with the view shut or open:
+dots and the pane follow the yard as it happens, with the view shut or open:
 a limits answer told (`limits_read`), a group set or removed, a login led, and
 a harness stopped at its login screen (`session_harness_error` of the reason
 `not_logged_in`). A burst of those reads once, and once more when that read is
 back, never once for each event. Choosing an entry asks nothing.
 
-While the yard is asked the sheet shows what it last read with one quiet line,
+While the yard is asked the pane shows what it last read with one quiet line,
 "asking the yard", or that line alone before any read; the same line stands
 over either entry. What `ProviderStatus` says stands before `Providers` has
 answered, so that "Needs you" shows at once and the blocks follow. A read that
