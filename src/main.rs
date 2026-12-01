@@ -193,8 +193,9 @@ fn main() {
             ))),
             titlebar: Some(titlebar::options(cfg!(target_os = "macos"))),
             // The 560 the list and the pane have between them, and the rail
-            // beside them: every pane keeps its size.
-            window_min_size: Some(size(px(window::WINDOW_MIN), px(360.))),
+            // beside them: every pane keeps its size. The height is what
+            // the rail's foot needs for Providers, Feedback and the gear.
+            window_min_size: Some(size(px(window::WINDOW_MIN), px(window::WINDOW_MIN_H))),
             // On Linux the taskbar's icon and name are those of the desktop
             // entry with this id, which dock_icon puts there.
             app_id: Some(NAME.into()),

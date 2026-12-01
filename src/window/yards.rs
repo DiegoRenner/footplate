@@ -94,7 +94,7 @@ impl Footplate {
             let focus = match conversation {
                 // A yard that is away draws no line to type in, but one
                 // that is reconnecting keeps its own.
-                Some(_) if !self.settings_open && (self.down.is_none() || self.reconnecting()) => {
+                Some(_) if !self.sheet_open() && (self.down.is_none() || self.reconnecting()) => {
                     self.line.focus_handle(cx)
                 }
                 _ => self.focus.clone(),

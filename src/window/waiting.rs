@@ -88,11 +88,11 @@ pub(crate) fn note_wanted(label: &str) -> String {
 
 impl Footplate {
     /// The bead whose moves are in view: a parked bead's card, or the Lines
-    /// details of a bead whose moves `BeadMoves` serves. The settings stand
-    /// where the card does, the Feedback form stands over it, and the keys
-    /// are not for moves that are not in view.
+    /// details of a bead whose moves `BeadMoves` serves. The settings and
+    /// the Providers pane stand where the card does, the Feedback form
+    /// stands over it, and the keys are not for moves that are not in view.
     pub(crate) fn waiting_card(&self) -> Option<String> {
-        if self.settings_open || self.feedback.is_some() {
+        if self.sheet_open() || self.feedback.is_some() {
             return None;
         }
         let model = self.model.as_ref()?;

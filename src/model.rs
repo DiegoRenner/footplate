@@ -18,8 +18,8 @@ use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
     CrewMember, DecidedAsk, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows, GrantGiven,
     Identity, Letter, Line, LineFilters, LineFlow, LineOutcome, LinePrompt, LineStage, Me,
-    Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, Ran, Reaction, Run, Secret, Setup,
-    SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
+    Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, Providers, Ran,
+    Reaction, Run, Secret, Setup, SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
 };
 use crate::markdown;
 use crate::select;
@@ -1245,6 +1245,13 @@ pub enum Effect {
     /// `generation` keeps an older answer from replacing the prime most
     /// recently opened.
     Prime { crew: String, generation: u64 },
+    /// `Providers`; answered to [`Model::providers_read`] or
+    /// [`Model::providers_failed`]. The yard runs its agents to answer,
+    /// which takes up to 20 seconds, so this is made only when the window
+    /// becomes the operator's, when the yard is read whole and when the
+    /// Providers pane opens. `generation` keeps an older answer from
+    /// replacing the one most recently asked for.
+    Providers { generation: u64 },
     /// `SourceGrants`; answered to [`Model::grants`].
     Grants,
     /// `Teammates`; answered to [`Model::teammates`].
@@ -1805,6 +1812,23 @@ pub struct Model {
     line_unserved: bool,
     /// A newer Line read supersedes every answer from an earlier open.
     line_generation: u64,
+    /// The yard's providers as `Providers` last answered: none where it
+    /// was not asked yet, where the yard serves no such call to this
+    /// window, and where the read failed. Read when the window becomes the
+    /// operator's, when the yard is read whole and each time the pane
+    /// opens, never by the clock and never on an event.
+    providers: Option<Providers>,
+    /// Why the read failed, in the window's words; `None` where it was
+    /// read, or the yard serves no such call here.
+    providers_notice: Option<String>,
+    /// The yard has no Providers call: one from before it. The rail's item
+    /// is not drawn, and the call is not made until the yard is read whole.
+    providers_unserved: bool,
+    /// A newer Providers read supersedes every answer from an earlier one:
+    /// each takes up to 20 seconds, and the pane may open again meanwhile.
+    providers_generation: u64,
+    /// The newest read is out and its answer has not come.
+    providers_asking: bool,
     /// What the crew drawer's Prime tab lists, as `Prime` answered it for
     /// the member it names: none where the drawer was not opened on one,
     /// where the yard serves the call to no such window, and where the
@@ -2366,6 +2390,17 @@ impl Model {
         // What Build holds proposed is the window's own, which a yard lost
         // and found does not take away.
         m.changes = self.changes.clone();
+        // What the providers last said stands while they are asked for
+        // again, so that the rail's item and its mark do not blink out on
+        // a yard found again; a former operator's window keeps none of it.
+        // The generation carries on, so that the answer to an ask of the
+        // model that is gone is still known as older.
+        if m.is_operator() {
+            m.providers = self.providers.clone();
+            m.providers_notice = self.providers_notice.clone();
+            m.providers_unserved = self.providers_unserved;
+        }
+        m.providers_generation = self.providers_generation;
         // The timetable's news and when it was last looked at carry
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
@@ -4236,6 +4271,98 @@ impl Model {
             }
             false => {
                 self.line_notice = Some(format!("the line could not be read: {err}"));
+            }
+        }
+    }
+
+    /// Whether the Providers item and pane are offered: the window runs as
+    /// the yard's operator, and the yard has not said it has no such call.
+    /// A read that failed is offered still: the pane says so, and opening
+    /// it tries again.
+    pub fn providers_offered(&self) -> bool {
+        self.is_operator() && !self.providers_unserved
+    }
+
+    /// The providers as last read: none before the first answer, where the
+    /// yard serves no such call to this window, and where the window is not
+    /// the operator's.
+    pub fn providers(&self) -> Option<&Providers> {
+        self.providers.as_ref()
+    }
+
+    /// Why the last read failed, in the window's words; `None` where it
+    /// was read, or the yard serves no such call here.
+    pub fn providers_notice(&self) -> Option<&str> {
+        self.providers_notice.as_deref()
+    }
+
+    /// Whether the newest read is out and its answer has not come.
+    pub fn providers_asking(&self) -> bool {
+        self.providers_asking
+    }
+
+    /// The kinds that need the person: for now, a kind in use whose agent
+    /// could not list its models, which is a sign-in lost or an agent that
+    /// is not there. It is the one place the rail's mark and the pane's
+    /// first section are decided, so that what else needs the person
+    /// stands here too.
+    pub fn providers_needing(&self) -> Vec<&ProviderKind> {
+        self.providers
+            .iter()
+            .flat_map(|providers| providers.kinds.iter())
+            .filter(|kind| kind.in_use && !kind.models_unknown.is_empty())
+            .collect()
+    }
+
+    /// The call for the providers, where the window is the operator's: a
+    /// read newer than any out, whose answer alone is taken. It is made
+    /// even where the yard said it has no such call, since a yard that is
+    /// read whole again may have been upgraded since; the pane is not
+    /// offered while it has said so, so its opening never asks then. Each
+    /// answer runs the yard's agents for up to 20 seconds, so only the
+    /// window's becoming the operator's, the yard's being read whole and
+    /// the pane's opening ask it, and no event, clock or refresh does.
+    pub fn ask_providers(&mut self) -> Vec<Effect> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        self.providers_generation = self.providers_generation.wrapping_add(1);
+        self.providers_asking = true;
+        vec![Effect::Providers {
+            generation: self.providers_generation,
+        }]
+    }
+
+    /// The providers as read. An answer to an older read than the newest
+    /// says nothing: it is not the yard as it is now.
+    pub fn providers_read(&mut self, generation: u64, providers: Providers) {
+        if self.providers_generation != generation {
+            return;
+        }
+        self.providers = Some(providers);
+        self.providers_notice = None;
+        self.providers_unserved = false;
+        self.providers_asking = false;
+    }
+
+    /// The providers could not be read. A yard without the call has none
+    /// to show: the item is not drawn, and no notice is raised. Anything
+    /// else is said in the pane over what was read before, which stands
+    /// since a read that did not come says nothing of the yard, and opening
+    /// the pane again tries again.
+    pub fn providers_failed(&mut self, generation: u64, err: &api::Error) {
+        if self.providers_generation != generation {
+            return;
+        }
+        self.providers_asking = false;
+        match line_too_old(err) {
+            true => {
+                self.providers = None;
+                self.providers_notice = None;
+                self.providers_unserved = true;
+            }
+            false => {
+                self.providers_notice = Some(format!("the providers could not be read: {err}"));
             }
         }
     }
@@ -8328,6 +8455,12 @@ impl Model {
                 self.telemetry = None;
                 self.telemetry_notice = None;
                 self.telemetry_read_only = false;
+                // Nor of the providers, and a read of the former
+                // operator's that is out is answered to nobody.
+                self.providers = None;
+                self.providers_notice = None;
+                self.providers_generation = self.providers_generation.wrapping_add(1);
+                self.providers_asking = false;
                 if self.is_operator() {
                     let mut effects = self.read_grants();
                     effects.push(Effect::Teammates);
@@ -8335,6 +8468,7 @@ impl Model {
                         effects.push(Effect::Pairing);
                     }
                     effects.extend(self.read_telemetry());
+                    effects.extend(self.ask_providers());
                     effects
                 } else if self.selected == Some(Selected::Grants)
                     || self.selected == Some(Selected::Teammates)
@@ -22585,6 +22719,181 @@ mod tests {
         assert!(!effects.contains(&Effect::Telemetry));
         assert!(m.is_operator());
         assert!(!m.telemetry_offered());
+    }
+
+    /// The Providers item is the operator's alone, and asks the yard only
+    /// when the window becomes the operator's, when the yard is read whole
+    /// and when its pane opens: an answer of an older ask says nothing, a
+    /// refusal that says the yard has no such call hides the item, in no
+    /// notice, and anything else is said in the pane over what was read.
+    /// What needs the person is a kind in use whose agent lists no models.
+    #[test]
+    fn providers_are_the_operator_s_and_say_which_kinds_need_the_person() {
+        let refused = |message: &str| api::Error::Refused {
+            code: "error".into(),
+            message: message.into(),
+        };
+        let kind = |kind: &str, in_use: bool, models_unknown: &str| ProviderKind {
+            kind: kind.into(),
+            label: kind.into(),
+            in_use,
+            models_unknown: models_unknown.into(),
+            ..Default::default()
+        };
+        let providers = || Providers {
+            kinds: vec![
+                // In use and listed: nothing to do.
+                ProviderKind {
+                    models: vec!["opus".into()],
+                    ..kind("claude", true, "")
+                },
+                // In use and its agent said why it lists none: the person's.
+                kind("codex", true, "codex: not signed in"),
+                // Not in use says so in the same field, and is nobody's.
+                kind("grok", false, "not in use"),
+            ],
+        };
+        let asked = |generation| vec![Effect::Providers { generation }];
+
+        // Not the operator's: not offered, asked of nothing, and nothing
+        // stands that could mark the rail.
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        assert!(!m.providers_offered());
+        assert!(m.ask_providers().is_empty());
+        assert!(!m.providers_asking());
+        assert!(m.providers_needing().is_empty());
+
+        // The operator's: offered before any read, and asking is out until
+        // its answer comes.
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        let (mut m, effects) = Model::new(state.clone(), Mode::Chat, None);
+        assert!(!effects.contains(&Effect::Providers { generation: 1 }));
+        assert!(m.providers_offered());
+        assert!(m.providers().is_none() && !m.providers_asking());
+        assert_eq!(m.ask_providers(), asked(1));
+        assert!(m.providers_asking());
+        m.providers_read(1, providers());
+        assert!(!m.providers_asking());
+        assert_eq!(m.providers().unwrap().kinds.len(), 3);
+        let needing: Vec<&str> = m
+            .providers_needing()
+            .into_iter()
+            .map(|kind| kind.kind.as_str())
+            .collect();
+        assert_eq!(needing, ["codex"]);
+
+        // An answer of an older ask than the newest says nothing, and the
+        // newest is still out until its own comes.
+        assert_eq!(m.ask_providers(), asked(2));
+        assert_eq!(m.ask_providers(), asked(3));
+        m.providers_read(2, Providers::default());
+        assert_eq!(m.providers().unwrap().kinds.len(), 3);
+        assert!(m.providers_asking());
+        m.providers_failed(2, &refused("no such method Providers"));
+        assert!(m.providers_offered() && m.providers_asking());
+
+        // A read that fails is said in the pane over what was read, which
+        // stands, and the item is offered still; the next read clears it.
+        m.providers_failed(3, &refused("the agents are busy"));
+        assert!(m.providers_offered() && !m.providers_asking());
+        assert_eq!(
+            m.providers_notice(),
+            Some("the providers could not be read: the agents are busy")
+        );
+        assert_eq!(m.providers_needing().len(), 1);
+        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert_eq!(m.ask_providers(), asked(4));
+        m.providers_read(4, providers());
+        assert_eq!(m.providers_notice(), None);
+
+        // The yard found again keeps what was read while it is asked
+        // again, and the generation goes on, so that the answer of an ask
+        // the lost model made is still the older.
+        let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
+        assert!(found.providers_offered());
+        assert_eq!(found.providers_needing().len(), 1);
+        assert_eq!(found.ask_providers(), asked(5));
+        found.providers_read(4, Providers::default());
+        assert_eq!(found.providers().unwrap().kinds.len(), 3);
+        // Not the operator's any more by the state read again: none of it.
+        let mut other = state.clone();
+        other.operator = "ada".into();
+        let (found, _) = m.resumed(other, Mode::Chat);
+        assert!(found.providers().is_none() && !found.providers_offered());
+
+        // A yard that says it has no such call: the item is not drawn, in
+        // no notice, and the read is made again only where the yard is
+        // read whole, since it may have been upgraded since. An answer
+        // makes it offered again.
+        assert_eq!(m.ask_providers(), asked(5));
+        m.providers_failed(5, &refused("no such method Providers"));
+        assert!(!m.providers_offered());
+        assert!(m.providers().is_none() && m.providers_notice().is_none());
+        assert!(m.providers_needing().is_empty());
+        assert!(m.notice.is_empty(), "{}", m.notice);
+        let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
+        assert!(!found.providers_offered());
+        assert_eq!(found.ask_providers(), asked(6));
+        found.providers_read(6, providers());
+        assert!(found.providers_offered());
+
+        // A change of operator drops what a former operator's window had
+        // and answers its read that is out to nobody, and asks where the
+        // window is the operator's still.
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        assert_eq!(m.ask_providers(), asked(1));
+        m.providers_read(1, providers());
+        assert_eq!(m.ask_providers(), asked(2));
+        let changed = event(
+            21,
+            "setting_changed",
+            "",
+            json!({"key": "operator", "value": "ada"}),
+        );
+        let effects = m.event(&changed);
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::Providers { .. }))
+        );
+        assert!(!m.providers_offered() && m.providers().is_none());
+        assert!(!m.providers_asking());
+        m.providers_read(2, providers());
+        assert!(m.providers().is_none());
+        let changed = event(
+            22,
+            "setting_changed",
+            "",
+            json!({"key": "operator", "value": "jo"}),
+        );
+        let effects = m.event(&changed);
+        let mut asking = effects.iter().filter_map(|effect| match effect {
+            Effect::Providers { generation } => Some(*generation),
+            _ => None,
+        });
+        let (Some(generation), None) = (asking.next(), asking.next()) else {
+            panic!("the new operator's window asks once: {effects:?}");
+        };
+        assert!(m.providers_offered() && m.providers_asking());
+        // The read the window asked for answers; the one of the former
+        // operator's did not.
+        m.providers_read(generation, providers());
+        assert_eq!(m.providers_needing().len(), 1);
+
+        // Nothing else asks: not the yard's other events, a bead's, nor
+        // the state's events that other reads answer to.
+        let moved = event(23, "setting_changed", "", json!({"key": "telemetry"}));
+        assert!(
+            !m.event(&moved)
+                .iter()
+                .any(|e| matches!(e, Effect::Providers { .. }))
+        );
+        assert!(
+            !m.select(Selected::Yard)
+                .iter()
+                .any(|e| matches!(e, Effect::Providers { .. }))
+        );
     }
 
     /// A refused change of the switch is read-only here, refused down the

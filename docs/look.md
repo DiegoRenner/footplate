@@ -72,8 +72,10 @@ the rail carries no reading text.
 Fixed in pixels where the frame stands fixed, in rems where the words
 in it set the size (`src/window/metrics.rs`).
 
-- The window opens at 960×640; its floor is 624×360 (560 and the
-  rail), and the rail is 64 wide with 52-wide tiles.
+- The window opens at 960×640; its floor is 624×389 (560 and the
+  rail, and the 360 the rail's foot held Feedback and the gear in, with
+  the 29 the Providers tile takes above them), and the rail is 64 wide
+  with 52-wide tiles.
 - The list is 352 wide at the usual text size, capped so the pane
   beside it keeps 290: at 960 the pane is 544, and at the floor the
   list narrows to 270 to keep the pane. A lever label and a list title

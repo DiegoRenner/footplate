@@ -992,6 +992,61 @@ pub struct PrimeInputs {
     pub depots: Vec<PrimeDepot>,
 }
 
+/// What `Providers` answers: the yard's harness kinds in its own order,
+/// one row each, with who runs the kind and the models its installed agent
+/// lists. The operator's to read, since the yard runs each kind's agent in
+/// use to list them, which takes up to 20 seconds: the window asks once
+/// when it becomes the operator's, once when the yard is read whole and
+/// once each time its pane opens, and never on an event.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Providers {
+    #[serde(default, deserialize_with = "or_default")]
+    pub kinds: Vec<ProviderKind>,
+}
+
+/// One harness kind of the yard: who provides it, which groups and crew
+/// members run it, and the models its agent lists.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderKind {
+    /// The harness kind (`claude`, `codex`, ...), as a group or a crew
+    /// member names it.
+    pub kind: String,
+    /// The harness's own display name (`Claude Code`).
+    #[serde(default)]
+    pub label: String,
+    /// Who provides the harness (`Anthropic`). Empty where it has none of
+    /// its own: a harness that brings others' models, as opencode does.
+    #[serde(default)]
+    pub provider: String,
+    /// A herdr group or a crew member runs this kind.
+    #[serde(default)]
+    pub in_use: bool,
+    #[serde(default, deserialize_with = "or_default")]
+    pub groups: Vec<ProviderUse>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub crew: Vec<ProviderUse>,
+    /// The models the installed agent offers; empty while the kind is not
+    /// in use or its agent could not list them. A yard of an earlier build
+    /// sends `null` for a kind in use whose agent could not, and that reads
+    /// as empty too.
+    #[serde(default, deserialize_with = "or_default")]
+    pub models: Vec<String>,
+    /// Why `models` is empty, in the yard's words: `not in use`,
+    /// `no model lister`, or what the agent's own listing said. Empty
+    /// where the models were listed.
+    #[serde(default)]
+    pub models_unknown: String,
+}
+
+/// A group or a crew member on a kind, with the model it asks for.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderUse {
+    pub name: String,
+    /// Empty where the harness's own default applies.
+    #[serde(default)]
+    pub model: String,
+}
+
 /// What `UninviteTeammate` filed: the run ask's new bead and the ask's
 /// seq on it. Approval, the edge-first removal and the retry are the
 /// card's built path.
@@ -4979,6 +5034,18 @@ impl Client {
         self.answer("Prime", json!({ "crew": crew }))
     }
 
+    /// The yard's harness kinds in its own order, with the groups and crew
+    /// members each is used by and the models its installed agent lists.
+    /// The operator's to read: on the socket the operator's alone, and
+    /// over the listener a device of the operator's. The yard runs the
+    /// agent of each kind in use to list its models, under a 20-second
+    /// bound, so an answer can take that long and the window asks only
+    /// when it becomes the operator's, when the yard is read whole and
+    /// when its Providers pane opens.
+    pub fn providers(&self) -> Result<Providers> {
+        self.answer("Providers", json!({}))
+    }
+
     /// Files the removal of a teammate: the run ask `user uninvite
     /// <user>` on a new bead, addressed to the yard's operator, and
     /// answers the bead and the ask's seq on it. It files the ask and
@@ -5912,6 +5979,7 @@ const READS: &[&str] = &[
     "TelemetryShow",
     "Teammates",
     "Prime",
+    "Providers",
     "DevicePairState",
     "Bead",
     "Conversation",
@@ -10274,6 +10342,80 @@ mod tests {
         assert!(matches!(
             old.client().prime("assembly"),
             Err(Error::Refused { message, .. }) if message == "no such method Prime"
+        ));
+    }
+
+    /// What the yard documents for `Providers` (docs/api.md), as its
+    /// example has it: no arguments, the kinds in the yard's order, each
+    /// with the groups and crew members on it and the models listed, or
+    /// why none were.
+    #[test]
+    fn providers_come_as_kinds_with_their_groups_crew_and_models() {
+        let yard = Yard::start();
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [
+                {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+                 "groups": [{"name": "builders", "model": "opus"}, {"name": "keepers", "model": ""}],
+                 "crew": [{"name": "yardmaster", "model": "opus"}],
+                 "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
+                {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+                 "groups": [{"name": "workers"}], "crew": [], "models": null,
+                 "models_unknown": "codex: not signed in"},
+                {"kind": "opencode", "label": "opencode", "in_use": false,
+                 "groups": [], "crew": [], "models": [], "models_unknown": "not in use"}]}}"#,
+        );
+        let providers = yard.client().providers().unwrap();
+        assert_eq!(yard.asked("Providers"), vec![json!({})]);
+        assert_eq!(providers.kinds.len(), 3);
+        let claude = &providers.kinds[0];
+        assert_eq!(
+            (claude.kind.as_str(), claude.label.as_str()),
+            ("claude", "Claude Code")
+        );
+        assert_eq!(claude.provider, "Anthropic");
+        assert!(claude.in_use);
+        assert_eq!(claude.groups[0].name, "builders");
+        assert_eq!(claude.groups[0].model, "opus");
+        // An empty model is the harness's own default.
+        assert_eq!(claude.groups[1].model, "");
+        assert_eq!(claude.crew[0].name, "yardmaster");
+        assert_eq!(claude.models, ["fable", "opus", "sonnet"]);
+        assert_eq!(claude.models_unknown, "");
+        // A kind whose agent could not list its models says why, and a
+        // use that leaves its model out has the default. The yard of an
+        // earlier build says `null` for the models of such a kind in use,
+        // which is none, with its words kept.
+        let codex = &providers.kinds[1];
+        assert_eq!(codex.models_unknown, "codex: not signed in");
+        assert!(codex.models.is_empty());
+        assert_eq!(codex.groups[0].model, "");
+        // A harness with no provider of its own, not in use.
+        let opencode = &providers.kinds[2];
+        assert_eq!(opencode.provider, "");
+        assert!(!opencode.in_use);
+        assert_eq!(opencode.models_unknown, "not in use");
+
+        // A list the yard sends as null is empty, and an answer with no
+        // kinds is none.
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [{"kind": "claude", "in_use": false, "groups": null,
+                "crew": null, "models": null}]}}"#,
+        );
+        let providers = yard.client().providers().unwrap();
+        let bare = &providers.kinds[0];
+        assert!(bare.groups.is_empty() && bare.crew.is_empty() && bare.models.is_empty());
+        assert_eq!((bare.label.as_str(), bare.provider.as_str()), ("", ""));
+        yard.answer("Providers", r#"{"result": {"kinds": null}}"#);
+        assert_eq!(yard.client().providers().unwrap(), Providers::default());
+
+        // A yard from before the call says it has no such method, which
+        // the window takes as a yard to leave alone.
+        let old = Yard::start();
+        assert!(matches!(
+            old.client().providers(),
+            Err(Error::Refused { message, .. }) if message == "no such method Providers"
         ));
     }
 

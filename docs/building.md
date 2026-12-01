@@ -284,7 +284,7 @@ worktree, after the last commit:
     scripts/shot-mac.sh <state> <light|dark> "$shot"
 
 It opens the real window on this Mac, at its usual 960 by 640 or at
-`SHOT_SIZE=<width>x<height>` (the window's floor is 624 by 360), against a
+`SHOT_SIZE=<width>x<height>` (the window's floor is 624 by 389), against a
 fake yard serving the
 state, isolated from the session it is run from (its own home and temp,
 the canned yardr), takes the picture with `screencapture` and quits it;
@@ -312,7 +312,7 @@ light; `SHOT_LOOK=dark` or `SHOT_LOOK=light` in the environment draws it
 in that look instead. `scripts/shot-mac.sh` takes the look as its second
 argument, as above, so the two scripts differ.
 `SHOT_SIZE=<width>x<height>` sets the size, which is 1280 by 800 without
-it (the window's floor is 624 by 360). `SHOT_TEXT=<11 to 20>` sets the
+it (the window's floor is 624 by 389). `SHOT_TEXT=<11 to 20>` sets the
 text size, which is 14 without it; `away`, `signedout`, `screen-hosted`,
 `page-unset`, `page-unset-many`, `mail-edge` and
 `settings-connection-edge` write their own settings, which carry no text
@@ -504,17 +504,17 @@ default flow at new, its serving picker open with a group marked),
 `build-rest` (yardr's default flow open from that tree in Build: its line of
 five stages as a track of discs, the way back from review to new, and the
 depot's other flows under it as route strips, with the yardmaster's
-conversation in the list's column; `SHOT_SIZE=624x360` shoots it without the
+conversation in the list's column; `SHOT_SIZE=624x389` shoots it without the
 column, which the floor has no room for), `build-twelve` (that pane
 with a line of twelve stages, whose runs the pane has no room for folded
 into two stops, a way on from approved to decide, and the same other
-flows; `SHOT_SIZE=624x360` shoots either at the window's floor),
+flows; `SHOT_SIZE=624x389` shoots either at the window's floor),
 `build-agent` (that five-stage line with review picked, which agents work:
 its panel under the track, its stage file folded at eight of its twelve
 lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
 stage file open in the editor, in its sheet under the line's name, with a
 bullet put in, the yardmaster's column readable beside it;
-`SHOT_SIZE=624x360` shoots either of the two at the floor),
+`SHOT_SIZE=624x389` shoots either of the two at the floor),
 `build-command` (the same line with merged picked, which a script works: its
 command whole), `build-command-edit` (that script's Edit pressed, with the
 kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
@@ -539,7 +539,14 @@ three of seven titles, and one of two depots with its rules),
 naming footplate's version and the yardr's, with its path), `about-missing`
 (that card with no yardr on the machine), `feedback` (the Feedback form open over
 the yardmaster's conversation, with a message typed, against a capture of
-this machine's that stands in for PostHog), `reactions` (the conversation with
+this machine's that stands in for PostHog), `providers` (the yardmaster's
+conversation with the rail's foot as an operator's window has it: Providers
+above Feedback's place and the gear, with its dot, since the yard's Codex
+could not list its models; `SHOT_SIZE=624x389` shoots it at the window's
+floor), `providers-pane` (that window with the Providers pane open in
+place of the list and the conversation: what needs the person first, a block
+for each provider with a kind in use, and the kinds not in use on a line),
+`reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one
 mail), `reactions-zoom`
@@ -678,6 +685,7 @@ options have no icon, so the program sees to it when it starts
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
+| `src/window/providers.rs` | the Providers item at the rail's foot and its pane, read only: what the yard's `Providers` call says of its harness kinds, who runs each and the models its agent lists, as plain functions and the sheet that draws them |
 | `src/input.rs` | the line that is typed in |
 | `src/select.rs` | a message's text, drawn as its blocks, and the selection the mouse makes in it |
 | `src/markdown.rs` | the light Markdown a text is drawn with, as plain functions: fenced and inline code, lists one level deep, headings to the third, bold and italic; the rest stays as written |

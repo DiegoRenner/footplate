@@ -323,6 +323,8 @@ pub const STATES: &[&str] = &[
     "about",
     "about-missing",
     "feedback",
+    "providers",
+    "providers-pane",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -374,6 +376,42 @@ const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link
 /// What the yard says to a screen asked of it in plain HTTP from another
 /// machine, as it words it: the `screen-refused` state's answer, a refusal
 /// of many words that stays red and has to wrap inside the card.
+/// What the yard answers `Providers` in the Providers shots, in yardr's own
+/// order of kinds: the ones the yard runs with their groups and crew, and
+/// the rest as the yard words a kind it does not run.
+fn providers_shot() -> String {
+    let idle = |kind: &str, label: &str, provider: &str| {
+        json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
+            "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
+    };
+    json!({"result": {"kinds": [
+        {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+         "groups": [
+            {"name": "builders", "model": "opus"},
+            {"name": "keepers", "model": ""},
+            {"name": "reviewers", "model": "sonnet"},
+            {"name": "workers", "model": ""}],
+         "crew": [
+            {"name": "signalman", "model": "sonnet"},
+            {"name": "yardmaster", "model": "opus"}],
+         "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
+        {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+         "groups": [{"name": "neon-reviewers", "model": "gpt-5.5"}], "crew": [],
+         "models": null, "models_unknown": "codex: not signed in"},
+        idle("grok", "Grok", "xAI"),
+        idle("kimi", "Kimi", "Moonshot"),
+        {"kind": "opencode", "label": "opencode", "provider": "", "in_use": true,
+         "groups": [{"name": "sonnet-reviewers", "model": "anthropic/sonnet"}], "crew": [],
+         "models": ["anthropic/sonnet", "ollama/qwen3", "openai/gpt-5.5"],
+         "models_unknown": ""},
+        idle("pi", "pi", ""),
+        idle("agy", "Antigravity", "Google"),
+        idle("copilot", "Copilot", "GitHub"),
+        idle("kiro", "Kiro", "AWS"),
+        idle("muse", "Muse Code", "Meta")]}})
+    .to_string()
+}
+
 const SCREEN_REFUSAL: &str = "a session's screen is taken over https only, or from the yard's own machine: this request reached the yard's listener in plain HTTP from another machine. Put the proxy or tunnel that ends TLS on the yard's machine, or Read it on the yard's machine. The device's token was sent with it and may have crossed a network in the clear: if it did, remove the device and add it again (yardr user device rm).";
 
 /// The mail the `held-message`, `delivered-message` and `hook-message`
@@ -486,8 +524,9 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
     // The feedback shot's window sends to a capture of this machine's, held
     // for the run: a press on Send in a window left up (scripts/shot-mac.sh
     // hold) goes nowhere else. The tests start none, so none polls its port
-    // for the rest of their run.
-    if state == "feedback" {
+    // for the rest of their run. The Providers shots offer Feedback beside
+    // the item, to the same capture.
+    if matches!(state.as_str(), "feedback" | "providers" | "providers-pane") {
         let _ = POSTHOG.set(Posthog::start());
     }
     // The voice shots' session is made against a stand-in for OpenAI's
@@ -1745,6 +1784,8 @@ fn populate(yard: &Yard, state: &str) {
         | "about"
         | "about-missing"
         | "feedback"
+        | "providers"
+        | "providers-pane"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -1826,6 +1867,15 @@ fn populate(yard: &Yard, state: &str) {
                     "SessionScreen",
                     &json!({"error": {"code": "error", "message": SCREEN_REFUSAL}}).to_string(),
                 );
+            }
+            // What the yard says of its providers in the Providers shots:
+            // Claude Code in use by groups and crew with its models listed,
+            // Codex in use whose agent could not list its models (which is
+            // what puts the dot on the rail's item and the first section
+            // in the pane), opencode in use with no provider of its own,
+            // and the rest not in use.
+            if matches!(state, "providers" | "providers-pane") {
+                yard.answer("Providers", &providers_shot());
             }
             // The switch the telemetry shots open on: on with the
             // install id and the next payload, off with the consent
@@ -5151,7 +5201,9 @@ mod tests {
                 | "member-pair"
                 | "about"
                 | "about-missing"
-                | "feedback" => {
+                | "feedback"
+                | "providers"
+                | "providers-pane" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");

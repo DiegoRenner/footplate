@@ -209,7 +209,7 @@ impl Footplate {
                         && self.declining.as_ref() != Some(open))
             })
         });
-        if no_line && !self.settings_open {
+        if no_line && !self.sheet_open() {
             let (handle, line, focus) =
                 (self.handle, self.line.focus_handle(cx), self.focus.clone());
             // Afterwards: the window is not to be had while a key or click
@@ -227,7 +227,7 @@ impl Footplate {
         // focus left in it by a card that approved since, or by another
         // card, would hold the keys where nothing is drawn to take them:
         // the window has them.
-        let typebacked = !self.settings_open
+        let typebacked = !self.sheet_open()
             && ask.as_ref().is_some_and(|(bead, ask)| {
                 matches!(self.card_approval(bead, *ask), Approval::TypeBack)
             });
@@ -529,10 +529,10 @@ impl Footplate {
     /// The open card's ask: the current one of a decision, or the dealt
     /// with itself.
     pub(crate) fn card(&self) -> Option<(String, u64)> {
-        // The settings stand where the card does, and the Feedback form
-        // over it: its keys are not for a card that is not in view, and
-        // the arrows in the form's rows are the form's.
-        if self.settings_open || self.feedback.is_some() {
+        // The settings and the Providers pane stand where the card does,
+        // and the Feedback form over it: its keys are not for a card that
+        // is not in view, and the arrows in the form's rows are the form's.
+        if self.sheet_open() || self.feedback.is_some() {
             return None;
         }
         self.open_ask()
@@ -2516,7 +2516,7 @@ impl Footplate {
     /// open among the decisions: its row is one step back. An asker with
     /// no conversation says so instead.
     pub(crate) fn ask_about_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_open {
+        if self.sheet_open() {
             return;
         }
         let open = self.model.as_ref().and_then(|m| {

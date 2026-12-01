@@ -41,6 +41,7 @@ mod keys;
 mod line;
 mod metrics;
 mod panel;
+mod providers;
 mod rail;
 mod screen;
 mod stagefile;
@@ -56,7 +57,7 @@ use firstrun::{FirstRun, Means};
 use keys::{APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT};
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 // The window's floor, which main.rs sets as the window's minimum.
-pub(crate) use metrics::WINDOW_MIN;
+pub(crate) use metrics::{WINDOW_MIN, WINDOW_MIN_H};
 use rail::{ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
@@ -644,6 +645,10 @@ pub struct Footplate {
     unkept: Option<String>,
     /// The settings are shown where the conversation is.
     settings_open: bool,
+    /// The Providers pane is shown where the conversation is: one yard's,
+    /// asked for when it opens, so it stands for a live yard of the
+    /// operator's alone (`providers_shown`) and never with the settings.
+    providers_open: bool,
     /// A yard in the settings, to add, to sign in or to pair again: its
     /// name, its socket or its address, which of the account's yards at
     /// the edge, a pairing's code and a sign-in's email and password as
@@ -1149,6 +1154,7 @@ impl Footplate {
             kept: None,
             unkept: None,
             settings_open: false,
+            providers_open: false,
             yard_name,
             socket,
             address,
@@ -1292,9 +1298,10 @@ impl Render for Footplate {
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // The settings stand where the card or the notices do: the keys
-            // that pick and mark read are not for what is not in view.
-            _ if self.settings_open => CONTEXT,
+            // The settings and the Providers pane stand where the card or
+            // the notices do: the keys that pick and mark read are not for
+            // what is not in view.
+            _ if self.sheet_open() => CONTEXT,
             // Nor are they for the window with an image over it: the
             // window holds the keys until it shuts.
             _ if self.image_open.is_some() => CONTEXT,
@@ -1505,6 +1512,11 @@ impl Render for Footplate {
             // sections, over whatever stood open: no rows beside them.
             (None, Some(_)) if self.settings_open => {
                 root.child(self.talk_settings(palette, top, cx))
+            }
+            // The Providers pane stands as the settings do, for a yard
+            // that answers.
+            (None, Some(model)) if self.providers_shown() => {
+                root.child(self.talk_providers(model, palette, top, cx))
             }
             // The yard answers before its first run is over: its rows are
             // there, and the first run where a conversation will be.
@@ -5259,7 +5271,7 @@ mod tests {
         let mail = "over in bead-a now";
         mails(&yard, &[mail]);
         let (view, cx) = opened(&yard, &[mail], cx);
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         assert!(drawn(cx, "text 12"));
 
         click(cx, 12, mail, 8, 1.);
@@ -9017,7 +9029,7 @@ yardr.dev
         // line, which scrolls in it: it starts at the box's top, and scrolled
         // as far as it goes its end stands in the box, so none of it is lost
         // to the card's edge.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         let card = bounds_of(cx, "screen card assembly");
         let red = bounds_now(cx, "screen refusal");
         let text = bounds_now(cx, "screen refusal text");
@@ -11333,7 +11345,7 @@ yardr.dev
         assert!(settings_open(&view, cx));
         // The narrowest window the application opens (main.rs), and a wide
         // one: the path overflows the footer at both.
-        for (wide, high) in [(WINDOW_MIN, 360.), (1200., 800.)] {
+        for (wide, high) in [(WINDOW_MIN, WINDOW_MIN_H), (1200., 800.)] {
             cx.simulate_resize(gpui::size(px(wide), px(high)));
             view.update(cx, |v, cx| {
                 v.kept = Some(long.clone());
@@ -12181,7 +12193,7 @@ yardr.dev
             view
         });
         // The narrowest window the application opens (main.rs).
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         wait(cx, "the decision", |cx| {
             to_decisions(&view, cx);
             view.read_with(cx, |v, _| {
@@ -17234,6 +17246,7 @@ yardr.dev
                     | "Teammates"
                     | "DevicePairState"
                     | "TelemetryShow"
+                    | "Providers"
                     | "Line"
             )),
             "{:?}",
@@ -17513,6 +17526,7 @@ yardr.dev
                     | "Teammates"
                     | "DevicePairState"
                     | "TelemetryShow"
+                    | "Providers"
                     | "Line"
                     | "Mail"
             )),
@@ -21481,27 +21495,96 @@ yardr.dev
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
     }
 
-    /// With feedback offered, the foot of the rail holds Feedback above the
-    /// gear, a label and no glyph, and still fits the narrowest window the
-    /// application opens under the traffic lights of a Mac, 360 pixels
-    /// high; and with none offered the foot is the gear alone.
+    /// What the yard answers `Providers` in the tests of the rail's item and
+    /// its pane: Claude Code of Anthropic in use by a group and a crew
+    /// member, its models listed; Codex of OpenAI in use by a group, whose
+    /// agent lists models for `codex_says` nothing, and for any words could
+    /// not; and Grok of xAI, not in use.
+    fn providers_answer(codex_says: &str) -> String {
+        let (models, unknown) = match codex_says.is_empty() {
+            true => (json!(["gpt-5.5"]), ""),
+            // As the yard of an earlier build answers a kind in use whose
+            // agent could not list: `null`, not `[]`.
+            false => (json!(null), codex_says),
+        };
+        json!({"result": {"kinds": [
+            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
+             "in_use": true,
+             "groups": [{"name": "builders", "model": "opus"}],
+             "crew": [{"name": "yardmaster", "model": ""}],
+             "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
+            {"kind": "codex", "label": "Codex", "provider": "OpenAI",
+             "in_use": true,
+             "groups": [{"name": "workers", "model": ""}], "crew": [],
+             "models": models, "models_unknown": unknown},
+            {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+             "groups": [], "crew": [], "models": [],
+             "models_unknown": "not in use"}]}})
+        .to_string()
+    }
+
+    /// The providers the window last read of the open yard.
+    fn providers_of(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+    ) -> Option<api::Providers> {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().and_then(|m| m.providers().cloned())
+        })
+    }
+
+    fn providers_open(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        view.read_with(cx, |v, _| v.providers_open)
+    }
+
+    /// With the yard serving `Providers`, the foot of the rail holds the
+    /// item above the gear, and Feedback, where it is offered, between
+    /// them: each a label and no glyph, and all inside the narrowest window
+    /// the application opens under the traffic lights of a Mac. The least
+    /// height was raised by what the item takes, no less, so the foot is
+    /// no tighter than it was with Feedback alone.
     #[gpui::test]
-    fn the_rail_s_foot_holds_feedback_above_the_gear_and_fits_the_narrowest_window(
+    fn the_rail_s_foot_holds_providers_and_feedback_above_the_gear_and_fits_the_narrowest_window(
         cx: &mut TestAppContext,
     ) {
         let posthog = Posthog::start();
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
         let (strip, _) = strip_stand_in();
         view.update(cx, |v, _| v.means.titlebar = Some(strip));
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
-        assert!(!drawn(cx, "feedback tile"));
-        let gear_alone = bounds_of(cx, "settings");
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
 
-        view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        let (timetable, tile, label, gear) = (
+        // With no feedback offered the foot is Providers above the gear.
+        assert!(!drawn(cx, "feedback tile"));
+        let (timetable, providers, gear_alone) = (
             bounds_of(cx, "rail timetable"),
+            bounds_of(cx, "providers tile"),
+            bounds_of(cx, "settings"),
+        );
+        assert!(
+            (providers.size.width - px(52.)).abs() < px(1.),
+            "the item is {providers:?}, not 52 wide like the others"
+        );
+        assert!(
+            timetable.bottom() <= providers.top()
+                && providers.bottom() <= gear_alone.top() + px(1.),
+            "the foot is out of order: {timetable:?} {providers:?} {gear_alone:?}"
+        );
+        assert!(
+            gear_alone.bottom() <= px(WINDOW_MIN_H),
+            "the gear is {gear_alone:?}: under the window's foot"
+        );
+
+        // With it, Feedback stands between them, and the foot still fits.
+        view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
+        let (timetable, providers, tile, label, gear) = (
+            bounds_of(cx, "rail timetable"),
+            bounds_of(cx, "providers tile"),
             bounds_of(cx, "feedback tile"),
             bounds_of(cx, "feedback tile label"),
             bounds_of(cx, "settings"),
@@ -21512,8 +21595,10 @@ yardr.dev
             "the tile is {tile:?}, not 52 wide like the others"
         );
         assert!(
-            timetable.bottom() <= tile.top() && tile.bottom() <= gear.top() + px(1.),
-            "the foot is out of order: {timetable:?} {tile:?} {gear:?}"
+            timetable.bottom() <= providers.top()
+                && providers.bottom() <= tile.top() + px(1.)
+                && tile.bottom() <= gear.top() + px(1.),
+            "the foot is out of order: {timetable:?} {providers:?} {tile:?} {gear:?}"
         );
         assert!(
             tile.left() <= label.left() && label.right() <= tile.right() + px(1.),
@@ -21523,13 +21608,408 @@ yardr.dev
             rail.left() <= tile.left() && tile.right() <= rail.right() + px(1.),
             "the tile leaves the rail: {tile:?} {rail:?}"
         );
-        // The gear has not moved for the tile above it, and the whole foot
-        // is inside the window, which is 360 high.
+        // The gear has not moved for the tiles above it, and the whole foot
+        // is inside the window, at its least height.
         assert_eq!(gear.bottom(), gear_alone.bottom());
         assert!(
-            gear.bottom() <= px(360.),
+            gear.bottom() <= px(WINDOW_MIN_H),
             "the gear is {gear:?}: under the window's foot"
         );
+        // The least height rose by what the item takes, its tile and the
+        // margin that parts it from the one above, and no less: what the
+        // foot has to spare under the gear is what it had at 360 with
+        // Feedback alone, or a little more.
+        let word_tile = providers.size.height + (tile.top() - providers.bottom()).max(px(0.));
+        assert!(
+            word_tile <= px(metrics::RAIL_WORD_TILE),
+            "the item takes {word_tile:?}, more than the {} the window's height was raised by",
+            metrics::RAIL_WORD_TILE
+        );
+        assert_eq!(WINDOW_MIN_H, 360. + metrics::RAIL_WORD_TILE);
+        assert!(
+            (providers.size.height - tile.size.height).abs() < px(1.),
+            "the two word tiles differ: {providers:?} {tile:?}"
+        );
+    }
+
+    /// The item's one mark is a dot at its corner where a kind in use
+    /// cannot list its models, and no dot where every kind in use can: it
+    /// is read again each time the pane opens, so it follows the yard.
+    #[gpui::test]
+    fn the_providers_item_carries_a_dot_where_a_kind_in_use_lists_no_models(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        // Every kind in use lists its models: the item is there, quiet.
+        yard.answer("Providers", &providers_answer(""));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        assert!(drawn(cx, "providers tile"));
+        assert!(!drawn(cx, "providers tile dot"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .model
+                .as_ref()
+                .unwrap()
+                .providers_needing()
+                .len()),
+            0
+        );
+        // Asked once, as the yard was read whole, and not again by the
+        // yard's own events or by waiting.
+        assert_eq!(yard.asked("Providers"), vec![json!({})]);
+
+        // The next read says Codex's agent lists none. Opening the pane asks
+        // again, and the dot comes up at the tile's top right.
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        click_on(cx, "providers tile");
+        wait(cx, "the pane's read", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| m.providers_needing().len() == 1)
+            })
+        });
+        assert_eq!(yard.asked("Providers"), vec![json!({}), json!({})]);
+        assert!(drawn(cx, "providers tile dot"));
+        let (tile, dot) = (
+            bounds_of(cx, "providers tile"),
+            bounds_of(cx, "providers tile dot"),
+        );
+        assert!(
+            tile.left() <= dot.left()
+                && dot.right() <= tile.right()
+                && tile.top() <= dot.top()
+                && dot.bottom() <= tile.bottom(),
+            "the dot leaves its tile: {dot:?} {tile:?}"
+        );
+        assert!(
+            dot.center().x > tile.center().x && dot.center().y < tile.center().y,
+            "the dot is not at the tile's top right: {dot:?} {tile:?}"
+        );
+        assert!(
+            dot.size.width < px(10.),
+            "the mark is a small dot: {dot:?}, not the modes' badge"
+        );
+    }
+
+    /// The pane stands in place of the list and the conversation, and
+    /// lists, for what the yard last read: what needs the person first, a
+    /// block for each provider with a kind in use, in the order its first
+    /// kind comes, each kind with the groups and crew members on it and
+    /// the models its agent lists or why it lists none, and the kinds not
+    /// in use on one line below.
+    #[gpui::test]
+    fn the_providers_pane_lists_what_needs_the_person_then_each_provider_and_the_kinds_not_in_use(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        assert!(!providers_open(&view, cx));
+        assert!(!drawn(cx, "providers sheet"));
+
+        click_on(cx, "providers tile");
+        wait(cx, "the pane's read", |_| {
+            yard.asked("Providers").len() == 2
+        });
+        wait(cx, "the answer", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().is_some_and(|m| !m.providers_asking())
+            })
+        });
+        assert!(providers_open(&view, cx));
+        assert!(drawn(cx, "providers sheet"));
+        assert!(drawn(cx, "providers head"));
+        // Nothing of the settings stands with it, and no notice of a read
+        // that failed: the line of asking was there while the read was out,
+        // and `drawn` cannot say it went, so the model does.
+        assert!(!settings_open(&view, cx));
+        assert!(!drawn(cx, "providers notice"));
+
+        // What needs the person: Codex, whose agent said why, and not
+        // Claude Code, whose models were listed.
+        assert!(drawn(cx, "providers needs codex"));
+        assert!(!drawn(cx, "providers needs claude"));
+        // One block for each provider with a kind in use: Anthropic's,
+        // then OpenAI's; none for xAI, whose kind is not in use.
+        assert!(drawn(cx, "providers block Anthropic"));
+        assert!(drawn(cx, "providers block OpenAI"));
+        assert!(!drawn(cx, "providers block xAI"));
+        // The groups and crew members on a kind, each with its model.
+        assert!(drawn(cx, "providers kind claude"));
+        assert!(drawn(cx, "providers use claude builders"));
+        assert!(drawn(cx, "providers use claude builders model"));
+        assert!(drawn(cx, "providers use claude yardmaster"));
+        assert!(drawn(cx, "providers use claude yardmaster model"));
+        assert!(drawn(cx, "providers use codex workers"));
+        // The models its agent lists, or the words for why none.
+        assert!(drawn(cx, "providers models claude"));
+        assert!(drawn(cx, "providers models codex"));
+        // The kinds not in use, on one line.
+        assert!(drawn(cx, "providers idle"));
+        assert!(!drawn(cx, "providers use grok"));
+        let (needs, anthropic, openai, idle) = (
+            bounds_of(cx, "providers needs"),
+            bounds_of(cx, "providers block Anthropic"),
+            bounds_of(cx, "providers block OpenAI"),
+            bounds_of(cx, "providers idle"),
+        );
+        assert!(
+            needs.bottom() <= anthropic.top()
+                && anthropic.bottom() <= openai.top()
+                && openai.bottom() <= idle.top(),
+            "the pane is out of order: {needs:?} {anthropic:?} {openai:?} {idle:?}"
+        );
+        // A kind's rows: its groups, then its crew, each in a row of its
+        // own, the model in the row.
+        let (builders, yardmaster, builders_model) = (
+            bounds_of(cx, "providers use claude builders"),
+            bounds_of(cx, "providers use claude yardmaster"),
+            bounds_of(cx, "providers use claude builders model"),
+        );
+        assert!(builders.bottom() <= yardmaster.top());
+        assert!(
+            builders.left() <= builders_model.left() && builders_model.right() <= builders.right()
+        );
+        assert!(
+            bounds_of(cx, "providers use claude yardmaster").bottom()
+                <= bounds_of(cx, "providers models claude").top()
+        );
+        // The pane stands in the settings' place: it fills the window to
+        // the rail's edge, and its sheet is centred in what is left.
+        let (rail, sheet) = (bounds_of(cx, "rail"), bounds_of(cx, "providers sheet"));
+        assert!(rail.right() <= sheet.left() + px(1.));
+
+        // Where the yard says every kind in use lists its models, nothing
+        // needs the person: the first section is not drawn, in a window
+        // that never drew it.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        wait(cx, "the pane", |cx| drawn(cx, "providers block OpenAI"));
+        assert!(!drawn(cx, "providers needs"));
+        assert!(!drawn(cx, "providers needs codex"));
+    }
+
+    /// While the yard is asked, the pane shows the last read with one
+    /// quiet line, "asking the yard", or that line alone before any read;
+    /// a read that fails says so over what it last read, in no red, and
+    /// opening the pane again tries again.
+    #[gpui::test]
+    fn the_providers_pane_says_it_is_asking_and_says_a_read_that_failed(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+
+        // The yard is slow: the pane opens on the last read, with the
+        // quiet line over it. A turn of the executor would run the held
+        // call where it stands, so the pane is drawn without one.
+        yard.hold_calls("Providers");
+        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
+        assert!(drawn_untick(cx, "providers asking"));
+        assert!(drawn_untick(cx, "providers block Anthropic"));
+        assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().providers_asking()));
+        // The read fails: the line goes, the words stand over the rows
+        // that were read, and the window raises no notice for it.
+        yard.answer(
+            "Providers",
+            r#"{"error": {"code": "error", "message": "the agents are busy"}}"#,
+        );
+        yard.release_calls("Providers");
+        wait(cx, "the failed read", |cx| drawn(cx, "providers notice"));
+        wait(cx, "the answer", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().is_some_and(|m| !m.providers_asking())
+            })
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .unwrap()
+                    .providers_notice()
+                    .map(str::to_string)
+            }),
+            Some("the providers could not be read: the agents are busy".to_string())
+        );
+        assert!(drawn(cx, "providers block Anthropic"));
+        assert_eq!(notice(&view, cx), "");
+        // The item is offered still, and opening the pane again tries
+        // again: the notice goes with the read that follows it.
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        click_on(cx, "providers back");
+        assert!(!providers_open(&view, cx));
+        click_on(cx, "providers tile");
+        wait(cx, "the read again", |_| yard.asked("Providers").len() == 3);
+        wait(cx, "the notice gone", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| m.providers_notice().is_none() && !m.providers_asking())
+            })
+        });
+        assert!(drawn(cx, "providers needs codex"));
+    }
+
+    /// The pane is a sheet like the settings: the window holds the keys
+    /// while it shows, esc and its back button go back, and one sheet
+    /// stands at a time. A mode opened, or a row, shuts it, and a yard
+    /// that goes away does too, and does not bring it back.
+    #[gpui::test]
+    fn the_providers_pane_holds_the_keys_and_shuts_as_the_settings_do(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+
+        // Typing goes to the conversation's line, which has the keys.
+        cx.simulate_input("ha");
+        assert_eq!(typed(&view, cx), "ha");
+        // The pane holds the keys: nothing typed goes to a line that is
+        // not in view. Esc goes back, and the line has them again.
+        click_on(cx, "providers tile");
+        assert!(providers_open(&view, cx));
+        cx.simulate_input("xx");
+        assert_eq!(typed(&view, cx), "ha");
+        // The conversation is still the selected row underneath the sheet,
+        // but its jump keys are not: neither may scroll it or give its
+        // composer focus while Providers holds the window's keys.
+        let mail_top = view.read_with(cx, |v, _| {
+            let top = v.mail.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        });
+        cx.simulate_keystrokes("secondary-home");
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |v, _| {
+                let top = v.mail.logical_scroll_top();
+                (top.item_ix, top.offset_in_item)
+            }),
+            mail_top
+        );
+        cx.simulate_keystrokes("secondary-end");
+        cx.run_until_parked();
+        cx.simulate_input("still hidden");
+        assert_eq!(typed(&view, cx), "ha");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.keys_view()),
+            keys::KeysView::Providers
+        );
+        // Its foot opens the cheatsheet of its own keys, which esc shuts
+        // before it shuts the pane.
+        click_on(cx, "keys hint providers");
+        assert!(view.read_with(cx, |v, _| v.show_keys));
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |v, _| !v.show_keys));
+        assert!(providers_open(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!providers_open(&view, cx));
+        cx.simulate_input("lt");
+        assert_eq!(typed(&view, cx), "halt");
+
+        // The item shuts what it opened, as the gear does.
+        click_on(cx, "providers tile");
+        assert!(providers_open(&view, cx));
+        click_on(cx, "providers tile");
+        assert!(!providers_open(&view, cx));
+        click_on(cx, "providers tile");
+        click_on(cx, "providers back");
+        assert!(!providers_open(&view, cx));
+
+        // One sheet stands at a time, whichever opens last.
+        click_on(cx, "providers tile");
+        click_on(cx, "settings");
+        assert!(settings_open(&view, cx) && !providers_open(&view, cx));
+        click_on(cx, "providers tile");
+        assert!(providers_open(&view, cx) && !settings_open(&view, cx));
+        cx.simulate_keystrokes("secondary-,");
+        assert!(settings_open(&view, cx) && !providers_open(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!settings_open(&view, cx));
+
+        // A mode opened shuts it, and the rail's chip does not.
+        click_on(cx, "providers tile");
+        click_on(cx, "rail decisions");
+        assert!(!providers_open(&view, cx));
+
+        // A yard that goes away shuts it: the item stands dimmed and
+        // inert, with no dot, and the pane is not back when the yard is.
+        click_on(cx, "providers tile");
+        assert!(providers_open(&view, cx));
+        view.update(cx, |v, cx| {
+            v.told(
+                session::Update::Down("the yard went away".into(), "away"),
+                cx,
+            )
+        });
+        assert!(!providers_open(&view, cx));
+        assert!(!view.read_with(cx, |v, _| v.providers_shown() || v.sheet_open()));
+        click_on(cx, "providers tile");
+        assert!(!providers_open(&view, cx));
+        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
+        assert!(!providers_open(&view, cx));
+    }
+
+    /// The item is the operator's, on a yard that serves the call: a
+    /// window that is not the operator's asks nothing and draws none, and
+    /// a yard from before the call, which says it has no such method, is
+    /// asked once and then has none, in no notice.
+    #[gpui::test]
+    fn no_providers_item_stands_for_a_window_that_is_not_the_operator_s_or_an_old_yard(
+        cx: &mut TestAppContext,
+    ) {
+        // Not the operator's, though the yard would answer.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        assert!(drawn(cx, "settings"));
+        assert!(!drawn(cx, "providers tile"));
+        assert!(providers_of(&view, cx).is_none());
+        assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
+        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
+        assert!(!providers_open(&view, cx));
+        assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
+
+        // The operator's, on a yard from before the call: asked once, and
+        // the item goes where the yard says it has no such method.
+        let old = Yard::start();
+        a_yard_of_jo(&old);
+        let (view, cx) = opened(&old, &["Shall I land it?"], cx);
+        // The item stands from the state read until the yard's refusal,
+        // which `drawn` cannot say went: the rail draws it where the model
+        // offers it, and the model does not.
+        wait(cx, "the yard's refusal", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().is_some_and(|m| !m.providers_offered())
+            })
+        });
+        assert_eq!(old.asked("Providers"), vec![json!({})]);
+        assert_eq!(notice(&view, cx), "");
+        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
+        assert!(!providers_open(&view, cx));
+        assert_eq!(old.asked("Providers"), vec![json!({})]);
     }
 
     /// The About card's words: this footplate as a release's tag, which a
@@ -22077,7 +22557,7 @@ yardr.dev
         });
         // A short flow's knots fit the strip with no mark; the long
         // flow's track runs past its edge, with the mark inside the pane.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| {
             v.select(
                 Selected::Flow("yardr".into(), "design".into(), "".into()),
@@ -22326,7 +22806,7 @@ yardr.dev
         wait(cx, "the list", |cx| drawn(cx, "flow strip inbox"));
         view.read_with(cx, |v, _| assert!(v.build_open.is_empty()));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         to_timetable(&view, cx);
         view.update_in(cx, |v, window, cx| {
             v.select(
@@ -23530,7 +24010,7 @@ yardr.dev
             "yardr",
             &panel_line(&numbered("the check", 12)).to_string(),
         );
-        let (view, cx) = opened_in_build(&yard, "default", WINDOW_MIN, 360., cx);
+        let (view, cx) = opened_in_build(&yard, "default", WINDOW_MIN, WINDOW_MIN_H, cx);
         assert!(!drawn(cx, "build back"));
         click_on(cx, "build stage new");
         wait(cx, "the page", |cx| drawn(cx, "build back"));
@@ -24838,7 +25318,7 @@ yardr.dev
         assert!(!drawn(cx, "column default new lamp"));
         // The narrowest window, at every text size: the stations stand
         // at their narrowest, and the "+N" stands inside its station.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
         for text in [settings::TEXT_MIN, settings::TEXT, settings::TEXT_MAX] {
@@ -25092,7 +25572,7 @@ yardr.dev
         to_timetable(&view, cx);
         cx.run_until_parked();
         // The narrowest window the application opens (main.rs).
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel loose show"));
         // The stats' longer worked pill splits by kind, with each
@@ -25143,7 +25623,7 @@ yardr.dev
             );
         }
         assert!(
-            px(360.) <= loose.top(),
+            px(WINDOW_MIN_H) <= loose.top(),
             "No flow stands on first paint: {loose:?}"
         );
         // Sideways: every card and head part stops at the pane's edge,
@@ -25207,7 +25687,7 @@ yardr.dev
             let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
             to_timetable(&view, cx);
             cx.run_until_parked();
-            cx.simulate_resize(gpui::size(px(wide), px(360.)));
+            cx.simulate_resize(gpui::size(px(wide), px(WINDOW_MIN_H)));
             view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
             wait(cx, "the panel", |cx| drawn(cx, "panel loose show"));
             assert!(drawn(cx, "panel head yardr default name"));
@@ -25233,7 +25713,7 @@ yardr.dev
         to_timetable(&view, cx);
         cx.run_until_parked();
         // The narrowest window the application opens (main.rs).
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr release"));
         let stages = [
@@ -25302,7 +25782,7 @@ yardr.dev
         // tracks and the No flow section cannot all fit its panel, so
         // a column that shrinks its children squeezes them and the
         // chips spill over the next row.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel loose show"));
         // One frame, read whole: a redraw per chip would draw the
@@ -25362,7 +25842,7 @@ yardr.dev
         wait(cx, "the panel", |cx| drawn(cx, "panel loose show"));
         click_on(cx, "panel loose show");
         wait(cx, "No flow", |cx| drawn(cx, "no line head"));
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel loose show"));
         // Unfolded: the quiet depots stand on no track, and the panel
@@ -25416,7 +25896,7 @@ yardr.dev
         // The narrowest window the application opens (main.rs): fifteen
         // rows cannot fit its board, so a column that shrinks its
         // children squeezes the rows under their cells.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| {
             v.select(Selected::Arrivals, window, cx);
             v.set_departures(true, cx);
@@ -25494,7 +25974,7 @@ yardr.dev
         // flows cannot fit its list, so a column that shrinks its
         // children squeezes the flows and their cards spill over the
         // next.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| {
             v.select(Selected::Line("yardr".into()), window, cx)
         });
@@ -25585,7 +26065,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_timetable(&view, cx);
         cx.run_until_parked();
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
         let rem = f32::from(settings_of(&view, cx).rem());
@@ -26153,7 +26633,7 @@ yardr.dev
         to_timetable(&view, cx);
         cx.run_until_parked();
         // The narrowest window the application opens (main.rs).
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         // The list's edge: a row past that runs past the column.
         let rows = bounds_of(cx, "rows");
         let edge = rows.right() + px(1.);
@@ -26248,7 +26728,7 @@ yardr.dev
             view.read_with(cx, |v, _| v.model.is_some())
         });
         // The narrowest window the application opens (main.rs).
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         let rail = bounds_of(cx, "rail");
         assert!(
             (rail.size.width - px(64.)).abs() < px(1.),
@@ -29382,7 +29862,7 @@ yardr.dev
                 };
                 v.set(set, cx)
             });
-            for (width, height) in [(1280., 800.), (416., 360.)] {
+            for (width, height) in [(1280., 800.), (416., WINDOW_MIN_H)] {
                 cx.simulate_resize(gpui::size(px(width), px(height)));
                 // One frame, read whole: a redraw per bound would draw the
                 // window again for each.
@@ -33874,7 +34354,7 @@ yardr.dev
             v.switch_note = None;
         });
         // The narrowest window the application opens (main.rs).
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         let holds = |cx: &mut VisualTestContext| {
             let state = bounds_of(cx, "switch state");
             let button = bounds_of(cx, "switch stop");
@@ -38033,7 +38513,7 @@ yardr.dev
             "more words ".repeat(40)
         );
         let (view, cx) = opened_on_a_run_ask_about(&yard, &question, &[&context], &file, cx);
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
 
         let question_label = bounds_of(cx, "asker label run question bead-s 7 1");
         let question_words = bounds_of(cx, "asker words run question bead-s 7 1");
@@ -42519,7 +42999,12 @@ yardr.dev
     fn the_yard_row_s_keys_line_wraps_within_the_pane_at_the_floor(cx: &mut TestAppContext) {
         let yard = Yard::start();
         let (_view, cx) = opened_on_the_yard_row(&yard, 3, cx);
-        keys_stand_within(cx, "yard pane", "keys text yard", (WINDOW_MIN, 360.));
+        keys_stand_within(
+            cx,
+            "yard pane",
+            "keys text yard",
+            (WINDOW_MIN, WINDOW_MIN_H),
+        );
     }
 
     /// A hook delivery's photo comes after its notice. The yard row shows
@@ -42901,7 +43386,7 @@ yardr.dev
 
         // A row fits the list at the window's floor, its title cut where it
         // has to be and the id past the line under it.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(360.)));
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
         for bead in ["bead-p", "bead-q"] {
             let row = bounds_of(cx, &format!("waiting row {bead}"));
             let head = bounds_of(cx, &format!("waiting head {bead}"));

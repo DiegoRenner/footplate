@@ -354,6 +354,16 @@ impl Footplate {
             }
             _ => {}
         }
+        // The Providers shots stand with Feedback offered as a release's
+        // window has it, so that the rail's foot is whole: Providers,
+        // Feedback and the gear. A debug build's alone, as above.
+        #[cfg(all(debug_assertions, unix))]
+        if matches!(
+            std::env::var("FOOTPLATE_SHOT").as_deref(),
+            Ok("providers") | Ok("providers-pane")
+        ) {
+            this.means.feedback = crate::shot::feedback();
+        }
         // The feedback shot opens with the form standing over the
         // yardmaster's conversation, a message typed in it, and a capture
         // of this machine's to send to: the form is offered whatever the
@@ -566,7 +576,7 @@ impl Footplate {
         // A voice session in the conversation is directed to the cards the
         // other side asks.
         self.voice_asked(&news);
-        let in_view = self.front && !self.settings_open;
+        let in_view = self.front && !self.sheet_open();
         let yard = self.yard.clone();
         self.tell(&yard, news, in_view, cx);
     }
@@ -722,6 +732,7 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
+        self.providers_open = false;
         self.refresh_switch(cx);
     }
 
@@ -740,6 +751,7 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
+        self.providers_open = false;
         self.refresh_switch(cx);
     }
 
@@ -1120,6 +1132,11 @@ impl Footplate {
                 // in the background, where it was not yet, and arms the
                 // return timer below once it is in.
                 effects.extend(model.seed());
+                // The providers are asked as the yard is read whole: the
+                // answer takes up to 20 seconds, so it cannot ride in the
+                // state, and the rail's mark is there when the yard is
+                // shown. A window that is not the operator's asks nothing.
+                effects.extend(model.ask_providers());
                 let notices: Vec<String> = [
                     parked_notice,
                     arrivals_notice,
@@ -1260,6 +1277,8 @@ impl Footplate {
                 // background, where it was not yet. A fold that stands open
                 // from the start shows it once it is in.
                 effects.extend(model.seed());
+                // And the providers, as of a held yard.
+                effects.extend(model.ask_providers());
                 model.fold_waiting(kept.waiting_folded);
                 // The departures shot opens the arrivals pane under the
                 // toggle: a debug build's alone, as the row above.
@@ -1575,6 +1594,15 @@ impl Footplate {
                         });
                         effects.extend(model.open_crew_context("footplate", "yardmaster"));
                     }
+                    // The Providers pane's shot opens the pane over the
+                    // yardmaster's conversation, as a press on the rail's
+                    // item does: the yard was asked as it was read, and the
+                    // pane shows the answer when it comes. A debug build's
+                    // alone, as above.
+                    #[cfg(debug_assertions)]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("providers-pane") {
+                        self.providers_open = true;
+                    }
                     // The waiting-folded shot stands with its section folded
                     // to the head, and its card still open. A debug build's
                     // alone.
@@ -1780,6 +1808,11 @@ impl Footplate {
                 return;
             }
         }
+        // The Providers pane is for a yard that answers: where the yard is
+        // away it is shut, and stands no more when the yard is back.
+        if self.down.is_some() {
+            self.providers_open = false;
+        }
         // The follower asks a yard that is away every few seconds: the
         // switch is read where that changed what answers, and not again
         // for every asking.
@@ -1981,7 +2014,7 @@ impl Footplate {
                 Some(Selected::Decision(_) | Selected::Decided(_, _)),
                 Some(Selected::Conversation(_)),
             )
-        ) && !self.settings_open
+        ) && !self.sheet_open()
         {
             let (handle, focus) = (self.handle, self.line.focus_handle(cx));
             // Afterwards: the window is not to be had while a key or click
@@ -2056,7 +2089,7 @@ impl Footplate {
     /// is open, the settings are not over it, and its view is above its
     /// newest.
     pub(crate) fn shows_jump(&self) -> bool {
-        !self.bottom_pending && !self.settings_open && self.mail_open() && !self.at_bottom()
+        !self.bottom_pending && !self.sheet_open() && self.mail_open() && !self.at_bottom()
     }
 
     /// Puts the conversation at its newest: the list is told to stand past
@@ -2405,8 +2438,8 @@ impl Footplate {
             | Selected::Teammates
             | Selected::Pairing => true,
         };
-        // Under the settings nothing of the row is laid out.
-        if !here || self.settings_open {
+        // Under a sheet nothing of the row is laid out.
+        if !here || self.sheet_open() {
             self.returning = Some(((row, off), false));
             return;
         }
@@ -2473,7 +2506,7 @@ impl Footplate {
     /// before the top is reached, so that reading upwards rarely waits
     /// there.
     pub(crate) fn reach_top(&mut self, cx: &mut Context<Self>) {
-        if self.settings_open {
+        if self.sheet_open() {
             return;
         }
         let Some(model) = self.model.as_mut() else {
@@ -2528,15 +2561,18 @@ impl Footplate {
     }
 
     /// Whether the keys that move a view (the page keys, the ends, the jump)
-    /// move the mail: a conversation is the open row, or the yardmaster's
-    /// stands beside Build and its line has the focus. With the focus
-    /// elsewhere they move the flow's pane, as they did before the column.
+    /// move the mail: no sheet covers it, and a conversation is the open row,
+    /// or the yardmaster's stands beside Build and its line has the focus.
+    /// With the focus elsewhere they move the flow's pane, as they did before
+    /// the column.
     pub(crate) fn keys_move_mail(&self, window: &Window, cx: &App) -> bool {
         let open = self
             .model
             .as_ref()
             .is_some_and(|m| m.selected_conversation().is_some());
-        self.mail_open() && (open || self.line.focus_handle(cx).is_focused(window))
+        !self.sheet_open()
+            && self.mail_open()
+            && (open || self.line.focus_handle(cx).is_focused(window))
     }
 
     /// The scroll of what is shown, where it is a scroll handle's: the open
@@ -2544,7 +2580,7 @@ impl Footplate {
     /// settings, where none of those is shown, with nothing open, and for a
     /// conversation of mail, whose view is the list's.
     pub(crate) fn scrolled(&self) -> Option<&ScrollHandle> {
-        if self.settings_open {
+        if self.sheet_open() {
             return None;
         }
         match self.model.as_ref()?.selected() {
@@ -2572,7 +2608,7 @@ impl Footplate {
     /// lines, so the eye keeps its place; at an end the view stops.
     pub(crate) fn page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let line = window.line_height();
-        if self.keys_move_mail(window, cx) && !self.settings_open {
+        if self.keys_move_mail(window, cx) {
             let step = (self.mail.viewport_bounds().size.height - line - line).max(px(0.));
             self.mail.scroll_by(if down { step } else { px(0.) - step });
             // The reader chose a place since the yard was opened.
@@ -2608,7 +2644,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.keys_move_mail(window, cx) && !self.settings_open {
+        if self.keys_move_mail(window, cx) {
             self.mail.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
@@ -3780,6 +3816,28 @@ impl Footplate {
                         }),
                     },
                 ),
+                // Made when the window becomes the operator's, when the yard
+                // is read whole and when the Providers pane opens, and never
+                // on an event, by the clock or to refresh: the yard runs its
+                // agents to answer, which takes up to 20 seconds. An answer
+                // of an older ask than the newest is dropped by its
+                // generation, and a read of no stamp is made again by no
+                // gate.
+                Effect::Providers { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.providers(),
+                    move |this, answered, cx| match answered {
+                        Ok(providers) => this.change_in(session, cx, |m| {
+                            m.providers_read(generation, providers);
+                            Vec::new()
+                        }),
+                        Err(err) => this.change_in(session, cx, |m| {
+                            m.providers_failed(generation, &err);
+                            Vec::new()
+                        }),
+                    },
+                ),
                 Effect::Bead { bead } => {
                     // Stamped as the queue's reads are: the notes of a
                     // read made before a note's call ended cannot say the
@@ -3979,7 +4037,7 @@ impl Footplate {
     }
 
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_open = false;
+        self.shut_sheets();
         self.change(cx, |m| m.select(sel));
         // What is typed goes to a conversation; elsewhere the window holds
         // the keys, and `x` marks a notice read.
@@ -4056,7 +4114,7 @@ impl Footplate {
         if self.model.as_ref().is_some_and(Model::building) {
             return;
         }
-        self.settings_open = false;
+        self.shut_sheets();
         let mode = self.mode();
         self.change(cx, |m| m.step_in(mode, by));
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
@@ -4100,7 +4158,7 @@ impl Footplate {
         }
         self.set(settings, cx);
         let row = self.places.get(&yard).and_then(|kept| kept.row(mode));
-        self.settings_open = false;
+        self.shut_sheets();
         self.change(cx, |m| m.show(mode, row));
         let mut at = self.rows.offset();
         at.y = px(0.)
@@ -4171,6 +4229,9 @@ impl Footplate {
         }
         if self.settings_open {
             return self.toggle_settings(window, cx);
+        }
+        if self.providers_shown() {
+            return self.toggle_providers(window, cx);
         }
         if let Some(first_run) = self.first_run.clone() {
             return first_run.update(cx, |first_run, cx| first_run.leave(cx));
@@ -4292,12 +4353,9 @@ impl Footplate {
         }
     }
 
-    /// Shows the settings where the conversation is, or what was open
-    /// again. While they show, the window holds the keys: nothing typed
-    /// goes to a line that is not in view.
-    pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.shut_menu();
-        self.settings_open = !self.settings_open;
+    /// What a sheet that stands where the conversation is, the settings or
+    /// the Providers pane, does to the window as it opens or shuts.
+    pub(crate) fn sheet_changed(&mut self, cx: &mut Context<Self>) {
         // The sheet takes the whole window: no letter is drawn under it, and
         // a pointer that leaves one is told of no leave. The mark goes with
         // the sheet, or the bar would wait over that letter when the
@@ -4309,10 +4367,36 @@ impl Footplate {
         self.emoji_hover = None;
         self.drawer = None;
         self.shut_context(cx);
-        // A card under the settings is not in view, and neither is its
-        // field: nothing typed of a secret waits there.
+        // A card under a sheet is not in view, and neither is its field:
+        // nothing typed of a secret waits there.
         self.forget_secret(cx);
         self.shown(cx);
+    }
+
+    /// Whether a sheet stands where the conversation is: the settings, or
+    /// the Providers pane. The keys are the window's while one does, and
+    /// nothing of the row it covers is laid out, scrolled, answered or
+    /// told of as seen.
+    pub(crate) fn sheet_open(&self) -> bool {
+        self.settings_open || self.providers_shown()
+    }
+
+    /// Shuts the sheet that stands where the conversation is, whichever:
+    /// what opens a row or a mode shows it.
+    pub(crate) fn shut_sheets(&mut self) {
+        self.settings_open = false;
+        self.providers_open = false;
+    }
+
+    /// Shows the settings where the conversation is, or what was open
+    /// again. While they show, the window holds the keys: nothing typed
+    /// goes to a line that is not in view.
+    pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_menu();
+        self.settings_open = !self.settings_open;
+        // One sheet stands at a time.
+        self.providers_open = false;
+        self.sheet_changed(cx);
         // "Agents and you" reads once the settings show.
         self.read_agents(cx);
         // Telemetry opens onto its section: its read-only sentence
@@ -4695,6 +4779,9 @@ impl Footplate {
         if self.settings_open {
             return KeysView::Settings;
         }
+        if self.providers_shown() {
+            return KeysView::Providers;
+        }
         if self.image_open.is_some()
             || self.screen_open.is_some()
             || self.first_run.is_some()
@@ -4818,7 +4905,7 @@ impl Footplate {
             return;
         }
         self.wanted_row = None;
-        self.settings_open = false;
+        self.shut_sheets();
         self.change(cx, |m| m.select(row));
     }
 
@@ -6873,9 +6960,9 @@ impl Footplate {
     }
 
     /// The rail on the window's far left: the open yard's chip on top,
-    /// the three mode icons with their labels, and at the foot, where
-    /// feedback is offered, Feedback, then the settings' gear with its
-    /// label. Where the content reaches up into the
+    /// the three mode icons with their labels, and at the foot Providers,
+    /// where the yard serves it, Feedback, where it is offered, then the
+    /// settings' gear with its label. Where the content reaches up into the
     /// title bar it starts with the band, `top` pixels of nothing for the
     /// traffic lights to stand over, with its hairline at the foot; the
     /// rail's own line down its right edge starts under the band, where
@@ -7082,9 +7169,16 @@ impl Footplate {
                 );
         }
         rail = rail.child(div().flex_1().min_h_0());
-        // The foot: Feedback where it is offered, then the settings' gear
-        // with its label. The yards are switched from the chip at the
-        // rail's head.
+        // The foot: Providers where the yard serves it to this window,
+        // Feedback where it is offered, then the settings' gear with its
+        // label. The yards are switched from the chip at the rail's head.
+        let providers = self
+            .model
+            .as_ref()
+            .filter(|model| model.providers_offered())
+            .map(|model| model.providers_needing().len());
+        let rail =
+            rail.children(providers.map(|needing| self.providers_tile(needing, palette, cx)));
         rail.children(
             self.means
                 .feedback

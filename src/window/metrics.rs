@@ -175,12 +175,32 @@ pub(crate) const RAIL: f32 = 64.;
 /// narrowest window read this number too.
 pub(crate) const WINDOW_MIN: f32 = 560. + RAIL;
 
+/// The window's shortest height in pixels, which main.rs sets as its
+/// minimum beside [`WINDOW_MIN`]: the 360 the rail's foot held Feedback and
+/// the gear in under a Mac's title bar, and what the Providers tile takes
+/// above them ([`RAIL_WORD_TILE`]). The tests of the narrowest window read
+/// this number too.
+pub(crate) const WINDOW_MIN_H: f32 = 360. + RAIL_WORD_TILE;
+
 /// A rail tile's width in pixels: the glyph with its label under it, in
 /// the rail with its padding on both sides, 6 + 52 + 6.
 pub(crate) const RAIL_TILE: f32 = 52.;
 
+/// What a rail tile of a word alone takes of the foot's height in pixels,
+/// as Feedback's and Providers' are: its label's line (the 10 pixels of
+/// [`RAIL_LABEL`] at gpui's line height of 1.618, 16.2), 4 of padding
+/// above and below it, and the 4 of margin that parts it from the tile
+/// above, rounded up. The foot of the rail holds one such tile more than
+/// it did, and the window's least height is raised by this much.
+pub(crate) const RAIL_WORD_TILE: f32 = 29.;
+
 /// A rail label's size in pixels, fixed with its tile.
 pub(crate) const RAIL_LABEL: f32 = 10.;
+
+/// The dot a rail tile of a word alone carries where something needs the
+/// person, in pixels: small enough to stand in the tile's corner clear of
+/// the word's last letter, which the mode badges' 16 would cover.
+pub(crate) const RAIL_DOT: f32 = 6.;
 
 /// How far in from the list's left edge a head's first item stands where
 /// the content reaches up into the title bar, in pixels: the list starts

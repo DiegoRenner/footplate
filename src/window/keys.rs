@@ -34,6 +34,9 @@ pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
 pub(crate) enum KeysView {
     Switcher,
     Settings,
+    /// The Providers pane, which stands where the settings do: read-only,
+    /// so its only key is the one that goes back.
+    Providers,
     Conversation,
     Card,
     Waiting,
@@ -57,6 +60,7 @@ impl KeysView {
         match self {
             KeysView::Switcher => "the switcher",
             KeysView::Settings => "the settings",
+            KeysView::Providers => "Providers",
             KeysView::Conversation => "this conversation",
             KeysView::Card => "this card",
             KeysView::Waiting => "this bead to move",
@@ -85,7 +89,9 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("+".into(), "adds a yard".into()),
             ("?".into(), "this list".into()),
         ],
-        KeysView::Settings => vec![("esc".into(), "back to what was open".into())],
+        KeysView::Settings | KeysView::Providers => {
+            vec![("esc".into(), "back to what was open".into())]
+        }
         KeysView::Conversation => vec![
             ("enter".into(), "sends the draft as one mail".into()),
             ("shift+enter".into(), "breaks the line".into()),
@@ -275,7 +281,11 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             }
             // A bead open full width shuts the drawer, so none stands
             // beside its details.
-            KeysView::Switcher | KeysView::Settings | KeysView::Away | KeysView::Moves => {}
+            KeysView::Switcher
+            | KeysView::Settings
+            | KeysView::Providers
+            | KeysView::Away
+            | KeysView::Moves => {}
         }
     }
     // The window's keys, which answer in every view.

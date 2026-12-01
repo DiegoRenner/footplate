@@ -526,6 +526,7 @@ its card under "Decided".
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
 | a click on "Feedback", at the rail's foot above "settings", where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
+| a click on "Providers", at the rail's foot above "Feedback" (above "settings" where none is offered), where the yard serves it to the operator | opens [the Providers pane](#providers) where the conversation is, and asks the yard again; the window holds the keys while it shows, and `esc`, its "back" button or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
@@ -994,6 +995,56 @@ and removing stages and the yardmaster's column are other beads'; the Line
 window keeps routes, the Rule line, quotas and Served-by, and its Stages row
 moves and removes stages.
 
+## Providers
+
+Where the window runs as the yard's operator, a word stands at the rail's
+foot, "Providers", above Feedback where that is offered and above the
+settings' gear where it is not. It opens an overview of who provides the
+agents that work in the open yard: a sheet in the settings' place, with no
+list and no conversation beside it. The settings are across yards and this is
+one yard's, so it stands apart from them, and the two never stand together.
+It shuts as they do: `esc`, its "back" button, a press on the item or on the
+gear, a mode or a row opened, and a yard that goes away. Its foot says so,
+with "? all keys" for the cheatsheet. It only reads.
+
+The item carries one mark. Quiet, its word is in the faint colour, as the
+gear's is. Where something needs you it carries a small dot in the accent at
+its top right, with no count, and its tooltip says how many
+(`Providers: 1 needs you`). In this cut a kind needs you where a group or a
+crew member runs it and its agent could not list its models: a sign-in that
+was lost, or an agent that is not there. While the yard is away the item
+stands dimmed and inert, with no dot, as the modes do. The item's tile takes
+29 pixels of the rail's foot, so the window's least height is 389 pixels
+where it was 360.
+
+The pane shows what the yard last answered to `Providers`:
+
+- "Needs you", first, where a kind does: a row for each such kind, its label
+  and the yard's own words for why its models could not be listed.
+- Then a block for each provider that has a kind in use, in the order its
+  first such kind comes, the provider as its head. Under it each kind in use
+  by its label, and under that a row for each group, then for each crew
+  member, that runs the kind, with its name and the model it asks for
+  ("harness default" where its config names none), then one line: the models
+  its agent lists, or "not listed" with the yard's words. A harness with no
+  provider of its own, as opencode and pi are, is a block of its own under
+  its label.
+- Below the blocks, one quiet line names the kinds not in use, by label.
+
+It is read when the window becomes the operator's, when the yard is read
+whole, and each time the pane opens, and never otherwise: each answer runs
+the yard's agents, for up to 20 seconds, so no event, clock or refresh asks
+for it, and what is read stands until the next of those.
+While the yard is asked the pane shows what it last read with one quiet line,
+"asking the yard", or that line alone before any read. A read that fails says
+so in plain words over what was last read, in no red, and opening the pane
+again tries again. A yard from before the call says it has no such method:
+the item is not drawn, in no notice, until the yard is read whole again. A
+window that is not the operator's draws no item and asks nothing.
+
+It leaves out what comes after it: usage windows and plans, signing in,
+connecting a provider or fixing a key, any card, and any write.
+
 ## Settings
 
 `cmd+,` opens the settings as their own sheet, with the sections down the
@@ -1142,7 +1193,7 @@ The card looks for nothing newer, of either, and offers no update.
 ## Feedback
 
 The Feedback button stands at the foot of the rail, above the settings'
-gear, and opens a form over the window: a message, an email if you would
+gear and below Providers where that stands, and opens a form over the window: a message, an email if you would
 like an answer, and what it sends, said plainly under them: "Sends your
 message, the footplate version and this system (OS), and your email if you
 add it, to yardr's PostHog in the EU. Nothing else is sent." Enter in either
