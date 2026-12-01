@@ -102,14 +102,18 @@ expect_launch() {
         || fail "$what started footplate without FOOTPLATE_SHOT='$want'"
 }
 
+# Whatever cap the caller's shell asks for is not this test's to take.
+unset SHOT_CPUS
+
 # A shot mounts the two volumes all shots share and removes its container
 # when it ends: the run line carries them, and the rm line is last.
 expect_cleanup() {
     what=$1
     log=$2
-    # linux-container.sh passes the host's --platform explicitly: an arm64 Mac's log has it
-    grep -E -q -- "run (--platform [^ ]+ )?-d --name $name " "$log" \
-        || fail "$what started no container of its own"
+    # linux-container.sh passes the host's --platform explicitly (an arm64 Mac's
+    # log has it), followed by the 4-CPU cap and CARGO_BUILD_JOBS.
+    grep -E -q -- "run (--platform [^ ]+ )?--cpus 4 -e CARGO_BUILD_JOBS=4 -d --name $name " "$log" \
+        || fail "$what started no container of its own with --cpus 4"
     grep -F -q -- "-v footplate-shot-cargo:/cargo -v footplate-shot-target:/target" "$log" \
         || fail "$what did not mount the shared volumes"
     [ "$(tail -n 1 "$log")" = "rm -f $name" ] \

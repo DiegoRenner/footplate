@@ -711,8 +711,10 @@ Setup, release and tests:
   stay plain functions, system calls stay behind `cfg`. A test never writes
   the person's own log: `api::say` keeps in the file its test's thread was
   given (`tests::keep_in`), or none.
-- Screenshots: states in `src/shot.rs`, taken by `scripts/shot-linux.sh`;
-  the states are named in `docs/building.md`.
+- Screenshots: states in `src/shot.rs`, taken by `scripts/shot-linux.sh`
+  (capped at 4 CPUs and `CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`,
+  so other builds can run beside it); the states are named in
+  `docs/building.md`.
 - Releases: `scripts/release.sh` builds and lists each archive, stopping at
   a yardr in one, `scripts/bundle-mac.sh` bundles, `scripts/release-stage`
   drives the yard's release flow. The Windows zip is not built there: the

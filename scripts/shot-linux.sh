@@ -207,7 +207,9 @@
 # fresh directory of its own; its path is printed at the end either way.
 # Every run provisions a fresh container and builds footplate in it; the
 # container is removed when the shot ends, so a shot leaves nothing behind
-# but the picture. Cargo's home lives in a volume every shot shares, and
+# but the picture. The container is capped at 4 CPUs (and CARGO_BUILD_JOBS=4)
+# so other builds can run beside a shot; SHOT_CPUS overrides that cap.
+# Cargo's home lives in a volume every shot shares, and
 # each checkout keeps its own build tree in another, so a checkout's first
 # shot builds for minutes and its later ones only rebuild what changed. One
 # shared build tree would shoot another checkout's binary: cargo takes a
@@ -342,6 +344,7 @@ trap 'exit 1' HUP INT TERM
 # fonts, so the window's words are drawn as words and not as boxes: one
 # for text, and one for emoji, which mail and reactions carry.
 platform=""
+cpus=${SHOT_CPUS:-4}
 cargo_home=/cargo
 extra_bins="sway grim seatd vulkaninfo dbus-run-session"
 extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji"

@@ -269,12 +269,14 @@ would attach, or remove, another builder's picture.
 
 It draws footplate in a Debian container on this Mac: headless sway,
 Mesa's software Vulkan driver, grim, against a throwaway home. Each shot
-provisions a fresh container and removes it afterwards, so a shot leaves
-nothing behind but the picture; cargo's home lives in a volume every shot
-shares, and each checkout keeps its own build tree in another, so a
-checkout's first shot builds for minutes and its later ones only rebuild
-what changed. One shared build tree would shoot another checkout's
-binary: cargo takes a package as fresh from its sources' mtimes.
+provisions a fresh container capped at 4 CPUs (`--cpus 4` and
+`CARGO_BUILD_JOBS=4`, overridden with `SHOT_CPUS`) so other builds can run
+beside it, and removes it afterwards, so a shot leaves nothing behind but
+the picture; cargo's home lives in a volume every shot shares, and each
+checkout keeps its own build tree in another, so a checkout's first shot
+builds for minutes and its later ones only rebuild what changed. One shared
+build tree would shoot another checkout's binary: cargo takes a package as
+fresh from its sources' mtimes.
 
 A look the Linux container cannot draw — on macOS the content reaches
 into the title bar and the traffic lights stand over the rail — is shot

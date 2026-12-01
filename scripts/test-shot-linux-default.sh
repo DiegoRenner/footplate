@@ -10,6 +10,7 @@ tmp=$(mktemp -d)
 first_dir=
 second_dir=
 stale_dir=
+capped_dir=
 # The two directories are named by the script under test, so they are never
 # removed with what they hold: only the shot is, and then the directory if
 # that left it empty. A script that went wrong and wrote into a directory it
@@ -23,6 +24,7 @@ cleanup() {
     remove_shot_dir "$first_dir"
     remove_shot_dir "$second_dir"
     remove_shot_dir "$stale_dir"
+    remove_shot_dir "$capped_dir"
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -94,20 +96,26 @@ suffix=$(basename "$root")
 suffix=$(printf '%s' "$suffix" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
 name=footplate-shot-$suffix
 
+# Whatever cap the caller's shell asks for is not this test's to take.
+unset SHOT_CPUS
+
 run_shot() {
     MOCK_LOG=$1 PATH="$tmp/bin:$PATH" "$script"
 }
 
 # A shot mounts the checkout read-only and the two volumes all shots
-# share, and removes its container when it ends: the log holds a run line
-# and then the rm line, and with a stale container one rm line before that.
+# share, caps the container's CPUs and cargo jobs, and removes its container
+# when it ends: the log holds a run line and then the rm line, and with a
+# stale container one rm line before that.
 expect_run() {
     what=$1
     log=$2
     lines=$3
-    # linux-container.sh passes the host's --platform explicitly: an arm64 Mac's log has it
-    grep -E -q -- "run (--platform [^ ]+ )?-d --name $name " "$log" \
-        || fail "$what started no container of its own"
+    cpus=${4:-4}
+    # linux-container.sh passes the host's --platform explicitly (an arm64 Mac's
+    # log has it), followed by the CPU cap and CARGO_BUILD_JOBS.
+    grep -E -q -- "run (--platform [^ ]+ )?--cpus $cpus -e CARGO_BUILD_JOBS=$cpus -d --name $name " "$log" \
+        || fail "$what started no container of its own with --cpus $cpus: $(cat "$log")"
     grep -F -q -- ":/src:ro" "$log" \
         || fail "$what did not mount the checkout read-only"
     grep -F -q -- "-v footplate-shot-cargo:/cargo -v footplate-shot-target:/target" "$log" \
@@ -123,13 +131,18 @@ second=$(run_shot "$tmp/log-second")
 expect_run "the first shot" "$tmp/log-first" 2
 expect_run "the second shot" "$tmp/log-second" 2
 
+# SHOT_CPUS overrides the default 4-CPU cap for both --cpus and CARGO_BUILD_JOBS.
+capped=$(SHOT_CPUS=2 run_shot "$tmp/log-capped")
+capped_dir=$(dirname "$capped")
+expect_run "the SHOT_CPUS=2 shot" "$tmp/log-capped" 2 2
+
 # A failure after the container has started still removes it.
 if MOCK_FAIL_CP=1 MOCK_LOG=$tmp/log-failure PATH="$tmp/bin:$PATH" \
         "$script" "$tmp/shot-failure.png" >"$tmp/failure.out" 2>&1; then
     fail "a failed screenshot unexpectedly succeeded"
 fi
 # linux-container.sh passes the host's --platform explicitly: an arm64 Mac's log has it
-grep -E -q -- "run (--platform [^ ]+ )?-d --name $name " "$tmp/log-failure" \
+grep -E -q -- "run (--platform [^ ]+ )?--cpus 4 -e CARGO_BUILD_JOBS=4 -d --name $name " "$tmp/log-failure" \
     || fail "the failing shot started no container"
 [ "$(tail -n 1 "$tmp/log-failure")" = "rm -f $name" ] \
     || fail "the failing shot left its container behind"

@@ -6,7 +6,8 @@
 # cargo's homes), target_vol (the volume holding the build trees),
 # cargo_home (cargo's home in the container), target_dir
 # (CARGO_TARGET_DIR), platform (docker's --platform, empty for the host's
-# own, which the provisioning passes explicitly), extra_bins (binaries
+# own, which the provisioning passes explicitly), cpus (docker's --cpus
+# and CARGO_BUILD_JOBS, empty for uncapped), extra_bins (binaries
 # beyond cc and cargo that must answer before the provisioning is
 # skipped) and extra_pkgs (the apt packages beyond the build's own that
 # provide them).
@@ -36,6 +37,12 @@ linux_provision() {
         set -- --platform "$platform"
     else
         set --
+    fi
+    # Cap both docker's CPU quota and cargo's parallelism when asked, so
+    # cargo does not spawn rustc jobs for every host core inside a smaller
+    # quota. Empty leaves both unset.
+    if [ -n "${cpus:-}" ]; then
+        set -- "$@" --cpus "$cpus" -e CARGO_BUILD_JOBS="$cpus"
     fi
     docker run "$@" -d --name "$name" --init \
         -v "$root:/src:ro" \
