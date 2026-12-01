@@ -262,7 +262,7 @@ The window, its state and the yard:
   - `src/window/providers.rs`: the rail's Providers item and the view it
     opens, read only. The item is a word at the foot of the rail, above
     Feedback where that is offered and above the gear where not, with one dot
-    where `Model::providers_needing` names a kind (`providers_tile`; dimmed,
+    where `Model::providers_needing` names anything (`providers_tile`; dimmed,
     inert and with no dot while the yard is away). The view stands in the
     settings' place (`providers_open`, `providers_shown`, `toggle_providers`;
     `sheet_open` is either sheet, which the keys, the open card, the scrolls
@@ -277,8 +277,9 @@ The window, its state and the yard:
     kept in `Footplate::providers_entry` for the run of the window and not
     written to disk, is "Providers" (what is available: what needs the person
     first, a block for each provider that a group or crew member burns with
-    each kind that reaches it and the models its agent lists or why none, and
-    the kinds not in use on one line) or "Assignments" (what is assigned: one
+    its plan and usage windows under its head and each kind that reaches it
+    and the models its agent lists or why none, and the kinds not in use on
+    one line) or "Assignments" (what is assigned: one
     table, every group then every crew member that runs a harness kind, with
     the provider it burns, its harness and its model). Tab moves between the
     two, in `step`, ahead of Build's check, since Build may stand under the
@@ -288,8 +289,19 @@ The window, its state and the yard:
     the yard's table names for it. The rows, words and dot are plain
     functions of the read (`blocks`, `assignments`, `provider_label`,
     `models_line`, `idle_line`, `tip`, `marked`, `asking`), tested with no
-    screen. Opening the view asks `Providers` again; the other asks are the
-    model's.
+    screen. The windows and the causes that need the person are the same:
+    `block_limits` (which rows of the yard's `ProviderStatus` a block shows:
+    a provider word's block those of the word, a maker's or a harness's
+    those of the words its kinds map to through the status's own table, each
+    once), `window_line` (a window as a line, `5h 46% · resets 14:30` or
+    `5h used up · until 14:30`), `as_of_line` (`as of 5m ago`: `at` is when
+    the answer last changed, not when it was read), `no_usage_line` and
+    `unread_by_sources` (a kind no source reads) and `need_words` (a cause's
+    row of "Needs you"). Times are `model::clock_time` for today and
+    `model::clock` for another day, ages `model::waits`. The "Needs you"
+    section stands from the status alone, before `Providers` has answered.
+    Opening the view asks `Providers` again, and with it the status; the
+    other asks are the model's.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
     pointer, the web view's probes, and what leaves the window: the calls
     that post a draft or a note (`post`, `post_note`).
@@ -421,6 +433,18 @@ The window, its state and the yard:
   arms of `src/window/chrome.rs`, beside `seed`) and the view's opening;
   an answer of an older ask than the newest is dropped by its generation,
   and `Model::resumed` carries the last read over a yard lost and found.
+  `ask_providers` asks the status with it (`Effect::ProviderStatus`,
+  `Model::provider_status`, with a generation, notice and unserved flag of
+  its own): the yard answers that from its store, so it is read again on the
+  events `limits_read`, `group_set`, `group_removed`, `login_led` and
+  `session_harness_error` of the reason `not_logged_in`
+  (`Model::status_changed`): one read at once, then one more when it is back
+  if events came meanwhile. `providers_needing` returns a `Need` for each
+  cause that needs the person, in the order a lost sign-in, a used-up window
+  (`window_used_up`, held against the time it is asked at), a paused group,
+  then a kind whose agent lists no models, which stands once, as signed out,
+  for a kind that is both; the rail's dot and count and the "Providers" entry's dot and section
+  are all that one list.
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by
   socket (unix alone) or at an address over TCP+TLS; HTTP hand-written, no
   client library. `Client::user_open_asks` reads the open asks alone and
@@ -431,7 +455,11 @@ The window, its state and the yard:
   string of the body's bytes). `Client::providers` is the operator's read of
   the yard's harness kinds, with who runs each, the provider each of those
   burns, the maker of each provider word and the models its agent lists
-  (`Providers`).
+  (`Providers`). `Client::provider_status` is the operator's read of what
+  the yard's store holds of them, which runs nothing and is cheap: each
+  provider's plan and usage windows with when the daemon told them, which
+  source reads each kind's limits, the groups paused and the kinds signed
+  out (`ProviderStatus`).
 - `src/session.rs`: follows one yard on a thread: login, initial state
   (the queue open alone), stream, retry.
 - `src/e2e.rs`: the channel between a paired device and its yard, as bytes

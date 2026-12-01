@@ -387,7 +387,11 @@ impl Footplate {
         #[cfg(all(debug_assertions, unix))]
         if matches!(
             std::env::var("FOOTPLATE_SHOT").as_deref(),
-            Ok("providers") | Ok("providers-pane") | Ok("providers-assignments")
+            Ok("providers")
+                | Ok("providers-pane")
+                | Ok("providers-assignments")
+                | Ok("providers-windows")
+                | Ok("providers-needs")
         ) {
             this.means.feedback = crate::shot::feedback();
         }
@@ -1628,7 +1632,9 @@ impl Footplate {
                     // when it comes. A debug build's alone, as above.
                     #[cfg(debug_assertions)]
                     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-                        Ok("providers-pane") => self.providers_open = true,
+                        Ok("providers-pane" | "providers-windows" | "providers-needs") => {
+                            self.providers_open = true
+                        }
                         Ok("providers-assignments") => {
                             self.providers_open = true;
                             self.providers_entry = super::providers::ProvidersEntry::Assignments;
@@ -3868,6 +3874,21 @@ impl Footplate {
                             m.providers_failed(generation, &err);
                             Vec::new()
                         }),
+                    },
+                ),
+                // Made with `Providers`, and again on the events that change
+                // what it says: the yard answers from its store, so it is
+                // cheap. What an answer asks for is the one more read that
+                // events made while it was out are owed.
+                Effect::ProviderStatus { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.provider_status(),
+                    move |this, answered, cx| match answered {
+                        Ok(status) => this
+                            .change_in(session, cx, |m| m.provider_status_read(generation, status)),
+                        Err(err) => this
+                            .change_in(session, cx, |m| m.provider_status_failed(generation, &err)),
                     },
                 ),
                 Effect::Bead { bead } => {
@@ -7217,7 +7238,7 @@ impl Footplate {
             .model
             .as_ref()
             .filter(|model| model.providers_offered())
-            .map(|model| model.providers_needing().len());
+            .map(|model| model.providers_needing(&chrono::Utc::now()).len());
         let rail =
             rail.children(providers.map(|needing| self.providers_tile(needing, palette, cx)));
         rail.children(

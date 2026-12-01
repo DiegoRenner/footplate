@@ -17257,6 +17257,7 @@ yardr.dev
                     | "DevicePairState"
                     | "TelemetryShow"
                     | "Providers"
+                    | "ProviderStatus"
                     | "Line"
             )),
             "{:?}",
@@ -17537,6 +17538,7 @@ yardr.dev
                     | "DevicePairState"
                     | "TelemetryShow"
                     | "Providers"
+                    | "ProviderStatus"
                     | "Line"
                     | "Mail"
             )),
@@ -21569,6 +21571,65 @@ yardr.dev
         view.read_with(cx, |v, _| v.providers_entry)
     }
 
+    /// What the yard answers `ProviderStatus` in the tests of the usage
+    /// windows and of what needs the person: the limits rows, the kinds
+    /// table, the groups paused and the kinds signed out, as the yard
+    /// documents them.
+    fn status_answer(limits: Value, kinds: Value, paused: Value, signed_out: Value) -> String {
+        json!({"result": {
+            "limits": limits, "kinds": kinds, "paused": paused, "signed_out": signed_out
+        }})
+        .to_string()
+    }
+
+    /// The kinds table of `status_answer` for the yard of `providers_answer`:
+    /// a source reads Claude Code's and Codex's limits, none reads opencode's
+    /// or Grok's.
+    fn status_kinds() -> Value {
+        let none = "no source of this yard says the limits of the kind";
+        json!([
+            {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
+            {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""},
+            {"kind": "opencode", "source": "", "provider": "", "unknown": none},
+            {"kind": "grok", "source": "", "provider": "", "unknown": none}])
+    }
+
+    /// `minutes` from now, as the yard writes a time.
+    fn in_minutes(minutes: i64) -> String {
+        (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339()
+    }
+
+    /// Claude's answer under the ambient login: its plan and two windows,
+    /// the first used to `percent`, told five minutes ago.
+    fn claude_limits(percent: u32) -> Value {
+        json!({"source": "aiquokka", "provider": "claude", "login": "ambient",
+            "at": in_minutes(-5), "plan": "Max",
+            "windows": [
+                {"label": "5h", "used_percent": percent, "resets_at": in_minutes(120)},
+                {"label": "weekly", "model": "Fable", "used": 38, "limit": 100,
+                 "resets_at": in_minutes(60 * 24)}],
+            "unknown": ""})
+    }
+
+    /// The status the window last read of the open yard.
+    fn status_of(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+    ) -> Option<api::ProviderStatus> {
+        view.read_with(cx, |v, _| {
+            v.model.as_ref().and_then(|m| m.provider_status().cloned())
+        })
+    }
+
+    /// How many things need the person in the Providers view, now.
+    fn needing_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> usize {
+        view.read_with(cx, |v, _| {
+            v.model
+                .as_ref()
+                .map_or(0, |m| m.providers_needing(&chrono::Utc::now()).len())
+        })
+    }
+
     /// With the yard serving `Providers`, the foot of the rail holds the
     /// item above the gear, and Feedback, where it is offered, between
     /// them: each a label and no glyph, and all inside the narrowest window
@@ -21686,13 +21747,22 @@ yardr.dev
                 .model
                 .as_ref()
                 .unwrap()
-                .providers_needing()
+                .providers_needing(&chrono::Utc::now())
                 .len()),
             0
         );
         // Asked once, as the yard was read whole, and not again by the
         // yard's own events or by waiting.
         assert_eq!(yard.asked("Providers"), vec![json!({})]);
+        // The yard has no `ProviderStatus`: it was asked with the list and
+        // said so, and nothing of it stands: the item is as it was.
+        wait(cx, "the status asked", |_| {
+            yard.asked("ProviderStatus") == vec![json!({})]
+        });
+        assert!(status_of(&view, cx).is_none());
+        assert!(view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().provider_status_notice().is_none()
+        }));
 
         // The next read says Codex's agent lists none. Opening the pane asks
         // again, and the dot comes up at the tile's top right.
@@ -21702,7 +21772,7 @@ yardr.dev
             view.read_with(cx, |v, _| {
                 v.model
                     .as_ref()
-                    .is_some_and(|m| m.providers_needing().len() == 1)
+                    .is_some_and(|m| m.providers_needing(&chrono::Utc::now()).len() == 1)
             })
         });
         assert_eq!(yard.asked("Providers"), vec![json!({}), json!({})]);
@@ -21878,6 +21948,351 @@ yardr.dev
         assert!(!drawn(cx, "providers entry dot"));
     }
 
+    /// The "Providers" entry shows what the yard's status says of each
+    /// provider under its head and above its kinds: its plan, a line for each
+    /// usage window and when the yard last told of it, or the yard's words
+    /// for why the provider gave none. A kind that two providers' blocks both
+    /// hold does not repeat a provider's row, and a kind that no source reads
+    /// the limits of says so under its models, which is no reason to need the
+    /// person.
+    #[gpui::test]
+    fn the_providers_entry_shows_each_providers_plan_and_windows_under_its_head_and_what_no_source_reads(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        // Claude's answer, which opencode burns too, and Codex's, which
+        // failed with the source's words and so has no windows.
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([
+                    claude_limits(46),
+                    {"source": "aiquokka", "provider": "codex", "login": "ambient",
+                     "at": in_minutes(-90), "plan": "", "windows": [],
+                     "unknown": "limits command aiquokka-limits codex --json: exit status 1; its stderr ended: not logged in"}]),
+                status_kinds(),
+                json!([]),
+                json!([]),
+            ),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        // Nothing needs the person: a provider that gave no answer is not a
+        // thing that does, the sign-in being the yard's to say.
+        assert_eq!(needing_of(&view, cx), 0);
+        assert!(!drawn(cx, "providers tile dot"));
+        click_on(cx, "providers tile");
+        wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
+        assert!(!drawn(cx, "providers needs"));
+        assert!(!drawn(cx, "providers status notice"));
+
+        // Anthropic's block: the plan, then the two windows, then when it was
+        // told, in a column under the head and above the kinds.
+        let (block, limits, plan, five, weekly, as_of, claude) = (
+            bounds_of(cx, "providers block Anthropic"),
+            bounds_of(cx, "providers limits claude 0"),
+            bounds_of(cx, "providers plan claude 0"),
+            bounds_of(cx, "providers window claude 0 0"),
+            bounds_of(cx, "providers window claude 0 1"),
+            bounds_of(cx, "providers as of claude 0"),
+            bounds_of(cx, "providers kind claude"),
+        );
+        assert!(
+            block.top() <= limits.top() && limits.bottom() <= claude.top() + px(1.),
+            "the windows are not between the head and the kinds: {block:?} {limits:?} {claude:?}"
+        );
+        assert!(
+            limits.top() <= plan.top()
+                && plan.bottom() <= five.top() + px(1.)
+                && five.bottom() <= weekly.top() + px(1.)
+                && weekly.bottom() <= as_of.top() + px(1.)
+                && as_of.bottom() <= limits.bottom() + px(1.),
+            "the lines are out of order: {plan:?} {five:?} {weekly:?} {as_of:?} in {limits:?}"
+        );
+        // Opencode burns Claude too and stands in the block, and the row is
+        // the provider's, shown once: a second would be drawn as `1`.
+        assert!(!drawn(cx, "providers limits claude 1"));
+        // OpenAI's block has the words the source gave for Codex and no
+        // windows, and the time they were told.
+        let (openai, codex) = (
+            bounds_of(cx, "providers block OpenAI"),
+            bounds_of(cx, "providers limits codex 0"),
+        );
+        assert!(
+            openai.top() <= codex.top() && codex.bottom() <= openai.bottom(),
+            "the answer leaves its block: {codex:?} {openai:?}"
+        );
+        assert!(drawn(cx, "providers unknown codex 0"));
+        assert!(drawn(cx, "providers as of codex 0"));
+        assert!(!drawn(cx, "providers plan codex 0"));
+        assert!(!drawn(cx, "providers window codex 0 0"));
+        // Anthropic's block is above OpenAI's, as it was.
+        assert!(block.bottom() <= openai.top() + px(1.));
+
+        // The kinds no source reads say so under their models; those a
+        // source reads do not.
+        assert!(drawn(cx, "providers usage opencode"));
+        let (models, usage) = (
+            bounds_of(cx, "providers models opencode"),
+            bounds_of(cx, "providers usage opencode"),
+        );
+        assert!(
+            models.bottom() <= usage.top() + px(1.),
+            "the line is not under the models: {models:?} {usage:?}"
+        );
+        assert!(!drawn(cx, "providers usage claude"));
+        assert!(!drawn(cx, "providers usage codex"));
+    }
+
+    /// Each cause of needing the person raises the rail's dot, the
+    /// "Providers" entry's dot and a row of its own under "Needs you": a
+    /// sign-in lost (once, though the kind's agent lists no models either), a
+    /// window used up, a group paused. The rail's dot stands before the view
+    /// is opened, and is the one count: a window that is not used up, or
+    /// whose answer failed, raises nothing.
+    #[gpui::test]
+    fn each_cause_of_needing_the_person_raises_the_rail_s_dot_the_entry_s_dot_and_its_row(
+        cx: &mut TestAppContext,
+    ) {
+        // One yard for each cause, as the yard of `providers_answer` is,
+        // with the status it answers; the row it is to be named by, and
+        // how many things need the person.
+        let signed_out = || {
+            status_answer(
+                json!([]),
+                status_kinds(),
+                json!([]),
+                json!([{"kind": "codex", "at": in_minutes(-120), "crew": "", "group": "reviewers"}]),
+            )
+        };
+        let used_up = || {
+            status_answer(
+                json!([claude_limits(100)]),
+                status_kinds(),
+                json!([]),
+                json!([]),
+            )
+        };
+        let paused = || {
+            status_answer(
+                json!([]),
+                status_kinds(),
+                json!([{"group": "reviewers", "kind": "codex"}]),
+                json!([]),
+            )
+        };
+        let causes = [
+            // Codex's agent lists models, and its sign-in was lost.
+            (
+                providers_answer(""),
+                signed_out(),
+                "providers needs signed out codex",
+                1,
+            ),
+            // Its agent lists none either: the sign-in is why, and it is
+            // one thing, as the one row names it.
+            (
+                providers_answer("codex: not signed in"),
+                signed_out(),
+                "providers needs signed out codex",
+                1,
+            ),
+            (
+                providers_answer(""),
+                used_up(),
+                "providers needs used up claude 5h",
+                1,
+            ),
+            (
+                providers_answer(""),
+                paused(),
+                "providers needs paused reviewers",
+                1,
+            ),
+            // The kind's agent lists no models: as it was.
+            (
+                providers_answer("codex: not signed in"),
+                status_answer(
+                    json!([claude_limits(46)]),
+                    status_kinds(),
+                    json!([]),
+                    json!([]),
+                ),
+                "providers needs codex",
+                1,
+            ),
+        ];
+        for (providers, status, row, count) in causes {
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            yard.answer("Providers", &providers);
+            yard.answer("ProviderStatus", &status);
+            let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+            wait(cx, "the reads", |cx| {
+                providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+            });
+            // The rail's dot, with the view shut.
+            assert_eq!(needing_of(&view, cx), count, "{row}");
+            assert!(drawn(cx, "providers tile dot"), "{row}");
+            assert!(!drawn(cx, "providers rows"), "{row}");
+            // The entry's dot and the row, once it is open.
+            click_on(cx, "providers tile");
+            wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
+            assert!(drawn(cx, "providers entry dot"), "{row}");
+            assert!(drawn(cx, "providers needs"), "{row}");
+            assert!(drawn(cx, row), "{row}");
+            // First in the pane, above the blocks.
+            assert!(
+                bounds_of(cx, "providers needs").bottom()
+                    <= bounds_of(cx, "providers block Anthropic").top(),
+                "{row}"
+            );
+        }
+        // A kind signed out is the one thing, not two: the old row of the
+        // kind is not drawn in a window that has the sign-in's.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        yard.answer("ProviderStatus", &signed_out());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
+        assert!(drawn(cx, "providers needs signed out codex"));
+        assert!(!drawn(cx, "providers needs codex"));
+
+        // Nothing needs the person where the windows are not used up, no
+        // group is paused and no sign-in was lost: no dot, no section.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([claude_limits(99)]),
+                status_kinds(),
+                json!([]),
+                json!([]),
+            ),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        assert_eq!(needing_of(&view, cx), 0);
+        assert!(!drawn(cx, "providers tile dot"));
+        click_on(cx, "providers tile");
+        wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
+        assert!(!drawn(cx, "providers entry dot"));
+        assert!(!drawn(cx, "providers needs"));
+    }
+
+    /// The yard's events that change what the status says make the window
+    /// ask it again, and the dots follow: a window used up raises them, and
+    /// they clear when the next answer has none; a group set so that it is
+    /// paused raises them again. Only the status is asked on an event: the
+    /// list of providers, which runs the yard's agents, is not.
+    #[gpui::test]
+    fn an_event_that_changes_the_status_asks_for_it_again_and_the_dots_follow(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        let used_up = || {
+            status_answer(
+                json!([claude_limits(100)]),
+                status_kinds(),
+                json!([]),
+                json!([]),
+            )
+        };
+        yard.answer("ProviderStatus", &used_up());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
+        // The 5h window is used up: both dots, and its row, and its line in
+        // Anthropic's block.
+        assert_eq!(needing_of(&view, cx), 1);
+        assert!(drawn(cx, "providers tile dot"));
+        assert!(drawn(cx, "providers entry dot"));
+        assert!(drawn(cx, "providers needs used up claude 5h"));
+        assert!(drawn(cx, "providers window claude 0 0"));
+        // Asked with the list when the yard was read whole, and again when
+        // the view opened: both reads of each.
+        wait(cx, "the view's reads", |_| {
+            yard.asked("ProviderStatus").len() == 2 && yard.asked("Providers").len() == 2
+        });
+
+        // The yard tells that the window is not used up (the share moved
+        // down, or it reset): the status is asked again and no dot stands.
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([claude_limits(46)]),
+                status_kinds(),
+                json!([]),
+                json!([]),
+            ),
+        );
+        let asked = yard.asked("ProviderStatus").len();
+        yard.emit(r#"{"seq": 21, "kind": "limits_read", "actor": "yard", "at": "2026-10-08T09:31:00Z", "data": {"provider": "claude"}}"#);
+        wait(cx, "the status asked again", |_| {
+            yard.asked("ProviderStatus").len() > asked
+        });
+        wait(cx, "the answer", |cx| needing_of(&view, cx) == 0);
+        // A group set to a limit of 0 pauses: the status is asked again and
+        // the dots come back, with the group's row.
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([claude_limits(46)]),
+                status_kinds(),
+                json!([{"group": "reviewers", "kind": "codex"}]),
+                json!([]),
+            ),
+        );
+        let asked = yard.asked("ProviderStatus").len();
+        yard.emit(r#"{"seq": 22, "kind": "group_set", "actor": "yard", "at": "2026-10-08T09:32:00Z", "data": {"group": "reviewers"}}"#);
+        wait(cx, "the status asked again", |_| {
+            yard.asked("ProviderStatus").len() > asked
+        });
+        wait(cx, "the answer", |cx| needing_of(&view, cx) == 1);
+        assert!(drawn(cx, "providers tile dot"));
+        assert!(drawn(cx, "providers entry dot"));
+        assert!(drawn(cx, "providers needs paused reviewers"));
+        // A session that stopped at its login screen: the sign-in is lost.
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([claude_limits(46)]),
+                status_kinds(),
+                json!([{"group": "reviewers", "kind": "codex"}]),
+                json!([{"kind": "codex", "at": in_minutes(0), "crew": "yardmaster", "group": ""}]),
+            ),
+        );
+        let asked = yard.asked("ProviderStatus").len();
+        yard.emit(r#"{"seq": 23, "kind": "session_harness_error", "actor": "yard", "at": "2026-10-08T09:33:00Z", "data": {"reason": "not_logged_in", "crew": "yardmaster"}}"#);
+        wait(cx, "the status asked again", |_| {
+            yard.asked("ProviderStatus").len() > asked
+        });
+        wait(cx, "the answer", |cx| needing_of(&view, cx) == 2);
+        assert!(drawn(cx, "providers needs signed out codex"));
+        // Only the status was asked: the list of providers runs the yard's
+        // agents, and is asked as it was, when the yard was read whole and
+        // when the view opened.
+        assert_eq!(yard.asked("Providers").len(), 2);
+    }
+
     /// The other entry is the table of what is assigned: a row for each
     /// group, then for each crew member, that runs a harness kind, under a
     /// head, with its name, what it is, the provider it burns by its maker,
@@ -22050,6 +22465,56 @@ yardr.dev
             })
         });
         assert!(drawn(cx, "providers needs codex"));
+    }
+
+    /// What the status says needs the person stands where `Providers` has
+    /// not answered (it runs the yard's agents, and may fail): the rail's dot
+    /// and the entry's, and the sheet's first section with the causes it
+    /// has, the failed read's words over them and no block. The kinds that
+    /// list no models are `Providers`' to say, and are not there.
+    #[gpui::test]
+    fn what_the_status_says_needs_the_person_stands_where_the_providers_could_not_be_read(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Providers",
+            r#"{"error": {"code": "error", "message": "the agents are busy"}}"#,
+        );
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([claude_limits(100)]),
+                status_kinds(),
+                json!([{"group": "reviewers", "kind": "codex"}]),
+                json!([]),
+            ),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            status_of(&view, cx).is_some()
+                && view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .is_some_and(|m| m.providers_notice().is_some())
+                })
+        });
+        assert!(providers_of(&view, cx).is_none());
+        // A window used up and a group paused: two things, and the dot.
+        assert_eq!(needing_of(&view, cx), 2);
+        assert!(drawn(cx, "providers tile dot"));
+        click_on(cx, "providers tile");
+        wait(cx, "the pane", |cx| {
+            drawn(cx, "providers needs paused reviewers")
+        });
+        assert!(drawn(cx, "providers entry dot"));
+        assert!(drawn(cx, "providers needs used up claude 5h"));
+        assert!(drawn(cx, "providers notice"));
+        // No block, since none of the providers' kinds is known.
+        assert!(!drawn(cx, "providers block Anthropic"));
+        assert!(!drawn(cx, "providers idle"));
+        assert!(!drawn(cx, "providers none"));
     }
 
     /// The pane is a sheet like the settings: the window holds the keys

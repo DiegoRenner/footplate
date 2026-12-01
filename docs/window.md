@@ -1011,36 +1011,76 @@ and this is one yard's, so it stands apart from them, and the two never stand
 together. It shuts as they do: `esc`, its "back" button, a press on the item
 or on the gear, a mode or a row opened, and a yard that goes away. Its foot
 says so, with "? all keys" for the cheatsheet. It only reads, and both
-entries are drawn from the one answer the yard last gave.
+entries are drawn from what the yard last answered.
 
 The item carries one mark. Quiet, its word is in the faint colour, as the
 gear's is. Where something needs you it carries a small dot in the accent at
 its top right, with no count, and its tooltip says how many
-(`Providers: 1 needs you`). In this cut a kind needs you where a group or a
-crew member runs it and its agent could not list its models: a sign-in that
-was lost, or an agent that is not there. The same dot stands at the right end
-of the "Providers" entry, where the same is so; "Assignments" has none. While
-the yard is away the item stands dimmed and inert, with no dot, as the modes
-do. The item's tile takes 29 pixels of the rail's foot, so the window's least
-height is 389 pixels where it was 360.
+(`Providers: 1 needs you`). Four causes need you: a harness kind whose
+sign-in was lost, a usage window that is used up, a group that is paused, and
+a kind that a group or a crew member runs and whose agent could not list its
+models (an agent that is not there). A kind that is signed out and lists no
+models counts once, as signed out. The same dot stands at the right end of the
+"Providers" entry, where the same is so; "Assignments" has none, and shows no
+paused mark or window. Both dots follow the yard as its events arrive, with the
+view shut or open. While the yard is away the item stands dimmed and inert,
+with no dot, as the modes do. The item's tile takes 29 pixels of the rail's
+foot, so the window's least height is 389 pixels where it was 360.
 
 "Providers" is what is available, as the yard last answered `Providers`:
 
-- "Needs you", first, where a kind does: a row for each such kind, its label
-  and the yard's own words for why its models could not be listed.
+- "Needs you", first, where anything does: a row for each cause, the causes
+  in this order, each in its own words:
+  - a sign-in lost: `Codex: sign-in lost (group reviewers, 2h ago)`, the
+    kind's label, whose session it was (the crew member's, else the group's)
+    and how long ago its harness stopped at its login screen;
+  - a window used up: `Anthropic 5h: used up until 14:30`, the provider by
+    its maker as the blocks name it, the window's label (and the model after
+    it where it counts for one alone) and when it resets, as a time of day
+    for today and with its day for another (`12-04 09:30`). A window is used
+    up where its provider says it is used to 100% or more, or has used all of
+    its limit, and the reset it names is still ahead: one whose reset has
+    passed stops counting at the next frame, before the yard tells so;
+  - a group paused: `group reviewers is paused (limit 0)`, a group that
+    starts agents and has a limit of 0, which claims no bead until the limit
+    is raised;
+  - a kind that a group or a crew member runs and whose agent could not list
+    its models: its label and the yard's own words for why.
 - Then a block for each provider that a group or a crew member burns, in the
   order its first such kind comes, the provider by its maker as its head
   (Anthropic for `claude`, as the yard's own table of makers says; a word the
   table has no maker for is shown as it comes). A harness may reach several
   providers, as pi and opencode do, which bring others' models and leave a
   group to say which it burns, so a kind in use stands under each provider its
-  groups and crew members burn, and in two blocks where they burn two. Under
-  the head each such kind by its label, and under that one line: the models
-  its agent lists, or "not listed" with the yard's words. A group or crew
-  member that names no provider leaves its kind where it stood before the yard
-  named any: under the harness's own maker, or, for a harness with none of its
-  own, in a block of its own under its label. A yard from before the call
-  named providers leaves every use without one, and its kinds all stand so.
+  groups and crew members burn, and in two blocks where they burn two. A group
+  or crew member that names no provider leaves its kind where it stood before
+  the yard named any: under the harness's own maker, or, for a harness with
+  none of its own, in a block of its own under its label. A yard from before
+  the call named providers leaves every use without one, and its kinds all
+  stand so.
+  - Under the head, what the yard's store says of the provider, where it says
+    anything: the plan (`Plan: Max`), then a line for each usage window as the
+    yard last told it, and under them one quiet line saying when. A window
+    says its label, the model it counts for where it counts for one alone,
+    how far it is used and when it resets: `5h 46% · resets 14:30`,
+    `weekly Fable 38% · resets 12-04 09:30`; one that is used up says so in
+    the accent, with the reset: `5h used up · until 14:30`. What a provider
+    leaves out is left out. The quiet line is `as of 5m ago`: when the yard
+    last told of the answer, which is when it last changed, so for a provider
+    that stays quiet it is long ago, and is not when the yard last read it. A
+    provider that gave no answer shows the yard's words for why, in the same
+    quiet type, in place of its windows.
+  - A block of a provider word shows the rows of that word; a block of a maker
+    or of a harness alone, the rows of the words its kinds map to in the
+    yard's own table of which source reads which kind. Each row shows once in
+    a block, though two kinds of it stand there. The yard maps by kind and
+    provider word alone, so a group's own login is not told apart from the
+    machine's: every row of the word shows.
+  - Then each such kind by its label, and under that one line: the models its
+    agent lists, or "not listed" with the yard's words. A kind that no source
+    of the yard reads the limits of says so in one more quiet line under its
+    models: `no usage reported: no source of this yard reads Codex's limits`.
+    That is no reason to need you.
 - Below the blocks, one quiet line names the kinds not in use, by label.
 
 "Assignments" is what is assigned: one table with a row for each group, then
@@ -1060,22 +1100,36 @@ Where no group or crew member runs a harness kind it says so in one quiet
 line. Where the pane is too narrow for the five columns, which the window's
 least size leaves beside the list, the table scrolls sideways.
 
-It is read when the window becomes the operator's, when the yard is read
-whole, and each time the view opens, and never otherwise: each answer runs
-the yard's agents, for up to 20 seconds, so no event, clock or refresh asks
-for it, and what is read stands until the next of those. Choosing an entry
-asks nothing.
+It is read in two calls. `Providers` is read when the window becomes the
+operator's, when the yard is read whole, and each time the view opens, and
+never otherwise: each answer runs the yard's agents, for up to 20 seconds, so
+no event, clock or refresh asks for it, and what is read stands until the next
+of those. `ProviderStatus` answers from the yard's store and runs nothing: the
+plans and windows, the groups paused and the sign-ins lost. It is read with
+`Providers`, and again on each event that changes what it says, so that both
+dots and the sheet follow the yard as it happens, with the view shut or open:
+a limits answer told (`limits_read`), a group set or removed, a login led, and
+a harness stopped at its login screen (`session_harness_error` of the reason
+`not_logged_in`). A burst of those reads once, and once more when that read is
+back, never once for each event. Choosing an entry asks nothing.
+
 While the yard is asked the sheet shows what it last read with one quiet line,
 "asking the yard", or that line alone before any read; the same line stands
-over either entry. A read that fails says so in plain words over what was last
-read, in no red, and opening the view again tries again. A yard from before the
-call says it has no such method: the item is not drawn, in no notice, until the
-yard is read whole again. A window that is not the operator's draws no item and
-asks nothing.
+over either entry. What `ProviderStatus` says stands before `Providers` has
+answered, so that "Needs you" shows at once and the blocks follow. A read that
+fails says so in plain words over what was last read, in no red: `Providers`
+is tried again when the view opens, and `ProviderStatus` by the next read,
+which clears the words. A yard from before `Providers` says it has no such
+method: the item is not drawn, in no notice, until the yard is read whole
+again. A yard from before `ProviderStatus` shows the view as it was before it,
+with no plans or windows and no cause but a kind that lists no models, and no
+event asks it again until the yard is read whole. A window that is not the
+operator's draws no item and asks nothing.
 
-It leaves out what comes after it: usage windows and plans, signing in,
-connecting a provider or fixing a key, any card, any write, and sorting or
-filtering the table.
+It leaves out what comes after it: signing in, connecting a provider or fixing
+a key, any card, any write, a paused mark or windows in "Assignments", usage
+for a kind that no source of the yard reads, and sorting or filtering the
+table.
 
 ## Settings
 

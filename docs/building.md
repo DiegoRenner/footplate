@@ -551,6 +551,13 @@ burns, headed by its maker, and the kinds not in use on a line),
 of every group and crew member with its provider, harness and model, with
 opencode's two groups burning two providers and Antigravity's naming none;
 `SHOT_SIZE=624x389` shoots it with the table scrolling sideways),
+`providers-windows` (the "Providers" entry with the yard's status: each
+provider's plan and usage windows under its head with when the yard told
+them, a provider's failed answer in the yard's words, and the kinds no source
+reads saying so under their models; nothing needs the person),
+`providers-needs` (that entry with each of the four causes in "Needs you": a
+sign-in lost, a window used up, a group paused and a kind whose agent lists no
+models, and the used-up window in the accent in its block),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one
@@ -690,7 +697,7 @@ options have no icon, so the program sees to it when it starts
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
-| `src/window/providers.rs` | the Providers item at the rail's foot and the view it opens, read only: a list column of two entries, "Providers" and "Assignments", and the chosen entry's sheet beside it, drawn from what the yard's `Providers` call says of its harness kinds, who runs each with the provider it burns, and the models its agent lists, as plain functions and the sheets that draw them |
+| `src/window/providers.rs` | the Providers item at the rail's foot and the view it opens, read only: a list column of two entries, "Providers" and "Assignments", and the chosen entry's sheet beside it, drawn from what the yard's `Providers` call says of its harness kinds, who runs each with the provider it burns, and the models its agent lists, and from what its `ProviderStatus` call says of each provider's plan and usage windows, its paused groups and its lost sign-ins, as plain functions and the sheets that draw them |
 | `src/input.rs` | the line that is typed in |
 | `src/select.rs` | a message's text, drawn as its blocks, and the selection the mouse makes in it |
 | `src/markdown.rs` | the light Markdown a text is drawn with, as plain functions: fenced and inline code, lists one level deep, headings to the third, bold and italic; the rest stays as written |

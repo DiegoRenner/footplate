@@ -1,17 +1,23 @@
 //! The rail's Providers item and the view it opens: the open yard's harness
-//! kinds as the yard's `Providers` call answers them, read only. The item is
-//! a word at the rail's foot with one mark, a dot where something needs the
-//! person. The view is built as the modes are: a list column of two entries
-//! and the chosen entry's sheet beside it, in the settings' place. "Providers"
-//! is what is available: what needs the person first, then one block for
-//! each provider that a group or crew member burns, each kind that reaches it
-//! with the models its agent lists, and one line for the kinds not in use.
-//! "Assignments" is what is assigned: one table, a row for each group and
-//! crew member that runs a harness kind, with the provider it burns, the
-//! harness and the model. The rows are plain functions of the read, tested
-//! with no screen; the model decides what needs the person
-//! ([`Model::providers_needing`]) and when the yard is asked.
+//! kinds as the yard's `Providers` call answers them, and what its store says
+//! of its providers as `ProviderStatus` does, read only. The item is a word at
+//! the rail's foot with one mark, a dot where something needs the person. The
+//! view is built as the modes are: a list column of two entries and the chosen
+//! entry's sheet beside it, in the settings' place. "Providers" is what is
+//! available: what needs the person first (a sign-in lost, a usage window used
+//! up, a group paused, a kind whose agent lists no models), then one block for
+//! each provider that a group or crew member burns, with its plan and usage
+//! windows under its head and each kind that reaches it with the models its
+//! agent lists, and one line for the kinds not in use. "Assignments" is what
+//! is assigned: one table, a row for each group and crew member that runs a
+//! harness kind, with the provider it burns, the harness and the model. The
+//! rows are plain functions of the reads, tested with no screen; the model
+//! decides what needs the person ([`Model::providers_needing`]) and when the
+//! yard is asked.
 
+use std::fmt::Display;
+
+use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
     Context, Div, Focusable, FontWeight, Rgba, Stateful, Window, div, prelude::*, px, rems,
 };
@@ -21,8 +27,10 @@ use super::chrome::row_shell;
 use super::metrics::{RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP};
 use super::rail::RailTip;
 use super::ui::{keys_hint, small_button};
-use crate::api::{ProviderKind, ProviderUse, Providers};
-use crate::model::Model;
+use crate::api::{
+    LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
+};
+use crate::model::{self, Model, Need};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION};
 
@@ -290,14 +298,284 @@ pub(crate) fn idle_line(kinds: &[&ProviderKind]) -> String {
     format!("Not in use: {}", labels.join(", "))
 }
 
-/// A quiet line, as the view says what it has no rows for: small and in the
-/// faint colour, with no red.
-fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
+/// The `limits` rows of the yard's status that a block shows, each once, in
+/// the yard's order: for a block of a provider word, the rows that name the
+/// word, and for a block of a maker or of a harness alone, the rows of the
+/// words its kinds map to. A kind maps to a word through the status's
+/// `kinds`, which is the yard's own: the word of the source that says the
+/// kind's limits, none where no source does. Two kinds that burn one word,
+/// or map to it, show its row once. A group's own login is not told apart:
+/// the yard maps by kind and provider word alone, so every row of the word
+/// shows.
+pub(crate) fn block_limits<'a>(
+    block: &Block<'_>,
+    status: &'a ProviderStatus,
+) -> Vec<&'a ProviderLimits> {
+    let words: Vec<&str> = match block.key {
+        Key::Word(word) => vec![word],
+        Key::Maker(_) | Key::Kind(_) => block
+            .kinds
+            .iter()
+            .filter_map(|kind| status.kinds.iter().find(|row| row.kind == kind.kind))
+            .map(|row| row.provider.as_str())
+            .filter(|word| !word.is_empty())
+            .collect(),
+    };
+    status
+        .limits
+        .iter()
+        .filter(|row| words.contains(&row.provider.as_str()))
+        .collect()
+}
+
+/// A kind's line where no source of the yard says its limits, so that its
+/// block has no windows for it: not a thing that needs the person, and said
+/// in the yard's own terms of what is missing.
+pub(crate) fn no_usage_line(kind: &ProviderKind) -> String {
+    format!(
+        "no usage reported: no source of this yard reads {}'s limits",
+        label(kind)
+    )
+}
+
+/// Whether the status says no source reads the limits of `kind`.
+pub(crate) fn unread_by_sources(status: &ProviderStatus, kind: &ProviderKind) -> bool {
+    status
+        .kinds
+        .iter()
+        .any(|row| row.kind == kind.kind && !row.unknown.is_empty())
+}
+
+/// A time as the view says it, in the zone of `now`: the time of day alone
+/// where it is today's, and with its day (`12-04 09:30`) where it is not, as
+/// the window's other times are. Nothing for a time that cannot be read.
+fn when<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: Display,
+{
+    let zone = now.timezone();
+    match DateTime::parse_from_rfc3339(at) {
+        Ok(time) if time.with_timezone(&zone).date_naive() == now.date_naive() => {
+            model::clock_time(at, &zone)
+        }
+        Ok(_) => model::clock(at, &zone),
+        Err(_) => String::new(),
+    }
+}
+
+/// How long ago a time was, in the window's short words: `now`, `5m ago`,
+/// `2h ago`, `3d ago`. Nothing for a time that cannot be read.
+fn ago<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: Display,
+{
+    match model::waits(at, now).as_str() {
+        "" => String::new(),
+        "now" => "now".to_string(),
+        waited => format!("{waited} ago"),
+    }
+}
+
+/// How far a window is used, as a whole percent: the provider's own where it
+/// gives one, else what it has used of its limit. Never 100 for a window that
+/// is not used up, which 99.6 is not.
+fn used_percent(window: &LimitWindow) -> Option<u32> {
+    let percent = window.used_percent.or(match (window.used, window.limit) {
+        (Some(used), Some(limit)) if limit > 0. => Some(used / limit * 100.),
+        _ => None,
+    })?;
+    let whole = percent.round().max(0.);
+    Some(match percent < 100. {
+        true => whole.min(99.) as u32,
+        false => whole as u32,
+    })
+}
+
+/// One usage window as its line says it: its label, and the model after it
+/// where it counts for one alone, then `46% · resets 14:30`, or `used up ·
+/// until 14:30` while it is used up and the reset is ahead. What the provider
+/// does not say is left out: a window with no percent says its reset alone,
+/// and one with neither is its label.
+pub(crate) fn window_line<Tz: TimeZone>(window: &LimitWindow, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: Display,
+{
+    let mut line = window.label.clone();
+    if !window.model.is_empty() {
+        line.push(' ');
+        line.push_str(&window.model);
+    }
+    let reset = when(&window.resets_at, now);
+    if model::window_used_up(window, &now.with_timezone(&Utc)) {
+        line.push_str(&format!(" used up · until {reset}"));
+    } else {
+        if let Some(percent) = used_percent(window) {
+            line.push_str(&format!(" {percent}%"));
+        }
+        if !reset.is_empty() {
+            line.push_str(&format!(" · resets {reset}"));
+        }
+    }
+    line.trim().to_string()
+}
+
+/// The meta line under a provider's windows: when the yard last told of
+/// them. That is `at`, when the answer last changed, which for a provider
+/// that stays quiet is long ago and is not when it was last read, so it says
+/// "as of" and not "read".
+pub(crate) fn as_of_line<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: Display,
+{
+    match ago(at, now).as_str() {
+        "" => String::new(),
+        told => format!("as of {told}"),
+    }
+}
+
+/// What a cause says in its row of "Needs you". A kind that lists no models
+/// has its label here and the yard's words for why on a line of its own.
+pub(crate) fn need_words<Tz: TimeZone>(
+    need: &Need,
+    providers: &Providers,
+    now: &DateTime<Tz>,
+) -> String
+where
+    Tz::Offset: Display,
+{
+    match need {
+        Need::SignedOut { kind, at, who } => {
+            let name = providers
+                .kinds
+                .iter()
+                .find(|known| known.kind == *kind)
+                .map_or(*kind, label);
+            let told: Vec<String> = [who.clone(), ago(at, now)]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect();
+            match told.is_empty() {
+                true => format!("{name}: sign-in lost"),
+                false => format!("{name}: sign-in lost ({})", told.join(", ")),
+            }
+        }
+        Need::UsedUp {
+            provider,
+            window,
+            model,
+            resets_at,
+        } => {
+            let window = [*window, *model]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let provider = provider_label(providers, provider);
+            format!(
+                "{provider} {window}: used up until {}",
+                when(resets_at, now)
+            )
+        }
+        Need::Paused { group, .. } => format!("group {group} is paused (limit 0)"),
+        Need::ModelsUnknown(kind) => label(kind).to_string(),
+    }
+}
+
+/// What names a cause among the rows of "Needs you", for the debug selectors
+/// of the tests: a kind that lists no models by its kind, as the rows were
+/// before the other causes, and each of the others by what it is about.
+fn need_key(need: &Need) -> String {
+    match need {
+        Need::SignedOut { kind, .. } => format!("signed out {kind}"),
+        Need::UsedUp {
+            provider,
+            window,
+            model,
+            ..
+        } => match model.is_empty() {
+            true => format!("used up {provider} {window}"),
+            false => format!("used up {provider} {window} {model}"),
+        },
+        Need::Paused { group, .. } => format!("paused {group}"),
+        Need::ModelsUnknown(kind) => kind.kind.clone(),
+    }
+}
+
+/// A line of small words in the faint colour, as the models under a kind
+/// and what the yard says of its providers' answers are.
+fn meta_line(words: String, palette: Palette) -> Div {
     div()
-        .debug_selector(move || selector.to_string())
         .text_size(rems(TYPE_META))
         .text_color(palette.faint)
         .child(words)
+}
+
+/// A quiet line, as the view says what it has no rows for: small and in the
+/// faint colour, with no red.
+fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
+    meta_line(words, palette).debug_selector(move || selector.to_string())
+}
+
+/// One provider's answer under its block's head: its plan, then a line for
+/// each usage window (in the accent text where one is used up, which is
+/// something that needs the person), or the yard's words for why the provider
+/// gave none, then when the yard last told of it. `at` is the answer's place
+/// among the block's, which the debug selectors name it by.
+fn limits_rows<Tz: TimeZone>(
+    row: &ProviderLimits,
+    at: usize,
+    now: &DateTime<Tz>,
+    palette: Palette,
+) -> Div
+where
+    Tz::Offset: Display,
+{
+    let word = row.provider.clone();
+    let named = |what: &'static str| format!("providers {what} {word} {at}");
+    let mut column = div()
+        .debug_selector({
+            let selector = named("limits");
+            move || selector.clone()
+        })
+        .flex()
+        .flex_col()
+        .gap_1();
+    if !row.plan.is_empty() {
+        let selector = named("plan");
+        column = column.child(
+            div()
+                .debug_selector(move || selector.clone())
+                .text_size(rems(TYPE_BODY))
+                .child(format!("Plan: {}", row.plan)),
+        );
+    }
+    if !row.unknown.is_empty() {
+        let selector = named("unknown");
+        column = column.child(
+            meta_line(row.unknown.clone(), palette).debug_selector(move || selector.clone()),
+        );
+    }
+    for (n, window) in row.windows.iter().enumerate() {
+        let line = window_line(window, now);
+        if line.is_empty() {
+            continue;
+        }
+        let used_up = model::window_used_up(window, &now.with_timezone(&Utc));
+        let selector = format!("{} {n}", named("window"));
+        column = column.child(
+            div()
+                .debug_selector(move || selector.clone())
+                .text_size(rems(TYPE_BODY))
+                .when(used_up, |el| el.text_color(palette.text_accent))
+                .child(line),
+        );
+    }
+    let as_of = as_of_line(&row.at, now);
+    if !as_of.is_empty() {
+        let selector = named("as of");
+        column = column.child(meta_line(as_of, palette).debug_selector(move || selector.clone()));
+    }
+    column
 }
 
 impl Footplate {
@@ -417,7 +695,8 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let live = self.down.is_none();
-        let dot = marked(live, model.providers_needing().len());
+        let now = chrono::Utc::now();
+        let dot = marked(live, model.providers_needing(&now).len());
         let entries = ProvidersEntry::ALL.map(|entry| {
             let id = format!("providers entry {}", entry.name().to_lowercase());
             row_shell(id, self.providers_entry == entry, palette)
@@ -513,16 +792,25 @@ impl Footplate {
         if let Some(notice) = model.providers_notice() {
             body = body.child(quiet("providers notice", notice.to_string(), palette));
         }
-        if let Some(providers) = providers {
-            body = match self.providers_entry {
-                ProvidersEntry::Providers => {
-                    self.providers_available(body, model, providers, palette)
-                }
-                ProvidersEntry::Assignments => {
-                    self.providers_assigned(body, providers, palette, cx)
-                }
-            };
+        if let Some(notice) = model.provider_status_notice() {
+            body = body.child(quiet(
+                "providers status notice",
+                notice.to_string(),
+                palette,
+            ));
         }
+        // What the status says needs the person stands before the yard has
+        // answered `Providers`, which runs its agents and takes its time:
+        // the rail's dot says so already.
+        body = match (self.providers_entry, providers) {
+            (ProvidersEntry::Providers, providers) => {
+                self.providers_available(body, model, providers, palette)
+            }
+            (ProvidersEntry::Assignments, Some(providers)) => {
+                self.providers_assigned(body, providers, palette, cx)
+            }
+            (ProvidersEntry::Assignments, None) => body,
+        };
         // The foot, as the settings' has it: the way back, and the
         // cheatsheet's door.
         let foot = div()
@@ -565,14 +853,17 @@ impl Footplate {
             )
     }
 
-    /// The "Providers" entry's rows from one read: what needs the person
-    /// where any does, a block for each provider that a kind in use
-    /// reaches, and the kinds not in use on a line.
+    /// The "Providers" entry's rows: what needs the person where anything
+    /// does, and from the read of `Providers`, once there is one, a block for
+    /// each provider that a kind in use reaches and the kinds not in use on a
+    /// line. A block's head is followed by the plan and usage windows the
+    /// yard's status has for its provider, where it has any, and each kind
+    /// that no source reads the limits of says so under its models.
     fn providers_available(
         &self,
         body: Stateful<Div>,
         model: &Model,
-        providers: &Providers,
+        providers: Option<&Providers>,
         palette: Palette,
     ) -> Stateful<Div> {
         let section = |words: &str, color: Rgba| {
@@ -582,22 +873,31 @@ impl Footplate {
                 .text_color(color)
                 .child(words.to_string())
         };
+        let now = chrono::Local::now();
         // The sections in the order they stand, each parted from the one
         // above by a hairline, as a window's sections are.
         let mut sections = Vec::new();
-        let needing = model.providers_needing();
+        let needing = model.providers_needing(&now.with_timezone(&Utc));
         if !needing.is_empty() {
+            let none = Providers::default();
+            let known = providers.unwrap_or(&none);
             let mut rows = div()
                 .debug_selector(|| "providers needs".to_string())
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(section("Needs you", palette.text_accent));
-            for kind in needing {
-                let name = kind.kind.clone();
+            for need in &needing {
+                let selector = format!("providers needs {}", need_key(need));
+                // A kind that lists no models says why in the yard's words,
+                // under its label; the other causes are one line.
+                let because = match need {
+                    Need::ModelsUnknown(kind) => Some(kind.models_unknown.clone()),
+                    _ => None,
+                };
                 rows = rows.child(
                     div()
-                        .debug_selector(move || format!("providers needs {name}"))
+                        .debug_selector(move || selector.clone())
                         .flex()
                         .items_start()
                         .gap_2()
@@ -619,73 +919,90 @@ impl Footplate {
                                     div()
                                         .text_size(rems(TYPE_LABEL))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .child(label(kind).to_string()),
+                                        .child(need_words(need, known, &now)),
                                 )
-                                .child(
+                                .children(because.map(|words| {
                                     div()
                                         .text_size(rems(TYPE_META))
                                         .text_color(palette.text_accent)
-                                        .child(kind.models_unknown.clone()),
-                                ),
+                                        .child(words)
+                                })),
                         ),
                 );
             }
             sections.push(rows);
         }
-        for block in blocks(providers) {
-            let head = block.head().to_string();
-            let mut column = div()
-                .debug_selector({
-                    let head = head.clone();
-                    move || format!("providers block {head}")
-                })
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(section(&head, palette.text));
-            for kind in &block.kinds {
-                let mut one = div()
+        if let Some(providers) = providers {
+            let status = model.provider_status();
+            for block in blocks(providers) {
+                let head = block.head().to_string();
+                let mut column = div()
                     .debug_selector({
-                        let name = kind.kind.clone();
-                        move || format!("providers kind {name}")
+                        let head = head.clone();
+                        move || format!("providers block {head}")
                     })
                     .flex()
                     .flex_col()
-                    .gap_1();
-                if !block.names(kind) {
-                    one = one.child(
-                        div()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(label(kind).to_string()),
-                    );
+                    .gap_2()
+                    .child(section(&head, palette.text));
+                // The plan and windows of the provider, above its kinds.
+                for (at, row) in status
+                    .iter()
+                    .flat_map(|status| block_limits(&block, status))
+                    .enumerate()
+                {
+                    column = column.child(limits_rows(row, at, &now, palette));
                 }
-                let line = models_line(kind);
-                one = one.child(
-                    div()
+                for kind in &block.kinds {
+                    let mut one = div()
                         .debug_selector({
                             let name = kind.kind.clone();
-                            move || format!("providers models {name}")
+                            move || format!("providers kind {name}")
                         })
-                        .pl_3()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(line),
-                );
-                column = column.child(one);
+                        .flex()
+                        .flex_col()
+                        .gap_1();
+                    if !block.names(kind) {
+                        one = one.child(
+                            div()
+                                .text_size(rems(TYPE_LABEL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(label(kind).to_string()),
+                        );
+                    }
+                    one = one.child(
+                        meta_line(models_line(kind), palette)
+                            .debug_selector({
+                                let name = kind.kind.clone();
+                                move || format!("providers models {name}")
+                            })
+                            .pl_3(),
+                    );
+                    if status.is_some_and(|status| unread_by_sources(status, kind)) {
+                        one = one.child(
+                            meta_line(no_usage_line(kind), palette)
+                                .debug_selector({
+                                    let name = kind.kind.clone();
+                                    move || format!("providers usage {name}")
+                                })
+                                .pl_3(),
+                        );
+                    }
+                    column = column.child(one);
+                }
+                sections.push(column);
             }
-            sections.push(column);
-        }
-        let idle = idle(providers);
-        if !idle.is_empty() {
-            sections.push(quiet("providers idle", idle_line(&idle), palette));
-        }
-        if providers.kinds.is_empty() {
-            sections.push(quiet(
-                "providers none",
-                "The yard names no harness kinds".to_string(),
-                palette,
-            ));
+            let idle = idle(providers);
+            if !idle.is_empty() {
+                sections.push(quiet("providers idle", idle_line(&idle), palette));
+            }
+            if providers.kinds.is_empty() {
+                sections.push(quiet(
+                    "providers none",
+                    "The yard names no harness kinds".to_string(),
+                    palette,
+                ));
+            }
         }
         body.children(sections.into_iter().enumerate().map(|(n, section)| {
             section.when(n > 0, |el| {
@@ -801,7 +1118,7 @@ impl Footplate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::ProviderName;
+    use crate::api::{LimitsKind, ProviderName};
 
     fn kind(kind: &str, label: &str, provider: &str, in_use: bool) -> ProviderKind {
         ProviderKind {
@@ -1091,5 +1408,316 @@ mod tests {
         assert_eq!(models_line(&claude), "Models: none listed");
         // A yard that sent no label is named by the kind.
         assert_eq!(label(&kind("codex", "", "OpenAI", true)), "codex");
+    }
+
+    /// 12:00 UTC on 8 October 2026, which the tests of the words hold times
+    /// against.
+    fn noon() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 10, 8, 12, 0, 0).unwrap()
+    }
+
+    fn window(label: &str, percent: Option<f64>, resets: &str) -> LimitWindow {
+        LimitWindow {
+            label: label.into(),
+            used_percent: percent,
+            resets_at: resets.into(),
+            ..Default::default()
+        }
+    }
+
+    fn row(provider: &str, login: &str) -> ProviderLimits {
+        ProviderLimits {
+            provider: provider.into(),
+            login: login.into(),
+            ..Default::default()
+        }
+    }
+
+    fn mapped(kind: &str, provider: &str, unknown: &str) -> LimitsKind {
+        LimitsKind {
+            kind: kind.into(),
+            provider: provider.into(),
+            unknown: unknown.into(),
+            ..Default::default()
+        }
+    }
+
+    /// A block shows the rows of the yard's status for its provider, each
+    /// once, above its kinds: a block of a provider word the rows that name
+    /// the word, and a block of a maker or of a harness alone the rows of the
+    /// words its kinds map to through the status's own table of kinds. Two
+    /// kinds that burn or map to one word show its row once, a provider the
+    /// status has no row for shows none, and a kind no source reads says so.
+    #[test]
+    fn a_block_shows_the_rows_of_its_provider_once_by_its_word_or_through_its_kinds() {
+        let mut claude = kind("claude", "Claude Code", "Anthropic", true);
+        claude.groups = vec![used("builders", "", "claude")];
+        // Burns two words: it stands in the block of each.
+        let mut opencode = kind("opencode", "opencode", "", true);
+        opencode.groups = vec![used("a", "", "claude"), used("b", "", "moonshot")];
+        // Two kinds of one maker that no use names a word for: one block, the
+        // words of the status's table, both to `claude`.
+        let providers = Providers {
+            kinds: vec![
+                claude,
+                opencode,
+                kind("claude-b", "Claude B", "Anthropic", true),
+                kind("claude-c", "Claude C", "Anthropic", true),
+                kind("kimi", "Kimi", "Moonshot", true),
+                kind("pi", "pi", "", true),
+            ],
+            providers: vec![maker("claude", "Anthropic"), maker("moonshot", "Moonshot")],
+        };
+        let status = ProviderStatus {
+            limits: vec![
+                row("claude", "ambient"),
+                row("claude", "env:3f9a"),
+                row("moonshot", "ambient"),
+            ],
+            kinds: vec![
+                mapped("claude", "claude", ""),
+                mapped("claude-b", "claude", ""),
+                mapped("claude-c", "claude", ""),
+                mapped("kimi", "moonshot", ""),
+                mapped("opencode", "", "no source of this yard says its limits"),
+                mapped("pi", "", "no source of this yard says its limits"),
+            ],
+            ..Default::default()
+        };
+        let shown: Vec<(&str, Vec<(&str, &str)>)> = blocks(&providers)
+            .iter()
+            .map(|block| {
+                (
+                    block.head(),
+                    block_limits(block, &status)
+                        .iter()
+                        .map(|row| (row.provider.as_str(), row.login.as_str()))
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                // By the word: both logins of it, each once, though two
+                // kinds burn it.
+                (
+                    "Anthropic",
+                    vec![("claude", "ambient"), ("claude", "env:3f9a")]
+                ),
+                ("Moonshot", vec![("moonshot", "ambient")]),
+                // By the kinds: claude-b and claude-c map to one word.
+                (
+                    "Anthropic",
+                    vec![("claude", "ambient"), ("claude", "env:3f9a")]
+                ),
+                ("Moonshot", vec![("moonshot", "ambient")]),
+                // A harness no source reads has no row, and says so.
+                ("pi", vec![]),
+            ]
+        );
+        let all = blocks(&providers);
+        // A status that has no row for the word shows none.
+        let rowless = ProviderStatus {
+            kinds: status.kinds.clone(),
+            ..Default::default()
+        };
+        assert!(
+            all.iter()
+                .all(|block| block_limits(block, &rowless).is_empty())
+        );
+
+        // A kind says what no source reads: the kinds' own table says so,
+        // and a kind it has no row for says nothing.
+        let [_, opencode, _, _, _, pi] = &providers.kinds[..] else {
+            panic!("six kinds");
+        };
+        assert!(unread_by_sources(&status, opencode));
+        assert!(unread_by_sources(&status, pi));
+        assert!(!unread_by_sources(&status, &providers.kinds[0]));
+        assert!(!unread_by_sources(&ProviderStatus::default(), pi));
+        assert_eq!(
+            no_usage_line(&kind("codex", "Codex", "OpenAI", true)),
+            "no usage reported: no source of this yard reads Codex's limits"
+        );
+        // A yard that sent no label is named by the kind.
+        assert_eq!(
+            no_usage_line(&kind("agy", "", "", true)),
+            "no usage reported: no source of this yard reads agy's limits"
+        );
+    }
+
+    /// A window says its label, the one model it counts for where it counts
+    /// for one, how far it is used (the provider's percent, or what it has
+    /// used of its limit) and when it resets, in today's time of day or with
+    /// its day; used up and the reset ahead, it says so and until when.
+    /// What the provider leaves out is left out, and a window never says 100
+    /// until it is used up.
+    #[test]
+    fn a_window_says_how_far_it_is_used_and_when_it_resets_or_that_it_is_used_up_until_then() {
+        let now = noon();
+        let (today, tomorrow, earlier) = (
+            "2026-10-08T14:30:00Z",
+            "2026-10-09T09:30:00Z",
+            "2026-10-08T09:30:00Z",
+        );
+        let counted = |used: f64, limit: f64| LimitWindow {
+            used: Some(used),
+            limit: Some(limit),
+            ..window("weekly", None, tomorrow)
+        };
+        let lines = |windows: Vec<LimitWindow>| -> Vec<String> {
+            windows
+                .iter()
+                .map(|window| window_line(window, &now))
+                .collect()
+        };
+        assert_eq!(
+            lines(vec![
+                window("5h", Some(46.), today),
+                // The one model it counts for, after the label; a count
+                // is its share of the limit.
+                LimitWindow {
+                    model: "Fable".into(),
+                    ..counted(38., 100.)
+                },
+                counted(38., 50.),
+                // Used up while its reset is ahead.
+                window("5h", Some(100.), today),
+                LimitWindow {
+                    model: "Fable".into(),
+                    ..counted(100., 100.)
+                },
+                // Used up and its reset gone: the answer is stale, so it
+                // says what it said.
+                window("5h", Some(100.), earlier),
+                window("5h", Some(120.), earlier),
+                // Whole percents, and none says 100 that is not.
+                window("5h", Some(46.4), today),
+                window("5h", Some(46.5), today),
+                window("5h", Some(99.6), today),
+                // What the provider leaves out.
+                window("5h", None, today),
+                window("5h", Some(12.), ""),
+                window("daily", None, ""),
+            ]),
+            [
+                "5h 46% · resets 14:30",
+                "weekly Fable 38% · resets 10-09 09:30",
+                "weekly 76% · resets 10-09 09:30",
+                "5h used up · until 14:30",
+                "weekly Fable used up · until 10-09 09:30",
+                "5h 100% · resets 09:30",
+                "5h 120% · resets 09:30",
+                "5h 46% · resets 14:30",
+                "5h 47% · resets 14:30",
+                "5h 99% · resets 14:30",
+                "5h · resets 14:30",
+                "5h 12%",
+                "daily",
+            ]
+        );
+        // The day is the reader's, in the zone of `now`: late in the evening
+        // of UTC is the next morning east of it.
+        let east = chrono::FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+        let late = east.with_ymd_and_hms(2026, 10, 9, 8, 0, 0).unwrap();
+        assert_eq!(
+            window_line(&window("5h", Some(46.), "2026-10-09T09:30:00Z"), &late),
+            "5h 46% · resets 15:00"
+        );
+
+        // When the yard last told: how long ago, for a quiet provider as for
+        // a busy one, and nothing for a time it cannot read.
+        assert_eq!(as_of_line("2026-10-08T11:55:00Z", &now), "as of 5m ago");
+        assert_eq!(as_of_line("2026-10-08T11:59:40Z", &now), "as of now");
+        assert_eq!(as_of_line("2026-10-08T07:00:00Z", &now), "as of 5h ago");
+        assert_eq!(as_of_line("2026-10-05T12:00:00Z", &now), "as of 3d ago");
+        assert_eq!(as_of_line("", &now), "");
+        assert_eq!(as_of_line("long ago", &now), "");
+    }
+
+    /// Each cause of "Needs you" is a row in its own words: a sign-in lost
+    /// by the kind's label with whose session it was and how long ago, a
+    /// window used up by its provider's maker and until when, a group paused
+    /// by its limit, and a kind that lists no models by its label alone, its
+    /// words being a line of their own.
+    #[test]
+    fn each_cause_of_needing_the_person_says_its_own_words() {
+        let now = noon();
+        let providers = Providers {
+            kinds: vec![kind("codex", "Codex", "OpenAI", true)],
+            providers: vec![maker("claude", "Anthropic")],
+        };
+        let words = |need: Need| need_words(&need, &providers, &now);
+        let signed_out = |kind: &'static str, who: &str| Need::SignedOut {
+            kind,
+            at: "2026-10-08T09:55:00Z",
+            who: who.into(),
+        };
+        assert_eq!(
+            words(signed_out("codex", "group reviewers")),
+            "Codex: sign-in lost (group reviewers, 2h ago)"
+        );
+        assert_eq!(
+            words(signed_out("codex", "crew yardmaster")),
+            "Codex: sign-in lost (crew yardmaster, 2h ago)"
+        );
+        // A kind the read of the providers has not (or not yet) stands by
+        // its word, and a session the yard names neither for says no more.
+        assert_eq!(words(signed_out("kimi", "")), "kimi: sign-in lost (2h ago)");
+        assert_eq!(
+            words(Need::SignedOut {
+                kind: "codex",
+                at: "",
+                who: String::new()
+            }),
+            "Codex: sign-in lost"
+        );
+        let used_up =
+            |provider: &'static str, window: &'static str, model: &'static str| Need::UsedUp {
+                provider,
+                window,
+                model,
+                resets_at: "2026-10-09T09:30:00Z",
+            };
+        assert_eq!(
+            words(used_up("claude", "5h", "")),
+            "Anthropic 5h: used up until 10-09 09:30"
+        );
+        assert_eq!(
+            words(used_up("claude", "weekly", "Fable")),
+            "Anthropic weekly Fable: used up until 10-09 09:30"
+        );
+        // The provider's word as it comes where the table names no maker.
+        assert_eq!(
+            words(used_up("moonshot", "5h", "")),
+            "moonshot 5h: used up until 10-09 09:30"
+        );
+        assert_eq!(
+            words(Need::Paused {
+                group: "reviewers",
+                kind: "codex"
+            }),
+            "group reviewers is paused (limit 0)"
+        );
+        let silent = kind("opencode", "opencode", "", true);
+        assert_eq!(words(Need::ModelsUnknown(&silent)), "opencode");
+
+        // The rows are keyed by what they are about: the old rows by their
+        // kind, as before.
+        assert_eq!(need_key(&Need::ModelsUnknown(&silent)), "opencode");
+        assert_eq!(need_key(&signed_out("codex", "")), "signed out codex");
+        assert_eq!(need_key(&used_up("claude", "5h", "")), "used up claude 5h");
+        assert_eq!(
+            need_key(&used_up("claude", "weekly", "Fable")),
+            "used up claude weekly Fable"
+        );
+        assert_eq!(
+            need_key(&Need::Paused {
+                group: "reviewers",
+                kind: "codex"
+            }),
+            "paused reviewers"
+        );
     }
 }

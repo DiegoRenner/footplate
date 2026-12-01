@@ -326,6 +326,8 @@ pub const STATES: &[&str] = &[
     "providers",
     "providers-pane",
     "providers-assignments",
+    "providers-windows",
+    "providers-needs",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -419,6 +421,81 @@ fn providers_shot() -> String {
             {"name": "claude", "label": "Anthropic"},
             {"name": "codex", "label": "OpenAI"},
             {"name": "kimi", "label": "Moonshot"}]}})
+    .to_string()
+}
+
+/// What the yard answers `Providers` in the two shots of the status: the
+/// answer of the other Providers shots, with Codex's agent listing its models
+/// where nothing is to need the person (`providers-windows`), and Antigravity's
+/// not, where the kind that lists none is one of the four causes
+/// (`providers-needs`).
+fn providers_status_shot(state: &str) -> String {
+    let mut answer: serde_json::Value = serde_json::from_str(&providers_shot()).unwrap();
+    let kinds = answer["result"]["kinds"].as_array_mut().unwrap();
+    let kind = |kinds: &mut Vec<serde_json::Value>, name: &str| {
+        kinds
+            .iter()
+            .position(|kind| kind["kind"] == name)
+            .unwrap_or_else(|| panic!("no {name} in the shot's kinds"))
+    };
+    match state {
+        "providers-windows" => {
+            let codex = kind(kinds, "codex");
+            kinds[codex]["models"] = json!(["gpt-5.5"]);
+            kinds[codex]["models_unknown"] = json!("");
+        }
+        _ => {
+            let agy = kind(kinds, "agy");
+            kinds[agy]["models"] = json!(null);
+            kinds[agy]["models_unknown"] = json!("agy: not signed in");
+        }
+    }
+    answer.to_string()
+}
+
+/// What the yard answers `ProviderStatus` in the two shots of the status,
+/// with its times from now: Claude's plan and windows (a percent, and a count
+/// for one model) told a few minutes ago, Codex's answer that failed, and no
+/// source that reads the rest. `providers-needs` has the yard say the 5h
+/// window is used up, Codex's sign-in lost in a group's session and a group
+/// paused.
+fn provider_status_shot(state: &str) -> String {
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let needs = state == "providers-needs";
+    let none = "no source of this yard says the limits of the kind (a source with a limits key whose kinds list it: yardr source --help)";
+    let unmapped =
+        |kind: &str| json!({"kind": kind, "source": "", "provider": "", "unknown": none});
+    json!({"result": {
+        "limits": [
+            {"source": "aiquokka", "provider": "claude", "login": "ambient",
+             "at": at(-4), "plan": "Max",
+             "windows": [
+                {"label": "5h", "used_percent": if needs { 100 } else { 46 },
+                 "target_percent": 38, "resets_at": at(95)},
+                {"label": "weekly", "used_percent": 61, "resets_at": at(60 * 52)},
+                {"label": "weekly", "model": "Fable", "used": 38, "limit": 100,
+                 "resets_at": at(60 * 52)}],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "codex", "login": "ambient",
+             "at": at(-190), "plan": "", "windows": [],
+             "unknown": "source aiquokka: limits command aiquokka-limits codex --json: exit status 1; its stderr ended: not logged in"}],
+        "kinds": [
+            {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
+            {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""},
+            unmapped("grok"),
+            unmapped("kimi"),
+            unmapped("opencode"),
+            unmapped("pi"),
+            unmapped("agy"),
+            unmapped("copilot"),
+            unmapped("kiro"),
+            unmapped("muse")],
+        "paused": if needs { json!([{"group": "keepers", "kind": "claude"}]) } else { json!([]) },
+        "signed_out": if needs {
+            json!([{"kind": "codex", "at": at(-130), "crew": "", "group": "neon-reviewers"}])
+        } else {
+            json!([])
+        }}})
     .to_string()
 }
 
@@ -541,7 +618,12 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
     // the item, to the same capture.
     if matches!(
         state.as_str(),
-        "feedback" | "providers" | "providers-pane" | "providers-assignments"
+        "feedback"
+            | "providers"
+            | "providers-pane"
+            | "providers-assignments"
+            | "providers-windows"
+            | "providers-needs"
     ) {
         let _ = POSTHOG.set(Posthog::start());
     }
@@ -1803,6 +1885,8 @@ fn populate(yard: &Yard, state: &str) {
         | "providers"
         | "providers-pane"
         | "providers-assignments"
+        | "providers-windows"
+        | "providers-needs"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -1898,6 +1982,15 @@ fn populate(yard: &Yard, state: &str) {
                 "providers" | "providers-pane" | "providers-assignments"
             ) {
                 yard.answer("Providers", &providers_shot());
+            }
+            // The Providers entry with the yard's status: the plans and
+            // windows the daemon told, or each cause that needs the person.
+            // The first has Codex list its models, so that nothing does; the
+            // second adds a lost sign-in, a window used up, a paused group
+            // and a kind that lists no models, each of the four.
+            if matches!(state, "providers-windows" | "providers-needs") {
+                yard.answer("Providers", &providers_status_shot(state));
+                yard.answer("ProviderStatus", &provider_status_shot(state));
             }
             // The switch the telemetry shots open on: on with the
             // install id and the next payload, off with the consent
@@ -5226,7 +5319,9 @@ mod tests {
                 | "feedback"
                 | "providers"
                 | "providers-pane"
-                | "providers-assignments" => {
+                | "providers-assignments"
+                | "providers-windows"
+                | "providers-needs" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");

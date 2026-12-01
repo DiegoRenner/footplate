@@ -1070,6 +1070,140 @@ pub struct ProviderUse {
     pub provider: String,
 }
 
+/// What `ProviderStatus` answers: what the yard's store holds of its
+/// providers, with nothing run to say it: the usage windows the daemon last
+/// told of each provider, which source says the limits of each harness kind,
+/// the groups that are paused and the kinds whose sign-in was lost. The
+/// operator's to read, and cheap, so the window asks it again on the events
+/// that change it, where `Providers` runs the yard's agents and is asked only
+/// when the window is read whole or its view opens. A list the yard has
+/// nothing to say for is empty.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderStatus {
+    /// The latest answer told of each provider under each login, by source,
+    /// provider and login; none for a provider the daemon told no answer of.
+    #[serde(default, deserialize_with = "or_default")]
+    pub limits: Vec<ProviderLimits>,
+    /// Every harness kind, in display order, with the source and provider
+    /// that say its limits.
+    #[serde(default, deserialize_with = "or_default")]
+    pub kinds: Vec<LimitsKind>,
+    /// Each group that starts agents and has a limit of 0: it claims no bead
+    /// until the limit is raised.
+    #[serde(default, deserialize_with = "or_default")]
+    pub paused: Vec<PausedGroup>,
+    /// Each harness kind whose sign-in was lost, by kind.
+    #[serde(default, deserialize_with = "or_default")]
+    pub signed_out: Vec<SignedOutKind>,
+}
+
+/// One provider's answer under one login, as the daemon last told it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderLimits {
+    /// The source of the yard that answered.
+    #[serde(default)]
+    pub source: String,
+    /// The provider as the source's file names it: the word a use's
+    /// `provider` is, and a [`LimitsKind`]'s.
+    #[serde(default)]
+    pub provider: String,
+    /// Whose login was read: `ambient` for the one the provider reads on the
+    /// yard's machine, `env:` and a digest of a group's env file for that
+    /// group's.
+    #[serde(default)]
+    pub login: String,
+    /// When the daemon told this answer: when it last changed, which is long
+    /// ago for a provider that stays quiet, and not when it was last read.
+    #[serde(default)]
+    pub at: String,
+    /// The plan the provider names; empty where it names none, and for an
+    /// answer that failed.
+    #[serde(default)]
+    pub plan: String,
+    /// The provider's usage windows as it reported them; none for an answer
+    /// that failed.
+    #[serde(default, deserialize_with = "or_default")]
+    pub windows: Vec<LimitWindow>,
+    /// Why the provider gave no answer, in the words of its failure; empty
+    /// for an answer.
+    #[serde(default)]
+    pub unknown: String,
+}
+
+/// One usage window of a provider. A provider says how far it is used as a
+/// percent or counts instead, and says when it resets where it knows.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LimitWindow {
+    /// The provider's name for the window: `5h`, `weekly`.
+    #[serde(default)]
+    pub label: String,
+    /// The one model the window counts for, in the provider's words; empty
+    /// for a window every model draws from.
+    #[serde(default, deserialize_with = "or_default")]
+    pub model: String,
+    /// How far the window is used, as a percent; absent where the provider
+    /// counts instead.
+    #[serde(default)]
+    pub used_percent: Option<f64>,
+    /// The share of the window that has passed, where the provider says.
+    #[serde(default)]
+    pub target_percent: Option<f64>,
+    /// When the window resets (RFC 3339); empty where the provider does not
+    /// say.
+    #[serde(default, deserialize_with = "or_default")]
+    pub resets_at: String,
+    /// How much of the window is used, where the provider counts.
+    #[serde(default)]
+    pub used: Option<f64>,
+    /// How much the window allows, where the provider counts.
+    #[serde(default)]
+    pub limit: Option<f64>,
+}
+
+/// Which source says the limits of a harness kind, by what the yard's
+/// sources declare.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LimitsKind {
+    pub kind: String,
+    /// The source that says the limits of the kind; empty where none does.
+    #[serde(default)]
+    pub source: String,
+    /// The provider that source names for the kind, whose [`ProviderLimits`]
+    /// under the login `ambient` are the kind's; empty where no source says.
+    #[serde(default)]
+    pub provider: String,
+    /// Where no source says the limits of the kind, the yard's words that
+    /// say so; empty otherwise.
+    #[serde(default)]
+    pub unknown: String,
+}
+
+/// A group that starts agents and has a limit of 0.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PausedGroup {
+    pub group: String,
+    /// The harness kind its agents are: the group's own, or the yard's
+    /// default.
+    #[serde(default)]
+    pub kind: String,
+}
+
+/// A harness kind whose sign-in was lost: its harness stopped at its login
+/// screen, and no session of the kind has been seen working since.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SignedOutKind {
+    pub kind: String,
+    /// When its harness last stopped at its login screen.
+    #[serde(default)]
+    pub at: String,
+    /// The crew member whose session it was; empty for a bead's session.
+    #[serde(default)]
+    pub crew: String,
+    /// The group whose session it was; empty for a crew member's.
+    #[serde(default)]
+    pub group: String,
+}
+
 /// What `UninviteTeammate` filed: the run ask's new bead and the ask's
 /// seq on it. Approval, the edge-first removal and the retry are the
 /// card's built path.
@@ -5069,6 +5203,18 @@ impl Client {
         self.answer("Providers", json!({}))
     }
 
+    /// What the yard's store holds of its providers: the usage windows the
+    /// daemon last told of each, which source says the limits of each
+    /// harness kind, the groups that are paused and the kinds whose sign-in
+    /// was lost. Answered from the store, with no agent and no command run,
+    /// so unlike [`Client::providers`] it is cheap and is asked again on the
+    /// events that change it. The operator's to read, on the socket and
+    /// over the listener for a device of theirs; to any other caller it is
+    /// a method the yard does not have.
+    pub fn provider_status(&self) -> Result<ProviderStatus> {
+        self.answer("ProviderStatus", json!({}))
+    }
+
     /// Files the removal of a teammate: the run ask `user uninvite
     /// <user>` on a new bead, addressed to the yard's operator, and
     /// answers the bead and the ask's seq on it. It files the ask and
@@ -6003,6 +6149,7 @@ const READS: &[&str] = &[
     "Teammates",
     "Prime",
     "Providers",
+    "ProviderStatus",
     "DevicePairState",
     "Bead",
     "Conversation",
@@ -10465,6 +10612,154 @@ mod tests {
         assert!(matches!(
             old.client().providers(),
             Err(Error::Refused { message, .. }) if message == "no such method Providers"
+        ));
+    }
+
+    /// What the yard documents for `ProviderStatus` (docs/api.md), as its
+    /// example has it: no arguments, the windows the daemon last told of
+    /// each provider (a percent, or a count and its limit, a model where a
+    /// window counts for one alone), an answer that failed with its words
+    /// and no windows, which source says the limits of each kind or why none
+    /// does, the groups paused and the kinds signed out. Every list the yard
+    /// has nothing for may come as `null`.
+    #[test]
+    fn provider_status_comes_as_windows_kinds_paused_groups_and_lost_sign_ins() {
+        let yard = Yard::start();
+        yard.answer(
+            "ProviderStatus",
+            r#"{"result": {
+                "limits": [
+                    {"source": "aiquokka", "provider": "claude", "login": "ambient",
+                     "at": "2026-10-08T09:30:00Z", "plan": "Max",
+                     "windows": [
+                        {"label": "5h", "target_percent": 38, "used_percent": 46,
+                         "resets_at": "2026-10-08T14:30:00Z"},
+                        {"label": "weekly", "model": "Fable",
+                         "resets_at": "2026-10-09T09:30:00Z", "used": 38, "limit": 100},
+                        {"label": "daily"}],
+                     "unknown": ""},
+                    {"source": "aiquokka", "provider": "moonshot", "login": "ambient",
+                     "at": "2026-10-08T09:31:00Z", "plan": "", "windows": [],
+                     "unknown": "source aiquokka: limits command exit status 1; its stderr ended: not logged in"}],
+                "kinds": [
+                    {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
+                    {"kind": "codex", "source": "", "provider": "",
+                     "unknown": "no source of this yard says the limits of codex"}],
+                "paused": [{"group": "reviewers", "kind": "codex"}],
+                "signed_out": [
+                    {"kind": "codex", "at": "2026-10-08T09:32:00Z", "crew": "", "group": "reviewers"},
+                    {"kind": "claude", "at": "2026-10-08T09:33:00Z", "crew": "yardmaster", "group": ""}]}}"#,
+        );
+        let status = yard.client().provider_status().unwrap();
+        assert_eq!(yard.asked("ProviderStatus"), vec![json!({})]);
+
+        assert_eq!(status.limits.len(), 2);
+        let claude = &status.limits[0];
+        assert_eq!(
+            (claude.source.as_str(), claude.provider.as_str()),
+            ("aiquokka", "claude")
+        );
+        assert_eq!(claude.login, "ambient");
+        assert_eq!(claude.at, "2026-10-08T09:30:00Z");
+        assert_eq!(claude.plan, "Max");
+        assert_eq!(claude.unknown, "");
+        // A provider that counts says its used and its limit, one that
+        // gives a percent says that and how much of the window has passed,
+        // and what a window leaves out reads as none (and empty).
+        let [five, weekly, daily] = &claude.windows[..] else {
+            panic!("three windows: {:?}", claude.windows);
+        };
+        assert_eq!(five.label, "5h");
+        assert_eq!(five.used_percent, Some(46.));
+        assert_eq!(five.target_percent, Some(38.));
+        assert_eq!(five.resets_at, "2026-10-08T14:30:00Z");
+        assert_eq!(
+            (five.used, five.limit, five.model.as_str()),
+            (None, None, "")
+        );
+        assert_eq!(weekly.model, "Fable");
+        assert_eq!((weekly.used, weekly.limit), (Some(38.), Some(100.)));
+        assert_eq!((weekly.used_percent, weekly.target_percent), (None, None));
+        assert_eq!(
+            *daily,
+            LimitWindow {
+                label: "daily".into(),
+                ..Default::default()
+            }
+        );
+        // A provider that gave no answer says why, with no plan or windows.
+        let moonshot = &status.limits[1];
+        assert!(moonshot.plan.is_empty() && moonshot.windows.is_empty());
+        assert!(moonshot.unknown.ends_with("not logged in"));
+
+        assert_eq!(status.kinds[0].source, "aiquokka");
+        assert_eq!(status.kinds[0].provider, "claude");
+        assert_eq!(status.kinds[0].unknown, "");
+        assert_eq!(status.kinds[1].kind, "codex");
+        assert!(status.kinds[1].source.is_empty() && status.kinds[1].provider.is_empty());
+        assert!(
+            status.kinds[1]
+                .unknown
+                .starts_with("no source of this yard")
+        );
+        assert_eq!(
+            status.paused,
+            vec![PausedGroup {
+                group: "reviewers".into(),
+                kind: "codex".into()
+            }]
+        );
+        // A sign-in lost says whose session it was: a group's, or a crew
+        // member's.
+        assert_eq!(
+            status.signed_out,
+            vec![
+                SignedOutKind {
+                    kind: "codex".into(),
+                    at: "2026-10-08T09:32:00Z".into(),
+                    crew: String::new(),
+                    group: "reviewers".into()
+                },
+                SignedOutKind {
+                    kind: "claude".into(),
+                    at: "2026-10-08T09:33:00Z".into(),
+                    crew: "yardmaster".into(),
+                    group: String::new()
+                },
+            ]
+        );
+
+        // A list the yard sends as null is empty, a window's strings may be
+        // null as well, and an answer with nothing in it is none.
+        yard.answer(
+            "ProviderStatus",
+            r#"{"result": {"limits": [{"provider": "claude", "windows": null,
+                "plan": "", "unknown": ""},
+                {"provider": "kimi", "windows": [{"label": "5h", "model": null,
+                 "resets_at": null, "used_percent": null}]}],
+                "kinds": null, "paused": null, "signed_out": null}}"#,
+        );
+        let status = yard.client().provider_status().unwrap();
+        assert!(status.limits[0].windows.is_empty());
+        let window = &status.limits[1].windows[0];
+        assert_eq!((window.model.as_str(), window.resets_at.as_str()), ("", ""));
+        assert_eq!(window.used_percent, None);
+        assert!(
+            status.kinds.is_empty() && status.paused.is_empty() && status.signed_out.is_empty()
+        );
+        yard.answer("ProviderStatus", r#"{"result": {}}"#);
+        assert_eq!(
+            yard.client().provider_status().unwrap(),
+            ProviderStatus::default()
+        );
+
+        // A yard from before the call, or a caller that is not the
+        // operator's, is told it has no such method, which the window takes
+        // as a yard to leave alone.
+        let old = Yard::start();
+        assert!(matches!(
+            old.client().provider_status(),
+            Err(Error::Refused { message, .. }) if message == "no such method ProviderStatus"
         ));
     }
 

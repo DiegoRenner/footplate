@@ -18,8 +18,9 @@ use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
     CrewMember, DecidedAsk, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows, GrantGiven,
     Identity, Letter, Line, LineFilters, LineFlow, LineOutcome, LinePrompt, LineStage, Me,
-    Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, Providers, Ran,
-    Reaction, Run, Secret, Setup, SourceGrant, Teammate, TelemetryPreview, Uninvited, User,
+    Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, ProviderStatus,
+    Providers, Ran, Reaction, Run, Secret, Setup, SourceGrant, Teammate, TelemetryPreview,
+    Uninvited, User,
 };
 use crate::markdown;
 use crate::select;
@@ -1252,6 +1253,13 @@ pub enum Effect {
     /// Providers pane opens. `generation` keeps an older answer from
     /// replacing the one most recently asked for.
     Providers { generation: u64 },
+    /// `ProviderStatus`; answered to [`Model::provider_status_read`] or
+    /// [`Model::provider_status_failed`]. The yard answers from its store,
+    /// so this is cheap: it is made with `Providers` and again on the
+    /// events that change what it says ([`Model::status_changed`]).
+    /// `generation` keeps an older answer from replacing the one most
+    /// recently asked for.
+    ProviderStatus { generation: u64 },
     /// `SourceGrants`; answered to [`Model::grants`].
     Grants,
     /// `Teammates`; answered to [`Model::teammates`].
@@ -1829,6 +1837,26 @@ pub struct Model {
     providers_generation: u64,
     /// The newest read is out and its answer has not come.
     providers_asking: bool,
+    /// What the yard's store holds of its providers as `ProviderStatus` last
+    /// answered: the usage windows, the groups paused and the kinds signed
+    /// out. None where it was not asked yet, where the yard has no such
+    /// call, and where the window is not the operator's. Read with
+    /// `Providers` and again on the events that change it.
+    provider_status: Option<ProviderStatus>,
+    /// Why the last read failed, in the window's words; `None` where it was
+    /// read, or the yard has no such call.
+    provider_status_notice: Option<String>,
+    /// The yard has no `ProviderStatus` call: one from before it. The view is
+    /// as it is without the call, and an event asks nothing more until the
+    /// yard is read whole.
+    provider_status_unserved: bool,
+    /// A newer read supersedes every answer from an earlier one.
+    provider_status_generation: u64,
+    /// The newest read is out and its answer has not come.
+    provider_status_asking: bool,
+    /// An event that changes the answer came while a read was out: one more
+    /// is made when that read is back.
+    provider_status_wanted: bool,
     /// What the crew drawer's Prime tab lists, as `Prime` answered it for
     /// the member it names: none where the drawer was not opened on one,
     /// where the yard serves the call to no such window, and where the
@@ -2390,17 +2418,21 @@ impl Model {
         // What Build holds proposed is the window's own, which a yard lost
         // and found does not take away.
         m.changes = self.changes.clone();
-        // What the providers last said stands while they are asked for
-        // again, so that the rail's item and its mark do not blink out on
-        // a yard found again; a former operator's window keeps none of it.
-        // The generation carries on, so that the answer to an ask of the
-        // model that is gone is still known as older.
+        // What the providers and their status last said stands while they
+        // are asked for again, so that the rail's item and its mark do not
+        // blink out on a yard found again; a former operator's window keeps
+        // none of it. The generations carry on, so that the answer to an ask
+        // of the model that is gone is still known as older.
         if m.is_operator() {
             m.providers = self.providers.clone();
             m.providers_notice = self.providers_notice.clone();
             m.providers_unserved = self.providers_unserved;
+            m.provider_status = self.provider_status.clone();
+            m.provider_status_notice = self.provider_status_notice.clone();
+            m.provider_status_unserved = self.provider_status_unserved;
         }
         m.providers_generation = self.providers_generation;
+        m.provider_status_generation = self.provider_status_generation;
         // The timetable's news and when it was last looked at carry
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
@@ -4301,36 +4333,84 @@ impl Model {
         self.providers_asking
     }
 
-    /// The kinds that need the person: for now, a kind in use whose agent
-    /// could not list its models, which is a sign-in lost or an agent that
-    /// is not there. It is the one place the rail's mark and the pane's
-    /// first section are decided, so that what else needs the person
-    /// stands here too.
-    pub fn providers_needing(&self) -> Vec<&ProviderKind> {
-        self.providers
+    /// What needs the person in the Providers view, one [`Need`] for each
+    /// cause and in the order the causes stand: a sign-in lost, a window
+    /// used up, a group paused, then a kind in use whose agent could not
+    /// list its models. The rail's count and dot, the "Providers" entry's dot
+    /// and the sheet's first section are all this list, so that what else
+    /// needs the person is decided here alone. A kind that is signed out
+    /// stands once, as that, though its agent lists no models either: the
+    /// sign-in is why. `now` is when a window's reset is held against: a
+    /// window whose reset has passed is no longer used up, whether or not the
+    /// yard has told so yet.
+    pub fn providers_needing(&self, now: &DateTime<Utc>) -> Vec<Need<'_>> {
+        let status = self.provider_status.as_ref();
+        let signed_out = status.map_or(&[][..], |status| &status.signed_out[..]);
+        let mut needing: Vec<Need> = signed_out
             .iter()
-            .flat_map(|providers| providers.kinds.iter())
-            .filter(|kind| kind.in_use && !kind.models_unknown.is_empty())
-            .collect()
+            .map(|out| Need::SignedOut {
+                kind: &out.kind,
+                at: &out.at,
+                who: signed_out_who(&out.crew, &out.group),
+            })
+            .collect();
+        for limits in status.iter().flat_map(|status| &status.limits) {
+            for window in limits.windows.iter().filter(|w| window_used_up(w, now)) {
+                let used_up = Need::UsedUp {
+                    provider: &limits.provider,
+                    window: &window.label,
+                    model: &window.model,
+                    resets_at: &window.resets_at,
+                };
+                // One provider read under two logins may be used up in the
+                // same window: it is the one thing that needs the person.
+                if !needing.contains(&used_up) {
+                    needing.push(used_up);
+                }
+            }
+        }
+        needing.extend(
+            status
+                .iter()
+                .flat_map(|status| &status.paused)
+                .map(|paused| Need::Paused {
+                    group: &paused.group,
+                    kind: &paused.kind,
+                }),
+        );
+        needing.extend(
+            self.providers
+                .iter()
+                .flat_map(|providers| providers.kinds.iter())
+                .filter(|kind| kind.in_use && !kind.models_unknown.is_empty())
+                .filter(|kind| !signed_out.iter().any(|out| out.kind == kind.kind))
+                .map(Need::ModelsUnknown),
+        );
+        needing
     }
 
-    /// The call for the providers, where the window is the operator's: a
-    /// read newer than any out, whose answer alone is taken. It is made
-    /// even where the yard said it has no such call, since a yard that is
-    /// read whole again may have been upgraded since; the pane is not
-    /// offered while it has said so, so its opening never asks then. Each
-    /// answer runs the yard's agents for up to 20 seconds, so only the
-    /// window's becoming the operator's, the yard's being read whole and
-    /// the pane's opening ask it, and no event, clock or refresh does.
+    /// The calls for the providers, where the window is the operator's: a
+    /// read newer than any out, whose answer alone is taken, and the status
+    /// of the same providers, which is read with it and again on the events
+    /// that change it. They are made even where the yard said it has no such
+    /// call, since a yard that is read whole again may have been upgraded
+    /// since; the view is not offered while `Providers` is refused, so its
+    /// opening never asks then. Each `Providers` answer runs the yard's
+    /// agents for up to 20 seconds, so only the window's becoming the
+    /// operator's, the yard's being read whole and the view's opening ask it,
+    /// and no event, clock or refresh does; the status is cheap and is asked
+    /// again on events ([`Model::status_changed`]).
     pub fn ask_providers(&mut self) -> Vec<Effect> {
         if !self.is_operator() {
             return Vec::new();
         }
         self.providers_generation = self.providers_generation.wrapping_add(1);
         self.providers_asking = true;
-        vec![Effect::Providers {
+        let mut effects = vec![Effect::Providers {
             generation: self.providers_generation,
-        }]
+        }];
+        effects.extend(self.ask_provider_status());
+        effects
     }
 
     /// The providers as read. An answer to an older read than the newest
@@ -4364,6 +4444,101 @@ impl Model {
             false => {
                 self.providers_notice = Some(format!("the providers could not be read: {err}"));
             }
+        }
+    }
+
+    /// What the yard's store said of its providers when last read: the usage
+    /// windows, the groups paused and the kinds signed out. None before the
+    /// first answer, where the yard has no such call, and where the window is
+    /// not the operator's.
+    pub fn provider_status(&self) -> Option<&ProviderStatus> {
+        self.provider_status.as_ref()
+    }
+
+    /// Why the last status read failed, in the window's words; `None` where
+    /// it was read, or the yard has no such call.
+    pub fn provider_status_notice(&self) -> Option<&str> {
+        self.provider_status_notice.as_deref()
+    }
+
+    /// The call for the status: a read newer than any out, whose answer
+    /// alone is taken.
+    fn ask_provider_status(&mut self) -> Vec<Effect> {
+        self.provider_status_generation = self.provider_status_generation.wrapping_add(1);
+        self.provider_status_asking = true;
+        self.provider_status_wanted = false;
+        vec![Effect::ProviderStatus {
+            generation: self.provider_status_generation,
+        }]
+    }
+
+    /// An event of the yard changed what the status says: a window's answer
+    /// told (`limits_read`), a group set or removed (a limit of 0 pauses one),
+    /// a login led, or a harness stopped at its login screen. The event
+    /// carries less than what changed, so the status is read again, where
+    /// the window is the operator's and the yard serves the call. A burst
+    /// of these asks once, as the whole-yard reads' gate does: one read
+    /// starts at once, and while it is out the events that come only mark
+    /// another as wanted, which its answer then makes ([`READ_INTERVAL`]'s
+    /// doc: a burst costs two reads, not one for each event, and what is
+    /// shown is never older than the last event).
+    fn status_changed(&mut self) -> Vec<Effect> {
+        if !self.is_operator() || self.provider_status_unserved {
+            return Vec::new();
+        }
+        if self.provider_status_asking {
+            self.provider_status_wanted = true;
+            return Vec::new();
+        }
+        self.ask_provider_status()
+    }
+
+    /// The status as read. An answer to an older read than the newest says
+    /// nothing: it is not the yard as it is now. What an event asked for
+    /// while this read was out is asked once more.
+    pub fn provider_status_read(&mut self, generation: u64, status: ProviderStatus) -> Vec<Effect> {
+        if self.provider_status_generation != generation {
+            return Vec::new();
+        }
+        self.provider_status = Some(status);
+        self.provider_status_notice = None;
+        self.provider_status_unserved = false;
+        self.provider_status_asking = false;
+        self.status_again()
+    }
+
+    /// The status could not be read. A yard without the call has none to
+    /// show: the view is as it was before the call, in no notice, and an
+    /// event does not ask it again. Anything else is said in the view over
+    /// what was read before, which stands, since a read that did not come
+    /// says nothing of the yard; the next read clears it.
+    pub fn provider_status_failed(&mut self, generation: u64, err: &api::Error) -> Vec<Effect> {
+        if self.provider_status_generation != generation {
+            return Vec::new();
+        }
+        self.provider_status_asking = false;
+        match line_too_old(err) {
+            true => {
+                self.provider_status = None;
+                self.provider_status_notice = None;
+                self.provider_status_unserved = true;
+                self.provider_status_wanted = false;
+                Vec::new()
+            }
+            false => {
+                self.provider_status_notice =
+                    Some(format!("the providers' status could not be read: {err}"));
+                self.status_again()
+            }
+        }
+    }
+
+    /// The one more read that events which came while a read was out ask
+    /// for, made when that read is back.
+    fn status_again(&mut self) -> Vec<Effect> {
+        match std::mem::take(&mut self.provider_status_wanted) {
+            true => self.ask_provider_status(),
+            false => Vec::new(),
         }
     }
 
@@ -8461,6 +8636,11 @@ impl Model {
                 self.providers_notice = None;
                 self.providers_generation = self.providers_generation.wrapping_add(1);
                 self.providers_asking = false;
+                self.provider_status = None;
+                self.provider_status_notice = None;
+                self.provider_status_generation = self.provider_status_generation.wrapping_add(1);
+                self.provider_status_asking = false;
+                self.provider_status_wanted = false;
                 if self.is_operator() {
                     let mut effects = self.read_grants();
                     effects.push(Effect::Teammates);
@@ -8496,6 +8676,13 @@ impl Model {
                 true => self.read_grants(),
                 false => Vec::new(),
             },
+            // What the yard's store says of its providers moved: the event
+            // carries less than what changed, so the status is read again,
+            // where the window is the operator's. A harness stopped at its
+            // login screen is `session_harness_error` of the reason
+            // `not_logged_in`; its other reasons change nothing here.
+            "limits_read" | "group_set" | "group_removed" | "login_led" => self.status_changed(),
+            "session_harness_error" if e.text("reason") == "not_logged_in" => self.status_changed(),
             _ => Vec::new(),
         });
         // A bead shown is read again on every event whose bead it is: the
@@ -10116,6 +10303,62 @@ pub const SCREEN_ON_THE_YARD: &str = "the screen is read on the yard's machine";
 /// offered again, and no notice is raised.
 pub fn line_too_old(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
+}
+
+/// One thing in the Providers view that needs the person, by its cause: what
+/// [`Model::providers_needing`] lists, in the order the causes are given
+/// here.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Need<'a> {
+    /// A harness kind whose sign-in was lost: its harness stopped at its
+    /// login screen, and `who` says whose session it was (`crew yardmaster`
+    /// or `group reviewers`, empty where the yard says neither), at `at`.
+    SignedOut {
+        kind: &'a str,
+        at: &'a str,
+        who: String,
+    },
+    /// A usage window of `provider` (its word, as the yard's sources name it)
+    /// that is used up until `resets_at`: `window` is its label and `model`
+    /// the one model it counts for, empty where it counts for every model.
+    UsedUp {
+        provider: &'a str,
+        window: &'a str,
+        model: &'a str,
+        resets_at: &'a str,
+    },
+    /// A group that starts agents and has a limit of 0, so that it claims no
+    /// bead; `kind` is its agents' harness.
+    Paused { group: &'a str, kind: &'a str },
+    /// A kind in use whose agent could not list its models: a sign-in lost
+    /// that the yard did not see, or an agent that is not there.
+    ModelsUnknown(&'a ProviderKind),
+}
+
+/// Whether a usage window is used up at `now`: its provider says it is used
+/// to 100% or more, or counts and has used all of its limit, and the reset
+/// it names is still ahead. A window with no reset the yard names, or one
+/// that has passed, is not: the first has nothing to wait for, and the
+/// second is an answer that the yard has not told the end of yet.
+pub fn window_used_up(window: &api::LimitWindow, now: &DateTime<Utc>) -> bool {
+    let full = window.used_percent.is_some_and(|percent| percent >= 100.)
+        || matches!((window.used, window.limit),
+            (Some(used), Some(limit)) if limit > 0. && used >= limit);
+    // Read as the time words are, so that a window used up always has the
+    // reset its line and its row say.
+    full && DateTime::parse_from_rfc3339(&window.resets_at)
+        .is_ok_and(|resets| resets.with_timezone(&Utc) > *now)
+}
+
+/// Whose session a kind was signed out in, in the words a row says it: the
+/// crew member's where it was one's, else the group's, and none where the
+/// yard names neither.
+fn signed_out_who(crew: &str, group: &str) -> String {
+    match (crew.is_empty(), group.is_empty()) {
+        (false, _) => format!("crew {crew}"),
+        (true, false) => format!("group {group}"),
+        (true, true) => String::new(),
+    }
 }
 
 /// What the Line window's pane says of a yard from before the call,
@@ -22755,6 +22998,15 @@ mod tests {
             ..Default::default()
         };
         let asked = |generation| vec![Effect::Providers { generation }];
+        // The list is what this test is about; the status read that goes
+        // with it is the next test's.
+        let listed = |effects: Vec<Effect>| -> Vec<Effect> {
+            effects
+                .into_iter()
+                .filter(|effect| matches!(effect, Effect::Providers { .. }))
+                .collect()
+        };
+        let now = Utc::now();
 
         // Not the operator's: not offered, asked of nothing, and nothing
         // stands that could mark the rail.
@@ -22762,7 +23014,7 @@ mod tests {
         assert!(!m.providers_offered());
         assert!(m.ask_providers().is_empty());
         assert!(!m.providers_asking());
-        assert!(m.providers_needing().is_empty());
+        assert!(m.providers_needing(&now).is_empty());
 
         // The operator's: offered before any read, and asking is out until
         // its answer comes.
@@ -22772,22 +23024,25 @@ mod tests {
         assert!(!effects.contains(&Effect::Providers { generation: 1 }));
         assert!(m.providers_offered());
         assert!(m.providers().is_none() && !m.providers_asking());
-        assert_eq!(m.ask_providers(), asked(1));
+        assert_eq!(listed(m.ask_providers()), asked(1));
         assert!(m.providers_asking());
         m.providers_read(1, providers());
         assert!(!m.providers_asking());
         assert_eq!(m.providers().unwrap().kinds.len(), 3);
         let needing: Vec<&str> = m
-            .providers_needing()
+            .providers_needing(&now)
             .into_iter()
-            .map(|kind| kind.kind.as_str())
+            .filter_map(|need| match need {
+                Need::ModelsUnknown(kind) => Some(kind.kind.as_str()),
+                _ => None,
+            })
             .collect();
         assert_eq!(needing, ["codex"]);
 
         // An answer of an older ask than the newest says nothing, and the
         // newest is still out until its own comes.
-        assert_eq!(m.ask_providers(), asked(2));
-        assert_eq!(m.ask_providers(), asked(3));
+        assert_eq!(listed(m.ask_providers()), asked(2));
+        assert_eq!(listed(m.ask_providers()), asked(3));
         m.providers_read(2, Providers::default());
         assert_eq!(m.providers().unwrap().kinds.len(), 3);
         assert!(m.providers_asking());
@@ -22802,9 +23057,9 @@ mod tests {
             m.providers_notice(),
             Some("the providers could not be read: the agents are busy")
         );
-        assert_eq!(m.providers_needing().len(), 1);
+        assert_eq!(m.providers_needing(&now).len(), 1);
         assert!(m.notice.is_empty(), "{}", m.notice);
-        assert_eq!(m.ask_providers(), asked(4));
+        assert_eq!(listed(m.ask_providers()), asked(4));
         m.providers_read(4, providers());
         assert_eq!(m.providers_notice(), None);
 
@@ -22813,8 +23068,8 @@ mod tests {
         // the lost model made is still the older.
         let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
         assert!(found.providers_offered());
-        assert_eq!(found.providers_needing().len(), 1);
-        assert_eq!(found.ask_providers(), asked(5));
+        assert_eq!(found.providers_needing(&now).len(), 1);
+        assert_eq!(listed(found.ask_providers()), asked(5));
         found.providers_read(4, Providers::default());
         assert_eq!(found.providers().unwrap().kinds.len(), 3);
         // Not the operator's any more by the state read again: none of it.
@@ -22827,15 +23082,15 @@ mod tests {
         // no notice, and the read is made again only where the yard is
         // read whole, since it may have been upgraded since. An answer
         // makes it offered again.
-        assert_eq!(m.ask_providers(), asked(5));
+        assert_eq!(listed(m.ask_providers()), asked(5));
         m.providers_failed(5, &refused("no such method Providers"));
         assert!(!m.providers_offered());
         assert!(m.providers().is_none() && m.providers_notice().is_none());
-        assert!(m.providers_needing().is_empty());
+        assert!(m.providers_needing(&now).is_empty());
         assert!(m.notice.is_empty(), "{}", m.notice);
         let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
         assert!(!found.providers_offered());
-        assert_eq!(found.ask_providers(), asked(6));
+        assert_eq!(listed(found.ask_providers()), asked(6));
         found.providers_read(6, providers());
         assert!(found.providers_offered());
 
@@ -22843,9 +23098,9 @@ mod tests {
         // and answers its read that is out to nobody, and asks where the
         // window is the operator's still.
         let (mut m, _) = Model::new(state, Mode::Chat, None);
-        assert_eq!(m.ask_providers(), asked(1));
+        assert_eq!(listed(m.ask_providers()), asked(1));
         m.providers_read(1, providers());
-        assert_eq!(m.ask_providers(), asked(2));
+        assert_eq!(listed(m.ask_providers()), asked(2));
         let changed = event(
             21,
             "setting_changed",
@@ -22880,7 +23135,7 @@ mod tests {
         // The read the window asked for answers; the one of the former
         // operator's did not.
         m.providers_read(generation, providers());
-        assert_eq!(m.providers_needing().len(), 1);
+        assert_eq!(m.providers_needing(&now).len(), 1);
 
         // Nothing else asks: not the yard's other events, a bead's, nor
         // the state's events that other reads answer to.
@@ -22895,6 +23150,431 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Effect::Providers { .. }))
         );
+    }
+
+    /// What needs the person in the Providers view is one thing for each
+    /// cause, in the order the causes stand: a sign-in lost, a window used up,
+    /// a group paused, then a kind in use whose agent lists no models. A kind
+    /// signed out that lists no models counts once, as signed out; a window
+    /// is used up by its percent or by its count and only while its reset is
+    /// ahead; one provider read under two logins is used up in one window
+    /// once. Read before the yard has answered `Providers`, or by a yard that
+    /// has no `ProviderStatus`, the causes it has are those it answered.
+    #[test]
+    fn what_needs_the_person_is_a_lost_sign_in_a_used_up_window_a_paused_group_or_a_kind_with_no_models()
+     {
+        let now: DateTime<Utc> = "2026-10-08T12:00:00Z".parse().unwrap();
+        let (ahead, behind) = ("2026-10-08T14:30:00Z", "2026-10-08T09:30:00Z");
+        let window = |label: &str, percent: Option<f64>, resets: &str| api::LimitWindow {
+            label: label.into(),
+            used_percent: percent,
+            resets_at: resets.into(),
+            ..Default::default()
+        };
+
+        // The rule of a window: a percent of 100 or more, or a count that
+        // has reached its limit, and a reset that is still ahead.
+        let counted = |used: f64, limit: f64, resets: &str| api::LimitWindow {
+            used: Some(used),
+            limit: Some(limit),
+            resets_at: resets.into(),
+            ..Default::default()
+        };
+        assert!(window_used_up(&window("5h", Some(100.), ahead), &now));
+        assert!(window_used_up(&window("5h", Some(120.), ahead), &now));
+        // The yard's time as it writes it with an offset, which is the same
+        // instant: 14:30 UTC is 16:30 two hours east.
+        assert!(window_used_up(
+            &window("5h", Some(100.), "2026-10-08T16:30:00+02:00"),
+            &now
+        ));
+        assert!(!window_used_up(&window("5h", Some(99.9), ahead), &now));
+        assert!(window_used_up(&counted(100., 100., ahead), &now));
+        assert!(window_used_up(&counted(130., 100., ahead), &now));
+        assert!(!window_used_up(&counted(38., 100., ahead), &now));
+        // A reset that has passed is an answer the yard has not told the end
+        // of: not used up. One the yard names none of has nothing to wait for.
+        assert!(!window_used_up(&window("5h", Some(100.), behind), &now));
+        assert!(!window_used_up(&window("5h", Some(100.), ""), &now));
+        assert!(!window_used_up(&window("5h", Some(100.), "tomorrow"), &now));
+        // A window that allows nothing says no share, and none is not full.
+        assert!(!window_used_up(&counted(0., 0., ahead), &now));
+        assert!(!window_used_up(&window("5h", None, ahead), &now));
+
+        let kind = |kind: &str, in_use: bool, models_unknown: &str| ProviderKind {
+            kind: kind.into(),
+            label: kind.into(),
+            in_use,
+            models_unknown: models_unknown.into(),
+            ..Default::default()
+        };
+        let providers = Providers {
+            kinds: vec![
+                // Signed out and lists no models: the sign-in is why.
+                kind("codex", true, "codex: not signed in"),
+                kind("opencode", true, "no model lister"),
+                kind("grok", false, "not in use"),
+            ],
+            ..Default::default()
+        };
+        let row = |login: &str| api::ProviderLimits {
+            provider: "claude".into(),
+            login: login.into(),
+            windows: vec![
+                window("5h", Some(100.), ahead),
+                api::LimitWindow {
+                    model: "Fable".into(),
+                    ..window("weekly", Some(100.), ahead)
+                },
+                // Not used up, and used up with its reset gone.
+                window("daily", Some(46.), ahead),
+                window("monthly", Some(100.), behind),
+            ],
+            ..Default::default()
+        };
+        let status = ProviderStatus {
+            signed_out: vec![
+                api::SignedOutKind {
+                    kind: "codex".into(),
+                    at: behind.into(),
+                    group: "reviewers".into(),
+                    ..Default::default()
+                },
+                api::SignedOutKind {
+                    kind: "claude".into(),
+                    at: behind.into(),
+                    crew: "yardmaster".into(),
+                    ..Default::default()
+                },
+                api::SignedOutKind {
+                    kind: "kimi".into(),
+                    at: behind.into(),
+                    ..Default::default()
+                },
+            ],
+            limits: vec![row("ambient"), row("env:3f9a")],
+            paused: vec![api::PausedGroup {
+                group: "reviewers".into(),
+                kind: "codex".into(),
+            }],
+            ..Default::default()
+        };
+
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        assert!(m.providers_needing(&now).is_empty());
+        // Asked together, the list and the status: the list's answer first.
+        let asked = m.ask_providers();
+        let (Some(Effect::Providers { generation: listed }), Some(Effect::ProviderStatus { .. })) =
+            (asked.first(), asked.get(1))
+        else {
+            panic!("the list and the status: {asked:?}");
+        };
+        m.providers_read(*listed, providers);
+        // Before the status is read, and where there is none to read, only
+        // what the yard's agents said: Codex and opencode.
+        let names: Vec<&str> = m
+            .providers_needing(&now)
+            .iter()
+            .map(|need| match need {
+                Need::ModelsUnknown(kind) => kind.kind.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(names, ["codex", "opencode"]);
+
+        m.provider_status_read(m.provider_status_generation, status.clone());
+        let needing = m.providers_needing(&now);
+        assert_eq!(
+            needing,
+            [
+                Need::SignedOut {
+                    kind: "codex",
+                    at: behind,
+                    who: "group reviewers".into()
+                },
+                Need::SignedOut {
+                    kind: "claude",
+                    at: behind,
+                    who: "crew yardmaster".into()
+                },
+                Need::SignedOut {
+                    kind: "kimi",
+                    at: behind,
+                    who: String::new()
+                },
+                Need::UsedUp {
+                    provider: "claude",
+                    window: "5h",
+                    model: "",
+                    resets_at: ahead
+                },
+                Need::UsedUp {
+                    provider: "claude",
+                    window: "weekly",
+                    model: "Fable",
+                    resets_at: ahead
+                },
+                Need::Paused {
+                    group: "reviewers",
+                    kind: "codex"
+                },
+                Need::ModelsUnknown(&m.providers().unwrap().kinds[1]),
+            ]
+        );
+        // The count the rail's tile and the entry's dot say is the list's.
+        assert_eq!(needing.len(), 7);
+
+        // What the status says stands before the list of providers has
+        // answered, and what only the list says is not there.
+        let mut early = Model::new(
+            {
+                let mut state = yard(&[]);
+                state.operator = "jo".into();
+                state
+            },
+            Mode::Chat,
+            None,
+        )
+        .0;
+        early.ask_providers();
+        early.provider_status_read(early.provider_status_generation, status.clone());
+        assert!(early.providers().is_none());
+        assert_eq!(early.providers_needing(&now).len(), 6);
+        assert!(
+            early
+                .providers_needing(&now)
+                .iter()
+                .all(|need| !matches!(need, Need::ModelsUnknown(_)))
+        );
+
+        // Time moves it: once the resets have passed, no window is used up,
+        // though the yard has not told so.
+        let later: DateTime<Utc> = "2026-10-08T15:00:00Z".parse().unwrap();
+        assert_eq!(m.providers_needing(&later).len(), 5);
+        // A window of exactly the reset's time is not ahead.
+        let at_reset: DateTime<Utc> = ahead.parse().unwrap();
+        assert_eq!(m.providers_needing(&at_reset).len(), 5);
+
+        // Where the status is not read, or was refused, the list is the
+        // models alone as it was, and the status asked again.
+        m.provider_status_failed(
+            m.provider_status_generation,
+            &api::Error::Refused {
+                code: "error".into(),
+                message: "no such method ProviderStatus".into(),
+            },
+        );
+        assert_eq!(m.providers_needing(&now).len(), 2);
+    }
+
+    /// The status of the providers is the operator's, asked with the list
+    /// and again on the events that change what it says: a limits answer
+    /// told, a group set or removed, a login led, a harness stopped at its
+    /// login screen. A burst of those asks once while a read is out and once
+    /// more after it. An answer of an older ask says nothing, a yard that
+    /// has no such call is not asked on an event and shows the view as it
+    /// was before the call, and any other failure is said and leaves what
+    /// was read.
+    #[test]
+    fn the_provider_status_is_read_with_the_list_and_again_on_the_events_that_change_it() {
+        let refused = |message: &str| api::Error::Refused {
+            code: "error".into(),
+            message: message.into(),
+        };
+        let status = |name: &str| ProviderStatus {
+            paused: vec![api::PausedGroup {
+                group: name.into(),
+                kind: "codex".into(),
+            }],
+            ..Default::default()
+        };
+        // The generations of the status reads an event made or the model
+        // asked for.
+        fn asks(effects: &[Effect]) -> Vec<u64> {
+            effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effect::ProviderStatus { generation } => Some(*generation),
+                    _ => None,
+                })
+                .collect()
+        }
+        let on = |m: &mut Model, seq: u64, kind: &str, data: Value| {
+            asks(&m.event(&event(seq, kind, "yard", data)))
+        };
+        let paused = |m: &Model| {
+            m.provider_status()
+                .map(|status| status.paused[0].group.clone())
+        };
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+
+        // Not the operator's: asked of nothing, and no event asks.
+        let (mut other, _) = Model::new(yard(&[]), Mode::Chat, None);
+        assert!(other.ask_providers().is_empty());
+        assert!(on(&mut other, 21, "limits_read", json!({})).is_empty());
+        assert!(other.provider_status().is_none());
+
+        // The operator's: the status is asked with the list, after it.
+        let (mut m, _) = Model::new(state.clone(), Mode::Chat, None);
+        assert_eq!(
+            m.ask_providers(),
+            vec![
+                Effect::Providers { generation: 1 },
+                Effect::ProviderStatus { generation: 1 },
+            ]
+        );
+        assert!(m.provider_status().is_none());
+
+        // A burst while a read is out asks nothing, and its answer asks the
+        // one more read the events were owed, and not another.
+        for (n, kind) in ["limits_read", "group_set", "group_removed", "login_led"]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                on(&mut m, 30 + n as u64, kind, json!({})).is_empty(),
+                "{kind}"
+            );
+        }
+        let reason = json!({"reason": "not_logged_in"});
+        assert!(on(&mut m, 40, "session_harness_error", reason.clone()).is_empty());
+        assert_eq!(asks(&m.provider_status_read(1, status("one"))), [2]);
+        assert_eq!(paused(&m).as_deref(), Some("one"));
+        assert!(m.provider_status_read(2, status("two")).is_empty());
+        assert_eq!(paused(&m).as_deref(), Some("two"));
+
+        // With none out, each of the events asks once, whatever it carries,
+        // and a harness error of another reason asks nothing, nor do the
+        // yard's other events.
+        let events = [
+            ("limits_read", json!({"provider": "claude"})),
+            ("group_set", json!({"group": "builders"})),
+            ("group_removed", json!({"group": "builders"})),
+            ("login_led", json!({"step": "logged_in"})),
+            ("session_harness_error", reason),
+        ];
+        for (n, (kind, data)) in events.into_iter().enumerate() {
+            let asked = on(&mut m, 50 + n as u64, kind, data);
+            assert_eq!(asked.len(), 1, "{kind}");
+            assert!(m.provider_status_read(asked[0], status(kind)).is_empty());
+        }
+        for (kind, data) in [
+            ("session_harness_error", json!({"reason": "usage_limit"})),
+            ("session_harness_error", json!({})),
+            ("noted", json!({})),
+            ("crew_login", json!({"crew": "yardmaster"})),
+            ("setting_changed", json!({"key": "telemetry"})),
+        ] {
+            assert!(on(&mut m, 60, kind, data).is_empty(), "{kind}");
+        }
+
+        // An answer of an older ask than the newest says nothing, and the
+        // newest is still out until its own comes.
+        let older = asks(&m.ask_providers())[0];
+        let newer = asks(&m.ask_providers())[0];
+        assert!(m.provider_status_read(older, status("older")).is_empty());
+        assert_eq!(paused(&m).as_deref(), Some("session_harness_error"));
+        assert!(
+            m.provider_status_failed(older, &refused("no such method ProviderStatus"))
+                .is_empty()
+        );
+        assert!(!m.provider_status_unserved);
+        assert!(on(&mut m, 61, "limits_read", json!({})).is_empty());
+        // The event that came while the newest was out is owed one more.
+        let owed = asks(&m.provider_status_read(newer, status("newer")));
+        assert_eq!(owed.len(), 1);
+        assert!(m.provider_status_read(owed[0], status("newer")).is_empty());
+
+        // A read that fails is said over what was read, which stands, and
+        // is no notice of the window's; an event that came while it was out
+        // asks once more, and the next read clears the words.
+        let out = on(&mut m, 62, "limits_read", json!({}))[0];
+        assert!(
+            m.provider_status_failed(out, &refused("the store is busy"))
+                .is_empty()
+        );
+        assert_eq!(
+            m.provider_status_notice(),
+            Some("the providers' status could not be read: the store is busy")
+        );
+        assert!(paused(&m).is_some());
+        assert!(m.notice.is_empty(), "{}", m.notice);
+        let out = on(&mut m, 63, "limits_read", json!({}))[0];
+        assert!(on(&mut m, 64, "group_set", json!({})).is_empty());
+        let again = asks(&m.provider_status_failed(out, &refused("the store is busy")));
+        assert_eq!(again.len(), 1);
+        m.provider_status_read(again[0], status("back"));
+        assert_eq!(m.provider_status_notice(), None);
+        assert_eq!(paused(&m).as_deref(), Some("back"));
+
+        // The yard found again keeps what was read while it is asked again,
+        // and the generation goes on, so that the answer of an ask the lost
+        // model made is still the older. Another operator's window has none.
+        let before = m.provider_status_generation;
+        let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
+        assert_eq!(paused(&found).as_deref(), Some("back"));
+        assert_eq!(asks(&found.ask_providers()), [before + 1]);
+        assert!(
+            found
+                .provider_status_read(before, status("lost"))
+                .is_empty()
+        );
+        assert_eq!(paused(&found).as_deref(), Some("back"));
+        let mut ada = state.clone();
+        ada.operator = "ada".into();
+        let (gone, _) = m.resumed(ada, Mode::Chat);
+        assert!(gone.provider_status().is_none());
+
+        // A yard that says it has no such call: the view is as it was, in no
+        // notice, and no event asks it again; it is asked where the yard is
+        // read whole, since it may have been upgraded since, and an answer
+        // serves it again.
+        let out = on(&mut m, 70, "limits_read", json!({}))[0];
+        assert!(
+            m.provider_status_failed(out, &refused("no such method ProviderStatus"))
+                .is_empty()
+        );
+        assert!(m.provider_status().is_none() && m.provider_status_notice().is_none());
+        assert!(m.provider_status_unserved);
+        assert!(m.notice.is_empty(), "{}", m.notice);
+        assert!(on(&mut m, 71, "limits_read", json!({})).is_empty());
+        assert!(on(&mut m, 72, "group_set", json!({})).is_empty());
+        let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
+        assert!(found.provider_status_unserved);
+        let asked = asks(&found.ask_providers());
+        assert_eq!(asked.len(), 1);
+        found.provider_status_read(asked[0], status("served"));
+        assert!(!found.provider_status_unserved);
+        assert_eq!(on(&mut found, 73, "limits_read", json!({})).len(), 1);
+
+        // A change of operator drops what a former operator's window had and
+        // answers its read that is out to nobody, and asks where the window
+        // is the operator's still.
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        let out = asks(&m.ask_providers())[0];
+        let changed = event(
+            80,
+            "setting_changed",
+            "",
+            json!({"key": "operator", "value": "ada"}),
+        );
+        assert!(asks(&m.event(&changed)).is_empty());
+        assert!(m.provider_status().is_none());
+        assert!(m.provider_status_read(out, status("former")).is_empty());
+        assert!(m.provider_status().is_none());
+        let changed = event(
+            81,
+            "setting_changed",
+            "",
+            json!({"key": "operator", "value": "jo"}),
+        );
+        let asked = asks(&m.event(&changed));
+        assert_eq!(asked.len(), 1);
+        m.provider_status_read(asked[0], status("new"));
+        assert_eq!(paused(&m).as_deref(), Some("new"));
     }
 
     /// A refused change of the switch is read-only here, refused down the
