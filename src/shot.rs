@@ -325,6 +325,7 @@ pub const STATES: &[&str] = &[
     "feedback",
     "providers",
     "providers-pane",
+    "providers-assignments",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -377,8 +378,10 @@ const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link
 /// machine, as it words it: the `screen-refused` state's answer, a refusal
 /// of many words that stays red and has to wrap inside the card.
 /// What the yard answers `Providers` in the Providers shots, in yardr's own
-/// order of kinds: the ones the yard runs with their groups and crew, and
-/// the rest as the yard words a kind it does not run.
+/// order of kinds: the ones the yard runs with their groups and crew, each
+/// use with the provider it burns, the makers of those words, and the rest
+/// as the yard words a kind it does not run. opencode reaches two providers
+/// and Antigravity's group names none, which the table shows as a dash.
 fn providers_shot() -> String {
     let idle = |kind: &str, label: &str, provider: &str| {
         json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
@@ -387,28 +390,38 @@ fn providers_shot() -> String {
     json!({"result": {"kinds": [
         {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
          "groups": [
-            {"name": "builders", "model": "opus"},
-            {"name": "keepers", "model": ""},
-            {"name": "reviewers", "model": "sonnet"},
-            {"name": "workers", "model": ""}],
+            {"name": "builders", "model": "opus", "provider": "claude"},
+            {"name": "keepers", "model": "", "provider": "claude"},
+            {"name": "reviewers", "model": "sonnet", "provider": "claude"},
+            {"name": "workers", "model": "", "provider": "claude"}],
          "crew": [
-            {"name": "signalman", "model": "sonnet"},
-            {"name": "yardmaster", "model": "opus"}],
+            {"name": "signalman", "model": "sonnet", "provider": "claude"},
+            {"name": "yardmaster", "model": "opus", "provider": "claude"}],
          "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
         {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
-         "groups": [{"name": "neon-reviewers", "model": "gpt-5.5"}], "crew": [],
+         "groups": [{"name": "neon-reviewers", "model": "gpt-5.5", "provider": "codex"}],
+         "crew": [],
          "models": null, "models_unknown": "codex: not signed in"},
         idle("grok", "Grok", "xAI"),
         idle("kimi", "Kimi", "Moonshot"),
         {"kind": "opencode", "label": "opencode", "provider": "", "in_use": true,
-         "groups": [{"name": "sonnet-reviewers", "model": "anthropic/sonnet"}], "crew": [],
+         "groups": [
+            {"name": "sonnet-reviewers", "model": "anthropic/sonnet", "provider": "claude"},
+            {"name": "gpt-reviewers", "model": "openai/gpt-5.5", "provider": "codex"}],
+         "crew": [],
          "models": ["anthropic/sonnet", "ollama/qwen3", "openai/gpt-5.5"],
          "models_unknown": ""},
         idle("pi", "pi", ""),
-        idle("agy", "Antigravity", "Google"),
+        {"kind": "agy", "label": "Antigravity", "provider": "Google", "in_use": true,
+         "groups": [{"name": "agy-opus-builders", "model": "", "provider": ""}],
+         "crew": [], "models": ["gemini-3-pro"], "models_unknown": ""},
         idle("copilot", "Copilot", "GitHub"),
         idle("kiro", "Kiro", "AWS"),
-        idle("muse", "Muse Code", "Meta")]}})
+        idle("muse", "Muse Code", "Meta")],
+        "providers": [
+            {"name": "claude", "label": "Anthropic"},
+            {"name": "codex", "label": "OpenAI"},
+            {"name": "kimi", "label": "Moonshot"}]}})
     .to_string()
 }
 
@@ -526,7 +539,10 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
     // hold) goes nowhere else. The tests start none, so none polls its port
     // for the rest of their run. The Providers shots offer Feedback beside
     // the item, to the same capture.
-    if matches!(state.as_str(), "feedback" | "providers" | "providers-pane") {
+    if matches!(
+        state.as_str(),
+        "feedback" | "providers" | "providers-pane" | "providers-assignments"
+    ) {
         let _ = POSTHOG.set(Posthog::start());
     }
     // The voice shots' session is made against a stand-in for OpenAI's
@@ -1786,6 +1802,7 @@ fn populate(yard: &Yard, state: &str) {
         | "feedback"
         | "providers"
         | "providers-pane"
+        | "providers-assignments"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -1871,10 +1888,15 @@ fn populate(yard: &Yard, state: &str) {
             // What the yard says of its providers in the Providers shots:
             // Claude Code in use by groups and crew with its models listed,
             // Codex in use whose agent could not list its models (which is
-            // what puts the dot on the rail's item and the first section
-            // in the pane), opencode in use with no provider of its own,
-            // and the rest not in use.
-            if matches!(state, "providers" | "providers-pane") {
+            // what puts the dot on the rail's item and on the view's first
+            // entry, and the first section in its sheet), opencode in use
+            // with no provider of its own, by two groups that burn two,
+            // Antigravity in use by a group that names none, and the rest
+            // not in use.
+            if matches!(
+                state,
+                "providers" | "providers-pane" | "providers-assignments"
+            ) {
                 yard.answer("Providers", &providers_shot());
             }
             // The switch the telemetry shots open on: on with the
@@ -5203,7 +5225,8 @@ mod tests {
                 | "about-missing"
                 | "feedback"
                 | "providers"
-                | "providers-pane" => {
+                | "providers-pane"
+                | "providers-assignments" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");

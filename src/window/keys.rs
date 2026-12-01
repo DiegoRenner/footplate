@@ -34,8 +34,9 @@ pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
 pub(crate) enum KeysView {
     Switcher,
     Settings,
-    /// The Providers pane, which stands where the settings do: read-only,
-    /// so its only key is the one that goes back.
+    /// The Providers view, a list column of two entries with the chosen
+    /// one's content beside it: read-only, so its keys are the one that
+    /// goes to the other entry and the one that goes back.
     Providers,
     Conversation,
     Card,
@@ -89,9 +90,11 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("+".into(), "adds a yard".into()),
             ("?".into(), "this list".into()),
         ],
-        KeysView::Settings | KeysView::Providers => {
-            vec![("esc".into(), "back to what was open".into())]
-        }
+        KeysView::Settings => vec![("esc".into(), "back to what was open".into())],
+        KeysView::Providers => vec![
+            ("tab · shift+tab".into(), "the other entry".into()),
+            ("esc".into(), "back to what was open".into()),
+        ],
         KeysView::Conversation => vec![
             ("enter".into(), "sends the draft as one mail".into()),
             ("shift+enter".into(), "breaks the line".into()),

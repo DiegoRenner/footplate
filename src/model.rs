@@ -22752,6 +22752,7 @@ mod tests {
                 // Not in use says so in the same field, and is nobody's.
                 kind("grok", false, "not in use"),
             ],
+            ..Default::default()
         };
         let asked = |generation| vec![Effect::Providers { generation }];
 

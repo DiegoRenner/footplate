@@ -56,6 +56,7 @@ use feedback::Feedback;
 use firstrun::{FirstRun, Means};
 use keys::{APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT};
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
+use providers::ProvidersEntry;
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{WINDOW_MIN, WINDOW_MIN_H};
 use rail::{ImageOpen, Picture, PictureMenu, ViewUp};
@@ -645,10 +646,15 @@ pub struct Footplate {
     unkept: Option<String>,
     /// The settings are shown where the conversation is.
     settings_open: bool,
-    /// The Providers pane is shown where the conversation is: one yard's,
-    /// asked for when it opens, so it stands for a live yard of the
-    /// operator's alone (`providers_shown`) and never with the settings.
+    /// The Providers view is shown where the conversation is, with its list
+    /// column beside it: one yard's, asked for when it opens, so it stands
+    /// for a live yard of the operator's alone (`providers_shown`) and never
+    /// with the settings.
     providers_open: bool,
+    /// Which of the Providers view's two entries it shows. Shutting the view
+    /// leaves it, so that the view opens again on the entry last shown in
+    /// this run of the window; it is kept nowhere else.
+    providers_entry: ProvidersEntry,
     /// A yard in the settings, to add, to sign in or to pair again: its
     /// name, its socket or its address, which of the account's yards at
     /// the edge, a pairing's code and a sign-in's email and password as
@@ -1155,6 +1161,7 @@ impl Footplate {
             unkept: None,
             settings_open: false,
             providers_open: false,
+            providers_entry: ProvidersEntry::default(),
             yard_name,
             socket,
             address,
@@ -1513,10 +1520,13 @@ impl Render for Footplate {
             (None, Some(_)) if self.settings_open => {
                 root.child(self.talk_settings(palette, top, cx))
             }
-            // The Providers pane stands as the settings do, for a yard
-            // that answers.
+            // The Providers view stands where the list and the conversation
+            // do, for a yard that answers: its own list column, with the
+            // two entries, and the chosen entry's sheet beside it.
             (None, Some(model)) if self.providers_shown() => {
-                root.child(self.talk_providers(model, palette, top, cx))
+                let entries = self.providers_list(model, palette, cx);
+                root.child(self.column(entries, palette, top, window, cx))
+                    .child(self.talk_providers(model, palette, cx))
             }
             // The yard answers before its first run is over: its rows are
             // there, and the first run where a conversation will be.
@@ -20909,6 +20919,7 @@ yardr.dev
         for view in [
             KeysView::Switcher,
             KeysView::Settings,
+            KeysView::Providers,
             KeysView::Conversation,
             KeysView::Card,
             KeysView::Waiting,
@@ -20952,6 +20963,11 @@ yardr.dev
         assert!(rows(KeysView::Yard).contains(&oldest_newest));
         assert!(!rows(KeysView::Conversation).contains(&"?".to_string()));
         assert!(!rows(KeysView::Settings).contains(&"?".to_string()));
+        // The Providers view's tab moves between its two entries, which the
+        // settings' sheet has none of.
+        let tab = "tab · shift+tab".to_string();
+        assert!(rows(KeysView::Providers).contains(&tab));
+        assert!(!rows(KeysView::Settings).contains(&tab));
     }
 
     /// `?` opens the cheatsheet of the open card's keys; esc and `?`
@@ -21496,10 +21512,13 @@ yardr.dev
     }
 
     /// What the yard answers `Providers` in the tests of the rail's item and
-    /// its pane: Claude Code of Anthropic in use by a group and a crew
-    /// member, its models listed; Codex of OpenAI in use by a group, whose
-    /// agent lists models for `codex_says` nothing, and for any words could
-    /// not; and Grok of xAI, not in use.
+    /// its view: Claude Code of Anthropic in use by a group and a crew
+    /// member that burn `claude`, its models listed; Codex of OpenAI in use
+    /// by a group that burns `codex`, whose agent lists models for
+    /// `codex_says` nothing, and for any words could not; opencode, which has
+    /// no maker, in use by two groups that burn one each of the two, its
+    /// models listed; and Grok of xAI, not in use. The table names the maker
+    /// of the two words.
     fn providers_answer(codex_says: &str) -> String {
         let (models, unknown) = match codex_says.is_empty() {
             true => (json!(["gpt-5.5"]), ""),
@@ -21510,16 +21529,24 @@ yardr.dev
         json!({"result": {"kinds": [
             {"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
              "in_use": true,
-             "groups": [{"name": "builders", "model": "opus"}],
-             "crew": [{"name": "yardmaster", "model": ""}],
+             "groups": [{"name": "builders", "model": "opus", "provider": "claude"}],
+             "crew": [{"name": "yardmaster", "model": "", "provider": "claude"}],
              "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
             {"kind": "codex", "label": "Codex", "provider": "OpenAI",
              "in_use": true,
-             "groups": [{"name": "workers", "model": ""}], "crew": [],
+             "groups": [{"name": "workers", "model": "", "provider": "codex"}], "crew": [],
              "models": models, "models_unknown": unknown},
+            {"kind": "opencode", "label": "opencode", "provider": "", "in_use": true,
+             "groups": [
+                {"name": "sonnet-reviewers", "model": "anthropic/sonnet", "provider": "claude"},
+                {"name": "gpt-reviewers", "model": "openai/gpt-5.5", "provider": "codex"}],
+             "crew": [], "models": ["anthropic/sonnet", "openai/gpt-5.5"],
+             "models_unknown": ""},
             {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
              "groups": [], "crew": [], "models": [],
-             "models_unknown": "not in use"}]}})
+             "models_unknown": "not in use"}],
+            "providers": [{"name": "claude", "label": "Anthropic"},
+                          {"name": "codex", "label": "OpenAI"}]}})
         .to_string()
     }
 
@@ -21535,6 +21562,11 @@ yardr.dev
 
     fn providers_open(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
         view.read_with(cx, |v, _| v.providers_open)
+    }
+
+    /// Which of the Providers view's two entries it is on.
+    fn providers_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> ProvidersEntry {
+        view.read_with(cx, |v, _| v.providers_entry)
     }
 
     /// With the yard serving `Providers`, the foot of the rail holds the
@@ -21696,12 +21728,16 @@ yardr.dev
         );
     }
 
-    /// The pane stands in place of the list and the conversation, and
-    /// lists, for what the yard last read: what needs the person first, a
-    /// block for each provider with a kind in use, in the order its first
-    /// kind comes, each kind with the groups and crew members on it and
-    /// the models its agent lists or why it lists none, and the kinds not
-    /// in use on one line below.
+    /// The view stands in place of the list and the conversation, as the
+    /// modes do: a list column of two entries, "Providers" chosen, and its
+    /// sheet beside it. The sheet lists, for what the yard last read: what
+    /// needs the person first, a block for each provider that a kind in use
+    /// reaches, in the order its first kind comes, headed by the provider's
+    /// maker, each kind that reaches it with the models its agent lists or
+    /// why it lists none, a kind that reaches two providers in both, and the
+    /// kinds not in use on one line below; and not who runs the kinds, which
+    /// is the other entry's. The first entry carries the rail item's dot
+    /// where a kind needs the person, and the second never does.
     #[gpui::test]
     fn the_providers_pane_lists_what_needs_the_person_then_each_provider_and_the_kinds_not_in_use(
         cx: &mut TestAppContext,
@@ -21715,6 +21751,7 @@ yardr.dev
         });
         assert!(!providers_open(&view, cx));
         assert!(!drawn(cx, "providers sheet"));
+        assert!(!drawn(cx, "providers rows"));
 
         click_on(cx, "providers tile");
         wait(cx, "the pane's read", |_| {
@@ -21734,28 +21771,69 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         assert!(!drawn(cx, "providers notice"));
 
+        // The list column, with its two entries, and the first one chosen.
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        assert!(drawn(cx, "providers rows"));
+        assert!(drawn(cx, "providers entry providers"));
+        assert!(drawn(cx, "providers entry assignments"));
+        let (rail, entries, providers_entry_row, assignments_entry_row, sheet) = (
+            bounds_of(cx, "rail"),
+            bounds_of(cx, "providers rows"),
+            bounds_of(cx, "providers entry providers"),
+            bounds_of(cx, "providers entry assignments"),
+            bounds_of(cx, "providers sheet"),
+        );
+        assert!(
+            rail.right() <= entries.left() + px(1.) && entries.right() <= sheet.left() + px(1.),
+            "the view is out of order: {rail:?} {entries:?} {sheet:?}"
+        );
+        assert!(
+            entries.left() <= providers_entry_row.left()
+                && providers_entry_row.bottom() <= assignments_entry_row.top()
+                && assignments_entry_row.right() <= entries.right(),
+            "the entries are not in the column in turn: {entries:?} {providers_entry_row:?} {assignments_entry_row:?}"
+        );
+        // The dot is the rail item's: on the first entry, at its right end,
+        // where Codex's agent said it lists no models, and on the second
+        // never.
+        assert!(drawn(cx, "providers entry dot"));
+        let dot = bounds_of(cx, "providers entry dot");
+        assert!(
+            providers_entry_row.left() <= dot.left()
+                && dot.right() <= providers_entry_row.right()
+                && dot.center().x > providers_entry_row.center().x,
+            "the dot is not at the entry's right end: {dot:?} {providers_entry_row:?}"
+        );
+        assert!(
+            dot.size.width < px(10.),
+            "the mark is a small dot: {dot:?}, not the modes' badge"
+        );
+
         // What needs the person: Codex, whose agent said why, and not
         // Claude Code, whose models were listed.
         assert!(drawn(cx, "providers needs codex"));
         assert!(!drawn(cx, "providers needs claude"));
-        // One block for each provider with a kind in use: Anthropic's,
-        // then OpenAI's; none for xAI, whose kind is not in use.
+        // One block for each provider that a kind in use reaches: Anthropic's,
+        // then OpenAI's, by the maker the yard's table names for each word;
+        // none for xAI, whose kind is not in use.
         assert!(drawn(cx, "providers block Anthropic"));
         assert!(drawn(cx, "providers block OpenAI"));
         assert!(!drawn(cx, "providers block xAI"));
-        // The groups and crew members on a kind, each with its model.
+        // Each kind that reaches a provider, with the models its agent lists
+        // or the words for why none. opencode reaches both.
         assert!(drawn(cx, "providers kind claude"));
-        assert!(drawn(cx, "providers use claude builders"));
-        assert!(drawn(cx, "providers use claude builders model"));
-        assert!(drawn(cx, "providers use claude yardmaster"));
-        assert!(drawn(cx, "providers use claude yardmaster model"));
-        assert!(drawn(cx, "providers use codex workers"));
-        // The models its agent lists, or the words for why none.
+        assert!(drawn(cx, "providers kind codex"));
+        assert!(drawn(cx, "providers kind opencode"));
         assert!(drawn(cx, "providers models claude"));
         assert!(drawn(cx, "providers models codex"));
+        assert!(drawn(cx, "providers models opencode"));
         // The kinds not in use, on one line.
         assert!(drawn(cx, "providers idle"));
-        assert!(!drawn(cx, "providers use grok"));
+        // Who runs a kind is the other entry's: no row of it is drawn here,
+        // in a window that never drew that entry.
+        assert!(!drawn(cx, "providers assignments"));
+        assert!(!drawn(cx, "providers assignment claude builders"));
+        assert!(!drawn(cx, "providers assignment claude yardmaster"));
         let (needs, anthropic, openai, idle) = (
             bounds_of(cx, "providers needs"),
             bounds_of(cx, "providers block Anthropic"),
@@ -21768,29 +21846,23 @@ yardr.dev
                 && openai.bottom() <= idle.top(),
             "the pane is out of order: {needs:?} {anthropic:?} {openai:?} {idle:?}"
         );
-        // A kind's rows: its groups, then its crew, each in a row of its
-        // own, the model in the row.
-        let (builders, yardmaster, builders_model) = (
-            bounds_of(cx, "providers use claude builders"),
-            bounds_of(cx, "providers use claude yardmaster"),
-            bounds_of(cx, "providers use claude builders model"),
-        );
-        assert!(builders.bottom() <= yardmaster.top());
-        assert!(
-            builders.left() <= builders_model.left() && builders_model.right() <= builders.right()
+        // A kind's lines stand in its block, its models under the label.
+        let (claude, claude_models) = (
+            bounds_of(cx, "providers kind claude"),
+            bounds_of(cx, "providers models claude"),
         );
         assert!(
-            bounds_of(cx, "providers use claude yardmaster").bottom()
-                <= bounds_of(cx, "providers models claude").top()
+            anthropic.top() <= claude.top() && claude.bottom() <= anthropic.bottom(),
+            "the kind leaves its block: {claude:?} {anthropic:?}"
         );
-        // The pane stands in the settings' place: it fills the window to
-        // the rail's edge, and its sheet is centred in what is left.
-        let (rail, sheet) = (bounds_of(cx, "rail"), bounds_of(cx, "providers sheet"));
-        assert!(rail.right() <= sheet.left() + px(1.));
+        assert!(
+            claude.top() <= claude_models.top() && claude_models.bottom() <= claude.bottom(),
+            "the models leave their kind: {claude_models:?} {claude:?}"
+        );
 
         // Where the yard says every kind in use lists its models, nothing
-        // needs the person: the first section is not drawn, in a window
-        // that never drew it.
+        // needs the person: the first section and the entry's dot are not
+        // drawn, in a window that never drew them.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
@@ -21800,8 +21872,120 @@ yardr.dev
         });
         click_on(cx, "providers tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block OpenAI"));
+        assert!(drawn(cx, "providers entry providers"));
         assert!(!drawn(cx, "providers needs"));
         assert!(!drawn(cx, "providers needs codex"));
+        assert!(!drawn(cx, "providers entry dot"));
+    }
+
+    /// The other entry is the table of what is assigned: a row for each
+    /// group, then for each crew member, that runs a harness kind, under a
+    /// head, with its name, what it is, the provider it burns by its maker,
+    /// its harness and its model; the entry chosen stays chosen where the
+    /// view is shut and opened again; and a yard that runs no kind has the
+    /// one quiet line.
+    #[gpui::test]
+    fn the_providers_assignments_list_each_group_and_crew_member_with_its_provider_harness_and_model(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer("codex: not signed in"));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        wait(cx, "the answer", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().is_some_and(|m| !m.providers_asking())
+            })
+        });
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        assert!(!drawn(cx, "providers assignments"));
+
+        // A press on the second entry chooses it and shows its table.
+        click_on(cx, "providers entry assignments");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        assert!(providers_open(&view, cx));
+        assert!(drawn(cx, "providers assignments"));
+        assert!(drawn(cx, "providers assignments head"));
+        let rows = [
+            ("claude", "builders"),
+            ("codex", "workers"),
+            ("opencode", "sonnet-reviewers"),
+            ("opencode", "gpt-reviewers"),
+            ("claude", "yardmaster"),
+        ];
+        for (kind, name) in rows {
+            assert!(drawn(cx, &format!("providers assignment {kind} {name}")));
+            assert!(drawn(
+                cx,
+                &format!("providers assignment {kind} {name} model")
+            ));
+        }
+        // Every group, the kinds in the yard's order, then every crew
+        // member, each in a row of its own under the head.
+        let head = bounds_of(cx, "providers assignments head");
+        let mut last = head.bottom();
+        for (kind, name) in rows {
+            let row = bounds_of(cx, &format!("providers assignment {kind} {name}"));
+            assert!(
+                last <= row.top() + px(1.),
+                "{kind} {name} is out of order: {row:?} under {last:?}"
+            );
+            last = row.bottom();
+        }
+        // Its model stands in its row, and the models line up in a column
+        // down the rows.
+        let (builders, builders_model) = (
+            bounds_of(cx, "providers assignment claude builders"),
+            bounds_of(cx, "providers assignment claude builders model"),
+        );
+        assert!(builders.left() <= builders_model.left());
+        assert!(builders_model.right() <= builders.right() + px(1.));
+        for (kind, name) in rows {
+            let model = bounds_of(cx, &format!("providers assignment {kind} {name} model"));
+            assert_eq!(
+                model.left(),
+                builders_model.left(),
+                "{kind} {name}'s model is not in the column"
+            );
+        }
+        // Shut and opened again by the rail's item, the view is on the
+        // entry last shown.
+        cx.simulate_keystrokes("escape");
+        assert!(!providers_open(&view, cx));
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        click_on(cx, "providers tile");
+        assert!(providers_open(&view, cx));
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        assert!(drawn(cx, "providers assignment claude builders"));
+        // And back to the first by a press.
+        click_on(cx, "providers entry providers");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+
+        // A yard that runs no harness kind has no row: one quiet line, in a
+        // window that never drew the table.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [
+                {"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
+                 "in_use": false, "groups": [], "crew": [], "models": [],
+                 "models_unknown": "not in use"}]}}"#,
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        click_on(cx, "providers entry assignments");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        assert!(drawn(cx, "providers assignments none"));
+        assert!(!drawn(cx, "providers assignments"));
+        assert!(!drawn(cx, "providers assignments head"));
     }
 
     /// While the yard is asked, the pane shows the last read with one
@@ -21914,6 +22098,30 @@ yardr.dev
         assert_eq!(
             view.read_with(cx, |v, _| v.keys_view()),
             keys::KeysView::Providers
+        );
+        // Tab and shift+tab move between the view's two entries, around the
+        // ends, and the view stays open: they step no row of the mode under
+        // it, and shut nothing.
+        let row = view.read_with(cx, |v, _| {
+            v.model.as_ref().and_then(|m| m.selected().cloned())
+        });
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        cx.simulate_keystrokes("tab");
+        assert!(providers_open(&view, cx));
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        assert!(providers_open(&view, cx));
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .model
+                .as_ref()
+                .and_then(|m| m.selected().cloned())),
+            row
         );
         // Its foot opens the cheatsheet of its own keys, which esc shuts
         // before it shuts the pane.
@@ -23077,6 +23285,47 @@ yardr.dev
                     Some(file("new", "Build it.\n"))),
             ]},
         ], "crew": []}})
+    }
+
+    /// The Providers view opened over Build's line steps its entries by tab,
+    /// as it does over any mode: Build draws no list, so a step of the mode
+    /// under the view is none, and the view's own list is the one that is
+    /// there. Esc goes back to Build as it was.
+    #[gpui::test]
+    fn tab_moves_between_the_providers_entries_over_build_too(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        yard.answer("Providers", &providers_answer(""));
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        let building = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().building())
+        };
+        assert!(building(&view, cx));
+        click_on(cx, "providers tile");
+        assert!(providers_open(&view, cx));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.keys_view()),
+            KeysView::Providers
+        );
+        cx.simulate_keystrokes("tab");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        assert!(providers_open(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!providers_open(&view, cx));
+        assert!(building(&view, cx));
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Build);
     }
 
     /// The window at the drawing's size, on the Build view of the flow

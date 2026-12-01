@@ -259,21 +259,36 @@ The window, its state and the yard:
     `RAIL_WORD_TILE` of the Providers tile above them.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
-  - `src/window/providers.rs`: the rail's Providers item and its pane, read
-    only. The item is a word at the foot of the rail, above Feedback where
-    that is offered and above the gear where not, with one dot where
-    `Model::providers_needing` names a kind (`providers_tile`; dimmed, inert
-    and with no dot while the yard is away). The pane is a sheet in the
-    settings' place (`providers_open`, `providers_shown`, `toggle_providers`,
-    `talk_providers`; `sheet_open` is either sheet, which the keys, the open
-    card, the scrolls and the notifications' "in view" treat alike, where
-    `settings_open` alone is what the settings' own sections ask): what needs
-    the person first, a block for each provider that has a kind in use (each
-    kind, the groups and crew members on it with their models, and the models
-    its agent lists or why none), and the kinds not in use on one line. Its
-    rows, words and dot are plain functions of the read (`blocks`, `uses`,
+  - `src/window/providers.rs`: the rail's Providers item and the view it
+    opens, read only. The item is a word at the foot of the rail, above
+    Feedback where that is offered and above the gear where not, with one dot
+    where `Model::providers_needing` names a kind (`providers_tile`; dimmed,
+    inert and with no dot while the yard is away). The view stands in the
+    settings' place (`providers_open`, `providers_shown`, `toggle_providers`;
+    `sheet_open` is either sheet, which the keys, the open card, the scrolls
+    and the notifications' "in view" treat alike, where `settings_open` alone
+    is what the settings' own sections ask), built as the modes are: a list
+    column (`providers_list` in `Footplate::column`, its two entries on
+    `chrome.rs`'s `row_shell`, the shell of a list row, standing in a scroll
+    of their own and not in `list_body`, whose handle keeps where the modes'
+    lists stood and would be clamped to the top by a list of two) and the
+    chosen entry's sheet beside it (`talk_providers`, its head the entry's
+    name, with no band of its own: the column has the one). `ProvidersEntry`,
+    kept in `Footplate::providers_entry` for the run of the window and not
+    written to disk, is "Providers" (what is available: what needs the person
+    first, a block for each provider that a group or crew member burns with
+    each kind that reaches it and the models its agent lists or why none, and
+    the kinds not in use on one line) or "Assignments" (what is assigned: one
+    table, every group then every crew member that runs a harness kind, with
+    the provider it burns, its harness and its model). Tab moves between the
+    two, in `step`, ahead of Build's check, since Build may stand under the
+    view. The provider is the use's own, since a harness may reach several:
+    `blocks` stands a kind in the block of each provider its uses burn, and
+    `provider_label` is the one place a provider word is shown, by the maker
+    the yard's table names for it. The rows, words and dot are plain
+    functions of the read (`blocks`, `assignments`, `provider_label`,
     `models_line`, `idle_line`, `tip`, `marked`, `asking`), tested with no
-    screen. Opening the pane asks `Providers` again; the other asks are the
+    screen. Opening the view asks `Providers` again; the other asks are the
     model's.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
     pointer, the web view's probes, and what leaves the window: the calls
@@ -403,7 +418,7 @@ The window, its state and the yard:
   `providers_needing`): the yard runs its agents to answer, for up to 20
   seconds, so `Model::ask_providers` is asked by nothing but the window's
   becoming the operator's, the yard's being read whole (both `Update::Up`
-  arms of `src/window/chrome.rs`, beside `seed`) and the pane's opening;
+  arms of `src/window/chrome.rs`, beside `seed`) and the view's opening;
   an answer of an older ask than the newest is dropped by its generation,
   and `Model::resumed` carries the last read over a yard lost and found.
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by
@@ -414,8 +429,9 @@ The window, its state and the yard:
   `Client::identity_held_payloads` and `Client::hook_payload` are the
   operator's two reads of what a stranger sent (`HookPayload` is a base64
   string of the body's bytes). `Client::providers` is the operator's read of
-  the yard's harness kinds, with who runs each and the models its agent
-  lists (`Providers`).
+  the yard's harness kinds, with who runs each, the provider each of those
+  burns, the maker of each provider word and the models its agent lists
+  (`Providers`).
 - `src/session.rs`: follows one yard on a thread: login, initial state
   (the queue open alone), stream, retry.
 - `src/e2e.rs`: the channel between a paired device and its yard, as bytes

@@ -78,6 +78,33 @@ fn voice_label(text: &'static str) -> Div {
     div().w(rems(VOICE_LABEL)).flex_none().child(text)
 }
 
+/// The shell of one row of the list column: its width and padding, the open
+/// row's fill, a hairline where the pointer is on a row that is not open (hover
+/// drawn apart from selection, so exactly one row ever reads open), and the
+/// pointer's cursor. `id` is its element id and its debug selector. What the
+/// row says and what a press does are the caller's: the crew's and the yard's
+/// rows through [`Footplate::row`], the Providers view's entries by theirs.
+pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id.clone())
+        .mx_1()
+        .px_2()
+        .py_1p5()
+        .rounded_md()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .cursor_pointer()
+        .border_1()
+        .border_color(rgba(0x00000000))
+        .when(chosen, |el| el.bg(palette.open))
+        .when(!chosen, |el| {
+            el.hover(|style| style.border_color(palette.line))
+        })
+}
+
 /// What the list of a conversation is told when its rows went from `old` to
 /// `new`, as the items it holds (the line above the oldest mail is the first):
 /// the items that stand in place of others, and how many stand there now. The
@@ -360,7 +387,7 @@ impl Footplate {
         #[cfg(all(debug_assertions, unix))]
         if matches!(
             std::env::var("FOOTPLATE_SHOT").as_deref(),
-            Ok("providers") | Ok("providers-pane")
+            Ok("providers") | Ok("providers-pane") | Ok("providers-assignments")
         ) {
             this.means.feedback = crate::shot::feedback();
         }
@@ -1594,14 +1621,19 @@ impl Footplate {
                         });
                         effects.extend(model.open_crew_context("footplate", "yardmaster"));
                     }
-                    // The Providers pane's shot opens the pane over the
+                    // The Providers view's shots open it over the
                     // yardmaster's conversation, as a press on the rail's
-                    // item does: the yard was asked as it was read, and the
-                    // pane shows the answer when it comes. A debug build's
-                    // alone, as above.
+                    // item does, on the entry the state names: the yard was
+                    // asked as it was read, and the view shows the answer
+                    // when it comes. A debug build's alone, as above.
                     #[cfg(debug_assertions)]
-                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("providers-pane") {
-                        self.providers_open = true;
+                    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                        Ok("providers-pane") => self.providers_open = true,
+                        Ok("providers-assignments") => {
+                            self.providers_open = true;
+                            self.providers_entry = super::providers::ProvidersEntry::Assignments;
+                        }
+                        _ => {}
                     }
                     // The waiting-folded shot stands with its section folded
                     // to the head, and its card still open. A debug build's
@@ -4107,6 +4139,15 @@ impl Footplate {
             || self.stage_field_focused(window, cx)
             || self.build_field_focused(window, cx)
         {
+            return;
+        }
+        // The Providers view has a list of its own, two entries, which a step
+        // moves between as it moves between a mode's rows: it goes to the
+        // other, around the ends, and the view stays open. Ahead of Build's
+        // check below, since what stands under the view is not stepped.
+        if self.providers_shown() {
+            self.providers_entry = self.providers_entry.other();
+            cx.notify();
             return;
         }
         // The list is not drawn while Build is open: there are no rows to
@@ -7544,24 +7585,7 @@ impl Footplate {
                 .flex_none()
                 .bg(crew_dot(state, palette))
         });
-        div()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .mx_1()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(row.selected, |el| el.bg(palette.open))
-            .when(!row.selected, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
+        row_shell(id, row.selected, palette)
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .child(
                 div()

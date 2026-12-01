@@ -497,7 +497,7 @@ its card under "Decided".
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
 | a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
 | `backspace` in an empty line | removes the last attachment |
-| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step |
+| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Providers view](#providers) shows they move between its two entries, around the ends, and do not shut it |
 | a click on a row | opens it |
 | a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
 | `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
@@ -526,7 +526,7 @@ its card under "Decided".
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
 | a click on "Feedback", at the rail's foot above "settings", where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| a click on "Providers", at the rail's foot above "Feedback" (above "settings" where none is offered), where the yard serves it to the operator | opens [the Providers pane](#providers) where the conversation is, and asks the yard again; the window holds the keys while it shows, and `esc`, its "back" button or another click on the item goes back |
+| a click on "Providers", at the rail's foot above "Feedback" (above "settings" where none is offered), where the yard serves it to the operator | opens [the Providers view](#providers) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, its "back" button or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
@@ -1000,50 +1000,82 @@ moves and removes stages.
 Where the window runs as the yard's operator, a word stands at the rail's
 foot, "Providers", above Feedback where that is offered and above the
 settings' gear where it is not. It opens an overview of who provides the
-agents that work in the open yard: a sheet in the settings' place, with no
-list and no conversation beside it. The settings are across yards and this is
-one yard's, so it stands apart from them, and the two never stand together.
-It shuts as they do: `esc`, its "back" button, a press on the item or on the
-gear, a mode or a row opened, and a yard that goes away. Its foot says so,
-with "? all keys" for the cheatsheet. It only reads.
+agents that work in the open yard, built as the modes are: a list column with
+two entries, "Providers" and "Assignments", and the chosen entry's sheet
+beside it, where the conversation was. A press on an entry chooses it, and
+`tab` and `shift+tab` move between the two, around the ends, without
+stepping a row of the mode under the view or shutting the view. The view opens
+on the entry last shown in this run of the window, "Providers" the first
+time; the choice is not written to the settings. The settings are across yards
+and this is one yard's, so it stands apart from them, and the two never stand
+together. It shuts as they do: `esc`, its "back" button, a press on the item
+or on the gear, a mode or a row opened, and a yard that goes away. Its foot
+says so, with "? all keys" for the cheatsheet. It only reads, and both
+entries are drawn from the one answer the yard last gave.
 
 The item carries one mark. Quiet, its word is in the faint colour, as the
 gear's is. Where something needs you it carries a small dot in the accent at
 its top right, with no count, and its tooltip says how many
 (`Providers: 1 needs you`). In this cut a kind needs you where a group or a
 crew member runs it and its agent could not list its models: a sign-in that
-was lost, or an agent that is not there. While the yard is away the item
-stands dimmed and inert, with no dot, as the modes do. The item's tile takes
-29 pixels of the rail's foot, so the window's least height is 389 pixels
-where it was 360.
+was lost, or an agent that is not there. The same dot stands at the right end
+of the "Providers" entry, where the same is so; "Assignments" has none. While
+the yard is away the item stands dimmed and inert, with no dot, as the modes
+do. The item's tile takes 29 pixels of the rail's foot, so the window's least
+height is 389 pixels where it was 360.
 
-The pane shows what the yard last answered to `Providers`:
+"Providers" is what is available, as the yard last answered `Providers`:
 
 - "Needs you", first, where a kind does: a row for each such kind, its label
   and the yard's own words for why its models could not be listed.
-- Then a block for each provider that has a kind in use, in the order its
-  first such kind comes, the provider as its head. Under it each kind in use
-  by its label, and under that a row for each group, then for each crew
-  member, that runs the kind, with its name and the model it asks for
-  ("harness default" where its config names none), then one line: the models
-  its agent lists, or "not listed" with the yard's words. A harness with no
-  provider of its own, as opencode and pi are, is a block of its own under
-  its label.
+- Then a block for each provider that a group or a crew member burns, in the
+  order its first such kind comes, the provider by its maker as its head
+  (Anthropic for `claude`, as the yard's own table of makers says; a word the
+  table has no maker for is shown as it comes). A harness may reach several
+  providers, as pi and opencode do, which bring others' models and leave a
+  group to say which it burns, so a kind in use stands under each provider its
+  groups and crew members burn, and in two blocks where they burn two. Under
+  the head each such kind by its label, and under that one line: the models
+  its agent lists, or "not listed" with the yard's words. A group or crew
+  member that names no provider leaves its kind where it stood before the yard
+  named any: under the harness's own maker, or, for a harness with none of its
+  own, in a block of its own under its label. A yard from before the call
+  named providers leaves every use without one, and its kinds all stand so.
 - Below the blocks, one quiet line names the kinds not in use, by label.
 
+"Assignments" is what is assigned: one table with a row for each group, then
+for each crew member, that runs a harness kind, in the yard's order of kinds
+and each kind's own order. A head row names its columns, and every row keeps
+them in line:
+
+| Column | Says |
+|---|---|
+| Name | the group's or the crew member's |
+| Is | `group` or `crew` |
+| Provider | what it burns, by its maker as above; a dash where the yard names none for it, and never the harness's own provider, which is who provides the harness, not what a use of it burns |
+| Harness | the kind's label |
+| Model | what it asks for, typed as the yard's config has it; "harness default" where its config names none |
+
+Where no group or crew member runs a harness kind it says so in one quiet
+line. Where the pane is too narrow for the five columns, which the window's
+least size leaves beside the list, the table scrolls sideways.
+
 It is read when the window becomes the operator's, when the yard is read
-whole, and each time the pane opens, and never otherwise: each answer runs
+whole, and each time the view opens, and never otherwise: each answer runs
 the yard's agents, for up to 20 seconds, so no event, clock or refresh asks
-for it, and what is read stands until the next of those.
-While the yard is asked the pane shows what it last read with one quiet line,
-"asking the yard", or that line alone before any read. A read that fails says
-so in plain words over what was last read, in no red, and opening the pane
-again tries again. A yard from before the call says it has no such method:
-the item is not drawn, in no notice, until the yard is read whole again. A
-window that is not the operator's draws no item and asks nothing.
+for it, and what is read stands until the next of those. Choosing an entry
+asks nothing.
+While the yard is asked the sheet shows what it last read with one quiet line,
+"asking the yard", or that line alone before any read; the same line stands
+over either entry. A read that fails says so in plain words over what was last
+read, in no red, and opening the view again tries again. A yard from before the
+call says it has no such method: the item is not drawn, in no notice, until the
+yard is read whole again. A window that is not the operator's draws no item and
+asks nothing.
 
 It leaves out what comes after it: usage windows and plans, signing in,
-connecting a provider or fixing a key, any card, and any write.
+connecting a provider or fixing a key, any card, any write, and sorting or
+filtering the table.
 
 ## Settings
 
