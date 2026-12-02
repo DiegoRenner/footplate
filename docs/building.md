@@ -571,7 +571,11 @@ source reading Muse Code; the design's state 1), `providers-needs` (that entry
 with Claude Code's sign-in lost in crew shaper's session and Codex's 5h window
 used up, each in its provider's tinted row and counted in the head's
 `2 need you`; the design's state 2, and at `SHOT_SIZE=624x800` its state 4,
-each provider stacked),
+each provider stacked), `providers-ledger` (that entry as this yard stood on
+2 Dec 2026: Anthropic read under the machine's login and a group's own, each
+named in words over its windows, OpenAI under one, Moonshot's answer telling
+of no limit, and Google's Antigravity, which no source reads, its fourteen
+models counted beside its chip and listed behind the pointer),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one

@@ -392,6 +392,7 @@ impl Footplate {
                 | Ok("providers-assignments")
                 | Ok("providers-windows")
                 | Ok("providers-needs")
+                | Ok("providers-ledger")
         ) {
             this.means.feedback = crate::shot::feedback();
         }
@@ -1646,9 +1647,10 @@ impl Footplate {
                     // when it comes. A debug build's alone, as above.
                     #[cfg(debug_assertions)]
                     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-                        Ok("providers-pane" | "providers-windows" | "providers-needs") => {
-                            self.providers_open = true
-                        }
+                        Ok(
+                            "providers-pane" | "providers-windows" | "providers-needs"
+                            | "providers-ledger",
+                        ) => self.providers_open = true,
                         Ok("providers-assignments") => {
                             self.providers_open = true;
                             self.providers_entry = super::providers::ProvidersEntry::Assignments;

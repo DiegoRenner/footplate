@@ -22518,13 +22518,18 @@ yardr.dev
         assert!(!drawn(cx, "providers block xAI"));
         assert!(drawn(cx, "providers cause OpenAI"));
         assert!(!drawn(cx, "providers cause Anthropic"));
-        // Each kind that reaches a provider, as a chip with the models its
-        // agent lists or the words for why none. opencode reaches both.
+        // Each kind that reaches a provider, as a chip with its uses and
+        // how many models its agent lists beside it, the models behind the
+        // pointer; under the chip only the words for why it lists none,
+        // Codex's. opencode reaches both.
         for kind in ["claude", "codex", "opencode"] {
             assert!(drawn(cx, &format!("providers kind {kind}")), "{kind}");
             assert!(drawn(cx, &format!("providers chip {kind}")), "{kind}");
-            assert!(drawn(cx, &format!("providers models {kind}")), "{kind}");
+            assert!(drawn(cx, &format!("providers uses {kind}")), "{kind}");
         }
+        assert!(drawn(cx, "providers models codex"));
+        assert!(!drawn(cx, "providers models claude"));
+        assert!(!drawn(cx, "providers models opencode"));
         // The kinds not in use, on one line.
         assert!(drawn(cx, "providers idle"));
         // Who runs a kind is the other entry's: no row of it is drawn here,
@@ -22547,14 +22552,15 @@ yardr.dev
             "the pane is out of order: {columns:?} {anthropic:?} {openai:?} {card:?} {idle:?}"
         );
         // A row is the table's three columns: the name at the left, the
-        // harness at the right with its chip and the models under it; and
-        // the chips and the models of every row start in one column.
-        let (name, cause, claude, claude_chip, claude_models, codex_chip, codex_models) = (
+        // harness at the right with its chip and its counts beside it, and
+        // why none are listed under it; and the chips of every row start in
+        // one column.
+        let (name, cause, claude, claude_chip, claude_uses, codex_chip, codex_models) = (
             bounds_of(cx, "providers dot Anthropic"),
             bounds_of(cx, "providers cause OpenAI"),
             bounds_of(cx, "providers kind claude"),
             bounds_of(cx, "providers chip claude"),
-            bounds_of(cx, "providers models claude"),
+            bounds_of(cx, "providers uses claude"),
             bounds_of(cx, "providers chip codex"),
             bounds_of(cx, "providers models codex"),
         );
@@ -22565,13 +22571,21 @@ yardr.dev
                 && claude.center().x > anthropic.center().x,
             "the kind is not at its row's right: {claude:?} {anthropic:?}"
         );
+        // The counts follow the chip, beside it or wrapped under it where
+        // the column is narrow, and the kind is no taller than those two.
         assert!(
-            claude_chip.bottom() <= claude_models.top() + px(1.)
-                && (claude_chip.left() - claude_models.left()).abs() < px(1.),
-            "the models are not under the chip: {claude_models:?} {claude_chip:?}"
+            (claude_chip.right() <= claude_uses.left()
+                || claude_chip.bottom() <= claude_uses.top() + px(1.))
+                && claude_uses.bottom() <= claude.bottom()
+                && claude.size.height <= claude_chip.size.height + claude_uses.size.height + px(6.),
+            "the counts do not follow the chip in a line: {claude_uses:?} {claude_chip:?} {claude:?}"
+        );
+        assert!(
+            codex_chip.bottom() <= codex_models.top() + px(1.)
+                && (codex_chip.left() - codex_models.left()).abs() < px(1.),
+            "why none are listed is not under the chip: {codex_models:?} {codex_chip:?}"
         );
         assert_eq!(claude_chip.left(), codex_chip.left());
-        assert_eq!(claude_models.left(), codex_models.left());
         assert!(
             openai.top() <= cause.top() && cause.right() < codex_chip.left(),
             "the cause is not under the name in its row: {cause:?} {openai:?}"
@@ -22624,7 +22638,8 @@ yardr.dev
     /// shares; a provider read under two logins names each over its windows,
     /// and one the source could not read says "usage not read", with the
     /// source's words behind the pointer. A provider with no answer and kinds
-    /// that no source reads says so, which is no reason to need the person.
+    /// that no source reads says so once, in the usage column, which is no
+    /// reason to need the person.
     #[gpui::test]
     fn the_providers_entry_shows_each_providers_plan_and_aligned_windows_in_its_row(
         cx: &mut TestAppContext,
@@ -22758,12 +22773,17 @@ yardr.dev
                 "the {part}s do not line up: {a:?} {b:?} {c:?}"
             );
         }
-        // Where every row has an answer, no line says what no source reads.
+        // Where every row has an answer, no line says what no source reads,
+        // and where each tells of a window or of a failed read, none says
+        // that no limits are known.
         assert!(!drawn(cx, "providers usage opencode"));
+        assert!(!drawn(cx, "providers no limits Anthropic"));
+        assert!(!drawn(cx, "providers no limits OpenAI"));
 
-        // A yard whose status has no answer for its providers: each row
-        // says it has no usage source, and the kind no source reads says so
-        // where the windows would be.
+        // A yard whose status has no answer for its providers: the kind no
+        // source reads says so where the windows would be, once, and nothing
+        // under the name says it again; a row with no answer says nothing
+        // of limits it was not told of.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
@@ -22778,7 +22798,8 @@ yardr.dev
         click_on(cx, "providers tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         assert!(drawn(cx, "providers usage opencode"));
-        assert!(drawn(cx, "providers as of Anthropic"));
+        assert!(!drawn(cx, "providers as of Anthropic"));
+        assert!(!drawn(cx, "providers no limits Anthropic"));
         assert!(!drawn(cx, "providers usage claude"));
         assert!(!drawn(cx, "providers usage codex"));
     }

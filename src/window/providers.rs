@@ -50,9 +50,9 @@ const USAGE_NOT_READ: &str = "usage not read";
 /// What the Provider column says of a use that names no provider.
 const NO_PROVIDER: &str = "\u{2014}";
 
-/// What a provider's row says under its name where the yard's status has no
-/// answer for it, since no source reads its kinds.
-const NO_SOURCE: &str = "no usage source";
+/// What a provider's usage says where the yard has its answers and none
+/// tells of a window: the source read it, and the provider knows of no limit.
+const NO_LIMITS: &str = "no limits known";
 
 /// The one quiet line over the providers card: what the pane is, and how
 /// to read a window's bar.
@@ -347,11 +347,11 @@ pub(crate) fn assignments(providers: &Providers) -> (Vec<Use<'_>>, Vec<Use<'_>>)
     (groups.collect(), crew.collect())
 }
 
-/// What stands under a kind's chip: the models its agent lists, joined by a
-/// middle dot as one line that wraps, or why it lists none, in the yard's
-/// words. The bool
-/// says which: true for the models, which are typed as the yard's config has
-/// them, false for the words.
+/// The models a kind's agent lists, joined by a middle dot, which stand
+/// behind the pointer on its chip, or why it lists none, in the yard's words,
+/// which stand under the chip where the agent could not list. The bool says
+/// which: true for the models, which are typed as the yard's config has them,
+/// false for the words.
 pub(crate) fn models_line(kind: &ProviderKind) -> (String, bool) {
     match (kind.models_unknown.is_empty(), kind.models.is_empty()) {
         (false, _) => (format!("not listed ({})", kind.models_unknown), false),
@@ -524,8 +524,53 @@ pub(crate) fn uses_line(block: &Block<'_>, kind: &ProviderKind) -> String {
     parts.join(", ")
 }
 
-/// What the narrow pane's chip says in place of the models: how many the
-/// agent lists, or that it lists none.
+/// The words beside a kind's chip in the wide ledger: how many of its
+/// groups and crew burn the provider, then how many models its agent lists,
+/// by a middle dot. A kind whose models are not listed says why under the
+/// chip instead, so the count is left out here.
+pub(crate) fn chip_words(block: &Block<'_>, kind: &ProviderKind) -> String {
+    let uses = uses_line(block, kind);
+    if !kind.models_unknown.is_empty() {
+        return uses;
+    }
+    let count = models_count(kind);
+    match uses.is_empty() {
+        true => count,
+        false => format!("{uses} \u{b7} {count}"),
+    }
+}
+
+/// How the usage column names a login the yard read a provider under: the
+/// yard's `ambient` is the machine's own, an `env:` word a key a group was
+/// given (the rest of the word is its hash, which says nothing to a person),
+/// and any other word as it came.
+pub(crate) fn login_words(login: &str) -> &str {
+    match login {
+        "ambient" => "this machine's login",
+        login if login.starts_with("env:") => "a group's own login",
+        login => login,
+    }
+}
+
+/// Whether a row's answers, of which it has some, tell of no limit: none
+/// failed and none has a window the usage column would draw. Its source
+/// read the provider, and the provider knows of no limit.
+pub(crate) fn no_limits_known<Tz: TimeZone>(limits: &[&ProviderLimits], now: &DateTime<Tz>) -> bool
+where
+    Tz::Offset: Display,
+{
+    !limits.is_empty()
+        && limits.iter().all(|limits| {
+            limits.unknown.is_empty()
+                && limits.windows.iter().all(|window| {
+                    let shown = window_row(window, now);
+                    shown.label.is_empty() && shown.percent.is_none() && shown.reset.is_empty()
+                })
+        })
+}
+
+/// What a chip says in place of the models: how many the agent lists, or
+/// that it lists none.
 pub(crate) fn models_count(kind: &ProviderKind) -> String {
     match (kind.models_unknown.is_empty(), kind.models.len()) {
         (false, _) => "not listed".to_string(),
@@ -1099,22 +1144,18 @@ impl<'a> Ledger<'a> {
     }
 
     /// The quiet line under the name where nothing needs the person: when
-    /// the yard last told of the provider, or that no source reads it where
-    /// the status has no answer for it and says so of its kinds.
+    /// the yard last told of the provider, and nothing where it has no
+    /// answer: a kind that no source reads says so once, in the usage
+    /// column.
     fn told<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> String
     where
         Tz::Offset: Display,
     {
-        let told = self
-            .limits
+        self.limits
             .iter()
             .map(|row| as_of_line(&row.at, now))
-            .find(|told| !told.is_empty());
-        match told {
-            Some(told) => told,
-            None if self.limits.is_empty() && !self.unread.is_empty() => NO_SOURCE.to_string(),
-            None => String::new(),
-        }
+            .find(|told| !told.is_empty())
+            .unwrap_or_default()
     }
 }
 
@@ -1199,9 +1240,10 @@ where
 }
 
 /// The ledger's usage cell: a line for each window of each answer, a login's
-/// name over its windows where the row has several answers, "usage not
-/// read" where the source could not read one (its words behind the
-/// pointer), and where the row has no answer, what no source reads.
+/// name over its windows where the row has several answers (in words, never
+/// the hash of a key), "usage not read" where the source could not read one
+/// (its words behind the pointer), "no limits known" where the answers tell
+/// of no window, and where the row has no answer, what no source reads.
 fn usage_cell<Tz: TimeZone>(
     row: &Ledger<'_>,
     reset: bool,
@@ -1219,7 +1261,8 @@ where
         if logins {
             let selector = named("login");
             column = column.child(
-                meta_line(limits.login.clone(), palette).debug_selector(move || selector.clone()),
+                meta_line(login_words(&limits.login).to_string(), palette)
+                    .debug_selector(move || selector.clone()),
             );
         }
         // A failed read: the person's words, and the source's whole behind
@@ -1250,6 +1293,11 @@ where
             ));
         }
     }
+    if no_limits_known(&row.limits, now) {
+        let selector = format!("providers no limits {}", row.head);
+        column = column
+            .child(meta_line(NO_LIMITS.to_string(), palette).debug_selector(move || selector));
+    }
     if row.limits.is_empty() {
         for kind in &row.unread {
             let selector = format!("providers usage {}", kind.kind);
@@ -1261,21 +1309,32 @@ where
 }
 
 /// A kind's chip in a row, in the accent's outline where the row's need is
-/// about it, with `words` beside it.
+/// about it, with `words` beside it, and the models its agent lists behind
+/// the pointer where it lists any.
 fn kind_chip(kind: &ProviderKind, needs: &[&Need], words: String, palette: Palette) -> Div {
     let name = kind.kind.clone();
     let hot = needs.iter().any(|need| concerns(need, kind));
+    let chip = chip(
+        format!("providers chip {name}"),
+        label(kind).to_string(),
+        hot,
+        palette,
+    );
+    let chip = match models_line(kind) {
+        (models, true) => div()
+            .id(SharedString::from(format!("providers chip tip {name}")))
+            .flex_none()
+            .tooltip(move |_, cx| cx.new(|_| RailTip(models.clone())).into())
+            .child(chip)
+            .into_any_element(),
+        (_, false) => chip.into_any_element(),
+    };
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(px(4.))
-        .child(chip(
-            format!("providers chip {name}"),
-            label(kind).to_string(),
-            hot,
-            palette,
-        ))
+        .child(chip)
         .when(!words.is_empty(), |el| {
             el.child(meta_line(words, palette).debug_selector({
                 let name = name.clone();
@@ -1285,37 +1344,36 @@ fn kind_chip(kind: &ProviderKind, needs: &[&Need], words: String, palette: Palet
 }
 
 /// The ledger's harness cell: for each kind that reaches the provider, its
-/// chip with how many groups and crew members burn the provider by it, and
-/// under them the models its agent lists, typed as the yard's config has
-/// them, or why it lists none.
-fn harness_cell(row: &Ledger<'_>, mono: Option<&SharedString>, palette: Palette) -> Div {
+/// chip with how many groups and crew members burn the provider by it and
+/// how many models its agent lists, the models themselves behind the
+/// pointer: a list of them in the column broke names mid-word and stood a
+/// row a screen tall. A kind that lists none says why under its chip, since
+/// that is a cause and not a list.
+fn harness_cell(row: &Ledger<'_>, palette: Palette) -> Div {
     let mut column = div().flex().flex_col().gap_2().min_w_0();
     let Some(block) = row.block else {
         return column;
     };
     for kind in &block.kinds {
-        let (words, listed) = models_line(kind);
         let name = kind.kind.clone();
-        let mut models = div()
-            .debug_selector({
-                let name = name.clone();
-                move || format!("providers models {name}")
-            })
-            .text_color(palette.faint)
-            .child(words);
-        models = match (listed, mono) {
-            (false, _) => models.text_size(rems(TYPE_META)),
-            (true, Some(mono)) => models.text_size(rems(TYPE_CODE)).font_family(mono.clone()),
-            (true, None) => models.text_size(rems(TYPE_CODE)),
-        };
+        let why = (!kind.models_unknown.is_empty()).then(|| {
+            let name = name.clone();
+            meta_line(models_line(kind).0, palette)
+                .debug_selector(move || format!("providers models {name}"))
+        });
         column = column.child(
             div()
                 .debug_selector(move || format!("providers kind {name}"))
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(kind_chip(kind, &row.needs, uses_line(block, kind), palette))
-                .child(models),
+                .child(kind_chip(
+                    kind,
+                    &row.needs,
+                    chip_words(block, kind),
+                    palette,
+                ))
+                .children(why),
         );
     }
     column
@@ -1784,7 +1842,7 @@ impl Footplate {
         // the rail's dot says so already.
         body = match (self.providers_entry, providers) {
             (ProvidersEntry::Providers, providers) => {
-                providers_available(body, &needing, providers, status, narrow, palette, cx)
+                providers_available(body, &needing, providers, status, narrow, palette)
             }
             (ProvidersEntry::Assignments, Some(providers)) => {
                 providers_assigned(body, providers, &paused, palette, cx)
@@ -1819,7 +1877,6 @@ fn providers_available(
     status: Option<&ProviderStatus>,
     narrow: bool,
     palette: Palette,
-    cx: &mut Context<Footplate>,
 ) -> Stateful<Div> {
     let now = chrono::Local::now();
     let none = Providers::default();
@@ -1857,7 +1914,6 @@ fn providers_available(
         body = body.child(quiet("providers explain", EXPLAIN.to_string(), palette));
     }
     if !rows.is_empty() {
-        let mono = select::mono(cx);
         let count = rows.len();
         let mut table = match narrow {
             true => card(
@@ -1905,7 +1961,7 @@ fn providers_available(
                     .gap_4()
                     .child(column(LEDGER_PROVIDER).child(cell))
                     .child(usage_cell(row, true, &now, palette).flex_1())
-                    .child(column(LEDGER_HARNESS).child(harness_cell(row, mono.as_ref(), palette))),
+                    .child(column(LEDGER_HARNESS).child(harness_cell(row, palette))),
                 // The narrow pane: the name and the cause, then the windows
                 // with no reset, then each kind's chip with how many models
                 // it lists in place of the list, both under the name.
@@ -2762,8 +2818,10 @@ mod tests {
     /// A chip's words count the kind's groups and crew members that burn
     /// the row's provider: by its word for a block of a word, and those
     /// that name none for a block of a maker or of a harness alone; one
-    /// group is one, crew is crew however many, and none is nothing. The
-    /// narrow pane says how many models in place of the list.
+    /// group is one, crew is crew however many, and none is nothing. Both
+    /// panes say how many models in place of the list, after the uses in the
+    /// wide one, and nothing of models where the agent could not list them,
+    /// whose words stand under the chip.
     #[test]
     fn a_chip_counts_the_groups_and_crew_that_burn_the_row_s_provider_by_its_kind() {
         let mut claude = kind("claude", "Claude Code", "Anthropic", true);
@@ -2825,5 +2883,86 @@ mod tests {
         assert_eq!(models_count(&listed), "not listed");
         assert_eq!(counted(1, "group", "groups"), "1 group");
         assert_eq!(counted(9, "group", "groups"), "9 groups");
+
+        let all = blocks(&providers);
+        let (anthropic, google) = (&all[0], &all[4]);
+        let mut claude = providers.kinds[0].clone();
+        claude.models = vec!["fable".into(), "opus".into(), "sonnet".into()];
+        assert_eq!(
+            chip_words(anthropic, &claude),
+            "6 groups, 3 crew \u{b7} 3 models"
+        );
+        let mut agy = providers.kinds[4].clone();
+        agy.models = (0..14)
+            .map(|n| format!("gemini-3-pro-preview-{n:04}"))
+            .collect();
+        assert_eq!(chip_words(google, &agy), "14 models");
+        claude.models_unknown = "claude: not signed in".into();
+        assert_eq!(chip_words(anthropic, &claude), "6 groups, 3 crew");
+    }
+
+    /// A row's line under the name is when the yard last told of the
+    /// provider, and nothing where it has no answer: the kinds no source
+    /// reads say so in the usage column alone.
+    #[test]
+    fn a_row_says_when_it_was_told_and_nothing_under_its_name_where_no_source_reads_it() {
+        let now = noon();
+        let agy = kind("agy", "Antigravity", "Google", true);
+        let unread = Ledger {
+            head: "Google",
+            block: None,
+            needs: Vec::new(),
+            limits: Vec::new(),
+            unread: vec![&agy],
+        };
+        assert_eq!(unread.told(&now), "");
+        let mut told = row("claude", "ambient");
+        told.at = "2026-10-08T11:55:00Z".into();
+        let read = Ledger {
+            head: "Anthropic",
+            block: None,
+            needs: Vec::new(),
+            limits: vec![&told],
+            unread: Vec::new(),
+        };
+        assert_eq!(read.told(&now), as_of_line(&told.at, &now));
+        assert!(!read.told(&now).is_empty());
+    }
+
+    /// A login is named in words: the machine's own, a group's own key
+    /// (whatever its hash), and a word the yard has no other name for as it
+    /// came. No hash is shown.
+    #[test]
+    fn a_login_is_named_in_words_and_never_by_its_hash() {
+        assert_eq!(login_words("ambient"), "this machine's login");
+        assert_eq!(
+            login_words("env:9b1e4f0c2a7d83e5f61b04c9d2e7a3f58c0b19d46e2f7a83c5d0e19b4f6a2c71"),
+            "a group's own login"
+        );
+        assert_eq!(login_words("env:"), "a group's own login");
+        assert_eq!(login_words("work"), "work");
+        assert_eq!(login_words(""), "");
+    }
+
+    /// A row whose answers tell of no window says no limits are known; one
+    /// with a window, or a failed read (which says "usage not read"), or no
+    /// answer at all (which says what no source reads) does not. A window
+    /// that would draw nothing counts as none.
+    #[test]
+    fn a_row_whose_answers_carry_no_window_says_no_limits_are_known() {
+        let now = noon();
+        let kimi = row("kimi", "ambient");
+        assert!(no_limits_known(&[&kimi], &now));
+        let mut blank = row("kimi", "ambient");
+        blank.windows = vec![window("", None, "")];
+        assert!(no_limits_known(&[&blank, &kimi], &now));
+        let mut windowed = row("claude", "ambient");
+        windowed.windows = vec![window("5h", Some(34.), "")];
+        assert!(!no_limits_known(&[&windowed], &now));
+        assert!(!no_limits_known(&[&kimi, &windowed], &now));
+        let mut failed = row("codex", "ambient");
+        failed.unknown = "exit status 1".into();
+        assert!(!no_limits_known(&[&failed], &now));
+        assert!(!no_limits_known(&[], &now));
     }
 }

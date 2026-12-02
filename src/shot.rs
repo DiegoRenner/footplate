@@ -334,6 +334,7 @@ pub const STATES: &[&str] = &[
     "providers-assignments",
     "providers-windows",
     "providers-needs",
+    "providers-ledger",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -442,6 +443,92 @@ fn providers_shot() -> String {
             {"name": "copilot", "label": "GitHub"},
             {"name": "kimi", "label": "Moonshot"},
             {"name": "muse", "label": "Meta"}]}})
+    .to_string()
+}
+
+/// What the yard answers `Providers` in the `providers-ledger` shot, as
+/// this yard stood when mckean found its rows too tall (2 Dec 2026): Claude
+/// Code, Codex, Kimi and Antigravity in use, Antigravity's agent listing
+/// fourteen models of about 25 chars each, which no column holds as a line.
+fn providers_ledger_shot() -> String {
+    let used = |name: &str, model: &str, provider: &str| json!({"name": name, "model": model, "provider": provider});
+    let gemini = [
+        "gemini-3-pro-preview-0611",
+        "gemini-3-pro-preview-0725",
+        "gemini-3-flash-preview-06",
+        "gemini-3-flash-lite-0725a",
+        "gemini-2.5-pro-exp-03-25x",
+        "gemini-2.5-flash-thinking",
+        "gemini-2.5-flash-lite-001",
+        "gemini-2.5-computer-use-1",
+        "claude-sonnet-4-5-thinkin",
+        "claude-opus-4-1-20250805x",
+        "gpt-oss-120b-medium-think",
+        "gemini-3-deep-think-0819a",
+        "gemini-3-pro-image-previe",
+        "gemini-live-2.5-flash-pre",
+    ];
+    json!({"result": {"kinds": [
+        {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+         "groups": [
+            used("builders", "opus", "claude"),
+            used("reviewers", "sonnet", "claude")],
+         "crew": [used("yardmaster", "opus", "claude")],
+         "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
+        {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+         "groups": [used("neon-reviewers", "gpt-5.5", "codex")],
+         "crew": [],
+         "models": ["gpt-5.5", "gpt-5.5-mini"], "models_unknown": ""},
+        {"kind": "kimi", "label": "Kimi", "provider": "Moonshot", "in_use": true,
+         "groups": [used("kimi-builders", "kimi-k2.5", "kimi")],
+         "crew": [], "models": ["kimi-k2.5"], "models_unknown": ""},
+        {"kind": "agy", "label": "Antigravity", "provider": "Google", "in_use": true,
+         "groups": [used("agy-builders", "gemini-3-pro-preview-0611", "agy")],
+         "crew": [], "models": gemini, "models_unknown": ""}],
+        "providers": [
+            {"name": "claude", "label": "Anthropic"},
+            {"name": "codex", "label": "OpenAI"},
+            {"name": "kimi", "label": "Moonshot"},
+            {"name": "agy", "label": "Google"}]}})
+    .to_string()
+}
+
+/// What the yard answers `ProviderStatus` in the `providers-ledger` shot:
+/// Anthropic read under two logins, the machine's and a group's own (`env:`
+/// and the hash of its key), each with its windows; OpenAI under one;
+/// Moonshot's answer that tells of no window, since the provider knows of no
+/// limit; and no source that reads Antigravity's. Nothing needs the person.
+fn provider_status_ledger_shot() -> String {
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let window = |label: &str, used: u32, target: u32, resets: i64| {
+        json!({"label": label, "used_percent": used, "target_percent": target,
+            "resets_at": at(resets)})
+    };
+    json!({"result": {
+        "limits": [
+            {"source": "aiquokka", "provider": "claude", "login": "ambient",
+             "at": at(-4), "plan": "Max",
+             "windows": [window("5h", 34, 40, 120), window("weekly", 61, 57, 60 * 52)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "claude",
+             "login": "env:9b1e4f0c2a7d83e5f61b04c9d2e7a3f58c0b19d46e2f7a83c5d0e19b4f6a2c71",
+             "at": at(-4), "plan": "Max",
+             "windows": [window("5h", 12, 40, 120), window("weekly", 23, 57, 60 * 52)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "codex", "login": "ambient",
+             "at": at(-2), "plan": "Pro",
+             "windows": [window("5h", 41, 62, 95), window("weekly", 44, 58, 60 * 60)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "kimi", "login": "ambient",
+             "at": at(-6), "plan": "", "windows": [], "unknown": ""}],
+        "kinds": [
+            {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
+            {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""},
+            {"kind": "kimi", "source": "aiquokka", "provider": "kimi", "unknown": ""},
+            {"kind": "agy", "source": "", "provider": "",
+             "unknown": "no source of this yard says the limits of the kind (a source with a limits key whose kinds list it: yardr source --help)"}],
+        "paused": [],
+        "signed_out": []}})
     .to_string()
 }
 
@@ -640,6 +727,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "providers-assignments"
             | "providers-windows"
             | "providers-needs"
+            | "providers-ledger"
     ) {
         let _ = POSTHOG.set(Posthog::start());
     }
@@ -1917,6 +2005,7 @@ fn populate(yard: &Yard, state: &str) {
         | "providers-assignments"
         | "providers-windows"
         | "providers-needs"
+        | "providers-ledger"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -2006,7 +2095,10 @@ fn populate(yard: &Yard, state: &str) {
             // dot on the rail's item and the view's first entry, and the five
             // groups paused (`providers-windows` has neither of the first two,
             // so that nothing needs the person).
-            if state.starts_with("providers") {
+            if state == "providers-ledger" {
+                yard.answer("Providers", &providers_ledger_shot());
+                yard.answer("ProviderStatus", &provider_status_ledger_shot());
+            } else if state.starts_with("providers") {
                 yard.answer("Providers", &providers_shot());
                 if state != "providers-pane" {
                     yard.answer("ProviderStatus", &provider_status_shot(state));
@@ -5371,7 +5463,8 @@ mod tests {
                 | "providers-pane"
                 | "providers-assignments"
                 | "providers-windows"
-                | "providers-needs" => {
+                | "providers-needs"
+                | "providers-ledger" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");
