@@ -1094,6 +1094,22 @@ pub struct ProviderKind {
     /// A herdr group or a crew member runs this kind.
     #[serde(default)]
     pub in_use: bool,
+    /// The harness is installed on the yard's machine. None from a yard
+    /// from before this field was sent, which offers no step.
+    #[serde(default)]
+    pub installed: Option<bool>,
+    /// The yard has a pinned file to install the harness from on this
+    /// machine.
+    #[serde(default)]
+    pub fetch: bool,
+    /// The ways the harness signs in, in the yard's words
+    /// (`ChatGPT`, `API key`); none where the yard knows of none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub ways: Vec<String>,
+    /// How the harness is signed in on the yard's machine (`key`, or a
+    /// way's words); empty where it is not, and from an older yard.
+    #[serde(default)]
+    pub signed_in: String,
     #[serde(default, deserialize_with = "or_default")]
     pub groups: Vec<ProviderUse>,
     #[serde(default, deserialize_with = "or_default")]
@@ -1126,6 +1142,25 @@ pub struct ProviderUse {
     /// the kind's.
     #[serde(default)]
     pub provider: String,
+    /// A route names the group, so a stage's beads reach it. True from a
+    /// yard from before it was sent, and for a crew member, which no route
+    /// names.
+    #[serde(default = "yes")]
+    pub routed: bool,
+}
+
+/// What a field the yard may leave out reads as where it is true unless
+/// the yard says otherwise.
+fn yes() -> bool {
+    true
+}
+
+/// What `ProviderStep` answers: the bead and the seq of the card the yard
+/// filed for the step, or the one that stands for it already.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderCard {
+    pub bead: String,
+    pub ask: u64,
 }
 
 /// What `ProviderStatus` answers: what the yard's store holds of its
@@ -5348,6 +5383,22 @@ impl Client {
     /// a method the yard does not have.
     pub fn provider_status(&self) -> Result<ProviderStatus> {
         self.answer("ProviderStatus", json!({}))
+    }
+
+    /// Asks the yard for the card of one step of a harness kind: `install`
+    /// or `sign_in`, never `use`, which made a group, and groups are made in
+    /// Build. The yard files the card on its providers journal, or answers
+    /// the one that stands for the step already (and, for `sign_in` while a
+    /// login of the kind is led, that login's own ask), and the card is the
+    /// person's to answer in Decide. `actor` is the operator, which the
+    /// socket takes and the listener reads from the device. Not a read: a
+    /// timeout may have filed it, and the next press is answered with the
+    /// same card.
+    pub fn provider_step(&self, kind: &str, step: &str, actor: &str) -> Result<ProviderCard> {
+        self.answer(
+            "ProviderStep",
+            json!({ "kind": kind, "step": step, "actor": actor }),
+        )
     }
 
     /// The sign-in code of a code card (an open ask with `shows_code`): the
@@ -10815,13 +10866,19 @@ mod tests {
                  "groups": [{"name": "workers"}], "crew": [], "models": null,
                  "models_unknown": "codex: not signed in"},
                 {"kind": "opencode", "label": "opencode", "in_use": false,
-                 "groups": [], "crew": [], "models": [], "models_unknown": "not in use"}],
+                 "groups": [], "crew": [], "models": [], "models_unknown": "not in use"},
+                {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+                 "installed": true, "fetch": true, "ways": ["ChatGPT", "API key"],
+                 "signed_in": "key",
+                 "groups": [{"name": "grok-workers", "routed": false},
+                            {"name": "grok-routed", "routed": true}],
+                 "crew": [], "models": [], "models_unknown": "not in use"}],
                 "providers": [{"name": "claude", "label": "Anthropic"},
                               {"name": "kimi", "label": ""}]}}"#,
         );
         let providers = yard.client().providers().unwrap();
         assert_eq!(yard.asked("Providers"), vec![json!({})]);
-        assert_eq!(providers.kinds.len(), 3);
+        assert_eq!(providers.kinds.len(), 4);
         let claude = &providers.kinds[0];
         assert_eq!(
             (claude.kind.as_str(), claude.label.as_str()),
@@ -10870,6 +10927,23 @@ mod tests {
         assert_eq!(opencode.provider, "");
         assert!(!opencode.in_use);
         assert_eq!(opencode.models_unknown, "not in use");
+        // What the yard says of a harness it can bring in: installed, a file
+        // to fetch, the ways it signs in and how it is signed in, and of
+        // each group whether a route names it.
+        let grok = &providers.kinds[3];
+        assert_eq!(grok.installed, Some(true));
+        assert!(grok.fetch);
+        assert_eq!(grok.ways, ["ChatGPT", "API key"]);
+        assert_eq!(grok.signed_in, "key");
+        assert!(!grok.groups[0].routed);
+        assert!(grok.groups[1].routed);
+        // A yard from before them sends none: installation is unknown, there
+        // is nothing to fetch, no way or sign-in, and every group is routed.
+        assert_eq!(claude.installed, None);
+        assert!(!claude.fetch);
+        assert!(claude.ways.is_empty() && claude.signed_in.is_empty());
+        assert!(claude.groups.iter().all(|group| group.routed));
+        assert!(claude.crew.iter().all(|crew| crew.routed));
 
         // A list the yard sends as null is empty, and an answer with no
         // kinds is none.
@@ -10892,6 +10966,43 @@ mod tests {
         assert!(matches!(
             old.client().providers(),
             Err(Error::Refused { message, .. }) if message == "no such method Providers"
+        ));
+    }
+
+    /// What the yard documents for `ProviderStep` (docs/api.md): the kind,
+    /// the step and the operator, and the card it filed or the one that
+    /// stands, by bead and seq. A refusal is said in the yard's words.
+    #[test]
+    fn a_provider_step_files_its_card_and_answers_where_it_stands() {
+        let yard = Yard::start();
+        yard.answer(
+            "ProviderStep",
+            r#"{"result": {"bead": "yard-providers", "ask": 100}}"#,
+        );
+        let card = yard
+            .client()
+            .provider_step("codex", "install", "jo")
+            .unwrap();
+        assert_eq!(
+            card,
+            ProviderCard {
+                bead: "yard-providers".into(),
+                ask: 100
+            }
+        );
+        assert_eq!(
+            yard.asked("ProviderStep"),
+            vec![json!({"kind": "codex", "step": "install", "actor": "jo"})]
+        );
+        // It files: a timeout on it does not say it did nothing.
+        assert!(!reads("ProviderStep"));
+        yard.answer(
+            "ProviderStep",
+            r#"{"error": {"code": "error", "message": "Codex is installed already"}}"#,
+        );
+        assert!(matches!(
+            yard.client().provider_step("codex", "install", "jo"),
+            Err(Error::Refused { message, .. }) if message == "Codex is installed already"
         ));
     }
 

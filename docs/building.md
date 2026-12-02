@@ -579,6 +579,12 @@ each provider stacked), `providers-ledger` (that entry as this yard stood on
 named in words over its windows, OpenAI under one, Moonshot's answer telling
 of no limit, and Google's Antigravity, which no source reads, its fourteen
 models counted beside its chip and listed behind the pointer),
+`providers-fresh` (that entry for a yard that runs nothing: Claude Code
+installed and not signed in, with its Sign in, and Codex not installed, with
+its Install, under "Not in use"; the kinds the yard cannot bring in on the
+line under the card), `providers-unstaged` (Anthropic in use, and Codex
+installed and signed in with no group a route names: `no stage uses it yet ·
+Build →`; `providers-needs` shows `Sign in again` in Anthropic's row),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one

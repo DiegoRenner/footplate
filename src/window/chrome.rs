@@ -393,6 +393,8 @@ impl Footplate {
                 | Ok("providers-windows")
                 | Ok("providers-needs")
                 | Ok("providers-ledger")
+                | Ok("providers-fresh")
+                | Ok("providers-unstaged")
         ) {
             this.means.feedback = crate::shot::feedback();
         }
@@ -1656,7 +1658,7 @@ impl Footplate {
                     match std::env::var("FOOTPLATE_SHOT").as_deref() {
                         Ok(
                             "providers-pane" | "providers-windows" | "providers-needs"
-                            | "providers-ledger",
+                            | "providers-ledger" | "providers-fresh" | "providers-unstaged",
                         ) => self.providers_open = true,
                         Ok("providers-assignments") => {
                             self.providers_open = true;
@@ -3271,7 +3273,38 @@ impl Footplate {
             false => self.settled(session, Vec::new(), cx),
         }
         self.schedule_return_in(session, cx);
+        self.step_card_in(session, cx);
         true
+    }
+
+    /// Opens in Decide the card a Providers row's step asked for, once the
+    /// open asks of the yard of the following `session` hold it, as a press
+    /// on its row would. Only while the view still shows: a person who
+    /// went elsewhere while the yard filed it is not taken from there, and
+    /// the row says "in Decide" for it.
+    pub(crate) fn step_card_in(&mut self, session: u64, cx: &mut Context<Self>) {
+        if session != self.session {
+            return;
+        }
+        let shown = self.providers_shown();
+        let Some(model) = self.model.as_mut() else {
+            return;
+        };
+        if !shown {
+            model.drop_provider_card();
+            return;
+        }
+        if let Some((bead, ask)) = model.provider_card_ready() {
+            self.open_card(bead, ask, cx);
+        }
+    }
+
+    /// Opens an open ask's card in Decide, with the ask current, as a press
+    /// on its row does: the sheet shuts, and the window keeps the keys.
+    pub(crate) fn open_card(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+        self.shut_sheets();
+        self.change(cx, |m| m.select(Selected::Decision(bead.clone())));
+        self.select_ask(bead, ask, cx);
     }
 
     /// The read of `read` stamped `stamp` failed, in the yard of the
@@ -3944,6 +3977,23 @@ impl Footplate {
                             .change_in(session, cx, |m| m.provider_status_read(generation, status)),
                         Err(err) => this
                             .change_in(session, cx, |m| m.provider_status_failed(generation, &err)),
+                    },
+                ),
+                // A press on a Providers row's button. The card it names is
+                // opened in Decide once the open asks hold it, which the
+                // model reads again where they do not.
+                Effect::ProviderStep { kind, step } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let kind = kind.clone();
+                        move |client, me| client.provider_step(&kind, step.word(), me)
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            m.provider_step_read(&kind, step, answered)
+                        });
+                        this.step_card_in(session, cx);
                     },
                 ),
                 Effect::Bead { bead } => {

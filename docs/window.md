@@ -1237,13 +1237,55 @@ row for each provider that a group or a crew member burns:
   middle dot, typed as the yard's config has them (`fable · opus · sonnet`),
   or "not listed" with the yard's words, or "none listed".
 
-Under the card one quiet line names the kinds not in use, by label. Where the
+Under the rows in use, a "Not in use" divider heads a row for each kind the
+yard can bring in and does not run: one installed on the yard's machine, or
+with a file the yard can fetch for it, that has a way to sign in (today
+Claude Code and Codex, on a Mac). A fresh yard shows the same card with every
+row there, and the middle column is named `Steps to in use` (`Usage windows ·
+or steps to in use` while rows in use stand above). Each such row is quieter:
+
+- Provider: a hollow lamp and the maker in faint words, and under it how the
+  kind signs in, `subscription or key`, `subscription` or `key`, from the
+  ways the yard names. Where its sign-in was lost the row is tinted and says
+  so in the accent, as a row in use does.
+- Steps: three lamps with their words, `installed`, `signed in` and `in use`,
+  each green where it is so, the lamp of the next step in the accent's
+  outline and the rest hollow; then at most one button, the next step: `Sign
+  in again` where the kind's sign-in was lost, `Install` where it is not
+  installed and the yard has its file, `Sign in` where it is installed, has a
+  way and is not signed in. There is no step that makes a group.
+- Harness: the kind's chip, and where it is not installed, `the yard can
+  install it on this machine`.
+
+A press on a button asks the yard for that step's card (`ProviderStep`), which
+it files on its providers journal, or answers with the one that stands for
+the step already. The card is opened in Decide, current, as soon as the queue
+holds it and while the view still shows; the view shuts as for any row
+opened. While a step's card is open its button reads `in Decide →`, and a
+press opens that card again and asks nothing. While the yard is asked, every
+step button is inert. A refusal stands under the row's name in the yard's
+words, quietly, until the next press or the next read of the providers.
+
+A kind signed in that no stage uses (no group of it, or none a route names)
+says `no stage uses it yet · Build →`: under "Not in use" in place of a
+button, and in a row in use under its cause or age (with the kind's label
+before it where the row has several kinds). `Build →` opens Build on the
+flow a bead was last opened from, else on the first line's first flow, and
+Build's own depot picker moves it from there; it asks the yard nothing, and a
+group is made there, with its "+". A row in use whose kind's sign-in was lost
+carries the same `Sign in again` under its cause, which asks for the same
+step, whether the session was a crew member's or a group's. A yard from
+before these fields offers no step and no row under "Not in use".
+
+Under the card one quiet line names the kinds not in use that the yard cannot
+bring in, by label. Where the
 pane has no room for the three columns (about 1150 pixels wide at the usual
 text size, and the window's least size beside the list), the card, now
 "Providers · what the yard burns", stacks each provider instead: the lamp,
 name, plan and causes, then its windows as label, bar and percent with no
 reset, then each kind's chip with how many models it lists in place of the
-list; the line over the card, the key and the age are left out, and so is
+list, and each row under "Not in use" stacks its name, its lamps and step,
+and its chip; the line over the card, the key and the age are left out, and so is
 the head's paused pill, which "Assignments" still shows.
 
 "Assignments" is what is assigned, in two cards: "Groups · a name, a
@@ -1267,7 +1309,7 @@ Where no group or crew member runs a harness kind it says so in one quiet
 line. Where the pane is too narrow for the five columns, which the window's
 least size leaves beside the list, the table scrolls sideways.
 
-It is read in two calls. `Providers` is read when the window becomes the
+It is read in two calls, and writes in one, `ProviderStep`, above. `Providers` is read when the window becomes the
 operator's, when the yard is read whole, and each time the view opens, and
 never otherwise: each answer runs the yard's agents, for up to 20 seconds, so
 no event, clock or refresh asks for it, and what is read stands until the next

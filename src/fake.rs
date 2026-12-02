@@ -490,6 +490,14 @@ impl Yard {
         self.answer_for("IdentityHeldPayloads", "actor", actor, &result);
     }
 
+    /// The card a `ProviderStep` of `kind` files: the ask `ask` of the bead
+    /// `bead`, which the yard answers for any step of the kind. What the
+    /// card is, the queue says: a test puts it there with its open asks.
+    pub fn file_step(&self, kind: &str, bead: &str, ask: u64) {
+        let result = serde_json::json!({ "result": { "bead": bead, "ask": ask } }).to_string();
+        self.answer_for("ProviderStep", "kind", kind, &result);
+    }
+
     /// The sign-in code of the code card `ask`, as `LoginCode` serves it. A
     /// test's own, made up for it: a fake yard holds what it is told, and
     /// the real code of a real login is in none of this tree.

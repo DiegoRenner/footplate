@@ -1268,6 +1268,11 @@ pub enum Effect {
     /// `generation` keeps an older answer from replacing the one most
     /// recently asked for.
     ProviderStatus { generation: u64 },
+    /// `ProviderStep` of `kind`: the card of `step`, filed on the yard's
+    /// providers journal or the one that stands for it; answered to
+    /// [`Model::provider_step_read`]. Made by a press on a Providers row's
+    /// button alone, one at a time.
+    ProviderStep { kind: String, step: ProviderStep },
     /// `SourceGrants`; answered to [`Model::grants`].
     Grants,
     /// `Teammates`; answered to [`Model::teammates`].
@@ -1885,6 +1890,19 @@ pub struct Model {
     /// An event that changes the answer came while a read was out: one more
     /// is made when that read is back.
     provider_status_wanted: bool,
+    /// The cards `ProviderStep` answered in this run, by the kind and the
+    /// step's word: an open ask carries no context, so which card stands
+    /// for which step is known from these and from the asks of a bead read
+    /// ([`Model::step_cards`]).
+    provider_cards: Vec<StepCard>,
+    /// The kind whose step is out, its answer not come: one at a time.
+    provider_step_out: Option<String>,
+    /// What the yard said to a kind's last step, by kind: its refusal's
+    /// line, until the next press or read of the providers.
+    provider_step_refused: HashMap<String, String>,
+    /// The card a step's answer named, to be opened in Decide once the
+    /// open asks hold it ([`Model::provider_card_ready`]).
+    provider_card_wanted: Option<(String, u64)>,
     /// What the crew drawer's Prime tab lists, as `Prime` answered it for
     /// the member it names: none where the drawer was not opened on one,
     /// where the yard serves the call to no such window, and where the
@@ -4497,6 +4515,15 @@ impl Model {
             generation: self.providers_generation,
         }];
         effects.extend(self.ask_provider_status());
+        // A refusal said what the yard was; the read says what it is.
+        self.provider_step_refused.clear();
+        // Which step an open card on the providers journal stands for is
+        // in its context alone, which the bead's read carries.
+        if self.open.iter().any(|ask| ask.bead == PROVIDERS_JOURNAL) {
+            effects.push(Effect::Bead {
+                bead: PROVIDERS_JOURNAL.to_string(),
+            });
+        }
         effects
     }
 
@@ -4627,6 +4654,142 @@ impl Model {
             true => self.ask_provider_status(),
             false => Vec::new(),
         }
+    }
+
+    /// The cards that stand open for a step of a harness kind: each open
+    /// ask whose bead the window read and whose context carries the
+    /// `provider_step:` line the yard writes, and each card a step's answer
+    /// named this run that is open still. A card filed elsewhere is known
+    /// once its bead is read, which opening the view asks for.
+    pub fn step_cards(&self) -> Vec<StepCard> {
+        let mut cards: Vec<StepCard> = Vec::new();
+        for open in &self.open {
+            let Some(full) = self.bead_ask(&open.bead, open.ask) else {
+                continue;
+            };
+            for line in &full.context {
+                if let Some((kind, step)) = step_marker(line) {
+                    cards.push(StepCard {
+                        kind,
+                        step,
+                        bead: open.bead.clone(),
+                        ask: open.ask,
+                    });
+                }
+            }
+        }
+        for card in &self.provider_cards {
+            let open = self
+                .open
+                .iter()
+                .any(|ask| ask.bead == card.bead && ask.ask == card.ask);
+            if open && !cards.contains(card) {
+                cards.push(card.clone());
+            }
+        }
+        cards
+    }
+
+    /// Whether a step is out, its answer not come: a kind's button is
+    /// inert meanwhile, and every other's too, since one is asked at a time.
+    pub fn provider_step_out(&self) -> Option<&str> {
+        self.provider_step_out.as_deref()
+    }
+
+    /// What the yard said to the kind's last step: its refusal's line.
+    pub fn provider_step_refused(&self, kind: &str) -> Option<&str> {
+        self.provider_step_refused.get(kind).map(String::as_str)
+    }
+
+    /// A press on a row's button: the yard is asked for the card of `step`
+    /// of `kind`, where no step is out and the window is the operator's.
+    pub fn provider_step(&mut self, kind: &str, step: ProviderStep) -> Vec<Effect> {
+        if self.provider_step_out.is_some() || !self.is_operator() {
+            return Vec::new();
+        }
+        self.provider_step_out = Some(kind.to_string());
+        self.provider_step_refused.remove(kind);
+        vec![Effect::ProviderStep {
+            kind: kind.to_string(),
+            step,
+        }]
+    }
+
+    /// The yard's answer to a step: the card it filed, or the one that
+    /// stands, is kept for the row's "in Decide" and wanted open in Decide,
+    /// and the open asks are read again where they do not hold it yet. A
+    /// refusal is said in the row in the yard's words.
+    pub fn provider_step_read(
+        &mut self,
+        kind: &str,
+        step: ProviderStep,
+        answered: Result<api::ProviderCard, api::Error>,
+    ) -> Vec<Effect> {
+        if self.provider_step_out.as_deref() == Some(kind) {
+            self.provider_step_out = None;
+        }
+        match answered {
+            Ok(card) => {
+                let card = StepCard {
+                    kind: kind.to_string(),
+                    step: step.word().to_string(),
+                    bead: card.bead,
+                    ask: card.ask,
+                };
+                self.provider_cards
+                    .retain(|kept| (&kept.kind, &kept.step) != (&card.kind, &card.step));
+                self.provider_card_wanted = Some((card.bead.clone(), card.ask));
+                let open = self
+                    .open
+                    .iter()
+                    .any(|ask| ask.bead == card.bead && ask.ask == card.ask);
+                self.provider_cards.push(card);
+                match open {
+                    true => Vec::new(),
+                    false => vec![Effect::Asks(Width::Open)],
+                }
+            }
+            Err(err) => {
+                self.provider_step_refused
+                    .insert(kind.to_string(), err.to_string());
+                Vec::new()
+            }
+        }
+    }
+
+    /// The card a step's answer named, once the open asks hold it: taken,
+    /// so that the window opens it in Decide once.
+    pub fn provider_card_ready(&mut self) -> Option<(String, u64)> {
+        let (bead, ask) = self.provider_card_wanted.as_ref()?;
+        let open = self.open.iter().any(|a| &a.bead == bead && a.ask == *ask);
+        match open {
+            true => self.provider_card_wanted.take(),
+            false => None,
+        }
+    }
+
+    /// The card a step's answer named is wanted no more: the person left
+    /// the view before it was open.
+    pub fn drop_provider_card(&mut self) {
+        self.provider_card_wanted = None;
+    }
+
+    /// Where a row's "Build →" opens Build: the flow a bead was last opened
+    /// from, as [`Model::bead_back`] finds it, else the first flow of the
+    /// first line that has one. None where the yard has no flow.
+    pub fn providers_build(&self) -> Option<Selected> {
+        if let back @ Selected::Flow(..) = self.bead_back() {
+            return Some(back);
+        }
+        self.flows.depots.iter().find_map(|depot| {
+            depot.flows.first().map(|flow| {
+                Selected::Flow(
+                    depot.name.clone(),
+                    flow.name.clone(),
+                    flow.flow_type.clone(),
+                )
+            })
+        })
     }
 
     /// Whether the yard is asked for a member's prime: the window runs as
@@ -9156,6 +9319,10 @@ impl Model {
                 self.provider_status_generation = self.provider_status_generation.wrapping_add(1);
                 self.provider_status_asking = false;
                 self.provider_status_wanted = false;
+                self.provider_cards.clear();
+                self.provider_step_out = None;
+                self.provider_step_refused.clear();
+                self.provider_card_wanted = None;
                 if self.is_operator() {
                     let mut effects = self.read_grants();
                     effects.push(Effect::Teammates);
@@ -10866,6 +11033,63 @@ pub const SCREEN_ON_THE_YARD: &str = "the screen is read on the yard's machine";
 /// offered again, and no notice is raised.
 pub fn line_too_old(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
+}
+
+/// The bead the yard files a harness kind's step cards on.
+pub const PROVIDERS_JOURNAL: &str = "yard-providers";
+
+/// A step of a harness kind that a row of the Providers view offers: its
+/// button, and the step it asks the yard's `ProviderStep` for. There is no
+/// `use`: a group is made in Build, not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderStep {
+    /// The harness is not on the yard's machine, and the yard has a file
+    /// to install it from.
+    Install,
+    /// It is installed, has a way to sign in, and is not signed in.
+    SignIn,
+    /// Its sign-in was lost: a session of it stopped at its login screen.
+    SignInAgain,
+}
+
+impl ProviderStep {
+    /// The step as `ProviderStep` names it: signing in again is signing in.
+    pub fn word(self) -> &'static str {
+        match self {
+            ProviderStep::Install => "install",
+            ProviderStep::SignIn | ProviderStep::SignInAgain => "sign_in",
+        }
+    }
+
+    /// The button's words.
+    pub fn label(self) -> &'static str {
+        match self {
+            ProviderStep::Install => "Install",
+            ProviderStep::SignIn => "Sign in",
+            ProviderStep::SignInAgain => "Sign in again",
+        }
+    }
+}
+
+/// An open card that stands for a step of a harness kind: the kind, the
+/// step's word as the yard writes it, and the ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepCard {
+    pub kind: String,
+    pub step: String,
+    pub bead: String,
+    pub ask: u64,
+}
+
+/// The kind and the step a line of an ask's context marks it as the card
+/// of: `provider_step: {"kind":"codex","step":"install"}`, as the yard
+/// writes it. Any other line is none.
+pub fn step_marker(line: &str) -> Option<(String, String)> {
+    let raw = line.strip_prefix("provider_step:")?.trim();
+    let marked: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let kind = marked.get("kind")?.as_str()?;
+    let step = marked.get("step")?.as_str()?;
+    Some((kind.to_string(), step.to_string()))
 }
 
 /// One thing in the Providers view that needs the person, by its cause: what

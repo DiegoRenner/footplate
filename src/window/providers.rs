@@ -20,19 +20,19 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    Context, Div, Focusable, FontWeight, Rgba, SharedString, Stateful, Window, div, prelude::*, px,
-    relative, rems,
+    AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Stateful, Window, div,
+    prelude::*, px, relative, rems,
 };
 
 use super::Footplate;
 use super::chrome::row_shell;
 use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
 use super::rail::RailTip;
-use super::ui::shorten;
+use super::ui::{link_word, shorten, small_button};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
-use crate::model::{self, Model, Need};
+use crate::model::{self, FlowView, Model, Need, ProviderStep, StepCard};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
 
@@ -57,6 +57,26 @@ const NO_LIMITS: &str = "no limits known";
 /// The one quiet line over the providers card: what the pane is, and how
 /// to read a window's bar.
 const EXPLAIN: &str = "Who provides the agents of this yard, as it last answered. Windows show how far each is spent, the tick where the yard would have it by now.";
+
+/// What a row signed in that no stage uses says, before its link to Build.
+const UNSTAGED: &str = "no stage uses it yet";
+
+/// The link that opens Build, where a group is made and a stage routed.
+const BUILD_LINK: &str = "Build \u{2192}";
+
+/// What stands for a step whose card is open: a press opens it.
+const IN_DECIDE: &str = "in Decide \u{2192}";
+
+/// What a row's harness says where it is not on the yard's machine and the
+/// yard has the file to install it from.
+const INSTALLS_HERE: &str = "the yard can install it on this machine";
+
+/// The divider over the rows of the kinds the yard can bring in.
+const NOT_IN_USE: &str = "Not in use";
+
+/// The height of a row's step button, in pixels: a ledger row's line and a
+/// little, not a card's.
+const STEP_BUTTON: f32 = 26.;
 
 /// What the state cell of a paused group's row says: the person set its
 /// limit to 0, so it claims no bead.
@@ -288,9 +308,112 @@ pub(crate) fn blocks(providers: &Providers) -> Vec<Block<'_>> {
     blocks
 }
 
-/// The kinds the yard does not run, in its order.
+/// The kinds the yard does not run and cannot bring in, in its order: the
+/// ones a row of their own under "Not in use" leaves to the quiet line.
 pub(crate) fn idle(providers: &Providers) -> Vec<&ProviderKind> {
-    providers.kinds.iter().filter(|kind| !kind.in_use).collect()
+    providers
+        .kinds
+        .iter()
+        .filter(|kind| !kind.in_use && !offered(kind))
+        .collect()
+}
+
+/// Whether a kind not in use has a row of its own under "Not in use": the
+/// yard can bring it in today, since it is installed or has a file to fetch,
+/// and it has a way to sign in. A yard from before it said sends neither,
+/// and none has.
+pub(crate) fn offered(kind: &ProviderKind) -> bool {
+    !kind.in_use && (kind.installed.unwrap_or(false) || kind.fetch) && !kind.ways.is_empty()
+}
+
+/// The kinds that have a row of their own under "Not in use", in the yard's
+/// order.
+pub(crate) fn not_in_use(providers: &Providers) -> Vec<&ProviderKind> {
+    providers
+        .kinds
+        .iter()
+        .filter(|kind| offered(kind))
+        .collect()
+}
+
+/// How a kind signs in, in a row's words: by a subscription (a way of its
+/// own login), by a key (the yard's `API key`), or by either. Nothing where
+/// it names no way.
+pub(crate) fn ways_words(ways: &[String]) -> &'static str {
+    let key = |way: &String| way.to_lowercase().ends_with("key");
+    match (ways.iter().any(|way| !key(way)), ways.iter().any(key)) {
+        (true, true) => "subscription or key",
+        (true, false) => "subscription",
+        (false, true) => "key",
+        (false, false) => "",
+    }
+}
+
+/// What a row says of a kind's way to being used: its three lamps, the next
+/// step it offers, and whether no stage uses it though it is signed in.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowState {
+    pub installed: bool,
+    pub signed_in: bool,
+    pub in_use: bool,
+    /// The one step the row offers, where it offers any.
+    pub next: Option<Next>,
+    /// Signed in, and no group of it is named by a route: no stage's bead
+    /// reaches it, which Build changes.
+    pub unstaged: bool,
+}
+
+/// A row's next step, and the open card that stands for it already, by bead
+/// and ask, where one does: the row then says "in Decide" and opens it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Next {
+    pub step: ProviderStep,
+    pub card: Option<(String, u64)>,
+}
+
+/// The state of a kind's row, from what the yard said of the kind, what needs
+/// the person, and the open cards that stand for a step. The next step is the
+/// first that applies: signing in again where the kind's sign-in was lost,
+/// installing where it is not installed and the yard has a file for it,
+/// signing in where it is installed, has a way and is not signed in, and none
+/// otherwise; a yard from before it said offers none.
+pub(crate) fn row_state(kind: &ProviderKind, needing: &[Need], cards: &[StepCard]) -> RowState {
+    let signed_out = needing
+        .iter()
+        .any(|need| matches!(need, Need::SignedOut { kind: out, .. } if *out == kind.kind));
+    let installed = kind.installed.unwrap_or(false);
+    let signed_in = !kind.signed_in.is_empty();
+    // `SignedOut` predates these fields. Keep an old yard's cause visible,
+    // but do not offer a write it cannot serve.
+    let step = if kind.installed.is_none() {
+        None
+    } else if signed_out {
+        Some(ProviderStep::SignInAgain)
+    } else if !installed && kind.fetch {
+        Some(ProviderStep::Install)
+    } else if installed && !kind.ways.is_empty() && !signed_in {
+        Some(ProviderStep::SignIn)
+    } else {
+        None
+    };
+    RowState {
+        installed,
+        signed_in,
+        in_use: kind.in_use,
+        next: step.map(|step| next(&kind.kind, step, cards)),
+        unstaged: signed_in && !kind.groups.iter().any(|group| group.routed),
+    }
+}
+
+/// A step of `kind` with the open card that stands for it, where one does.
+pub(crate) fn next(kind: &str, step: ProviderStep, cards: &[StepCard]) -> Next {
+    Next {
+        step,
+        card: cards
+            .iter()
+            .find(|card| card.kind == kind && card.step == step.word())
+            .map(|card| (card.bead.clone(), card.ask)),
+    }
 }
 
 /// One group or crew member that runs a kind: a row of the assignments.
@@ -842,16 +965,20 @@ fn lamp(state: Lamp, palette: Palette) -> Div {
     match state {
         Lamp::Ok => dot.bg(palette.ok),
         Lamp::Needs => dot.bg(palette.accent),
-        Lamp::Paused => dot.border_1().border_color(palette.disabled),
+        Lamp::Paused | Lamp::Off => dot.border_1().border_color(palette.disabled),
+        Lamp::Next => dot.border_1().border_color(palette.accent),
     }
 }
 
-/// What a row's lamp says.
+/// What a row's lamp says. A step's lamp is green where the step is done,
+/// in the accent's outline where it is the row's next, and hollow otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lamp {
     Ok,
     Needs,
     Paused,
+    Off,
+    Next,
 }
 
 /// A pill of the pane's head: a count in a rounded outline, quiet; with the
@@ -1132,6 +1259,26 @@ struct Ledger<'a> {
     limits: Vec<&'a ProviderLimits>,
     /// The kinds of the block that no source reads the limits of.
     unread: Vec<&'a ProviderKind>,
+    /// What the row offers under its cause: a kind's "Sign in again", a
+    /// kind no stage uses, and what the yard said to a step.
+    extras: Vec<Extra>,
+}
+
+/// One thing a row of the providers offers or says under its name, for one
+/// kind of it.
+enum Extra {
+    /// The kind's sign-in was lost: its "Sign in again", or the card that
+    /// stands for it.
+    Step {
+        kind: String,
+        label: String,
+        next: Next,
+    },
+    /// The kind is signed in and no stage uses it: a line and a way to
+    /// Build. `label` names it where the row has several kinds.
+    Unstaged { kind: String, label: Option<String> },
+    /// The yard refused the kind's last step, in its words.
+    Refused { kind: String, line: String },
 }
 
 impl<'a> Ledger<'a> {
@@ -1168,6 +1315,7 @@ fn provider_cell<Tz: TimeZone>(
     narrow: bool,
     providers: &Providers,
     now: &DateTime<Tz>,
+    extras: Vec<AnyElement>,
     palette: Palette,
 ) -> Div
 where
@@ -1235,8 +1383,294 @@ where
                                 .debug_selector(move || selector.clone())
                         })),
                 )
-                .children(under),
+                .children(under)
+                .children(extras),
         )
+}
+
+/// The control of a step: its button, or, where its card is open, "in
+/// Decide" as a link that opens the card. While a step is `out` every
+/// button is inert, since the yard is asked one at a time.
+fn step_control(
+    kind: &str,
+    next: &Next,
+    words: String,
+    out: bool,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> AnyElement {
+    if let Some((bead, ask)) = next.card.clone() {
+        return link_word(
+            format!("providers in decide {kind}"),
+            IN_DECIDE.into(),
+            palette,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.open_card(bead.clone(), ask, cx)))
+        .into_any_element();
+    }
+    let step = next.step;
+    let named = kind.to_string();
+    let selector = format!("providers step {kind}");
+    small_button(words, palette)
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .min_h(px(STEP_BUTTON))
+        .py_0()
+        .text_size(rems(TYPE_META))
+        .when(out, |el| el.text_color(palette.disabled).cursor_default())
+        .when(!out, |el| {
+            el.on_click(cx.listener(move |this, _, _, cx| {
+                this.change(cx, |m| m.provider_step(&named, step));
+            }))
+        })
+        .into_any_element()
+}
+
+/// The quiet line of a kind signed in that no stage uses, with the link
+/// that opens Build: `no stage uses it yet · Build →`.
+fn unstaged_line(
+    kind: &str,
+    label: Option<&str>,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> AnyElement {
+    let words = match label {
+        Some(label) => format!("{label}: {UNSTAGED} \u{b7}"),
+        None => format!("{UNSTAGED} \u{b7}"),
+    };
+    let selector = format!("providers unstaged {kind}");
+    div()
+        .debug_selector(move || selector.clone())
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x(px(4.))
+        .child(meta_line(words, palette))
+        .child(
+            link_word(
+                format!("providers build {kind}"),
+                BUILD_LINK.into(),
+                palette,
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.providers_build(window, cx))),
+        )
+        .into_any_element()
+}
+
+/// The yard's refusal of a kind's step, quiet, in its own words.
+fn refused_line(kind: &str, line: &str, palette: Palette) -> AnyElement {
+    let selector = format!("providers refused {kind}");
+    meta_line(line.to_string(), palette)
+        .debug_selector(move || selector.clone())
+        .into_any_element()
+}
+
+/// A row's extras as drawn under its name: each step's control on a line of
+/// its own, then the lines.
+fn extras_drawn(
+    extras: &[Extra],
+    out: bool,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Vec<AnyElement> {
+    let steps = extras
+        .iter()
+        .filter(|extra| matches!(extra, Extra::Step { .. }))
+        .count();
+    extras
+        .iter()
+        .map(|extra| match extra {
+            Extra::Step { kind, label, next } => {
+                let words = match steps {
+                    1 => next.step.label().to_string(),
+                    _ => format!("Sign in {label} again"),
+                };
+                div()
+                    .mt_1()
+                    .flex()
+                    .child(step_control(kind, next, words, out, palette, cx))
+                    .into_any_element()
+            }
+            Extra::Unstaged { kind, label } => unstaged_line(kind, label.as_deref(), palette, cx),
+            Extra::Refused { kind, line } => refused_line(kind, line, palette),
+        })
+        .collect()
+}
+
+/// A row of a kind the yard can bring in and does not run, under "Not in
+/// use": its state, what needs the person of it (a sign-in lost) and what
+/// the yard said to its last step.
+struct Offer<'a> {
+    kind: &'a ProviderKind,
+    state: RowState,
+    needs: Vec<&'a Need<'a>>,
+    refused: Option<&'a str>,
+}
+
+/// An offer's provider cell: a hollow lamp (the accent's where its sign-in
+/// was lost), the maker quiet, and under it how the kind signs in, or the
+/// cause in the accent; and what the yard said to its last step.
+fn offer_cell<Tz: TimeZone>(
+    offer: &Offer<'_>,
+    providers: &Providers,
+    now: &DateTime<Tz>,
+    palette: Palette,
+) -> Div
+where
+    Tz::Offset: Display,
+{
+    let kind = offer.kind;
+    let name = match kind.provider.is_empty() {
+        true => label(kind).to_string(),
+        false => kind.provider.clone(),
+    };
+    let word = kind.kind.clone();
+    let under = match offer.needs.is_empty() {
+        true => {
+            let ways = ways_words(&kind.ways);
+            (!ways.is_empty()).then(|| {
+                let word = word.clone();
+                meta_line(ways.to_string(), palette)
+                    .debug_selector(move || format!("providers ways {word}"))
+            })
+        }
+        false => Some(
+            div()
+                .debug_selector({
+                    let word = word.clone();
+                    move || format!("providers cause {word}")
+                })
+                .mt(px(1.))
+                .text_size(rems(TYPE_META))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text_accent)
+                .child(cause_line(&offer.needs, providers, now)),
+        ),
+    };
+    let state = match offer.needs.is_empty() {
+        true => Lamp::Off,
+        false => Lamp::Needs,
+    };
+    div()
+        .flex()
+        .items_start()
+        .gap(px(LAMP_GAP))
+        .min_w_0()
+        .child(lamp(state, palette).mt(px(5.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .debug_selector({
+                            let word = word.clone();
+                            move || format!("providers offer name {word}")
+                        })
+                        .text_size(rems(TYPE_LABEL))
+                        .text_color(palette.faint)
+                        .child(name),
+                )
+                .children(under)
+                .children(
+                    offer
+                        .refused
+                        .map(|line| refused_line(&kind.kind, line, palette)),
+                ),
+        )
+}
+
+/// An offer's steps: the three lamps with their words, installed, signed in
+/// and in use, each green where it is so, the next step's in the accent's
+/// outline and the rest hollow; then the step's control, or, where the kind
+/// is signed in and no stage uses it, that line with its way to Build.
+fn offer_steps(offer: &Offer<'_>, out: bool, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+    let kind = &offer.kind.kind;
+    let state = &offer.state;
+    let next_lamp = state.next.as_ref().map(|next| match next.step {
+        ProviderStep::Install => 0,
+        ProviderStep::SignIn | ProviderStep::SignInAgain => 1,
+    });
+    let lamps = [
+        ("installed", state.installed),
+        ("signed in", state.signed_in),
+        ("in use", state.in_use),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (words, lit))| {
+        let shown = match (next_lamp == Some(n), lit) {
+            (true, _) => Lamp::Next,
+            (false, true) => Lamp::Ok,
+            (false, false) => Lamp::Off,
+        };
+        let selector = format!("providers lamp {kind} {words}");
+        div()
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .child(lamp(shown, palette))
+            .child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(match lit {
+                        true => palette.text,
+                        false => palette.faint,
+                    })
+                    .whitespace_nowrap()
+                    .child(words),
+            )
+    });
+    let control = match (&state.next, state.unstaged) {
+        (Some(next), _) => Some(step_control(
+            kind,
+            next,
+            next.step.label().to_string(),
+            out,
+            palette,
+            cx,
+        )),
+        (None, true) => Some(unstaged_line(kind, None, palette, cx)),
+        (None, false) => None,
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(14.))
+        .gap_y(px(6.))
+        .min_w_0()
+        .children(lamps)
+        .children(control)
+}
+
+/// An offer's harness: the kind's chip, and where it is not installed, that
+/// the yard can install it here.
+fn offer_harness(offer: &Offer<'_>, palette: Palette) -> Div {
+    let kind = offer.kind;
+    let name = kind.kind.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .min_w_0()
+        .child(div().flex().child(chip(
+            format!("providers chip {name}"),
+            label(kind).to_string(),
+            false,
+            palette,
+        )))
+        .when(kind.installed == Some(false), |el| {
+            el.child(
+                meta_line(INSTALLS_HERE.to_string(), palette)
+                    .debug_selector(move || format!("providers installs {name}")),
+            )
+        })
 }
 
 /// The ledger's usage cell: a line for each window of each answer, a login's
@@ -1841,9 +2275,9 @@ impl Footplate {
         // answered `Providers`, which runs its agents and takes its time:
         // the rail's dot says so already.
         body = match (self.providers_entry, providers) {
-            (ProvidersEntry::Providers, providers) => {
-                providers_available(body, &needing, providers, status, narrow, palette)
-            }
+            (ProvidersEntry::Providers, providers) => providers_available(
+                body, model, &needing, providers, status, narrow, palette, cx,
+            ),
             (ProvidersEntry::Assignments, Some(providers)) => {
                 providers_assigned(body, providers, &paused, palette, cx)
             }
@@ -1860,40 +2294,124 @@ impl Footplate {
             .child(head)
             .child(body)
     }
+
+    /// A row's "Build →": Build opens on the flow a bead was last opened
+    /// from, else on the first line's first flow, and its own depot picker
+    /// moves it from there. Nothing is asked of the yard but what Build
+    /// reads.
+    pub(crate) fn providers_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(flow) = self.model.as_ref().and_then(Model::providers_build) else {
+            return;
+        };
+        self.select(flow, window, cx);
+        self.set_flow_view(FlowView::Build, cx);
+    }
 }
 
 /// The "Providers" entry's rows: one card of the providers, a row for each
 /// that a kind in use reaches with what needs the person on it, its usage
 /// windows and the kinds that reach it, under a row of its own for each
-/// thing that needs the person and stands in no provider's row; and the
-/// kinds not in use on a line under the card. Before the read of
-/// `Providers`, the card holds those rows of their own alone, which the
-/// status says. Where the pane is `narrow` the card is a stack for each
-/// provider instead of a table.
+/// thing that needs the person and stands in no provider's row; then, under
+/// a "Not in use" divider, a row for each kind the yard can bring in, with
+/// its three lamps and its next step; and the kinds it cannot on a line
+/// under the card. Before the read of `Providers`, the card holds those rows
+/// of their own alone, which the status says. Where the pane is `narrow` the
+/// card is a stack for each row instead of a table.
+#[allow(clippy::too_many_arguments)]
 fn providers_available(
     body: Stateful<Div>,
+    model: &Model,
     needing: &[Need<'_>],
     providers: Option<&Providers>,
     status: Option<&ProviderStatus>,
     narrow: bool,
     palette: Palette,
+    cx: &mut Context<Footplate>,
 ) -> Stateful<Div> {
     let now = chrono::Local::now();
     let none = Providers::default();
     let known = providers.unwrap_or(&none);
     let blocks = blocks(known);
-    let (by_block, alone) = needs_by_block(&blocks, needing, known, status);
-    let mut rows: Vec<Ledger> = alone
+    let cards = model.step_cards();
+    let out = model.provider_step_out().is_some();
+    let offers: Vec<Offer> = not_in_use(known)
         .into_iter()
-        .map(|need| Ledger {
-            head: need_head(need, known),
-            block: None,
-            needs: vec![need],
-            limits: Vec::new(),
-            unread: Vec::new(),
+        .map(|kind| Offer {
+            kind,
+            state: row_state(kind, needing, &cards),
+            needs: needing
+                .iter()
+                .filter(
+                    |need| matches!(need, Need::SignedOut { kind: out, .. } if *out == kind.kind),
+                )
+                .collect(),
+            refused: model.provider_step_refused(&kind.kind),
+        })
+        .collect();
+    let (by_block, alone) = needs_by_block(&blocks, needing, known, status);
+    // A sign-in lost of a kind that has a row under "Not in use" stands in
+    // that row, and not in one of its own as well.
+    let alone = alone.into_iter().filter(|need| {
+        !matches!(need, Need::SignedOut { kind, .. }
+            if offers.iter().any(|offer| offer.kind.kind == *kind))
+    });
+    let mut rows: Vec<Ledger> = alone
+        .map(|need| {
+            let mut extras = Vec::new();
+            if let Need::SignedOut { kind, .. } = need {
+                extras.push(Extra::Step {
+                    kind: kind.to_string(),
+                    label: need_head(need, known).to_string(),
+                    next: next(kind, ProviderStep::SignInAgain, &cards),
+                });
+                if let Some(line) = model.provider_step_refused(kind) {
+                    extras.push(Extra::Refused {
+                        kind: kind.to_string(),
+                        line: line.to_string(),
+                    });
+                }
+            }
+            Ledger {
+                head: need_head(need, known),
+                block: None,
+                needs: vec![need],
+                limits: Vec::new(),
+                unread: Vec::new(),
+                extras,
+            }
         })
         .collect();
     for (block, needs) in blocks.iter().zip(by_block) {
+        // What the row offers of its kinds: "Sign in again" for each whose
+        // sign-in was lost, the line of each signed in that no stage uses,
+        // and what the yard said to a kind's last step.
+        let several = block.kinds.len() > 1;
+        let mut extras = Vec::new();
+        for kind in &block.kinds {
+            let state = row_state(kind, needing, &cards);
+            if let Some(next) = state
+                .next
+                .filter(|next| next.step == ProviderStep::SignInAgain)
+            {
+                extras.push(Extra::Step {
+                    kind: kind.kind.clone(),
+                    label: label(kind).to_string(),
+                    next,
+                });
+            }
+            if state.unstaged {
+                extras.push(Extra::Unstaged {
+                    kind: kind.kind.clone(),
+                    label: several.then(|| label(kind).to_string()),
+                });
+            }
+            if let Some(line) = model.provider_step_refused(&kind.kind) {
+                extras.push(Extra::Refused {
+                    kind: kind.kind.clone(),
+                    line: line.to_string(),
+                });
+            }
+        }
         rows.push(Ledger {
             head: block.head(),
             block: Some(block),
@@ -1907,13 +2425,14 @@ fn providers_available(
                 .copied()
                 .filter(|kind| status.is_some_and(|status| unread_by_sources(status, kind)))
                 .collect(),
+            extras,
         });
     }
     let mut body = body;
     if !narrow && providers.is_some() {
         body = body.child(quiet("providers explain", EXPLAIN.to_string(), palette));
     }
-    if !rows.is_empty() {
+    if !rows.is_empty() || !offers.is_empty() {
         let count = rows.len();
         let mut table = match narrow {
             true => card(
@@ -1927,7 +2446,9 @@ fn providers_available(
                 "providers card".to_string(),
                 "Providers",
                 "where the models and the bill live",
-                Some(bar_key(palette)),
+                // The key reads the bars of the rows in use: with none, no
+                // bar stands to read.
+                (!rows.is_empty()).then(|| bar_key(palette)),
                 palette,
             ),
         };
@@ -1935,6 +2456,13 @@ fn providers_available(
         // harness's, with the usage between them taking the rest.
         let column = |width: f32| div().flex_none().w(rems(width));
         if !narrow {
+            // The middle column holds the usage windows of the rows in use,
+            // and the steps of the rows under "Not in use".
+            let middle = match (rows.is_empty(), offers.is_empty()) {
+                (false, true) => "Usage windows",
+                (false, false) => "Usage windows \u{b7} or steps to in use",
+                (true, _) => "Steps to in use",
+            };
             table = table.child(
                 div()
                     .debug_selector(|| "providers columns".to_string())
@@ -1947,13 +2475,14 @@ fn providers_available(
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child(column(LEDGER_PROVIDER).child("Provider"))
-                    .child(div().flex_1().min_w_0().child("Usage windows"))
+                    .child(div().flex_1().min_w_0().child(middle))
                     .child(column(LEDGER_HARNESS).child("Harness \u{b7} models it lists")),
             );
         }
         for (n, row) in rows.iter().enumerate() {
-            let shell = ledger_shell(row, n + 1 == count, palette);
-            let cell = provider_cell(row, narrow, known, &now, palette);
+            let shell = ledger_shell(row, n + 1 == count && offers.is_empty(), palette);
+            let extras = extras_drawn(&row.extras, out, palette, cx);
+            let cell = provider_cell(row, narrow, known, &now, extras, palette);
             table = table.child(match narrow {
                 false => shell
                     .flex()
@@ -1982,6 +2511,70 @@ fn providers_available(
                         .child(cell)
                         .child(usage.ml(indent))
                         .children(kinds.map(|kinds| kinds.ml(indent)))
+                }
+            });
+        }
+        if !offers.is_empty() {
+            // The divider: where the rows in use end and the kinds the yard
+            // can bring in start, on the window's ground.
+            table = table.child(
+                div()
+                    .debug_selector(|| "providers not in use".to_string())
+                    .px_4()
+                    .py(px(6.))
+                    .bg(palette.ground)
+                    .when(count > 0, |el| el.border_t_1())
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .text_size(rems(TYPE_META))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.faint)
+                    .child(NOT_IN_USE),
+            );
+        }
+        let offered = offers.len();
+        for (n, offer) in offers.iter().enumerate() {
+            let word = offer.kind.kind.clone();
+            let needs = !offer.needs.is_empty();
+            let shell = div()
+                .debug_selector(move || format!("providers offer {word}"))
+                .relative()
+                .px_4()
+                .py(px(9.))
+                .when(n + 1 < offered, |el| {
+                    el.border_b_1().border_color(palette.line)
+                })
+                .when(needs, |el| {
+                    el.bg(tint(palette)).child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .w(px(2.))
+                            .bg(palette.accent),
+                    )
+                });
+            let cell = offer_cell(offer, known, &now, palette);
+            let steps = offer_steps(offer, out, palette, cx);
+            let harness = offer_harness(offer, palette);
+            table = table.child(match narrow {
+                false => shell
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(column(LEDGER_PROVIDER).child(cell))
+                    .child(steps.flex_1())
+                    .child(column(LEDGER_HARNESS).child(harness)),
+                true => {
+                    let indent = px(ROW_LAMP + LAMP_GAP);
+                    shell
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(cell)
+                        .child(steps.ml(indent))
+                        .child(harness.ml(indent))
                 }
             });
         }
@@ -2061,6 +2654,7 @@ mod tests {
             name: name.into(),
             model: model.into(),
             provider: provider.into(),
+            routed: true,
         }
     }
 
@@ -2069,6 +2663,223 @@ mod tests {
             name: name.into(),
             label: label.into(),
         }
+    }
+
+    /// A kind the yard can bring in, as it says it: installed or not, a file
+    /// to fetch, the ways it signs in, and how it is signed in.
+    fn bringable(installed: bool, fetch: bool, signed_in: &str) -> ProviderKind {
+        ProviderKind {
+            installed: Some(installed),
+            fetch,
+            ways: vec!["ChatGPT".into(), "API key".into()],
+            signed_in: signed_in.into(),
+            ..kind("codex", "Codex", "OpenAI", false)
+        }
+    }
+
+    /// A card that stands open for a step, as the yard marks it.
+    fn card(kind: &str, step: &str, ask: u64) -> StepCard {
+        StepCard {
+            kind: kind.into(),
+            step: step.into(),
+            bead: "yard-providers".into(),
+            ask,
+        }
+    }
+
+    /// Each row's next step is the first that applies, its lamps are the
+    /// yard's three words, and a step whose card is open names it, so that
+    /// the row says "in Decide" and opens that card.
+    #[test]
+    fn a_row_offers_the_first_step_that_applies_and_the_card_that_stands_for_it() {
+        let none: [Need; 0] = [];
+        // Not installed, with a file to fetch: Install.
+        let state = row_state(&bringable(false, true, ""), &none, &[]);
+        assert_eq!(
+            (state.installed, state.signed_in, state.in_use),
+            (false, false, false)
+        );
+        assert_eq!(
+            state.next,
+            Some(Next {
+                step: ProviderStep::Install,
+                card: None
+            })
+        );
+        assert!(!state.unstaged);
+        // Not installed and nothing to fetch: no step.
+        assert_eq!(
+            row_state(&bringable(false, false, ""), &none, &[]).next,
+            None
+        );
+        // Installed and not signed in: Sign in.
+        let state = row_state(&bringable(true, true, ""), &none, &[]);
+        assert!(state.installed && !state.signed_in);
+        assert_eq!(state.next.unwrap().step, ProviderStep::SignIn);
+        // Installed with no way to sign in: no step.
+        let wayless = ProviderKind {
+            ways: Vec::new(),
+            ..bringable(true, true, "")
+        };
+        assert_eq!(row_state(&wayless, &none, &[]).next, None);
+        // Signed in: no step.
+        let state = row_state(&bringable(true, true, "key"), &none, &[]);
+        assert!(state.signed_in);
+        assert_eq!(state.next, None);
+        // A sign-in lost comes first, signed in or not, and asks `sign_in`.
+        let lost = [Need::SignedOut {
+            kind: "codex",
+            at: "",
+            who: String::new(),
+        }];
+        let state = row_state(&bringable(true, true, "key"), &lost, &[]);
+        assert_eq!(state.next.as_ref().unwrap().step, ProviderStep::SignInAgain);
+        assert_eq!(ProviderStep::SignInAgain.word(), "sign_in");
+        // Another kind's sign-in lost is not this one's.
+        let others = [Need::SignedOut {
+            kind: "claude",
+            at: "",
+            who: String::new(),
+        }];
+        assert_eq!(
+            row_state(&bringable(true, true, "key"), &others, &[]).next,
+            None
+        );
+        // A card open for the step stands for it, and one for another step
+        // or kind does not.
+        let cards = [
+            card("codex", "sign_in", 7),
+            card("claude", "install", 8),
+            card("codex", "install", 9),
+        ];
+        let state = row_state(&bringable(false, true, ""), &none, &cards);
+        assert_eq!(
+            state.next,
+            Some(Next {
+                step: ProviderStep::Install,
+                card: Some(("yard-providers".into(), 9))
+            })
+        );
+        let state = row_state(&bringable(true, true, "key"), &lost, &cards[1..]);
+        assert_eq!(state.next.unwrap().card, None);
+        // No step sends `use`.
+        for step in [
+            ProviderStep::Install,
+            ProviderStep::SignIn,
+            ProviderStep::SignInAgain,
+        ] {
+            assert_ne!(step.word(), "use");
+        }
+    }
+
+    /// A kind signed in that no route names a group of is unstaged: no group
+    /// at all, or groups no route names. One not signed in is not.
+    #[test]
+    fn a_kind_signed_in_that_no_route_reaches_is_unstaged() {
+        let none: [Need; 0] = [];
+        let signed = bringable(true, true, "ChatGPT");
+        assert!(row_state(&signed, &none, &[]).unstaged);
+        let unrouted = ProviderKind {
+            groups: vec![ProviderUse {
+                routed: false,
+                ..used("codex-workers", "", "codex")
+            }],
+            in_use: true,
+            ..signed.clone()
+        };
+        let state = row_state(&unrouted, &none, &[]);
+        assert!(state.unstaged && state.in_use);
+        let routed = ProviderKind {
+            groups: vec![
+                ProviderUse {
+                    routed: false,
+                    ..used("codex-workers", "", "codex")
+                },
+                used("workers", "", "codex"),
+            ],
+            ..unrouted.clone()
+        };
+        assert!(!row_state(&routed, &none, &[]).unstaged);
+        assert!(!row_state(&bringable(true, true, ""), &none, &[]).unstaged);
+    }
+
+    /// A yard from before the fields sends none of them: its kinds offer no
+    /// step, even where the older status says a sign-in was lost; none is
+    /// unstaged (every group reads as routed), none has a row under "Not in
+    /// use", and the quiet line names every kind not in use.
+    #[test]
+    fn a_kind_from_a_yard_before_the_steps_offers_none_and_stands_in_the_quiet_line() {
+        let old: Providers = serde_json::from_str(
+            r#"{"kinds": [
+                {"kind": "claude", "label": "Claude Code", "in_use": true,
+                 "groups": [{"name": "builders"}]},
+                {"kind": "codex", "label": "Codex", "in_use": false}]}"#,
+        )
+        .unwrap();
+        for kind in &old.kinds {
+            let state = row_state(kind, &[], &[]);
+            assert_eq!(state.next, None);
+            assert!(!state.unstaged);
+            assert!(!offered(kind));
+        }
+        let lost = [Need::SignedOut {
+            kind: "claude",
+            at: "",
+            who: String::new(),
+        }];
+        let state = row_state(&old.kinds[0], &lost, &[]);
+        assert_eq!(state.next, None);
+        assert!(!state.unstaged);
+        assert!(not_in_use(&old).is_empty());
+        assert_eq!(idle_line(&idle(&old)), "Not in use: Codex");
+        // A yard that says it can bring Codex in gives it a row, and leaves
+        // the quiet line to the kinds it cannot.
+        let new = Providers {
+            kinds: vec![
+                bringable(false, true, ""),
+                kind("grok", "Grok", "xAI", false),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            not_in_use(&new)
+                .iter()
+                .map(|kind| kind.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["codex"]
+        );
+        assert_eq!(idle_line(&idle(&new)), "Not in use: Grok");
+    }
+
+    /// How a kind signs in, in the row's words.
+    #[test]
+    fn the_ways_to_sign_in_are_a_subscription_a_key_or_either() {
+        let ways = |ways: &[&str]| ways.iter().map(|way| way.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            ways_words(&ways(&["ChatGPT", "API key"])),
+            "subscription or key"
+        );
+        assert_eq!(
+            ways_words(&ways(&[
+                "Claude subscription",
+                "Anthropic Console (API usage billing)"
+            ])),
+            "subscription"
+        );
+        assert_eq!(ways_words(&ways(&["API key"])), "key");
+        assert_eq!(ways_words(&[]), "");
+    }
+
+    /// The line the yard writes on a step's card names its kind and step,
+    /// and no other line does.
+    #[test]
+    fn a_step_card_is_known_by_the_line_the_yard_writes_on_it() {
+        assert_eq!(
+            model::step_marker(r#"provider_step: {"kind":"codex","step":"install"}"#),
+            Some(("codex".into(), "install".into()))
+        );
+        assert_eq!(model::step_marker("requested_by: jo"), None);
+        assert_eq!(model::step_marker("provider_step: nonsense"), None);
     }
 
     /// The item's words under the pointer: its name alone, or how many
@@ -2914,6 +3725,7 @@ mod tests {
             needs: Vec::new(),
             limits: Vec::new(),
             unread: vec![&agy],
+            extras: Vec::new(),
         };
         assert_eq!(unread.told(&now), "");
         let mut told = row("claude", "ambient");
@@ -2924,6 +3736,7 @@ mod tests {
             needs: Vec::new(),
             limits: vec![&told],
             unread: Vec::new(),
+            extras: Vec::new(),
         };
         assert_eq!(read.told(&now), as_of_line(&told.at, &now));
         assert!(!read.told(&now).is_empty());

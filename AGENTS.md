@@ -339,7 +339,18 @@ The window, its state and the yard:
     `model::waits`. What needs the person stands from the status alone, in
     rows of its own, before `Providers` has answered.
     Opening the view asks `Providers` again, and with it the status; the
-    other asks are the model's.
+    other asks are the model's. Under a "Not in use" divider the card has a
+    row for each kind the yard can bring in (`offered`, `not_in_use`; the
+    rest stay in `idle_line`), whose three lamps and next step are
+    `row_state` (`RowState`, `Next`: Sign in again, Install or Sign in, or
+    "in Decide →" where `Model::step_cards` knows the step's open card),
+    drawn by `offer_cell`, `offer_steps` and `offer_harness`; a row in use
+    carries its kinds' `Extra`s under its cause (`extras_drawn`: Sign in
+    again, `unstaged_line`'s "no stage uses it yet · Build →", a refusal).
+    A button calls `Model::provider_step` (`Effect::ProviderStep`), whose
+    card `Footplate::step_card_in` opens in Decide (`open_card`) once the
+    queue holds it; `Footplate::providers_build` opens Build on
+    `Model::providers_build`'s flow.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
     pointer, the web view's probes, and what leaves the window: the calls
     that post a draft or a note (`post`, `post_note`).
@@ -532,7 +543,9 @@ The window, its state and the yard:
   the yard's store holds of them, which runs nothing and is cheap: each
   provider's plan and usage windows with when the daemon told them, which
   source reads each kind's limits, the groups paused and the kinds signed
-  out (`ProviderStatus`). `Client::ready_stages` is the operator's read of
+  out (`ProviderStatus`). `Client::provider_step` asks the yard for the card of a harness kind's
+  step (`install` or `sign_in`, never `use`) and answers its bead and ask
+  (`ProviderCard`). `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with
   its stage file and its line's group (`ReadyStage`).
 - `src/session.rs`: follows one yard on a thread: login, initial state

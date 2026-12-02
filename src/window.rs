@@ -22511,6 +22511,191 @@ yardr.dev
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
     }
 
+    /// What the yard answers `Providers` in the tests of a row's steps:
+    /// Claude Code in use by a routed group and signed in, and Codex not in
+    /// use, as `codex` says it: installed or not, with a file to fetch, its
+    /// ways, and how it is signed in.
+    fn steps_answer(codex: Value) -> String {
+        let mut codex = codex;
+        for (field, value) in [
+            ("kind", json!("codex")),
+            ("label", json!("Codex")),
+            ("provider", json!("OpenAI")),
+            ("in_use", json!(false)),
+            ("fetch", json!(true)),
+            ("ways", json!(["ChatGPT", "API key"])),
+            ("groups", json!([])),
+            ("crew", json!([])),
+            ("models", json!([])),
+            ("models_unknown", json!("not in use")),
+        ] {
+            codex.as_object_mut().unwrap().entry(field).or_insert(value);
+        }
+        json!({"result": {"kinds": [
+            {"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
+             "in_use": true, "installed": true, "fetch": true,
+             "ways": ["Claude subscription", "API key"], "signed_in": "Claude subscription",
+             "groups": [{"name": "builders", "model": "opus", "provider": "claude",
+                         "routed": true}],
+             "crew": [{"name": "yardmaster", "model": "", "provider": "claude"}],
+             "models": ["opus"], "models_unknown": ""},
+            codex],
+            "providers": [{"name": "claude", "label": "Anthropic"}]}})
+        .to_string()
+    }
+
+    /// The open asks of a queue with the cards on the providers journal
+    /// whose seqs are `asks`.
+    fn journal_asks(asks: &[u64]) -> String {
+        let open: Vec<Value> = asks
+            .iter()
+            .map(|ask| {
+                json!({"bead": "yard-providers", "bead_title": "Provider steps", "topic": "",
+                       "ask": ask, "question": "Install Codex on this machine?",
+                       "asker": "yard", "since": "2026-12-02T10:00:00Z"})
+            })
+            .collect();
+        json!({"result": {"open": open, "decided": []}}).to_string()
+    }
+
+    /// Codex is not installed and the yard has its file: its row under "Not
+    /// in use" offers Install. A press asks the yard for the step's card,
+    /// and once the queue holds the card it opens in Decide, current, and
+    /// the view shuts. Back in the view, the row says the card is in Decide.
+    #[gpui::test]
+    fn a_rows_install_asks_the_yard_for_its_card_and_opens_it_in_decide(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &steps_answer(json!({"installed": false})));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        wait(cx, "the row", |cx| drawn(cx, "providers step codex"));
+        assert!(drawn(cx, "providers not in use"));
+        assert!(drawn(cx, "providers installs codex"));
+        // The yard files the card as ask 100 of its journal, beside one it
+        // asked before.
+        yard.file_step("codex", "yard-providers", 100);
+        yard.answer("UserAsks", &journal_asks(&[99, 100]));
+        click_on(cx, "providers step codex");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep")
+                == vec![json!({"kind": "codex", "step": "install", "actor": "jo"})]
+        });
+        wait(cx, "the card open in Decide", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 100))
+            })
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
+            Some(Selected::Decision("yard-providers".into()))
+        );
+        assert!(!providers_open(&view, cx));
+        // Back in the view, the row stands for the open card, and a press
+        // opens it again with no second step asked.
+        click_on(cx, "providers tile");
+        wait(cx, "in Decide", |cx| drawn(cx, "providers in decide codex"));
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.select_ask("yard-providers", 99);
+                Vec::new()
+            })
+        });
+        click_on(cx, "providers in decide codex");
+        wait(cx, "the card current again", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 100))
+            })
+        });
+        assert_eq!(yard.asked("ProviderStep").len(), 1);
+    }
+
+    /// A kind in use whose sign-in was lost carries "Sign in again" in its
+    /// row's cause, which asks the yard for `sign_in`; and what the yard
+    /// refuses stands under the row's name in its words.
+    #[gpui::test]
+    fn a_lost_sign_in_offers_sign_in_again_which_asks_the_yard_to_sign_in(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &steps_answer(json!({"installed": false})));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([]),
+                json!([]),
+                json!([]),
+                json!([{"kind": "claude", "at": in_minutes(-30), "crew": "yardmaster",
+                        "group": ""}]),
+            ),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        wait(cx, "the button", |cx| drawn(cx, "providers step claude"));
+        assert!(drawn(cx, "providers cause Anthropic"));
+        yard.answer(
+            "ProviderStep",
+            r#"{"error": {"code": "error", "message": "Claude Code is being signed in already"}}"#,
+        );
+        click_on(cx, "providers step claude");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep")
+                == vec![json!({"kind": "claude", "step": "sign_in", "actor": "jo"})]
+        });
+        wait(cx, "the refusal", |cx| {
+            drawn(cx, "providers refused claude")
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .model
+                .as_ref()
+                .unwrap()
+                .provider_step_refused("claude")
+                .map(str::to_string)),
+            Some("Claude Code is being signed in already".to_string())
+        );
+        assert!(providers_open(&view, cx));
+    }
+
+    /// Codex signed in with no group a route names says no stage uses it,
+    /// and its "Build →" opens Build on a flow, asking the yard no step.
+    #[gpui::test]
+    fn a_kind_no_stage_uses_opens_build_from_its_row(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &flows_board());
+        yard.answer(
+            "Providers",
+            &steps_answer(json!({"installed": true, "signed_in": "ChatGPT"})),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the providers read", |cx| {
+            providers_of(&view, cx).is_some()
+        });
+        click_on(cx, "providers tile");
+        wait(cx, "the line", |cx| drawn(cx, "providers unstaged codex"));
+        assert!(!drawn(cx, "providers step codex"));
+        click_on(cx, "providers build codex");
+        wait(cx, "Build open", |cx| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().building())
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
+            Some(Selected::Flow(
+                "yardr".into(),
+                "default".into(),
+                String::new()
+            ))
+        );
+        assert!(!providers_open(&view, cx));
+        assert!(yard.asked("ProviderStep").is_empty());
+    }
+
     /// What the yard answers `Providers` in the tests of the rail's item and
     /// its view: Claude Code of Anthropic in use by a group and a crew
     /// member that burn `claude`, its models listed; Codex of OpenAI in use
