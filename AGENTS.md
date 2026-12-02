@@ -14,8 +14,8 @@ builders.
 ## Layout
 
 Top level: `src/` the program, `build.rs` (the Windows stack size, nothing
-else), `scripts/` release, screenshot and shell-test helpers, `assets/`
-icons, the Linux polkit action and the Linux desktop entry, `docs/` the manual
+else), `scripts/` release, screenshot, hand-out/back and shell-test helpers,
+`assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/` the manual
 and `docs/design/` decision notes, `.yardr/` the yard's gate, `.github/` the
 Windows jobs (build and test, which the gate does not try, and the release's
 Windows zip) and the Linux job (build and test, which the gate does not try
@@ -801,6 +801,17 @@ Setup, release and tests:
   (another repository), which refuses a member it does not know; one in the
   Windows zip is zipped in the workflow, checked in `scripts/release.sh` and
   `scripts/test-release.sh`, and added to `sync-release` the same way.
+- A bead's branch to a person's own machine and back: `scripts/hand-out`
+  makes `yard/<bead>` at the base where the depot has none, pushes it to
+  `HAND_REMOTE` (default `origin`) never forced, and notes the head and the
+  two commands that fetch it; `scripts/hand-back` fetches it again and takes
+  it as a fast-forward only, in the branch's worktree where git has it checked
+  out and by its ref where not, and fails on a head that is not one, on a dirty
+  worktree and on a remote without the branch. Each is the cmd of an exec
+  group and ends in the flow's `done` or `failed`, or holds the bead where it
+  names neither, as `scripts/release-stage` does. `scripts/test-hand.sh`
+  runs them against a bare remote and a stand-in yardr. The flow, groups and
+  routes that use them are the yard's, not this repository's.
 
 ## Conventions
 
