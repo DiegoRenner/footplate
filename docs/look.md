@@ -574,6 +574,20 @@ What the last save left stands under the section as one quiet
 line, or in `warn` where the yard warned of the saved file's `## Ask`; a
 prompt's stands under the prompt, and says where the old text is kept and
 that a session already running keeps what it started with.
+
+A depot's own role file has the same editor and review, with two differences.
+No weight is passed, since the save files a bead and changes nothing until a
+builder's commit of it has landed, so the review says what the save does in the
+weight's place, in the same accent text colour and with no `WEIGHTY · code:`
+before it (`Files a bead in yardr: applies after a builder commits it and it
+lands`), and no unlock or name stands under it. What the save left stands under
+the prompt as one quiet row in the meta role (the Line window's small text), its
+parts 4 apart and wrapping where the pane is narrow: `Filed`, the bead's id,
+and `in yardr: the new text applies once it lands.`. The id stands as a bead's
+does in mail, in the code role on the `code` ground with a 4px radius and 6px of
+padding at its sides, in the link colour with no underline, and a press opens
+the bead.
+
 Copy flows into yard… opens its confirmation under the top line the same way:
 what it copies, the weight, the depot's name where no unlock is offered, and
 Cancel and Confirm copy.

@@ -207,12 +207,14 @@ The window, its state and the yard:
     panel in the read's place: the window's field in the code face
     (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
     `model::build_cmd_held` (several words are taken: a general card files
-    them). A prompt a card can carry has an Edit as well (`build_prompt_read`):
+    them). A prompt a card can carry, or a depot's own role file, has an Edit
+    as well (`build_prompt_read`, by `model::prompt_editable`):
     it opens `stagefile.rs`'s editor over the prompt (`Footplate::edit_prompt`)
     and `build_prompt_sheet` draws it in a sheet, as `build_sheet` draws a
     stage file's, over the flow that has a stage the group serves; its Save…,
     review and Confirm save are that editor's, and the save is `PutPrompt`
-    (no change on the line, no mail). What Propose keeps of a command is a
+    (no change on the line, no mail), or for a role file a bead filed in the
+    depot (`FileBead`, below). What Propose keeps of a command is a
     `model::Change` (below): every stage its group serves stands dashed with a
     `proposed` pill (`proposed_tag`, `border_dashed`) and the command's read in
     a dashed frame (`build_read`'s `mark`), and the head (`build_changes`,
@@ -263,7 +265,9 @@ The window, its state and the yard:
     serving group, the group's prompt — opened from a pressed station)
     or a crew member's (its head and two tabs — the role, the prime —
     opened from the conversation head's Context button), its foot with
-    Copy path and Edit on a prompt, and what opens and shuts it. Its
+    Copy path and Edit on a prompt, with a note of what an edit does (a
+    role file's says a bead is filed: `edit_note`), and what opens and shuts
+    it. Its
     Line read is the Line window's, over another selection; its prompt
     editor (`stagefile.rs`'s, over the prompt, with the line a save left)
     and Served-by picker are the Line window's rows, drawn here, and its
@@ -289,8 +293,9 @@ The window, its state and the yard:
     cut to the pane by `metrics.rs`'s `line_chip_budget`, its lines counted,
     the accent edge while open, kept in `line_reads` by the row's key), whose
     press opens the path and the text whole in place with, after them, an
-    Edit on a prompt the read answers carriable, group and crew alike, and
-    on that answer alone, or the read's reason where it says a card cannot,
+    Edit on a prompt the read answers carriable, group and crew alike, or
+    that is a depot's own role file (`model::prompt_editable`), and on those
+    alone, or the read's reason where it says a card cannot,
     and a stage file's own section (`src/window/stagefile.rs`'s, in two
     halves: the yard's warning stays under the chip, shut or open, and the
     rest is the open view's); an editor stands where the text was and keeps
@@ -299,10 +304,12 @@ The window, its state and the yard:
     save. The crew prompts stand below, over the `Line` call, read when the
     window opens or its depot changes. A prompt is edited in place, as a stage
     file is: Edit opens `stagefile.rs`'s editor over the prompt
-    (`Footplate::edit_prompt`, an `EditAt::Prompt`) where the prompt's text
+    (`Footplate::edit_prompt`, an `EditAt::Prompt`, or an `EditAt::RoleFile`
+    over a depot's own role file) where the prompt's text
     stood, and its review and gate end in one `PutPrompt` (no mail, no card:
     `line_prompt_row` draws the editor and the line a save left,
-    `Footplate::prompt_saved`). Its writes by mail file by the same door: a Served-by picker under
+    `Footplate::prompt_saved`), or for a role file in a bead filed in the
+    depot with no gate (`FileBead`, `stagefile.rs`). Its writes by mail file by the same door: a Served-by picker under
     every Rule line (the representative's and each Other rule's,
     naming its rule, scope and filters first) mails the route card
     of a depot's own rule or the set-aside of a yard-wide one, New
@@ -433,8 +440,8 @@ The window, its state and the yard:
     Line window's prompt rows, the drawer's Prompt and Role tabs and Build's
     prompt sheet (`prompt_editor`, `prompt_sheet`) draw. Which of the two an
     editor is over is `EditAt` (`StageFile(StageAt)`, or `Prompt` with its
-    depot and `model::PromptOwner`): the editor, its review and its gate are
-    one, and what differs is small: the digest the moved check holds (a
+    depot and `model::PromptOwner`, or the third below): the editor, its
+    review and its gate are one, and what differs is small: the digest the moved check holds (a
     stage file's, `model::line_stage_file_moved`; a prompt's,
     `model::line_prompt_moved`), the name the gate takes back (the stage's, the
     group's or the crew member's), the weight, the unlock's reason
@@ -455,7 +462,21 @@ The window, its state and the yard:
     `PromptReach` of `DepotRead`s, never in the model, whose one `line` is
     the open depot's), says `reading where this is used…` until they have
     all answered, names a depot that failed (`reach_unread`) and folds the
-    rows past eight behind "and K more" (`show_reach`). One editor stands at
+    rows past eight behind "and K more" (`show_reach`). A prompt that is a
+    depot's own role file (`model::prompt_is_role_file`: `source` `depot`, a
+    `found` path in the repository and the `commit` the line read it at; a
+    directory depot's has no commit, so no Edit) is the third,
+    `EditAt::RoleFile { depot, owner, found, commit }`, which `EditAt::over`
+    makes: the same editor, review and list (from that depot's own line alone, since the
+    file is its alone, so no other depot's is read), held to no gate
+    (`EditAt::gated`: no unlock, no name typed back, no moved hold but for a
+    prompt gone from the line) and written through `file_role_file_in`, which
+    files a bead in the depot with `Client::file_bead` (its title and body by
+    `model::role_file_title` and `role_file_body`) and writes no prompt. The
+    review says `role_file_weight` in the weight's place, and the line a save
+    leaves links the bead (`StageSaved::bead`, `filed_words`) while the line
+    reads the file at the commit it was filed from; the line is not read again
+    after it. One editor stands at
     a time, over either. The stage file's section stands on every flow whose source
     `model::StageSource`
     knows (`editable`): the yard's warning of a broken `## Ask` in warn,
@@ -552,9 +573,13 @@ The window, its state and the yard:
   the yard says the store flow differs from the repository's
   (`line_drift_words`), whether a file moved under an editor
   (`line_stage_file_moved`), the line diff the review shows
-  (`line_diff`, `line_diff_rows`), and where a prompt's file is read, by
+  (`line_diff`, `line_diff_rows`), where a prompt's file is read, by
   stage and crew member across the depots' lines (`prompt_uses`: one file
-  by `source` and `found`, a depot's own file in its depot alone). So are
+  by `source` and `found`, a depot's own file in its depot alone), and
+  whether the window offers an Edit on a prompt (`prompt_editable`: a card
+  can carry it, or it is a depot's own role file, `prompt_is_role_file`) with
+  the bead a role file's change is filed as (`role_file_title`,
+  `role_file_body`). So are
   the rules of Build's track: which
   stages fold into one stop from each stage's `next` and outcomes, and only
   once the pane has no room for them (`build_runs`, `build_stops`), what it
@@ -660,7 +685,10 @@ The window, its state and the yard:
   step (`install` or `sign_in`, never `use`) and answers its bead and ask
   (`ProviderCard`). `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with
-  its stage file and its line's group (`ReadyStage`). `Client::put_blob`
+  its stage file and its line's group (`ReadyStage`). `Client::file_bead`
+  files a task for the person in the depot a project names (`FileBead`) and
+  answers the bead: the window files a depot's own role file's new text with
+  it. `Client::put_blob`
   gives a file of up to `BLOB_PART_BYTES` (384 KiB) whole with `PutBlob`, and
   a larger one in parts with `PutBlobPart`, so that each call fits the 1 MiB
   a call through the edge is bounded to: in order, each from where the last

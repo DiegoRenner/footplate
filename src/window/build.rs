@@ -33,7 +33,7 @@ use super::metrics::{
     BuildHead, build_floor, build_head, build_levels, build_margin, build_name_budget, build_notch,
     build_panel_inner, build_room, build_sheet_wide, build_track, build_who_budget, build_widths,
 };
-use super::stagefile::{EditAt, StageAt, change_box};
+use super::stagefile::{StageAt, change_box};
 use super::ui::{
     bot_glyph, field, link_word, person_glyph, plus_glyph, select_field, select_list,
     select_option, shorten, small_button, terminal_glyph_at, track_glyph_at,
@@ -931,11 +931,8 @@ impl Footplate {
         let prompting =
             self.stage_edit
                 .as_ref()
-                .and_then(|edit| match &edit.at {
-                    EditAt::Prompt {
-                        depot: at,
-                        owner: PromptOwner::Group(group),
-                    } if at == depot => Some(group.as_str()),
+                .and_then(|edit| match edit.at.prompt_of() {
+                    Some((at, PromptOwner::Group(group))) if at == depot => Some(group.as_str()),
                     _ => None,
                 })
                 .filter(|group| {
@@ -2106,7 +2103,7 @@ impl Footplate {
                 );
         };
         let owner = PromptOwner::Group(group.name.clone());
-        let control = match (prompt.carriable, prompt.why.is_empty()) {
+        let control = match (model::prompt_editable(prompt), prompt.why.is_empty()) {
             (true, _) => {
                 let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
                 Some(
@@ -2155,7 +2152,8 @@ impl Footplate {
             palette,
             cx,
         );
-        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "build prompt", true, palette)
+        if let Some(saved) =
+            self.prompt_saved(depot, &owner, prompt, "build prompt", true, palette, cx)
         {
             read = read.child(saved);
         }

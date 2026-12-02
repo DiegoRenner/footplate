@@ -13235,6 +13235,53 @@ pub fn line_prompt_moved(over: &str, now: Option<&LinePrompt>) -> bool {
     now.is_none_or(|now| now.digest != over)
 }
 
+/// Whether a prompt the line read is the depot's own role file: found in the
+/// depot's repository (`source` `depot`) at a path the depot names (`found`),
+/// at the base commit the read was made at (`commit`). No card carries it,
+/// since its config path is relative and read against each depot, and the yard
+/// refuses a save of it: the file is changed in the repository, so the window
+/// files a bead in the depot for a builder to commit (`role_file_body`). A
+/// directory depot's role file has no commit, and nothing lands from a
+/// directory depot, so it is none.
+pub fn prompt_is_role_file(prompt: &LinePrompt) -> bool {
+    prompt.source == "depot" && !prompt.found.is_empty() && !prompt.commit.is_empty()
+}
+
+/// Whether the window offers an Edit on a prompt: where the read says a card
+/// can carry it, whose save writes it in place, or where it is the depot's own
+/// role file, whose save files a bead. Any other prompt shows the read's
+/// reason in Edit's place.
+pub fn prompt_editable(prompt: &LinePrompt) -> bool {
+    prompt.carriable || prompt_is_role_file(prompt)
+}
+
+/// The title of the bead that carries a depot's role file's new text: the
+/// file's path in the depot and no other word, since a title goes into the
+/// commit and the repository may be public.
+pub fn role_file_title(found: &str) -> String {
+    format!("{found}: update the role file")
+}
+
+/// The body of that bead, as a builder reads it: which file to replace, and
+/// the text it is to hold, from the file as it stood at `commit`. The text is
+/// fenced whole in four backticks, or in one more than the longest run the
+/// text has where that is four or more, so that nothing in it can close the
+/// fence early. The fence closes on the line after the text's own last line
+/// break, not after a second one, so that a file that ends in a newline is
+/// not given a blank line to end on.
+pub fn role_file_body(found: &str, commit: &str, text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(3) + 1);
+    let end = if text.ends_with('\n') { "" } else { "\n" };
+    format!(
+        "Replace `{found}` whole with the text below. It was edited in footplate from the file at commit {commit}.\n\
+         If the file has changed since {commit}, keep both changes and say in your note what you merged.\n\
+         Nothing else changes.\n\
+         \n\
+         {fence}markdown\n{text}{end}{fence}"
+    )
+}
+
 /// What a save names as the file it writes over where the stage had no
 /// file: the yard takes it for "none stands", and refuses the save if one
 /// does by then.
@@ -22903,6 +22950,65 @@ mod tests {
         assert!(line_prompt_moved(&prompt.digest, None));
         // A yard that sends no digest says nothing of a change.
         assert!(!line_prompt_moved("", Some(&LinePrompt::default())));
+        // A depot's own role file is the one prompt no card carries that has
+        // an Edit all the same: it is the repository's, read at the commit
+        // the line was made at. A directory depot's has no commit, and none
+        // of the rest is one: every other prompt has its Edit by `carriable`.
+        let role = LinePrompt {
+            path: "roles/builder.md".into(),
+            source: "depot".into(),
+            found: ".yardr/roles/builder.md".into(),
+            commit: "9f1c2ab".into(),
+            text: "Build it.\n".into(),
+            why: "it is a relative path, read against each depot".into(),
+            ..Default::default()
+        };
+        assert!(prompt_is_role_file(&role) && prompt_editable(&role));
+        assert!(prompt_editable(&prompt) && !prompt_is_role_file(&prompt));
+        for not in [
+            LinePrompt {
+                commit: String::new(),
+                ..role.clone()
+            },
+            LinePrompt {
+                found: String::new(),
+                ..role.clone()
+            },
+            LinePrompt {
+                source: "home".into(),
+                ..role.clone()
+            },
+            LinePrompt::default(),
+        ] {
+            assert!(
+                !prompt_is_role_file(&not) && !prompt_editable(&not),
+                "{not:?}"
+            );
+        }
+        // Its bead is titled by the file's path and no other word, and its
+        // body names the file, the commit and the text whole in four
+        // backticks, closed after the text's own last line break.
+        assert_eq!(
+            role_file_title(".yardr/roles/builder.md"),
+            ".yardr/roles/builder.md: update the role file"
+        );
+        assert_eq!(
+            role_file_body(
+                ".yardr/roles/builder.md",
+                "9f1c2ab",
+                "Build it.\nTest it.\n"
+            ),
+            "Replace `.yardr/roles/builder.md` whole with the text below. It was edited in footplate from the file at commit 9f1c2ab.\nIf the file has changed since 9f1c2ab, keep both changes and say in your note what you merged.\nNothing else changes.\n\n````markdown\nBuild it.\nTest it.\n````"
+        );
+        // A text with no line break at its end is closed on a line of its
+        // own. Three backticks stay in the four; a run of four or more
+        // takes a longer fence, so that the text cannot close it early.
+        let ends = |text: &str| role_file_body("a.md", "c", text);
+        assert!(ends("Build it.").ends_with("````markdown\nBuild it.\n````"));
+        let fenced = "```sh\nmake\n```\n";
+        assert!(ends(fenced).ends_with(&format!("````markdown\n{fenced}````")));
+        let nested = "````\nnested\n````\n";
+        assert!(ends(nested).ends_with(&format!("`````markdown\n{nested}`````")));
         assert_eq!(line_short_digest(&prompt.digest), "aaaaaaaaaaaa");
         assert_eq!(line_short_digest("abc"), "abc");
         // A yard-written file's name carries its digest whole; a row says

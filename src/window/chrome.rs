@@ -8265,6 +8265,8 @@ fn shot_selected() -> Option<Selected> {
         Ok("line-window")
         | Ok("line-prompt-edit")
         | Ok("line-prompt-review")
+        | Ok("line-role-review")
+        | Ok("line-role-filed")
         | Ok("line-picker")
         | Ok("line-refused")
         | Ok("line-pack")

@@ -1746,14 +1746,16 @@ impl Footplate {
 
     /// A prompt's row: a chip, named by the group or the crew member the
     /// prompt is of, which opens to the path, the text and, after them, an
-    /// Edit where the read says a card can carry the prompt, or why one
-    /// cannot where it says that. The gate is that answer alone, never
-    /// the prompt's source. No Edit where the prompt's text could not be
-    /// read: its tried paths and error stand under the row. The editor
-    /// stands where the text was, where it is open on this prompt (wherever
-    /// it was opened: the prompt is the group's or the member's, whichever
-    /// stage reads it), and under the row stands what the last save of it
-    /// left.
+    /// Edit where the read says a card can carry the prompt, or where the
+    /// prompt is the depot's own role file (a bead is filed for its change),
+    /// or why one cannot where the read says that. The gate is
+    /// `model::prompt_editable` (the read's answer, or the role file's
+    /// source and commit), never the prompt's path. No Edit where the
+    /// prompt's text could not be read: its tried paths and error stand
+    /// under the row. The editor stands where the text was, where it is
+    /// open on this prompt (wherever it was opened: the prompt is the
+    /// group's or the member's, whichever stage reads it), and under the
+    /// row stands what the last save of it left.
     #[allow(clippy::too_many_arguments)]
     fn line_prompt_row(
         &self,
@@ -1769,7 +1771,11 @@ impl Footplate {
     ) -> Div {
         let editor = self.prompt_editor(depot, &owner, &selector, false, palette, cx);
         // The Edit gives way to its editor, as the stage file's controls do.
-        let edit = match (editor.is_some(), prompt.carriable, prompt.why.is_empty()) {
+        let edit = match (
+            editor.is_some(),
+            model::prompt_editable(prompt),
+            prompt.why.is_empty(),
+        ) {
             (true, _, _) => None,
             (false, true, _) => {
                 Some(self.line_edit_control(depot, &owner, &selector, prompt, cx, palette))
@@ -1821,14 +1827,15 @@ impl Footplate {
                     }),
             );
         }
-        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, &selector, false, palette) {
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, &selector, false, palette, cx)
+        {
             row = row.child(saved);
         }
         row
     }
 
-    /// The Edit of a carriable prompt, in its open view: it opens the
-    /// editor over the text the read gave.
+    /// The Edit of a prompt the window edits (`model::prompt_editable`), in
+    /// its open view: it opens the editor over the text the read gave.
     fn line_edit_control(
         &self,
         depot: &str,
@@ -2024,7 +2031,11 @@ impl Footplate {
     /// its text, with what it says of whose the prompt is and where else its
     /// file is read over the field; `line-prompt-review` the same with a
     /// change typed in it and Save… pressed, so that the review shows the
-    /// change, its weight and the same list; `line-pack` stands on the pack's flow, at its
+    /// change, its weight and the same list; `line-role-review` is that over a
+    /// depot's own role file, whose review says in the weight's place that the
+    /// save files a bead, and `line-role-filed` the same with Confirm save
+    /// pressed, so that the line under the prompt names the bead the yard
+    /// filed; `line-pack` stands on the pack's flow, at its
     /// middle stage. `line-stage-review` opens the stage
     /// file editor of the pack's flow, in the drawer standing on it, at the
     /// review of a change typed over its text (`line-stage-edit` is that
@@ -2052,6 +2063,8 @@ impl Footplate {
             shot.as_str(),
             "line-prompt-edit"
                 | "line-prompt-review"
+                | "line-role-review"
+                | "line-role-filed"
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
@@ -2395,7 +2408,10 @@ impl Footplate {
                 let flow = line.flows.first()?;
                 let stage = flow.stages.first()?;
                 stage.route.as_ref()?.chain.iter().find_map(|group| {
-                    let prompt = group.prompt.as_ref().filter(|prompt| prompt.carriable)?;
+                    let prompt = group
+                        .prompt
+                        .as_ref()
+                        .filter(|p| model::prompt_editable(p))?;
                     Some((group.name.clone(), prompt.clone()))
                 })
             });
@@ -2407,7 +2423,7 @@ impl Footplate {
             // its file is read over the field: and in the review's shot a line
             // added to it and Save… pressed, so that the review shows the
             // change, its weight and the same list.
-            let owner = PromptOwner::Group(group);
+            let owner = PromptOwner::Group(group.clone());
             self.edit_prompt("yardr", &owner, &prompt, window, cx);
             if shot == "line-prompt-review" {
                 let typed = format!(
@@ -2418,6 +2434,34 @@ impl Footplate {
                     edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
                 }
                 self.review_stage_edit(window, cx);
+            }
+        }
+        if matches!(shot, "line-role-review" | "line-role-filed") {
+            // The builders' prompt is the depot's own role file here, with a
+            // line added to it and Save… pressed, so that the review shows the
+            // change, what the save does in the weight's place and the list of
+            // what reads the file; and in the filed shot Confirm save pressed
+            // too, so that the line under the prompt names the bead the yard
+            // filed, with the prompt's chip open under it.
+            let key = self
+                .model
+                .as_ref()
+                .and_then(|m| m.line_read_for("yardr"))
+                .and_then(|line| line.flows.first())
+                .map(|flow| prompt_key(flow, "new", &group));
+            let owner = PromptOwner::Group(group);
+            self.edit_prompt("yardr", &owner, &prompt, window, cx);
+            let typed = format!(
+                "{}Leave the branch with one commit per piece.\n",
+                prompt.text
+            );
+            if let Some(edit) = self.stage_edit.as_ref() {
+                edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+            }
+            self.review_stage_edit(window, cx);
+            if shot == "line-role-filed" {
+                self.line_reads.extend(key);
+                self.confirm_stage_edit(cx);
             }
         }
         // The prompt's row stands near the foot of the pane at the shot's

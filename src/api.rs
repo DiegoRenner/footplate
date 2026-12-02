@@ -5570,6 +5570,23 @@ impl Client {
         self.answer("PutPrompt", args)
     }
 
+    /// Files one piece of work for `actor`, as a task with no stage named,
+    /// in the depot `project` names: it starts where the depot's flow
+    /// starts, at the priority a bead made with none has, exactly as
+    /// `yardr bead create` makes one. The yard matches `project` against
+    /// its depot names (an equal name in any case, else the one depot a
+    /// partial name picks) and refuses, in its own words and listing them,
+    /// where none or several match. It answers the bead filed. A person's
+    /// own call: no `weighed` goes with it, since filing changes nothing
+    /// until the work is done and has passed review. Not a read: a timeout
+    /// on it may have filed the bead.
+    pub fn file_bead(&self, title: &str, body: &str, project: &str, actor: &str) -> Result<Bead> {
+        self.answer(
+            "FileBead",
+            json!({ "title": title, "body": body, "project": project, "actor": actor }),
+        )
+    }
+
     /// Copies the depot's repository flows into the yard's store, whole
     /// with their stage files, so that they edit in place as store flows
     /// do; the repository's own are kept, and the yard says the command
@@ -12275,6 +12292,72 @@ mod tests {
             let err = client
                 .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
                 .unwrap_err();
+            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A bead is filed in its own call, by name on the socket and at an
+    /// address alike: the title, the body, the project that names the depot
+    /// and the person it is filed for, and no word of a gate, since filing
+    /// weighs nothing. The yard answers the bead it filed, and says no in its
+    /// own words, whole; a call that got no answer may have filed it.
+    #[test]
+    fn a_bead_is_filed_by_title_and_body_in_the_depot_a_project_names() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as of any method.
+            let err = client.file_bead("A", "B", "yardr", "jo").unwrap_err();
+            assert_eq!(err.to_string(), "no such method FileBead", "{way}");
+            yard.answer(
+                "FileBead",
+                &json!({"result": {
+                    "id": "yd-role", "title": ".yardr/roles/builder.md: update the role file",
+                    "body": "Replace it.\n", "type": "task", "stage": "new", "status": "open",
+                    "priority": 2, "depot": "yardr", "labels": [],
+                    "created_by": "jo", "originator": "jo"}})
+                .to_string(),
+            );
+            let bead = client
+                .file_bead(
+                    ".yardr/roles/builder.md: update the role file",
+                    "Replace it.\n",
+                    "yardr",
+                    "jo",
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("FileBead").last(),
+                Some(&json!({
+                    "title": ".yardr/roles/builder.md: update the role file",
+                    "body": "Replace it.\n", "project": "yardr", "actor": "jo"})),
+                "{way}"
+            );
+            assert_eq!(
+                (bead.id.as_str(), bead.stage.as_str(), bead.body.as_str()),
+                ("yd-role", "new", "Replace it.\n"),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have filed the bead.
+            assert!(!reads("FileBead"), "{way}");
+            // The yard says no, in its words, whole.
+            let refusal = "I don't know which of your projects this belongs to. Your projects are: notes, yardr. Tell me which one you mean, and I'll file it there";
+            yard.answer(
+                "FileBead",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(
+                client
+                    .file_bead("A", "B", "storage", "jo")
+                    .unwrap_err()
+                    .to_string(),
+                refusal,
+                "{way}"
+            );
+            // The yard went away over the call: no reply, and no word on
+            // whether it filed.
+            yard.answer_nothing("FileBead");
+            let err = client.file_bead("A", "B", "yardr", "jo").unwrap_err();
             assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
         }
     }

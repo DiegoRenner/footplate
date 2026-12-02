@@ -518,6 +518,19 @@ fn prime_list(
 /// place, after the review and the gate, with no card.
 const EDIT_NOTE: &str = "Save… shows the change line by line first. Once you confirm it, the yard writes the prompt itself, with no card; a session already running keeps the prompt it started with.";
 
+/// What an edit does, under Edit on either drawer's prompt: `EDIT_NOTE`, or
+/// for a depot's own role file, which the yard does not write, that a bead is
+/// filed in the depot for a builder to commit and the text applies once it
+/// lands.
+fn edit_note(prompt: &LinePrompt, depot: &str) -> String {
+    match model::prompt_is_role_file(prompt) {
+        true => format!(
+            "Save… shows the change line by line first. Once you confirm it, a bead is filed in {depot} with the new text for a builder to commit; the prompt changes once that lands."
+        ),
+        false => EDIT_NOTE.to_string(),
+    }
+}
+
 impl Footplate {
     /// Stands the context drawer open on `stage` of the flow, and reads
     /// the depot's line where the one held is another depot's or none.
@@ -1626,7 +1639,7 @@ impl Footplate {
             tab = tab.child(div().px_4().pb_3().child(editor));
         }
         if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "context prompt", true, palette)
+            self.prompt_saved(depot, &owner, prompt, "context prompt", true, palette, cx)
         {
             tab = tab.child(div().px_4().pb_3().child(saved));
         }
@@ -1688,7 +1701,8 @@ impl Footplate {
         if let Some(editor) = self.prompt_editor(depot, &owner, "context role", true, palette, cx) {
             tab = tab.child(div().px_4().pb_3().child(editor));
         }
-        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context role", true, palette)
+        if let Some(saved) =
+            self.prompt_saved(depot, &owner, prompt, "context role", true, palette, cx)
         {
             tab = tab.child(div().px_4().pb_3().child(saved));
         }
@@ -1832,7 +1846,7 @@ impl Footplate {
                     .border_t_1()
                     .border_color(palette.line);
                 let mut editable = false;
-                match (prompt.carriable, prompt.why.is_empty()) {
+                match (model::prompt_editable(prompt), prompt.why.is_empty()) {
                     (true, _) => {
                         editable = true;
                         let (depot, prompt) = (depot.clone(), prompt.clone());
@@ -1864,7 +1878,7 @@ impl Footplate {
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
                             .debug_selector(|| "context foot note".to_string())
-                            .child(EDIT_NOTE),
+                            .child(edit_note(prompt, depot)),
                     );
                 }
                 Some(foot)
@@ -1905,7 +1919,7 @@ impl Footplate {
             .border_t_1()
             .border_color(palette.line);
         let mut editable = false;
-        match (prompt.carriable, prompt.why.is_empty()) {
+        match (model::prompt_editable(prompt), prompt.why.is_empty()) {
             (true, _) => {
                 editable = true;
                 let (depot, prompt) = (depot.clone(), prompt.clone());
@@ -1937,7 +1951,7 @@ impl Footplate {
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .debug_selector(|| "context foot note".to_string())
-                    .child(EDIT_NOTE),
+                    .child(edit_note(prompt, depot)),
             );
         }
         Some(foot)
@@ -1974,6 +1988,28 @@ mod tests {
         assert_eq!(folded(&over, 30), Some((thirty.as_str(), 1)));
         let two = format!("{thirty}last\nbut one\n");
         assert_eq!(folded(&two, 30), Some((thirty.as_str(), 2)));
+    }
+
+    /// The note under Edit says what an edit does: a prompt's is written by
+    /// the yard itself, and a depot's own role file's is filed as a bead in
+    /// the depot, which is not the yard's to write.
+    #[test]
+    fn the_foot_note_says_what_an_edit_does_to_a_prompt_and_to_a_role_file() {
+        let prompt = LinePrompt {
+            carriable: true,
+            ..Default::default()
+        };
+        assert_eq!(edit_note(&prompt, "yardr"), EDIT_NOTE);
+        let role = LinePrompt {
+            source: "depot".into(),
+            found: ".yardr/roles/builders.md".into(),
+            commit: "9f1c2ab".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            edit_note(&role, "yardr"),
+            "Save… shows the change line by line first. Once you confirm it, a bead is filed in yardr with the new text for a builder to commit; the prompt changes once that lands."
+        );
     }
 
     #[test]

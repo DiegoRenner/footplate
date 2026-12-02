@@ -17286,14 +17286,15 @@ yardr.dev
         assert!(!drawn(cx, "line stagefile new copy"));
         assert!(!drawn(cx, "line stagefile new edit why"));
         // Edit stands only where the read answers a prompt carriable,
-        // group and crew alike, and on nothing else: a prompt a card
-        // cannot carry (for its length, its text, or being a depot's own
-        // relative file) shows the read's reason where Edit would stand,
-        // and a group with no prompt says so on the stage. Each stands in
-        // its chip's open view.
+        // group and crew alike, and on a depot's own role file (a relative
+        // path found in the depot's repository at a commit: its save files
+        // a bead, whatever the read says a card cannot carry): a prompt a
+        // card cannot carry for its length or its text shows the read's
+        // reason where Edit would stand, and a group with no prompt says so
+        // on the stage. Each stands in its chip's open view.
         click_on(cx, "line crew prompt yardmaster");
         assert!(drawn(cx, "line crew prompt yardmaster edit"));
-        for group in ["lengthy", "texty", "relative"] {
+        for group in ["lengthy", "texty"] {
             click_on(cx, &format!("line prompt new {group}"));
             assert!(
                 drawn(cx, &format!("line prompt new {group} edit why")),
@@ -17304,6 +17305,9 @@ yardr.dev
                 "{group}"
             );
         }
+        click_on(cx, "line prompt new relative");
+        assert!(drawn(cx, "line prompt new relative edit"));
+        assert!(!drawn(cx, "line prompt new relative edit why"));
         click_on(cx, "line crew prompt reader");
         assert!(drawn(cx, "line crew prompt reader edit why"));
         assert!(!drawn(cx, "line crew prompt reader edit"));
@@ -17894,6 +17898,261 @@ yardr.dev
         assert_eq!(yard.asked("PutPrompt").len(), 2);
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+    }
+
+    /// The commit a depot's own role file is read at in the role file tests.
+    const ROLE_COMMIT: &str = "9f1c2ab5d0e3a41b7c6d8e9f0a1b2c3d4e5f6071";
+
+    /// The prompt of the role file tests: a depot's own role file as the yard
+    /// reads one, a relative path found in the depot's repository at a
+    /// commit, which no card carries and which has no digest.
+    fn role_file(text: &str, commit: &str) -> Value {
+        json!({"path": "roles/builders.md", "source": "depot",
+            "found": ".yardr/roles/builders.md", "commit": commit, "text": text,
+            "carriable": false, "why": "it is a relative path, read against each depot"})
+    }
+
+    /// The line of the prompt tests with the builders' prompt a depot's own
+    /// role file, which the reviewers read too, on a second stage.
+    fn role_prompt_line(builders: &str, yardmaster: &str, commit: &str) -> String {
+        let mut line: Value = serde_json::from_str(&prompt_line(builders, yardmaster)).unwrap();
+        let flow = &mut line["result"]["flows"][0];
+        flow["stages"][0]["route"]["chain"][0]["prompt"] = role_file(builders, commit);
+        flow["stages"].as_array_mut().unwrap().push(json!({
+            "stage": "review", "next": [], "terminal": false,
+            "route": {"id": "r-2", "scope": "this depot's own",
+              "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+              "chain": [{"name": "reviewers", "runner": "herdr", "kind": "claude",
+                "prompt": role_file(builders, commit)}], "limit": 1},
+            "other_routes": [], "open": 0}));
+        line.to_string()
+    }
+
+    /// What the yard answers to a filing of a role file's bead.
+    fn role_bead_filed() -> String {
+        json!({"result": {"id": "yd-role", "title": ".yardr/roles/builders.md: update the role file",
+            "type": "task", "stage": "new", "status": "open", "priority": 2,
+            "depot": "yardr", "labels": [], "created_by": "jo", "originator": "jo"}})
+        .to_string()
+    }
+
+    /// A prompt that is a depot's own role file has an Edit, though no card
+    /// carries it: the file is the repository's, which the yard does not
+    /// write to. Save… shows the change line by line, the list of what reads
+    /// the file, and in the weight's place what the save does, with no unlock
+    /// asked and no name typed back; Confirm save files one bead in the depot
+    /// (`FileBead`: the depot as the project, the file's path as the title,
+    /// and a body that names the file and the commit it was edited from and
+    /// holds the text whole) for a builder to commit, and writes no prompt
+    /// (`PutPrompt`) and mails nothing. A yard that refuses says so in its
+    /// words, in red, and the review and the text stay. The line under the
+    /// prompt then says which bead was filed and that the new text applies
+    /// once it lands; the bead's id opens the bead; the prompt reads as it
+    /// did, the text in force; and the line goes when the line reads the
+    /// prompt at another commit.
+    #[gpui::test]
+    fn a_depot_s_own_role_file_is_filed_as_a_bead_for_a_builder_to_commit(cx: &mut TestAppContext) {
+        use stagefile::StageStep::Review;
+        let (first, second) = (
+            "Build the thing.\n",
+            "Build the thing.\nLeave the branch with one commit per piece.\n",
+        );
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &stage_file_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &role_prompt_line(first, "Mind the yard.\n", ROLE_COMMIT),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(2400.)));
+        to_timetable(&view, cx);
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Line("yardr".into()), window, cx)
+        });
+        wait(cx, "the depot's line", |cx| drawn(cx, "flow head yardr"));
+        click_on(cx, "line window open yardr");
+        wait(cx, "the line window", |cx| drawn(cx, "line rule new"));
+
+        // The read says no card carries it, and Edit stands all the same,
+        // with no reason in its place. It opens the role file's editor over
+        // the text that stands, for the group the row is of, at the commit
+        // the line read it at.
+        click_on(cx, "line prompt new builders");
+        assert!(drawn(cx, "line prompt new builders edit"));
+        assert!(!drawn(cx, "line prompt new builders edit why"));
+        click_on(cx, "line prompt new builders edit");
+        assert!(drawn(cx, "line prompt new builders editor"));
+        let group = model::PromptOwner::Group("builders".into());
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.stage_edit.as_ref().unwrap().at,
+                stagefile::EditAt::RoleFile {
+                    depot: "yardr".into(),
+                    owner: group.clone(),
+                    found: ".yardr/roles/builders.md".into(),
+                    commit: ROLE_COMMIT.into(),
+                }
+            )
+        });
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(first));
+        // A depot's own file is that depot's alone, so no other depot's line
+        // is asked for: the list of what reads it stands at once, with the
+        // two stages whose groups read it.
+        for part in ["assigned", "uses", "use 0", "use 1"] {
+            assert!(
+                drawn(cx, &format!("line prompt new builders editor reach {part}")),
+                "{part}"
+            );
+        }
+        assert!(!drawn(cx, "line prompt new builders editor reach reading"));
+        assert_eq!(yard.asked("Line").len(), 1);
+
+        // Save… shows the change and the same list, with the line that says
+        // what the save does in the weight's place; no name is typed back,
+        // and nothing is filed yet.
+        stage_type(&view, cx, second);
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        for part in [
+            "review",
+            "review count",
+            "review weight",
+            "review diff",
+            "review added 1",
+            "review reach uses",
+            "review reach use 1",
+        ] {
+            assert!(
+                drawn(cx, &format!("line prompt new builders editor {part}")),
+                "{part}"
+            );
+        }
+        for part in ["review typeback", "review typeback words"] {
+            assert!(
+                !drawn(cx, &format!("line prompt new builders editor {part}")),
+                "{part}"
+            );
+        }
+        assert_eq!(yard.asked("FileBead"), Vec::<Value>::new());
+
+        // A yard that refuses says so in its words, whole, in red, and the
+        // review and the text stay with nothing filed. The unlock that is
+        // set to cancel is never asked: no gate stands before a filing.
+        unlock_as(&view, cx, true, false);
+        let refusal = "I don't know which of your projects this belongs to. Your projects are: notes, yardr. Tell me which one you mean, and I'll file it there";
+        yard.answer(
+            "FileBead",
+            &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+        );
+        click_on(cx, "line prompt new builders editor confirm");
+        wait(cx, "the refusal", |_| yard.asked("FileBead").len() == 1);
+        let said = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.stage_edit.as_ref().and_then(|edit| edit.said.clone())
+            })
+        };
+        wait(cx, "its words", |cx| said(&view, cx).is_some());
+        assert_eq!(said(&view, cx), Some(format!("not filed: {refusal}")));
+        assert!(drawn(cx, "line prompt new builders editor said"));
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(second));
+        view.read_with(cx, |v, _| {
+            assert!(!v.stage_edit.as_ref().unwrap().sending);
+            assert!(v.stage_saved.is_none())
+        });
+
+        // Confirm save again: one bead in the depot, titled by the file's
+        // path alone, whose body names the file and the commit and holds the
+        // text whole in a fence.
+        yard.answer("FileBead", &role_bead_filed());
+        click_on(cx, "line prompt new builders editor confirm");
+        wait(cx, "the filing", |_| yard.asked("FileBead").len() == 2);
+        let body = format!(
+            "Replace `.yardr/roles/builders.md` whole with the text below. It was edited in footplate from the file at commit {ROLE_COMMIT}.\nIf the file has changed since {ROLE_COMMIT}, keep both changes and say in your note what you merged.\nNothing else changes.\n\n````markdown\n{second}````"
+        );
+        let filing = json!({"title": ".yardr/roles/builders.md: update the role file",
+            "body": body, "project": "yardr", "actor": "jo"});
+        assert_eq!(yard.asked("FileBead"), vec![filing.clone(), filing]);
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+
+        // The editor is gone and the line under the prompt says which bead
+        // was filed. The prompt reads as it did, the text in force, and the
+        // line was not read again: nothing the yard holds of it changed.
+        wait(cx, "the filed line", |cx| {
+            drawn(cx, "line prompt new builders saved")
+        });
+        assert!(drawn(cx, "line prompt new builders saved bead"));
+        view.read_with(cx, |v, _| {
+            assert!(v.stage_edit.is_none());
+            let saved = v.stage_saved.as_ref().unwrap();
+            assert_eq!(saved.bead.as_deref(), Some("yd-role"));
+            assert_eq!(
+                saved.words,
+                "Filed yd-role in yardr: the new text applies once it lands."
+            );
+            let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+            let prompt = model::line_prompt_of(line, &group).unwrap();
+            assert_eq!(
+                (prompt.text.as_str(), prompt.commit.as_str()),
+                (first, ROLE_COMMIT)
+            );
+        });
+        assert_eq!(yard.asked("Line").len(), 1);
+        // The bead's id is a link, as a bead's is in mail: it opens the bead.
+        click_on(cx, "line prompt new builders saved bead");
+        view.read_with(cx, |v, _| assert_eq!(v.drawer.as_deref(), Some("yd-role")));
+        wait(cx, "the bead read", |_| {
+            yard.asked("Bead")
+                .iter()
+                .any(|args| args["bead"] == "yd-role")
+        });
+
+        // The line stands while the prompt reads at the commit the bead was
+        // filed from, and goes once the line reads it at another: the base
+        // moved, where the bead may have landed.
+        let stands = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            let palette = palette(cx);
+            view.update_in(cx, |v, _, cx| {
+                let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+                let prompt = model::line_prompt_of(line, &group).unwrap().clone();
+                v.prompt_saved("yardr", &group, &prompt, "x", false, palette, cx)
+                    .is_some()
+            })
+        };
+        assert!(stands(&view, cx));
+        // A different role file for the same owner in the same repository
+        // commit is not the file this bead was made for.
+        let palette = palette(cx);
+        view.update_in(cx, |v, _, cx| {
+            let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+            let mut prompt = model::line_prompt_of(line, &group).unwrap().clone();
+            prompt.found = ".yardr/roles/another.md".into();
+            assert!(
+                v.prompt_saved("yardr", &group, &prompt, "x", false, palette, cx)
+                    .is_none()
+            );
+        });
+        let moved = "c0ffee1d0e3a41b7c6d8e9f0a1b2c3d4e5f60718";
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &role_prompt_line(second, "Mind the yard.\n", moved),
+        );
+        click_on(cx, "line depot yardr");
+        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
+        wait(cx, "the new base", |cx| {
+            view.read_with(cx, |v, _| {
+                let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+                model::line_prompt_of(line, &group).is_some_and(|prompt| prompt.commit == moved)
+            })
+        });
+        assert!(!stands(&view, cx));
     }
 
     /// Before Save…, a prompt's editor says whose the prompt is and where it
@@ -20300,6 +20559,8 @@ yardr.dev
     /// `PutPrompt`: the depot, the group, the text whole and the digest as
     /// read, with no mail. What the save left stands under the prompt. The
     /// crew drawer's Role tab does the same for a member, named as `crew`.
+    /// A group's prompt that is a depot's own role file has the same Edit,
+    /// whose save files a bead (`FileBead`) and writes no prompt.
     #[gpui::test]
     fn the_context_drawer_s_prompt_tab_saves_an_edit_in_place(cx: &mut TestAppContext) {
         use stagefile::StageStep::Review;
@@ -20400,6 +20661,67 @@ yardr.dev
         });
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
+
+        // The builders' prompt, read again as a depot's own role file, has
+        // the same Edit in the foot, and the same editor under the prompt;
+        // its save files a bead through `FileBead` and writes no prompt, and
+        // the line it leaves names the bead.
+        let group = model::PromptOwner::Group("builders".into());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &role_prompt_line(builders, yardmaster, ROLE_COMMIT),
+        );
+        yard.answer("FileBead", &role_bead_filed());
+        let asked = yard.asked("Line").len();
+        view.update(cx, |v, cx| v.change(cx, |m| m.reread_line("yardr")));
+        wait(cx, "the line again", |_| yard.asked("Line").len() > asked);
+        wait(cx, "the role file", |cx| {
+            view.read_with(cx, |v, _| {
+                let line = v.model.as_ref().and_then(|m| m.line_read_for("yardr"));
+                line.and_then(|line| model::line_prompt_of(line, &group))
+                    .is_some_and(model::prompt_is_role_file)
+            })
+        });
+        view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
+        wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
+        click_on(cx, "panel station yardr default new open");
+        wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+        click_on(cx, "context tab prompt");
+        click_on(cx, "context edit");
+        view.read_with(cx, |v, _| {
+            assert!(matches!(
+                v.stage_edit.as_ref().map(|edit| &edit.at),
+                Some(stagefile::EditAt::RoleFile { depot, owner, .. })
+                    if depot == "yardr" && *owner == group
+            ))
+        });
+        stage_type(&view, cx, "Build it well.\n");
+        click_on(cx, "context prompt editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        click_on(cx, "context prompt editor confirm");
+        wait(cx, "the filing", |_| yard.asked("FileBead").len() == 1);
+        let filed = yard.asked("FileBead");
+        assert_eq!(
+            (filed[0]["project"].as_str(), filed[0]["title"].as_str()),
+            (
+                Some("yardr"),
+                Some(".yardr/roles/builders.md: update the role file")
+            )
+        );
+        assert!(
+            filed[0]["body"]
+                .as_str()
+                .unwrap()
+                .ends_with("````markdown\nBuild it well.\n````")
+        );
+        wait(cx, "the filed line", |cx| {
+            drawn(cx, "context prompt saved bead")
+        });
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        assert_eq!(yard.asked("PutPrompt").len(), 2);
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
     }
 
     /// Served by… in the drawer's Group tab picks a group for the
@@ -27113,7 +27435,8 @@ yardr.dev
 
     /// A group's prompt is edited in place from Build, in a sheet, and saves
     /// as the Line window's does: no change stands on the line and nothing
-    /// is mailed. What Build proposes beside it: a command of several words,
+    /// is mailed; a depot's own role file has the same sheet, and its save
+    /// files a bead. What Build proposes beside it: a command of several words,
     /// and a stage added at a "+", whose name a question under the track
     /// asks for. Each stands on the line marked proposed. Save lays out the
     /// two cards the yardmaster will be asked for, each with its weight line,
@@ -27131,8 +27454,13 @@ yardr.dev
         let mut line = panel_line(&numbered("the check", 12));
         line["result"]["flows"][0]["stages"][3]["route"]["chain"][0]["cmd"] =
             json!("scripts/assemble");
+        // The builders' prompt of the first stage is the depot's own role
+        // file here, which no card carries.
+        line["result"]["flows"][0]["stages"][0]["route"]["chain"][0]["prompt"] =
+            role_file(&numbered("the rule", 10), ROLE_COMMIT);
         yard.answer_for("Line", "depot", "yardr", &line.to_string());
         yard.answer("Mail", "{}");
+        yard.answer("FileBead", &role_bead_filed());
         let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
         let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
@@ -27198,6 +27526,44 @@ yardr.dev
         assert!(!drawn(cx, "build read prompt proposed"));
         assert_eq!(counts(&view, cx), (0, 0));
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+
+        // The builders' prompt, a depot's own role file, has its Edit in the
+        // same sheet. Its save files a bead (`FileBead`) with no unlock and
+        // writes no prompt, and under the prompt's read stands the line that
+        // names the bead. It is no change on the line either.
+        click_on(cx, "build stage new");
+        wait(cx, "the pick", |cx| {
+            view.read_with(cx, |v, _| {
+                v.build_pick
+                    .as_ref()
+                    .is_some_and(|pick| pick.stage == "new")
+            })
+        });
+        unlock_as(&view, cx, true, false);
+        click_on(cx, "build read prompt edit");
+        view.read_with(cx, |v, _| {
+            assert!(matches!(
+                v.stage_edit.as_ref().map(|edit| &edit.at),
+                Some(stagefile::EditAt::RoleFile { owner, found, .. })
+                    if *owner == model::PromptOwner::Group("builders".into())
+                        && found == ".yardr/roles/builders.md"
+            ))
+        });
+        stage_type(
+            &view,
+            cx,
+            &format!("{}- the rule 11\n", numbered("the rule", 10)),
+        );
+        click_on(cx, "build prompt editor save");
+        click_on(cx, "build prompt editor confirm");
+        wait(cx, "the filing", |_| yard.asked("FileBead").len() == 1);
+        wait(cx, "the filed line", |cx| {
+            drawn(cx, "build prompt saved bead")
+        });
+        assert_eq!(yard.asked("PutPrompt").len(), 1);
+        assert_eq!(counts(&view, cx), (0, 0));
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        unlock_as(&view, cx, true, true);
 
         // The script's command of two words: Propose is taken.
         click_on(cx, "build stage merged");

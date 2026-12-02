@@ -606,13 +606,13 @@ than the Line window, and the window is not offered again.
 ### Editing a prompt
 
 A group's prompt and a crew member's have an Edit where the `Line` read
-answers that a card can carry the prompt. That answer decides, not where
+answers that a card can carry the prompt, and on a depot's own role file
+([below](#a-depots-own-role-file)). Otherwise that answer decides, not where
 the prompt's file stands. Where the read says a card cannot carry it, the
-read's reason stands in Edit's place, in the chip's open view. The reasons are a text
-longer than a card shows, a text a card does not show as written, and a
-depot's own relative role file (which is changed in its repository, and
-not here). A prompt file the yard wrote is named by its digest, and a row
-says the digest by its first twelve digits.
+read's reason stands in Edit's place, in the chip's open view. The reasons are
+a text longer than a card shows and a text a card does not show as written. A
+prompt file the yard wrote is named by its digest, and a row says the digest
+by its first twelve digits.
 
 A prompt is edited as a stage file is ([the editor, the review and the
 gate](#the-editor-the-review-and-the-gate)), and it saves in place: no mail
@@ -645,7 +645,8 @@ same source; a depot's own role file is that depot's alone, so another
 depot's file of the same relative path is another file and is not listed.
 The list is made from the `Line` read of every depot the yard serves, which
 the editor asks for once as it opens, with no polling (Cancel and Edit
-again asks again). Until the answers are in it says `reading where this is
+again asks again); a depot's own role file's is made from that depot's line
+alone, which the window holds, so it stands at once and asks for no other. Until the answers are in it says `reading where this is
 used…`, and a depot whose line could not be read is named under the list,
 `other: not read (why)`, while the rest still show. A group that serves a
 stage only behind another rule's first group, in a depot where no chain
@@ -675,13 +676,43 @@ The save is refused where the prompt moved since it was read: a line read
 again that says the prompt is another (another digest, or none) holds Save…
 and Confirm save, with a line saying so and the typed text kept, and a yard
 that refuses the call for the same reason, or for another (a text a card
-would refuse, a depot's own role file), says so in its words in red, in the
+would refuse), says so in its words in red, in the
 editor, with the review and the text as they were. Copy the text out if you
 want it, cancel, and edit again over the text that stands. A yard from before
 the call, which has no `PutPrompt`, says in red `this yard is older than
 saving a prompt in place; update yardr`, with the text kept: there is no mail
 to fall back to. A yard that did not answer may or may not have written the
 prompt, and says so; the editor stays.
+
+#### A depot's own role file
+
+A prompt the `Line` read found in the depot's repository (`source` `depot`,
+at the path it names and the base commit it was read at) is a depot's own role
+file, such as a group's relative `roles/builder.md`, read against each depot.
+No card carries it, and the yard does not write it: pointing the group at a
+copy in the yard would change it for every depot. It has an Edit all the same,
+in the same places and with the same editor, review and list of what reads it.
+Its save writes no prompt. Confirm save files one bead in that depot
+(`FileBead`), titled by the file's path and no other word
+(`.yardr/roles/builder.md: update the role file`, since a title goes into a
+commit), whose body says to replace that file whole with the text below it, in
+a fence; that it was edited in footplate from the file at the commit the line
+read; and, where the file has changed since, to keep both changes and say in
+the note what was merged. A builder commits it, and the text applies once that
+commit has passed review and landed. Nothing changes before then, so no unlock
+is asked and no name typed back, and the review says what the save does in the
+weight's place: `Files a bead in yardr: applies after a builder commits it and
+it lands`. The drawer's foot note says the same in its own words. The prompt
+keeps the text the read gave, which is the text in force, and a line under it
+says `Filed yd-abc in yardr: the new text applies once it lands.`, the bead's
+id a link that opens the bead as a bead's id does in mail. The line stands
+while the line reads the file at the commit the bead was filed from, and goes
+with the next edit; the window does not follow the bead to its landing. A yard
+that refuses the filing says so in its words in red (`not filed: …`), with the
+review and the text as they were, and one that did not answer may or may not
+have filed it, and says so. A directory depot's role file has no commit, and
+nothing lands from a directory depot, so it has no Edit: the read's reason
+stands there.
 
 ### Editing a stage file
 

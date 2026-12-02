@@ -16,6 +16,14 @@
 //! and again in the review, whose it is and every stage and crew member in
 //! every depot that reads the same file (`PromptReach`): the `Line` of each
 //! other depot, which the editor asks for once as it opens.
+//! A prompt that is a depot's own role file is the repository's, which the
+//! yard does not write to: its Edit is the same editor (`EditAt::RoleFile`),
+//! and Confirm save files a bead in that depot with the new text whole
+//! (`FileBead`), for a builder to commit, with no unlock and no name typed
+//! back since nothing changes until that commit has passed review. The
+//! prompt keeps the text the line read, which is the text in force, and a
+//! line under it says which bead was filed and that the new text applies
+//! once it lands.
 //! A stage file of a repository flow is the repository's, which the
 //! yard does not write to: its Edit is the same editor, and the first save
 //! copies all of the depot's repository flows into the yard's store
@@ -51,6 +59,11 @@ const DIFF_CONTEXT: usize = 3;
 const EDITOR_WORDS: &str =
     "Save… shows the change line by line first. Nothing is written until you confirm it there.";
 
+/// The same for a depot's own role file, whose save files a bead and writes
+/// no prompt.
+const ROLE_FILE_EDITOR_WORDS: &str =
+    "Save… shows the change line by line first. Nothing is filed until you confirm it there.";
+
 /// What the editor says of a file that changed under it. The text typed is
 /// over the file that was read, so the yard would refuse it as stale.
 const EDITOR_MOVED: &str = "This stage file changed since you read it, so Save is held. Copy your text if you want it, cancel, and edit again over the text that stands now.";
@@ -77,6 +90,26 @@ const SAVE_WEIGHT: &str = "changes what every future session in this stage reads
 /// with.
 fn prompt_weight(owner: &PromptOwner) -> String {
     format!("changes what every new session of {} reads", owner.name())
+}
+
+/// What the review says a save of a depot's own role file does, where a
+/// prompt's says what it weighs: nothing is written here, a bead is filed in
+/// the depot, and the text applies once a builder's commit of it has landed.
+/// Said as the line stands in the weight's place, with no weighty class: no
+/// gate is passed, since the commit passes review before anything changes.
+fn role_file_weight(depot: &str) -> String {
+    format!("Files a bead in {depot}: applies after a builder commits it and it lands")
+}
+
+/// What the line under a role file says after the bead's id, which it draws as
+/// the link it is: the new text is not in force yet.
+fn filed_after(depot: &str) -> String {
+    format!("in {depot}: the new text applies once it lands.")
+}
+
+/// The line under a role file after a save the yard took, as plain words.
+fn filed_words(bead: &str, depot: &str) -> String {
+    format!("Filed {bead} {}", filed_after(depot))
 }
 
 /// What the yard does with the flows it copied: the confirmation of a copy
@@ -135,7 +168,9 @@ impl StageAt {
 /// What an editor stands over: one stage's file, or one prompt, a group's or
 /// a crew member's. The editor, its review and its gate are the same for
 /// both; what differs is what is written (`PutStageFile` or `PutPrompt`),
-/// what the gate takes back and what the review says the change weighs.
+/// what the gate takes back and what the review says the change weighs. A
+/// prompt that is a depot's own role file is a third, which writes nothing:
+/// its save files a bead.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum EditAt {
     StageFile(StageAt),
@@ -144,6 +179,18 @@ pub(crate) enum EditAt {
     Prompt {
         depot: String,
         owner: PromptOwner,
+    },
+    /// A prompt of `depot`'s line that is the depot's own role file: `found`
+    /// is its path in the depot's repository and `commit` the base commit the
+    /// line read it at, which the bead a save files says the text was edited
+    /// from. `owner` is whose prompt it is, as for `Prompt`: the file may be
+    /// read by a group and by crew members of the depot, and the editor
+    /// stands under the row it was opened from.
+    RoleFile {
+        depot: String,
+        owner: PromptOwner,
+        found: String,
+        commit: String,
     },
 }
 
@@ -155,10 +202,24 @@ impl EditAt {
         }
     }
 
+    /// The editor over `prompt`, which `depot`'s line read for `owner`: a
+    /// role file's where it is the depot's own, a prompt's elsewhere.
+    pub(crate) fn over(depot: &str, owner: &PromptOwner, prompt: &LinePrompt) -> Self {
+        match model::prompt_is_role_file(prompt) {
+            true => EditAt::RoleFile {
+                depot: depot.to_string(),
+                owner: owner.clone(),
+                found: prompt.found.clone(),
+                commit: prompt.commit.clone(),
+            },
+            false => EditAt::prompt(depot, owner),
+        }
+    }
+
     pub(crate) fn depot(&self) -> &str {
         match self {
             EditAt::StageFile(at) => &at.depot,
-            EditAt::Prompt { depot, .. } => depot,
+            EditAt::Prompt { depot, .. } | EditAt::RoleFile { depot, .. } => depot,
         }
     }
 
@@ -166,8 +227,26 @@ impl EditAt {
     pub(crate) fn stage(&self) -> Option<&StageAt> {
         match self {
             EditAt::StageFile(at) => Some(at),
-            EditAt::Prompt { .. } => None,
+            EditAt::Prompt { .. } | EditAt::RoleFile { .. } => None,
         }
+    }
+
+    /// Whose prompt in which depot's line an editor over a prompt stands
+    /// over, whichever kind of prompt it is; none for a stage file's.
+    pub(crate) fn prompt_of(&self) -> Option<(&str, &PromptOwner)> {
+        match self {
+            EditAt::StageFile(_) => None,
+            EditAt::Prompt { depot, owner } | EditAt::RoleFile { depot, owner, .. } => {
+                Some((depot, owner))
+            }
+        }
+    }
+
+    /// Whether a save is held to the weighty gate: the system's unlock, or
+    /// the name typed back. A role file's is not: it files a bead, which
+    /// changes nothing until a builder's commit of it has passed review.
+    fn gated(&self) -> bool {
+        !matches!(self, EditAt::RoleFile { .. })
     }
 
     /// What it is over, in the window's words: `the stage file of review`,
@@ -175,7 +254,7 @@ impl EditAt {
     fn words(&self) -> String {
         match self {
             EditAt::StageFile(at) => format!("the stage file of {}", at.stage),
-            EditAt::Prompt { owner, .. } => {
+            EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
                 format!("the prompt of {} {}", owner.kind(), owner.name())
             }
         }
@@ -186,7 +265,7 @@ impl EditAt {
     fn typeback_name(&self) -> &str {
         match self {
             EditAt::StageFile(at) => &at.stage,
-            EditAt::Prompt { owner, .. } => owner.name(),
+            EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => owner.name(),
         }
     }
 }
@@ -332,6 +411,9 @@ pub(crate) struct StageSaved {
     /// The yard's warning of the file saved, which the line says in warn;
     /// a prompt has none.
     pub(crate) warning: String,
+    /// The bead a role file's save filed, whose id the line draws as a
+    /// link: the save wrote nothing but that bead.
+    pub(crate) bead: Option<String>,
 }
 
 /// A flow this window made by copying its depot's repository flows, from the
@@ -534,11 +616,12 @@ impl Footplate {
             .filter(|edit| edit.at.stage() == Some(at))
     }
 
-    /// The editor, while it stands over `owner`'s prompt in `depot`'s line.
+    /// The editor, while it stands over `owner`'s prompt in `depot`'s line,
+    /// a role file's as well as any other's.
     pub(crate) fn prompt_edit_at(&self, depot: &str, owner: &PromptOwner) -> Option<&StageEdit> {
-        self.stage_edit.as_ref().filter(|edit| {
-            matches!(&edit.at, EditAt::Prompt { depot: at, owner: whose } if at == depot && whose == owner)
-        })
+        self.stage_edit
+            .as_ref()
+            .filter(|edit| edit.at.prompt_of() == Some((depot, owner)))
     }
 
     /// Whether the focus is in a field of the stage file's editor or of the
@@ -607,6 +690,7 @@ impl Footplate {
                 digest,
                 words: saved_words(true, &warning),
                 warning,
+                bead: None,
             });
             let (focus, handle) = (self.focus.clone(), self.handle);
             cx.defer(move |cx| {
@@ -686,7 +770,11 @@ impl Footplate {
             EditAt::StageFile(at) => {
                 model::line_stage_file_moved(&edit.over_digest, self.stage_read(at))
             }
-            EditAt::Prompt { owner, .. } => {
+            // A role file has no digest to move: the yard sends none, and
+            // the bead a save files tells the builder to keep both changes
+            // of a file that changed since its commit. Only a prompt gone
+            // from the line holds the save.
+            EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
                 model::line_prompt_moved(&edit.over_digest, model::line_prompt_of(line, owner))
             }
         }
@@ -725,7 +813,9 @@ impl Footplate {
     /// Opens the editor over `owner`'s prompt in `depot`'s line, as the read
     /// named it: the text that stands in the field, the focus in it, and the
     /// prompt's digest as the digest a save is held to. Opened as the stage
-    /// file's is: one editor at a time, whichever it is over.
+    /// file's is: one editor at a time, whichever it is over. Over a depot's
+    /// own role file it is the role file's editor (`EditAt::over`), whose
+    /// save files a bead and holds no digest.
     pub(crate) fn edit_prompt(
         &mut self,
         depot: &str,
@@ -734,7 +824,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = EditAt::prompt(depot, owner);
+        let at = EditAt::over(depot, owner, over);
         let (digest, text) = (over.digest.clone(), over.text.clone());
         self.open_editor(at, digest, text.clone(), text, false, window, cx);
     }
@@ -785,9 +875,15 @@ impl Footplate {
             false => (StageStep::Edit, Reviewed::default()),
         };
         // A prompt is one file wherever it is read: the other depots' lines
-        // are asked for now, once, to say where.
+        // are asked for now, once, to say where. A depot's own role file is
+        // that depot's alone (`model::prompt_uses`), so no other depot's line
+        // can add a use of it and none is asked for.
         let reach = match &at {
             EditAt::Prompt { depot, .. } => Some(self.read_reach(depot, field.entity_id(), cx)),
+            EditAt::RoleFile { .. } => Some(PromptReach {
+                reads: Vec::new(),
+                all: false,
+            }),
             EditAt::StageFile(_) => None,
         };
         self.stage_edit = Some(StageEdit {
@@ -893,15 +989,18 @@ impl Footplate {
     fn show_stage_review(&self, at: &EditAt) {
         let stands = self.context.as_ref().is_some_and(|open| match at {
             EditAt::StageFile(at) => open.stands_on(&at.depot, &at.flow, &at.flow_type, &at.stage),
-            EditAt::Prompt { depot, owner } => match (&open.subject, owner) {
-                (model::ContextSubject::Stage { depot: on, .. }, PromptOwner::Group(_)) => {
-                    on == depot
+            EditAt::Prompt { depot, owner } | EditAt::RoleFile { depot, owner, .. } => {
+                match (&open.subject, owner) {
+                    (model::ContextSubject::Stage { depot: on, .. }, PromptOwner::Group(_)) => {
+                        on == depot
+                    }
+                    (
+                        model::ContextSubject::Crew { depot: on, member },
+                        PromptOwner::Crew(whose),
+                    ) => on == depot && member == whose,
+                    _ => false,
                 }
-                (model::ContextSubject::Crew { depot: on, member }, PromptOwner::Crew(whose)) => {
-                    on == depot && member == whose
-                }
-                _ => false,
-            },
+            }
         });
         if stands {
             self.context_scroll.scroll_to_bottom();
@@ -910,15 +1009,16 @@ impl Footplate {
 
     /// Puts the focus where the step is typed: in the field while the text
     /// is edited, in the stage's name where the review takes it back, and
-    /// in the window otherwise.
+    /// in the window otherwise (where an unlock stands, and in a role file's
+    /// review, which has no gate).
     fn focus_stage_step(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.stage_edit.as_ref() else {
             return;
         };
-        match (edit.step, self.unlock_available()) {
+        match (edit.step, edit.at.gated() && !self.unlock_available()) {
             (StageStep::Edit, _) => window.focus(&edit.field.focus_handle(cx)),
-            (StageStep::Review, false) => window.focus(&edit.typeback.focus_handle(cx)),
-            (StageStep::Review, true) => window.focus(&self.focus.clone()),
+            (StageStep::Review, true) => window.focus(&edit.typeback.focus_handle(cx)),
+            (StageStep::Review, false) => window.focus(&self.focus.clone()),
         }
     }
 
@@ -982,7 +1082,10 @@ impl Footplate {
     /// line again; one it refused, or that got no answer, leaves the editor
     /// with the text and the yard's words. On a repository flow the one
     /// gate is for two writes: the copy of the depot's repository flows
-    /// first, then the save over the copy (`copy_then_put_in`).
+    /// first, then the save over the copy (`copy_then_put_in`). A depot's own
+    /// role file passes no gate and has no name to type back: its save files
+    /// a bead, which changes nothing until a builder's commit of it has passed
+    /// review (`file_role_file_in`).
     pub(crate) fn confirm_stage_edit(&mut self, cx: &mut Context<Self>) {
         if self.reconnecting() {
             return;
@@ -1018,11 +1121,14 @@ impl Footplate {
             return;
         }
         let copies = self.edit_copies_first(&edit.at);
-        let typed_back = !self.unlock_available();
+        let gated = edit.at.gated();
+        let typed_back = gated && !self.unlock_available();
         if typed_back && edit.typeback.read(cx).text().trim() != edit.at.typeback_name() {
             let said = match &edit.at {
                 EditAt::StageFile(at) => typeback_stage_mismatch(&at.stage, copies),
-                EditAt::Prompt { owner, .. } => typeback_prompt_mismatch(owner),
+                EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
+                    typeback_prompt_mismatch(owner)
+                }
             };
             if let Some(edit) = self.stage_edit.as_mut() {
                 edit.said = Some(said);
@@ -1046,6 +1152,8 @@ impl Footplate {
             EditAt::Prompt { owner, .. } => {
                 unlock::prompt_reason(owner.kind(), owner.name(), &self.yard)
             }
+            // No gate stands before a role file's save: none is worded.
+            EditAt::RoleFile { .. } => String::new(),
         };
         let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| match at {
             EditAt::StageFile(at) => match copies {
@@ -1059,17 +1167,26 @@ impl Footplate {
             EditAt::Prompt { depot, owner } => {
                 this.put_prompt_in(session, depot, owner, over_digest, proposed, editor, cx)
             }
+            EditAt::RoleFile {
+                depot,
+                owner,
+                found,
+                commit,
+            } => this.file_role_file_in(session, depot, owner, found, commit, proposed, editor, cx),
         };
-        match typed_back {
+        match (gated, typed_back) {
+            // A bead is filed with no gate: the builder's commit passes
+            // review before any text applies.
+            (false, _) => go(self, session, cx),
             // The name is used up: each weighty change asks again, as the
             // system's unlock does.
-            true => {
+            (true, true) => {
                 typeback.update(cx, |field, cx| field.set_text("", cx));
                 go(self, session, cx);
             }
             // The system's unlock first: its cancel sends nothing, and the
             // review stands as it was for another try.
-            false => self.unlock_then(session, reason, cx, go, move |this, session, cx| {
+            (true, false) => self.unlock_then(session, reason, cx, go, move |this, session, cx| {
                 if session == this.session
                     && let Some(edit) = this.stage_edit.as_mut()
                     && edit.field.entity_id() == editor
@@ -1201,6 +1318,7 @@ impl Footplate {
                             words: saved_words(copied, &file.warning),
                             warning: file.warning,
                             at: EditAt::StageFile(at.clone()),
+                            bead: None,
                         });
                         // The line as the yard holds it now: the file, its
                         // digest, the text it replaced and its warning.
@@ -1291,6 +1409,7 @@ impl Footplate {
                             digest: prompt.digest,
                             words: saved_prompt_words(&prompt.prior_path),
                             warning: String::new(),
+                            bead: None,
                         });
                         // The line as the yard holds it now: the prompt, its
                         // digest and the file it is read from.
@@ -1306,6 +1425,84 @@ impl Footplate {
                         cx.notify();
                     }
                 }
+            },
+        );
+    }
+
+    /// Files the bead that carries a depot's own role file's new text: the
+    /// call is `FileBead` in the depot, titled by the file's path and bodied
+    /// as `model::role_file_body` says, for a builder to commit; nothing is
+    /// written to the yard's prompt, which the yard would refuse. The yard
+    /// answers the bead filed: the editor closes, the prompt keeps the text
+    /// the line read, which is the text in force, and the line under it
+    /// says which bead was filed and that the new text applies once it
+    /// lands. The line is not read again, since nothing the yard holds of
+    /// the prompt changed. One the yard refuses, or that got no answer (which
+    /// may have filed it, as the words say), leaves the editor open with the
+    /// text and the yard's words.
+    #[allow(clippy::too_many_arguments)]
+    fn file_role_file_in(
+        &mut self,
+        session: u64,
+        depot: String,
+        owner: PromptOwner,
+        found: String,
+        commit: String,
+        proposed: String,
+        editor: gpui::EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let title = model::role_file_title(&found);
+        let body = model::role_file_body(&found, &commit, &proposed);
+        let project = depot.clone();
+        self.ask_in(
+            session,
+            cx,
+            move |client, me| client.file_bead(&title, &body, &project, me),
+            move |this, filed, cx| {
+                // A yard that is not open any more shows nothing of this.
+                if this.session != session {
+                    return;
+                }
+                let mine = |this: &Self| {
+                    this.stage_edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.field.entity_id() == editor)
+                };
+                match filed {
+                    Ok(bead) => {
+                        if mine(this) {
+                            this.stage_edit = None;
+                            // The field held the focus and is not drawn any
+                            // more: esc is the window's.
+                            let (focus, handle) = (this.focus.clone(), this.handle);
+                            cx.defer(move |cx| {
+                                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                            });
+                        }
+                        this.stage_saved = Some(StageSaved {
+                            words: filed_words(&bead.id, &depot),
+                            at: EditAt::RoleFile {
+                                depot,
+                                owner,
+                                found,
+                                commit,
+                            },
+                            digest: String::new(),
+                            warning: String::new(),
+                            bead: Some(bead.id),
+                        });
+                    }
+                    Err(err) => {
+                        if mine(this)
+                            && let Some(edit) = this.stage_edit.as_mut()
+                        {
+                            edit.sending = false;
+                            edit.said = Some(failed_words("filed", &err));
+                        }
+                    }
+                }
+                cx.notify();
             },
         );
     }
@@ -2108,14 +2305,8 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        self.stage_editor(
-            &EditAt::prompt(depot, owner),
-            selector,
-            drawer,
-            false,
-            palette,
-            cx,
-        )
+        let at = self.prompt_edit_at(depot, owner)?.at.clone();
+        self.stage_editor(&at, selector, drawer, false, palette, cx)
     }
 
     /// The prompt's editor for Build's sheet, as `stage_file_sheet` is the
@@ -2128,22 +2319,21 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        self.stage_editor(
-            &EditAt::prompt(depot, owner),
-            selector,
-            true,
-            true,
-            palette,
-            cx,
-        )
+        let at = self.prompt_edit_at(depot, owner)?.at.clone();
+        self.stage_editor(&at, selector, true, true, palette, cx)
     }
 
     /// What stands under a prompt after a save the yard took, while the
     /// prompt still reads as the one that was saved (its digest is the one
     /// the yard answered): that it went, where the text it replaced is kept,
     /// the way back and that a session already running keeps the prompt it
-    /// started with. None where no save stands or the prompt has changed
-    /// since.
+    /// started with. After a depot's own role file's save it is the bead that
+    /// was filed instead, its id a link that opens the bead, and that the new
+    /// text applies once it lands: the prompt still reads as the text in
+    /// force, and the line stands while the line reads it at the commit the
+    /// bead was filed from. None where no save stands or the prompt has
+    /// changed since.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prompt_saved(
         &self,
         depot: &str,
@@ -2152,17 +2342,67 @@ impl Footplate {
         selector: &str,
         drawer: bool,
         palette: Palette,
+        cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let saved = self.stage_saved.as_ref().filter(|saved| {
-            matches!(&saved.at, EditAt::Prompt { depot: at, owner: whose } if at == depot && whose == owner)
-                && saved.digest == prompt.digest
+        let saved = self.stage_saved.as_ref().filter(|saved| match &saved.at {
+            EditAt::Prompt {
+                depot: at,
+                owner: whose,
+            } => at == depot && whose == owner && saved.digest == prompt.digest,
+            EditAt::RoleFile {
+                depot: at,
+                owner: whose,
+                found,
+                commit,
+            } => {
+                at == depot
+                    && whose == owner
+                    && *found == prompt.found
+                    && *commit == prompt.commit
+                    && model::prompt_is_role_file(prompt)
+            }
+            EditAt::StageFile(_) => false,
         })?;
-        Some(Self::stage_words(
-            saved.words.clone(),
-            format!("{selector} saved"),
-            palette.faint,
-            drawer,
-        ))
+        let selector = format!("{selector} saved");
+        let Some(bead) = saved.bead.as_ref() else {
+            return Some(Self::stage_words(
+                saved.words.clone(),
+                selector,
+                palette.faint,
+                drawer,
+            ));
+        };
+        // The id stands as a bead's does in mail: in the code face on the
+        // code ground, in the link colour, and pressed it opens the bead.
+        let opens = bead.clone();
+        let link = Self::code_chip(bead.clone(), format!("{selector} bead"), palette, cx)
+            .text_color(palette.link)
+            .id(SharedString::from(format!("{selector} bead")))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_reference(
+                    select::RefTarget::Bead {
+                        bead: opens.clone(),
+                    },
+                    window,
+                    cx,
+                )
+            }));
+        let line = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_x_1()
+            .text_color(palette.faint)
+            .debug_selector(move || selector.clone())
+            .child("Filed")
+            .child(link)
+            .child(filed_after(depot));
+        Some(match drawer {
+            true => line.text_size(rems(TYPE_META)),
+            false => line.text_sm(),
+        })
     }
 
     /// The editor of the entries above: `grows` is whether it stands in a
@@ -2203,7 +2443,7 @@ impl Footplate {
             StageStep::Edit => {
                 let thing = match at {
                     EditAt::StageFile(_) => "file",
-                    EditAt::Prompt { .. } => "prompt",
+                    EditAt::Prompt { .. } | EditAt::RoleFile { .. } => "prompt",
                 };
                 let over = match edit.over_digest.as_str() {
                     STAGE_FILE_NONE => "No file stands for this stage yet.".to_string(),
@@ -2243,7 +2483,10 @@ impl Footplate {
                         move || selector.clone()
                     }))
                     .child(Self::stage_words(
-                        format!("{over} {EDITOR_WORDS}"),
+                        match at.gated() {
+                            true => format!("{over} {EDITOR_WORDS}"),
+                            false => format!("{over} {ROLE_FILE_EDITOR_WORDS}"),
+                        },
                         format!("{selector} words"),
                         palette.faint,
                         drawer,
@@ -2300,12 +2543,18 @@ impl Footplate {
                         drawer,
                     ));
                 }
+                // A role file's line stands in the weight's place and says
+                // what the save does, with no weighty class: a bead is
+                // filed, and no gate stands before it.
                 let weight = match at {
-                    EditAt::StageFile(_) => SAVE_WEIGHT.to_string(),
-                    EditAt::Prompt { owner, .. } => prompt_weight(owner),
+                    EditAt::StageFile(_) => model::weight_line("code", SAVE_WEIGHT),
+                    EditAt::Prompt { owner, .. } => {
+                        model::weight_line("code", &prompt_weight(owner))
+                    }
+                    EditAt::RoleFile { depot, .. } => role_file_weight(depot),
                 };
                 editor = editor.child(Self::stage_words(
-                    model::weight_line("code", &weight),
+                    weight,
                     format!("{selector} review weight"),
                     palette.text_accent,
                     drawer,
@@ -2329,10 +2578,12 @@ impl Footplate {
                 ) {
                     editor = editor.child(reach);
                 }
-                if !self.unlock_available() {
+                if at.gated() && !self.unlock_available() {
                     let line = match at {
                         EditAt::StageFile(at) => typeback_stage_line(&at.stage, copies),
-                        EditAt::Prompt { owner, .. } => typeback_prompt_line(owner),
+                        EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
+                            typeback_prompt_line(owner)
+                        }
                     };
                     editor = editor.child(self.stage_typeback(
                         &edit.typeback,
@@ -2370,7 +2621,7 @@ impl Footplate {
             editor = editor.child(Self::stage_words(
                 match at {
                     EditAt::StageFile(_) => EDITOR_MOVED,
-                    EditAt::Prompt { .. } => PROMPT_MOVED,
+                    EditAt::Prompt { .. } | EditAt::RoleFile { .. } => PROMPT_MOVED,
                 },
                 format!("{selector} moved"),
                 palette.faint,
@@ -2405,9 +2656,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let EditAt::Prompt { depot, owner } = &edit.at else {
-            return None;
-        };
+        let (depot, owner) = edit.at.prompt_of()?;
         let reach = edit.reach.as_ref()?;
         let line = self
             .model
@@ -2433,7 +2682,7 @@ impl Footplate {
             )));
         };
         if let Some(prompt) = model::line_prompt_of(line, owner) {
-            let mut reads = vec![(depot.as_str(), line)];
+            let mut reads = vec![(depot, line)];
             reads.extend(reach.reads.iter().filter_map(|(name, read)| match read {
                 DepotRead::Read(line) => Some((name.as_str(), line)),
                 _ => None,
@@ -2617,6 +2866,60 @@ mod tests {
         });
         assert_eq!(file.typeback_name(), "review");
         assert_eq!(file.words(), "the stage file of review");
+        // A prompt that is a depot's own role file has the role file's
+        // editor, over the prompt of its owner and the commit the line read
+        // it at, and is held to no gate; the prompt a directory depot reads
+        // (no commit) and any other has the prompt's. Where a prompt's
+        // review says what it weighs, the role file's says it files a bead,
+        // and the line after names the bead.
+        let read = LinePrompt {
+            path: "roles/builders.md".into(),
+            source: "depot".into(),
+            found: ".yardr/roles/builders.md".into(),
+            commit: "9f1c2ab".into(),
+            ..Default::default()
+        };
+        let role = EditAt::over("yardr", &group, &read);
+        assert_eq!(
+            role,
+            EditAt::RoleFile {
+                depot: "yardr".into(),
+                owner: group.clone(),
+                found: ".yardr/roles/builders.md".into(),
+                commit: "9f1c2ab".into(),
+            }
+        );
+        let dir = LinePrompt {
+            commit: String::new(),
+            ..read.clone()
+        };
+        assert_eq!(EditAt::over("yardr", &group, &dir), at);
+        assert_eq!(
+            (role.depot(), role.prompt_of(), role.stage()),
+            ("yardr", Some(("yardr", &group)), None)
+        );
+        assert_eq!(at.prompt_of(), Some(("yardr", &group)));
+        assert_eq!(file.prompt_of(), None);
+        assert!(at.gated() && file.gated() && !role.gated());
+        assert_eq!(role.words(), "the prompt of group builders");
+        assert_eq!(
+            role_file_weight("yardr"),
+            "Files a bead in yardr: applies after a builder commits it and it lands"
+        );
+        assert_eq!(
+            filed_words("yd-role", "yardr"),
+            "Filed yd-role in yardr: the new text applies once it lands."
+        );
+        assert_eq!(
+            failed_words(
+                "filed",
+                &Error::Refused {
+                    code: "error".into(),
+                    message: "no such project".into()
+                }
+            ),
+            "not filed: no such project"
+        );
         // A save names the file the old text is kept in, with the digest in
         // its name said short, and that one more Edit with it is the way
         // back; a session already running keeps what it started with.

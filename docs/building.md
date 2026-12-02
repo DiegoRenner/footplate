@@ -442,7 +442,14 @@ read, `Used by: 3 stages in 2 depots` with a row for each, from yardr's line
 and footplate's, the yard's other depot, whose muse builders read the same
 file on two stages), `line-prompt-review` (that window with a change typed in
 it and Save… pressed: the review with the change line by line, the prompt's
-weight and the same list under it), `line-picker` (that window on a yard-wide rule's stage, with
+weight and the same list under it), `line-role-review` (that window where the
+builders' prompt is the depot's own role file, which no card carries, at its
+review: the change line by line, in the weight's place `Files a bead in yardr:
+applies after a builder commits it and it lands`, the list of what reads the
+file, and no unlock or name to type back), `line-role-filed` (the same with
+Confirm save pressed against a yard that files the bead: the editor gone, the
+prompt's chip open with the text that stands, and under it `Filed yd-role in
+yardr: the new text applies once it lands.` with the bead's id as a link), `line-picker` (that window on a yard-wide rule's stage, with
 its serving picker under the Rule line, a group marked with Send live, and the route change the stream
 gave its Last change line), `line-refused` (that window
 with a stage removal refused where a bead stands in the stage), `line-pack` (that window on a line's flow, at its

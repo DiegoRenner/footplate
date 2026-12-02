@@ -259,6 +259,8 @@ pub const STATES: &[&str] = &[
     "line-window",
     "line-prompt-edit",
     "line-prompt-review",
+    "line-role-review",
+    "line-role-filed",
     "line-picker",
     "line-refused",
     "line-pack",
@@ -1964,6 +1966,8 @@ fn populate(yard: &Yard, state: &str) {
             "line-window"
                 | "line-prompt-edit"
                 | "line-prompt-review"
+                | "line-role-review"
+                | "line-role-filed"
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
@@ -1983,11 +1987,7 @@ fn populate(yard: &Yard, state: &str) {
             let managed_new = "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit;\n- a note on the bead says what changed and what was verified.\n\nOutcomes: `done` → review · `question` → decide\n\n## Ask\n";
             let managed_prior = "A builder implements the bead here, on branch `yard/<bead>`.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit.\n\nOutcomes: `done` → review · `question` → decide\n";
             let repo_new = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → build\n";
-            yard.answer_for(
-                "Line",
-                "depot",
-                "yardr",
-                &json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+            let mut line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
                     {"name": "default", "type": "", "source": "store", "stages": [
                         {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
                          "route": {"id": "r-1", "scope": "this depot's own",
@@ -2035,9 +2035,30 @@ fn populate(yard: &Yard, state: &str) {
                 ], "crew": [{"name": "yardmaster", "prompt": {"path": "/home/jo/.yardr/roles/yardmaster.md",
                               "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
                               "text": "Mind the yard.\n", "carriable": true}},
-                            {"name": "signalman"}]}})
-                .to_string(),
-            );
+                            {"name": "signalman"}]}});
+            // The role file shots read the builders' prompt as the depot's own
+            // role file, which the yard finds in the depot's repository at a
+            // commit and which no card carries; the filed shot has the yard
+            // answer the bead the window files for it.
+            if matches!(state, "line-role-review" | "line-role-filed") {
+                line["result"]["flows"][0]["stages"][0]["route"]["chain"][0]["prompt"] = json!({
+                    "path": "roles/builders.md", "source": "depot",
+                    "found": ".yardr/roles/builders.md",
+                    "commit": "9f1c2ab5d0e3a41b7c6d8e9f0a1b2c3d4e5f6071",
+                    "text": "Build the thing.\nRun the depot's test command before handing on.\n",
+                    "carriable": false,
+                    "why": "it is a relative path, read against each depot"});
+                yard.answer(
+                    "FileBead",
+                    &json!({"result": {"id": "yd-role",
+                        "title": ".yardr/roles/builders.md: update the role file",
+                        "type": "task", "stage": "new", "status": "open", "priority": 2,
+                        "depot": "yardr", "labels": [], "created_by": "jo",
+                        "originator": "jo"}})
+                    .to_string(),
+                );
+            }
+            yard.answer_for("Line", "depot", "yardr", &line.to_string());
         }
         // The editor of the builders' prompt says where else that file is
         // read, from the line of each other depot the yard serves: the
@@ -7451,6 +7472,31 @@ mod tests {
                         ".yardr/flows/default/new.md",
                         "{state}"
                     );
+                }
+                "line-role-review" | "line-role-filed" => {
+                    // The builders' prompt of the first stage is the depot's
+                    // own role file: a relative path found in the repository
+                    // at a commit, which no card carries and which the
+                    // window edits all the same, and the yard answers the
+                    // bead its save files.
+                    let line = yard.client().line("yardr").unwrap();
+                    let prompt = line.flows[0].stages[0].route.as_ref().unwrap().chain[0]
+                        .prompt
+                        .as_ref()
+                        .unwrap();
+                    assert!(!prompt.carriable, "{state}");
+                    assert!(crate::model::prompt_is_role_file(prompt), "{state}");
+                    assert_eq!(prompt.found, ".yardr/roles/builders.md", "{state}");
+                    assert_eq!(
+                        prompt.text,
+                        "Build the thing.\nRun the depot's test command before handing on.\n",
+                        "{state}"
+                    );
+                    let bead = yard
+                        .client()
+                        .file_bead("title", "body", "yardr", "jo")
+                        .unwrap();
+                    assert_eq!((bead.id.as_str(), bead.stage.as_str()), ("yd-role", "new"));
                 }
                 "line-stage-copied"
                 | "line-stage-drift"
