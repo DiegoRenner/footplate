@@ -1841,6 +1841,37 @@ impl Footplate {
                 {
                     self.toggle_voice(cx);
                 }
+                // The draft-over-edge shot poses what a send leaves when the
+                // edge would not carry a whole file: a screenshot of about
+                // 3 MB attached to the yardmaster's draft, taken off it as
+                // `send` takes the files, and put back as `unsent` puts them,
+                // marked with the words `model::over_edge` gives, the line
+                // holding what was typed. Once, as the yard is opened. The
+                // way to those words through the edge is the tests' of
+                // `rail::post`. A debug build's alone, as above, and a unix
+                // one's.
+                #[cfg(all(debug_assertions, unix))]
+                if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("draft-over-edge") {
+                    let to = "yardmaster";
+                    let bytes = crate::shot::screenshot();
+                    let why = crate::model::over_edge(bytes.len());
+                    let found = draft::Found {
+                        name: "screenshot.png".to_string(),
+                        size: bytes.len() as u64,
+                        bytes,
+                        refused: None,
+                    };
+                    let id = self.attach(to, found, cx);
+                    let files = self.drafts.take(to);
+                    let yard = self.yard.clone();
+                    let unsent = Unsent {
+                        text: "Here is the screen where the build stops.".to_string(),
+                        files,
+                        at: Some(id),
+                        why,
+                    };
+                    self.unsent(&yard, to, to, unsent, cx);
+                }
                 // The yard answers: what a start could not start is
                 // healed, whatever turn of the follower this is.
                 self.switch_troubles = Vec::new();

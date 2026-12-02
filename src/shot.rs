@@ -56,7 +56,10 @@ use crate::yard::Env;
 /// in the composer, the button saying Send, the yards with a
 /// far yard's rename form open in its card, a running
 /// yard whose server is then stopped, shot reconnecting with a draft in
-/// the composer, its Send held, an open card whose note carries a page, an image and a file, that
+/// the composer, its Send held, the same conversation with a screenshot of
+/// about 3 MB on its draft, posed as a send leaves it that a hosted yard from
+/// before the parts could not take through the edge: the attachment marked,
+/// and the reason in plain words over the line and in the notice, an open card whose note carries a page, an image and a file, that
 /// card on a yard with no web view set, its note carrying one page, with the sentence on its
 /// row, and several pages, with the sentence once under them, a
 /// mail with a page and an image, that mail's image open full size over
@@ -229,6 +232,7 @@ pub const STATES: &[&str] = &[
     "voice-ready",
     "voice-draft",
     "reconnecting",
+    "draft-over-edge",
     "page",
     "page-unset",
     "page-unset-many",
@@ -371,6 +375,16 @@ pub(crate) const IMAGE_OPEN: (&str, u64) = (IMAGE_HASH, IMAGE.len() as u64);
 /// been. The picture stands at the same place in the thread at any window
 /// size the shots take, since the thread lays out from its top left.
 pub(crate) const IMAGE_MENU_AT: (f32, f32) = (600., 360.);
+
+/// What the `draft-over-edge` state attaches: the shot page's picture, which
+/// the draft draws small, with bytes after its end to 3 MB, the size of a
+/// screenshot of a whole screen. A yard from before the parts takes it only
+/// whole, and the edge carries no call that large.
+pub(crate) fn screenshot() -> Vec<u8> {
+    let mut bytes = IMAGE.to_vec();
+    bytes.resize(3_000_000, 0);
+    bytes
+}
 
 /// The screen the `screen` state opens with: a real Claude Code pane,
 /// captured with the `SessionScreen` form, served as the call's answer.
@@ -2049,9 +2063,10 @@ fn populate(yard: &Yard, state: &str) {
         // yard's refusal that the screen is read on its machine, the
         // refused screen's, whose card opens over it with the
         // yard's long refusal in red, the wide screen's, whose card
-        // opens over it on a pane wider than the window, and the voice
+        // opens over it on a pane wider than the window, the voice
         // shots', the first of which taps the Voice button once the yard
-        // is read.
+        // is read, and the draft-over-edge shot's, whose window poses the
+        // draft that a screenshot the edge would not carry is marked on.
         "yardmaster"
         | "far"
         | "settings"
@@ -2071,6 +2086,7 @@ fn populate(yard: &Yard, state: &str) {
         | "voice-ready"
         | "voice-draft"
         | "reconnecting"
+        | "draft-over-edge"
         | "answered"
         | "signedout"
         | "away"
@@ -5677,6 +5693,7 @@ mod tests {
                 | "voice-ready"
                 | "voice-draft"
                 | "reconnecting"
+                | "draft-over-edge"
                 | "answered"
                 | "signedout"
                 | "away"
@@ -5715,6 +5732,18 @@ mod tests {
                         assert_eq!(preview.telemetry, "off", "{state}");
                         assert!(preview.request.is_none(), "{state}");
                         assert!(!loaded.telemetry_unserved, "{state}");
+                    }
+                    // The screenshot the draft is posed with is one a send
+                    // makes parts of for a yard that takes them, and whole
+                    // it is a call past the 1 MiB the edge carries: its
+                    // reason is the edge's, naming 2.9 MiB, and its tile
+                    // still draws the picture.
+                    if *state == "draft-over-edge" {
+                        let bytes = screenshot();
+                        assert!(bytes.len() > crate::api::BLOB_PART_BYTES, "{state}");
+                        assert!(bytes.len().div_ceil(3) * 4 > 1 << 20, "{state}");
+                        assert_eq!(crate::model::size(bytes.len() as u64), "2.9 MiB", "{state}");
+                        assert!(crate::model::image_type(&bytes).is_some(), "{state}");
                     }
                 }
                 "arrivals" | "departures" | "arrival" | "flow" => {

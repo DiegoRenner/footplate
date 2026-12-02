@@ -402,6 +402,12 @@ Send with a line typed in the composer),
 `settings-yards-rename` (the yards with the far yard's rename form open
 in its card), `reconnecting` (a running yard whose
 server is then stopped, with a draft in the composer, its Send held),
+`draft-over-edge` (the yardmaster's conversation with a screenshot of
+about 3 MB on its draft, posed as a send leaves it that the edge would not
+carry whole, to a yard from before the parts: the attachment pale in the
+warning's frame, the reason in plain words under it and in the notice over
+the composer, and the line holding what was typed; `SHOT_SIZE=624x800`
+shoots it where the sentence wraps),
 `refusal` (the first screen's way to a yard at an address, with a
 pairing's http address refused under its fields), `undelivered` (the conversation with one of
 a linked yard whose mail was refused over the hour), `answered` (the

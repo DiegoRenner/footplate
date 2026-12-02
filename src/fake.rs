@@ -481,6 +481,23 @@ impl Yard {
             .insert((method.into(), arg.into(), is.into()), reply);
     }
 
+    /// What the yard answers to a file of `size` bytes put in parts of
+    /// `part` bytes, as `PutBlobPart` answers: each part by its offset, with
+    /// how many bytes the yard then holds, and the last with the file as
+    /// `PutBlob` answers it, `blob` (the JSON of that answer). A part at
+    /// any other offset is unscripted, and says no such method.
+    pub fn answer_parts(&self, size: usize, part: usize, blob: &str) {
+        for at in (0..size).step_by(part) {
+            let held = size.min(at + part);
+            let mut result = serde_json::json!({ "received": held });
+            if held == size {
+                result["blob"] = serde_json::from_str(blob).unwrap();
+            }
+            let body = serde_json::json!({ "result": result }).to_string();
+            self.answer_for("PutBlobPart", "offset", &at.to_string(), &body);
+        }
+    }
+
     /// The held messages of a mapping card, as `IdentityHeldPayloads`
     /// serves them: to `actor` alone, the person the card asks. Any other
     /// caller is told what the listener tells one that is not the operator,
@@ -1937,6 +1954,10 @@ pub const KRATOS_HANDLE: &str = "jo";
 #[cfg(any(test, debug_assertions))]
 const KRATOS_FLOW: &str = "test-flow-id";
 
+/// The most of a call's body the edge reads: the router's `maxDeviceBody`.
+#[cfg(any(test, debug_assertions))]
+const EDGE_CALL_MAX: usize = 1 << 20;
+
 /// What the edge answers a session it does not know: its own 401, naming
 /// the edge, carrying `X-Edge-Refusal: session`. The yard's own 401 it
 /// passes through byte for byte, adding nothing.
@@ -2022,7 +2043,8 @@ const GATEWAY_REFUSAL: &str =
 /// A stand-in for the hosted edge in front of a yard at its listener: it
 /// checks `X-Edge-Token` as the router checks the Kratos session, proxies
 /// a known session to the yard with the credential stripped, and refuses
-/// any other with the edge's own 401, reaching no yard. Where the edge
+/// any other with the edge's own 401, reaching no yard. A body past 1 MiB it
+/// answers 413 as the router does, reaching no yard either. Where the edge
 /// refuses every request it answers its own 403, 503, 504 or 429 past the
 /// session check, and a path
 /// it is told to turn away it answers with the web gateway's 401 (a hosted
@@ -2371,6 +2393,20 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
         .is_some_and(|token| shared.sessions.lock().unwrap().contains(token));
     if !known {
         return refuse_session(&mut conn);
+    }
+    // The router reads a call to 1 MiB and no further (its readBody): a
+    // larger one is answered 413 in the edge's words and reaches no yard, so
+    // a file that a whole `PutBlob` would carry past it must go in parts.
+    // The body was read whole above, as a client that is still writing it
+    // would otherwise be cut off mid-write.
+    if body.len() > EDGE_CALL_MAX {
+        let body = "{\"error\":\"edge: the call is larger than 1 MiB\"}\n";
+        write!(
+            conn,
+            "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )?;
+        return conn.flush();
     }
     // Past the session check, the edge's own refusal where one stands
     // in: 403 with no header, 503 with away, 504 with none, 429 with

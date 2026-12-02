@@ -193,6 +193,17 @@ pub(crate) struct UnsentNote {
     pub(crate) lost: bool,
 }
 
+/// Why a file did not reach the yard, in the words the draft marks it with:
+/// the yard's own, or, for a whole file that the edge would not carry (a
+/// yard from before `PutBlobPart`), footplate's, which name the file's size.
+fn put_refused(err: &api::Error, bytes: usize) -> String {
+    if err.too_large() {
+        model::over_edge(bytes)
+    } else {
+        err.to_string()
+    }
+}
+
 /// Sends a draft as one mail from `me`: `PutBlob` for each file in the
 /// order attached, then `Mail` with the text and the hashes they answered,
 /// each with its base name, `MailPeer` to one of a linked yard. The cap
@@ -226,7 +237,7 @@ pub(crate) fn post(
         for file in files {
             let blob = client
                 .put_blob(&file.bytes)
-                .map_err(|err| (Some(file.id), err.to_string()))?;
+                .map_err(|err| (Some(file.id), put_refused(&err, file.bytes.len())))?;
             blobs.push(blob);
         }
     }
@@ -287,7 +298,7 @@ pub(crate) fn post_note(
         for file in files {
             let blob = client
                 .put_blob(&file.bytes)
-                .map_err(|err| (Some(file.id), err.to_string(), false))?;
+                .map_err(|err| (Some(file.id), put_refused(&err, file.bytes.len()), false))?;
             carried.push(BlobFile {
                 hash: blob.hash,
                 name: file.name.clone(),

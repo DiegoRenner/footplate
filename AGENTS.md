@@ -569,7 +569,16 @@ The window, its state and the yard:
   step (`install` or `sign_in`, never `use`) and answers its bead and ask
   (`ProviderCard`). `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with
-  its stage file and its line's group (`ReadyStage`).
+  its stage file and its line's group (`ReadyStage`). `Client::put_blob`
+  gives a file of up to `BLOB_PART_BYTES` (384 KiB) whole with `PutBlob`, and
+  a larger one in parts with `PutBlobPart`, so that each call fits the 1 MiB
+  a call through the edge is bounded to: in order, each from where the last
+  answer said the yard holds the file to, resent once from the count in the
+  words of a part refused for starting past it, and the file whole where the
+  yard says `no such method PutBlobPart`. The edge's 413 for a call past 1
+  MiB reads as a refusal with the code `too_large` (`Error::too_large`,
+  `edge_too_large`), which `src/window/rail.rs` puts in the words of
+  `model::over_edge` for the attachment it marks.
 - `src/session.rs`: follows one yard on a thread: login, initial state
   (the queue open alone), stream, retry.
 - `src/e2e.rs`: the channel between a paired device and its yard, as bytes
@@ -747,7 +756,9 @@ Setup, release and tests:
 - `src/fake.rs`: a yard for tests (socket or TCP, scripted JSON, tokens and
   pairing, plain, sealed or by a typed code's PAKE; no TLS) with `Router` in
   front of it as the edge, which keeps what crosses the pairing path and
-  can rewrite it, a stand-in for PostHog's capture (`Posthog`), and, for
+  can rewrite it and answers a call body past 1 MiB 413 as the router does
+  (`Yard::answer_parts` scripts a file's parts), a stand-in for PostHog's
+  capture (`Posthog`), and, for
   tests and the voice shot, one for OpenAI's Live socket (`Live`: the
   server's side of a voice session as events in and out, held to the
   reference, not to the module that uses it, and able to resolve the audio

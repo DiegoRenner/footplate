@@ -14887,6 +14887,17 @@ pub fn over_cap_for(head: &[u8], size: usize, cap: u64) -> Option<String> {
     }
 }
 
+/// Why a file of `bytes` bytes did not go, where the edge refused it whole:
+/// a yard from before `PutBlobPart` is sent a file in one call, and the edge
+/// carries a call of 1 MiB at most. The cap is no matter here, and so is
+/// what the bytes are: upgrading the yard is the way through.
+pub fn over_edge(bytes: usize) -> String {
+    format!(
+        "the file is {}, and sent whole it makes a call over the edge's 1 MiB limit; this yard needs upgrading to take files in parts",
+        size(bytes as u64)
+    )
+}
+
 /// Whether `file` is an image, a PNG or a JPEG: what its type says, as
 /// the yard told it apart. Anything else is a page or a file, which the
 /// window never asks the yard for.
@@ -26967,6 +26978,16 @@ mod tests {
             Some(
                 "the file is 2 KiB, and this yard takes one of 1 KiB at most (yardr settings: blob_max_bytes)"
             )
+        );
+        // A whole file can exceed the edge's call limit after encoding,
+        // before the file itself reaches 1 MiB.
+        assert_eq!(
+            over_edge(900 * 1024),
+            "the file is 900 KiB, and sent whole it makes a call over the edge's 1 MiB limit; this yard needs upgrading to take files in parts"
+        );
+        assert_eq!(
+            over_edge(3_000_000),
+            "the file is 2.9 MiB, and sent whole it makes a call over the edge's 1 MiB limit; this yard needs upgrading to take files in parts"
         );
     }
 

@@ -84,8 +84,19 @@ const SEALED_ANSWER_LIMIT: usize = 16 << 20;
 const REPLACING: &str = "replacing";
 pub const NOT_FOUND: &str = "not-found";
 
+/// The code of the edge's refusal of a call for its size, which
+/// [`Error::too_large`] tells.
+const TOO_LARGE: &str = "too_large";
+
 /// The most bytes `PutBlob` takes in a yard that has set no cap of its own.
 pub const BLOB_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The most bytes of a file that one call carries, and the size of each part
+/// of a larger one (`PutBlobPart`). A call through the edge is bounded to
+/// 1 MiB, and a file travels in base64, a third larger than its bytes: this
+/// much is 512 KiB of it, which leaves the room docs/api.md says the link's
+/// frame wants.
+pub const BLOB_PART_BYTES: usize = 384 * 1024;
 
 /// The most files a mail or a note carries in a yard that answers no
 /// count of its own.
@@ -143,6 +154,13 @@ impl Error {
     /// peer.
     pub fn not_found(&self) -> bool {
         matches!(self, Error::Refused { code, .. } if code == NOT_FOUND)
+    }
+
+    /// Whether the edge answered that the call is larger than it carries
+    /// (a 413, which it says before the call reaches a yard): the yard has
+    /// said nothing of it, and a call as large is refused again.
+    pub fn too_large(&self) -> bool {
+        matches!(self, Error::Refused { code, .. } if code == TOO_LARGE)
     }
 
     /// Whether the edge answered for its link and not the yard: the yard
@@ -227,6 +245,34 @@ fn no_open_asks(err: &Error) -> bool {
         if code == "error" && message == "no such method UserOpenAsks")
 }
 
+/// Whether the yard refused `PutBlobPart` as a method it does not have: a
+/// yardr from before the call. Matched whole, as [`no_open_asks`] is, for
+/// the same reason: it is one call's fallback (the file goes whole, as it
+/// always did) and no flag of the yard being old.
+fn no_blob_part(err: &Error) -> bool {
+    matches!(err, Error::Refused { code, message }
+        if code == "error" && message == "no such method PutBlobPart")
+}
+
+/// How many bytes of a file the yard holds, where it refused a part for
+/// starting past them. The yard says so in its words (docs/api.md, "with
+/// the number of bytes held in the words"): `this part starts at offset
+/// 786432, and the yard holds the first 393216 bytes of the file: send it
+/// again from offset 393216`. Read here as `no_open_asks` reads its call's
+/// refusal, and a refusal in other words, or of another kind, is none: it
+/// shows as any refusal does.
+fn blob_held(err: &Error) -> Option<usize> {
+    let Error::Refused { code, message } = err else {
+        return None;
+    };
+    if code != "error" {
+        return None;
+    }
+    let (_, held) = message.split_once("the yard holds the first ")?;
+    let (held, _) = held.split_once(" bytes of the file")?;
+    held.parse().ok()
+}
+
 impl From<io::Error> for Error {
     fn from(err: io::Error) -> Self {
         Error::Down(err)
@@ -308,6 +354,17 @@ pub struct BlobRef {
     /// ask for then, and no hash.
     #[serde(default)]
     pub not_taken: String,
+}
+
+/// What `PutBlobPart` answers for a part: how many bytes of the file the
+/// yard holds from its start, which is where the next part starts, and with
+/// the part that makes the file whole the file as `PutBlob` answers it.
+#[derive(Deserialize)]
+struct BlobPart {
+    #[serde(default)]
+    received: u64,
+    #[serde(default)]
+    blob: Option<BlobRef>,
 }
 
 /// A file `Mail`, `MailPeer` and `AddNote` carry, by the hash `PutBlob`
@@ -3386,6 +3443,20 @@ fn edge_call_refusal(status: u16, refusal: Option<&str>, bytes: &[u8]) -> Option
     Some(refused(code, &edge_sentence(bytes)?))
 }
 
+/// Where the edge answers a call larger than it carries: a device's call is
+/// bounded to 1 MiB, and past it the router's readBody answers 413 with
+/// `{"error": "<sentence>"}` before the call reaches any yard. Anything
+/// else is none, and the caller's own arms run: the yard's own 413 is plain
+/// text. Told by the status and by which key the body carries, never by the
+/// sentence's prefix; one leading "edge: " is stripped, as `no_yard` strips
+/// it.
+fn edge_too_large(status: u16, bytes: &[u8]) -> Option<Error> {
+    if status != 413 {
+        return None;
+    }
+    Some(refused(TOO_LARGE, &edge_sentence(bytes)?))
+}
+
 /// Redeems a pairing code at a yard's address: one request with no token,
 /// answered with the device's. The code is sent as it was typed; the yard
 /// reads it without its dash and in either case.
@@ -4869,7 +4940,9 @@ impl Client {
                 Refuser::Other => Error::Gateway,
             },
             400 => sealed_refusal("the yard refused the handshake"),
-            _ => match no_yard(status, bytes).or_else(|| edge_call_refusal(status, refusal, bytes))
+            _ => match no_yard(status, bytes)
+                .or_else(|| edge_call_refusal(status, refusal, bytes))
+                .or_else(|| edge_too_large(status, bytes))
             {
                 Some(edge) => edge,
                 None => Error::Protocol(format!("the sealed call: status {status}")),
@@ -5752,9 +5825,74 @@ impl Client {
 
     /// Gives the yard a file: any bytes under the cap, for mail or a note
     /// to carry. What it is the yard reads from the bytes; its name goes
-    /// on the mail or the note, not here.
+    /// on the mail or the note, not here. A file of up to
+    /// [`BLOB_PART_BYTES`] goes whole in one call. A larger one goes in
+    /// parts of that size, since a call through the edge is bounded to 1
+    /// MiB and a whole file is a third more than its bytes in base64; a yard
+    /// from before `PutBlobPart` is sent it whole, as it always was, which
+    /// the edge may refuse ([`Error::too_large`]).
     pub fn put_blob(&self, bytes: &[u8]) -> Result<BlobRef> {
+        if bytes.len() <= BLOB_PART_BYTES {
+            return self.put_blob_whole(bytes);
+        }
+        match self.put_blob_parts(bytes) {
+            Err(err) if no_blob_part(&err) => self.put_blob_whole(bytes),
+            done => done,
+        }
+    }
+
+    fn put_blob_whole(&self, bytes: &[u8]) -> Result<BlobRef> {
         self.answer("PutBlob", json!({ "data": BASE64.encode(bytes) }))
+    }
+
+    /// The file in parts, in order, each from where the yard says it holds
+    /// the file to: the answer of the part that makes it whole carries the
+    /// file, and is the answer. A part the yard refuses for starting past
+    /// what it holds is sent again from there, once for the file: the yard
+    /// lost what it had, and says where it is. Every other refusal, and a
+    /// second of that one, is the call's.
+    fn put_blob_parts(&self, bytes: &[u8]) -> Result<BlobRef> {
+        let hash = crate::fetch::sha256(bytes);
+        let mut at = 0;
+        let mut resent = false;
+        loop {
+            let end = bytes.len().min(at + BLOB_PART_BYTES);
+            let part: Result<BlobPart> = self.answer(
+                "PutBlobPart",
+                json!({
+                    "hash": hash,
+                    "bytes": bytes.len(),
+                    "offset": at,
+                    "data": BASE64.encode(&bytes[at..end]),
+                }),
+            );
+            match part {
+                Ok(BlobPart {
+                    blob: Some(blob), ..
+                }) => return Ok(blob),
+                // The yard holds more than it did, and no more than the
+                // file: that is where the next part starts. Anything else
+                // would send the same part again for ever.
+                Ok(BlobPart { received, .. })
+                    if (at as u64) < received && received <= bytes.len() as u64 =>
+                {
+                    at = received as usize;
+                }
+                Ok(BlobPart { received, .. }) => {
+                    return Err(Error::Protocol(format!(
+                        "PutBlobPart: the yard holds {received} bytes of a file of {}, after a part at {at}",
+                        bytes.len()
+                    )));
+                }
+                Err(err) => match blob_held(&err) {
+                    Some(held) if !resent && held < at => {
+                        resent = true;
+                        at = held;
+                    }
+                    _ => return Err(err),
+                },
+            }
+        }
     }
 
     /// The bytes of an image, `None` for a hash the yard does not hold: it
@@ -6164,6 +6302,14 @@ impl Client {
         if self.hosted()
             && matches!(status, 503 | 504 | 429)
             && let Some(edge) = edge_call_refusal(status, reply.refusal.as_deref(), &bytes)
+        {
+            return Err(edge);
+        }
+        // And a 413 its readBody answers for a call past 1 MiB, in the
+        // same shape.
+        if self.hosted()
+            && status == 413
+            && let Some(edge) = edge_too_large(status, &bytes)
         {
             return Err(edge);
         }
@@ -8474,6 +8620,35 @@ mod tests {
                 vec![json!({"data": BASE64.encode(&large)})],
                 "{way}"
             );
+            // A file of more than one part goes in parts. A yard from
+            // before `PutBlobPart` answers the first as a method it does
+            // not have, and the file goes whole, as it always did.
+            let mib = vec![7u8; 1 << 20];
+            assert_eq!(client.put_blob(&mib).unwrap().hash, HASH, "{way}");
+            assert_eq!(yard.asked("PutBlobPart"), vec![part_at(&mib, 0)], "{way}");
+            assert_eq!(
+                yard.asked("PutBlob")[1],
+                json!({"data": BASE64.encode(&mib)}),
+                "{way}"
+            );
+            // The same yard once it has the call takes it in three parts,
+            // each where the answer before said the next starts, and the
+            // file is the last answer's.
+            let whole = crate::fetch::sha256(&mib);
+            yard.answer_parts(
+                mib.len(),
+                BLOB_PART_BYTES,
+                &json!({"hash": whole, "type": "application/octet-stream", "bytes": mib.len()})
+                    .to_string(),
+            );
+            let put = client.put_blob(&mib).unwrap();
+            assert_eq!((put.hash, put.bytes), (whole, mib.len() as u64), "{way}");
+            assert_eq!(
+                yard.asked("PutBlobPart")[1..],
+                [0, BLOB_PART_BYTES, 2 * BLOB_PART_BYTES].map(|at| part_at(&mib, at)),
+                "{way}"
+            );
+            assert_eq!(yard.asked("PutBlob").len(), 2, "{way}");
             // The stream: what is after the seq, then what happens, until
             // the server goes away.
             yard.emit(r#"{"seq": 3, "kind": "mail"}"#);
@@ -10038,6 +10213,41 @@ mod tests {
                 "{status} {refusal:?} {body}"
             );
         }
+    }
+
+    /// The edge's 413 for a call past 1 MiB is told by its status and its
+    /// body's key, with one leading "edge: " stripped, as the edge's other
+    /// refusals are. The yard's own 413 is plain text, and any other body or
+    /// status is none: the caller's own arms run.
+    #[test]
+    fn edge_too_large_reads_only_the_edge_s_413() {
+        for body in [
+            r#"{"error":"edge: the call is larger than 1 MiB"}"#,
+            "{\"error\":\"edge: the call is larger than 1 MiB\"}\n",
+            r#"{"error":"the call is larger than 1 MiB"}"#,
+        ] {
+            let Some(err) = edge_too_large(413, body.as_bytes()) else {
+                panic!("{body}");
+            };
+            assert!(err.too_large(), "{err:?}");
+            assert_eq!(err.to_string(), "the call is larger than 1 MiB", "{body}");
+        }
+        for (status, body) in [
+            (413, "Request Entity Too Large\n"),
+            (413, r#"{"error": {"code": "x", "message": "y"}}"#),
+            (413, "{}"),
+            (400, r#"{"error":"edge: the call is larger than 1 MiB"}"#),
+            (503, r#"{"error":"edge: the call is larger than 1 MiB"}"#),
+            (200, r#"{"error":"edge: the call is larger than 1 MiB"}"#),
+        ] {
+            assert!(
+                edge_too_large(status, body.as_bytes()).is_none(),
+                "{status} {body}"
+            );
+        }
+        // No other refusal is one for its size.
+        assert!(!refused("away", "the yard is away").too_large());
+        assert!(!Error::Protocol("PutBlob: status 413".into()).too_large());
     }
 
     #[test]
@@ -12575,6 +12785,19 @@ mod tests {
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     const HASH: &str = "497790947d4666760ce38f3c00e852c71fdb66cae849bae8e9ede352719e1581";
 
+    /// What a client asks of the file `bytes` as the part that starts at
+    /// `at`: the whole file's hash and size, where the part starts, and the
+    /// part in base64.
+    fn part_at(bytes: &[u8], at: usize) -> Value {
+        let end = bytes.len().min(at + BLOB_PART_BYTES);
+        json!({
+            "hash": crate::fetch::sha256(bytes),
+            "bytes": bytes.len(),
+            "offset": at,
+            "data": BASE64.encode(&bytes[at..end]),
+        })
+    }
+
     #[test]
     fn the_cap_on_a_file_is_the_yard_s_or_8_mib() {
         let yard = Yard::start();
@@ -12650,6 +12873,213 @@ mod tests {
             err.to_string(),
             "the file is 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)"
         );
+    }
+
+    /// A file in parts goes on from where the yard says it holds the file
+    /// to, whatever the yard's answers are: a part it refuses for starting
+    /// past what it holds is sent again from there, once for the file, and
+    /// every other refusal, and answers that do not move the file on, end
+    /// the put with no more calls than it took to see them.
+    #[test]
+    fn a_file_in_parts_goes_on_from_where_the_yard_holds_it() {
+        let file = vec![7u8; 1 << 20];
+        let part = BLOB_PART_BYTES;
+        let whole = crate::fetch::sha256(&file);
+        let received = |held: usize| json!({"result": {"received": held}}).to_string();
+        let done = json!({"result": {"received": file.len(),
+            "blob": {"hash": whole, "type": "application/octet-stream", "bytes": file.len()}}})
+        .to_string();
+        let error =
+            |message: String| json!({"error": {"code": "error", "message": message}}).to_string();
+        // The yard's words for a part that starts past what it holds
+        // (internal/blobpart of yardr), and for a file over its cap.
+        let gap = |at: usize, held: usize| {
+            error(format!(
+                "this part starts at offset {at}, and the yard holds the first {held} bytes of the file: send it again from offset {held}"
+            ))
+        };
+        let over = || {
+            error("the file is 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)".into())
+        };
+        // What a put of the file ends in with the yard answering these in
+        // turn, and the offsets of the parts it sent.
+        let run = |answers: Vec<String>| {
+            let yard = Yard::start();
+            for answer in &answers {
+                yard.answer_once_status("PutBlobPart", 200, answer);
+            }
+            let put = yard.client().put_blob(&file);
+            let at = yard
+                .asked("PutBlobPart")
+                .iter()
+                .map(|ask| ask["offset"].as_u64().unwrap() as usize)
+                .collect::<Vec<_>>();
+            (put, at)
+        };
+
+        // The yard lost what it held between two parts: it refuses the
+        // second, saying it holds none, and the file goes on from its start.
+        let (put, at) = run(vec![
+            received(part),
+            gap(part, 0),
+            received(part),
+            received(2 * part),
+            done.clone(),
+        ]);
+        assert_eq!(put.unwrap().hash, whole);
+        assert_eq!(at, [0, part, 0, part, 2 * part]);
+        // Only once: the next refusal of the kind is the put's, in the yard's
+        // words, and nothing is sent after it.
+        let (put, at) = run(vec![
+            received(part),
+            gap(part, 0),
+            received(part),
+            gap(part, 0),
+            received(2 * part),
+        ]);
+        assert_eq!(
+            put.unwrap_err().to_string(),
+            "this part starts at offset 393216, and the yard holds the first 0 bytes of the file: send it again from offset 0"
+        );
+        assert_eq!(at, [0, part, 0, part]);
+        // A count that is not before the part's start is no gap, and any
+        // other refusal is the yard's own, at the first part or after.
+        let (put, at) = run(vec![received(part), gap(part, part)]);
+        assert!(matches!(put, Err(Error::Refused { .. })), "{put:?}");
+        assert_eq!(at, [0, part]);
+        let (put, at) = run(vec![over()]);
+        assert_eq!(
+            put.unwrap_err().to_string(),
+            "the file is 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)"
+        );
+        assert_eq!(at, [0]);
+        let (put, at) = run(vec![received(part), over()]);
+        assert!(matches!(put, Err(Error::Refused { .. })), "{put:?}");
+        assert_eq!(at, [0, part]);
+
+        // A yard that holds some of the file already says so, and the parts
+        // it holds are not sent.
+        let (put, at) = run(vec![received(2 * part), done.clone()]);
+        assert_eq!(put.unwrap().hash, whole);
+        assert_eq!(at, [0, 2 * part]);
+        // Answers that do not move the file on end the put: none sends the
+        // same part again for ever, and none sends a part past the file.
+        for answer in [received(0), received(file.len() + 1)] {
+            let (put, at) = run(vec![answer.clone(), answer]);
+            assert!(matches!(put, Err(Error::Protocol(_))), "{put:?}");
+            assert_eq!(at, [0]);
+        }
+        // The whole file held, and no file in the answer: a part of no bytes
+        // at the end asks the yard to keep it, as the yard takes any part
+        // sent again; a yard that still gives no file is not asked again.
+        let (put, at) = run(vec![
+            received(part),
+            received(2 * part),
+            received(file.len()),
+            done,
+        ]);
+        assert_eq!(put.unwrap().hash, whole);
+        assert_eq!(at, [0, part, 2 * part, file.len()]);
+        let (put, at) = run(vec![
+            received(part),
+            received(2 * part),
+            received(file.len()),
+            received(file.len()),
+        ]);
+        assert!(matches!(put, Err(Error::Protocol(_))), "{put:?}");
+        assert_eq!(at, [0, part, 2 * part, file.len()]);
+    }
+
+    /// Through the edge a call is bounded to 1 MiB, the whole of it, and a
+    /// file of about 3 MB goes to the yard in parts that each fit, plain and
+    /// sealed. To a yard from before the parts the file goes whole, as it
+    /// always did, and the edge refuses it in its words before the yard
+    /// hears of it.
+    #[test]
+    fn a_file_of_three_megabytes_goes_through_the_edge_in_parts() {
+        let at_the_edge = |yard: &Yard| {
+            let yard_key = crate::e2e::parse_channel_public(&yard.channel_public()).unwrap();
+            yard.pair("K7QM-2XPD");
+            let edge = Router::start(yard, SESSION);
+            let device = crate::e2e::ChannelKey::generate().unwrap();
+            let paired = pair_hosted_sealed(
+                &Address::parse(edge.address()).unwrap(),
+                "K7QM-2XPD",
+                SESSION,
+                "",
+                &device.private,
+                &yard_key,
+            )
+            .unwrap();
+            let sealed = edge.client_sealed(&paired.token, SESSION, device.private, yard_key);
+            let plain = edge.client_with(TOKEN, SESSION);
+            (edge, [("plain", plain), ("sealed", sealed)])
+        };
+        // A screenshot's size, and no pattern a part could be mistaken
+        // for another by.
+        let shot: Vec<u8> = (0..3_000_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        let whole = crate::fetch::sha256(&shot);
+        let blob = json!({"hash": whole, "type": "image/png", "bytes": shot.len()}).to_string();
+        let parts = shot.len().div_ceil(BLOB_PART_BYTES);
+        assert_eq!(parts, 8);
+
+        let yard = Yard::start_tcp();
+        yard.answer_parts(shot.len(), BLOB_PART_BYTES, &blob);
+        let (_edge, clients) = at_the_edge(&yard);
+        for (way, client) in &clients {
+            let before = yard.asked("PutBlobPart").len();
+            let put = client.put_blob(&shot).unwrap();
+            assert_eq!(
+                (put.hash.as_str(), put.bytes),
+                (&*whole, 3_000_000),
+                "{way}"
+            );
+            let asked = yard.asked("PutBlobPart");
+            assert_eq!(
+                asked[before..],
+                (0..parts)
+                    .map(|n| part_at(&shot, n * BLOB_PART_BYTES))
+                    .collect::<Vec<_>>(),
+                "{way}"
+            );
+        }
+        // None of them was a whole file.
+        assert!(yard.asked("PutBlob").is_empty());
+
+        // A yard from before the parts: the first part is refused as a method
+        // it does not have, and the whole file is what the edge refuses, in
+        // its words, so that it never reaches the yard.
+        let old = Yard::start_tcp();
+        old.answer(
+            "PutBlob",
+            &json!({"result": serde_json::from_str::<Value>(&blob).unwrap()}).to_string(),
+        );
+        let (_edge, clients) = at_the_edge(&old);
+        for (way, client) in &clients {
+            let err = client.put_blob(&shot).unwrap_err();
+            assert!(err.too_large(), "{way}: {err:?}");
+            assert_eq!(err.to_string(), "the call is larger than 1 MiB", "{way}");
+            assert!(
+                take_said().last().is_some_and(
+                    |line| line.contains("path=/call/PutBlob outcome=refused status=413")
+                ),
+                "{way}"
+            );
+        }
+        assert!(old.asked("PutBlob").is_empty(), "the edge sent it on");
+        assert_eq!(old.asked("PutBlobPart").len(), clients.len());
+        // A file the edge carries whole goes whole to such a yard.
+        let small = &shot[..300_000];
+        for (way, client) in &clients {
+            assert_eq!(client.put_blob(small).unwrap().hash, whole, "{way}");
+        }
+        assert_eq!(old.asked("PutBlob").len(), clients.len());
+        // The yard's own 413 is no edge's: it reads as it always did.
+        old.answer_status("Head", 413, "Request Entity Too Large\n");
+        let err = clients[0].1.head().unwrap_err();
+        assert!(matches!(err, Error::Protocol(_)), "{err:?}");
     }
 
     #[cfg(unix)]

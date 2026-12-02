@@ -1626,7 +1626,7 @@ mod tests {
         SELECT_CHOICE, TRACK_STATION, VOICE_NOTE, drawer_fits,
     };
     use super::panel::{column_rule_color, panel_stage_name, waits_head};
-    use super::rail::{PROBE_AGAIN, post, run_address_of};
+    use super::rail::{PROBE_AGAIN, post, post_note, run_address_of};
     use super::state::{Counts, pairing_failure, rail_counts, waiting};
     use super::ui::shorten;
     use super::words::{
@@ -2442,6 +2442,109 @@ mod tests {
                     "files": [{"hash": HASH, "name": "what was pasted"}]})
             ]
         );
+    }
+
+    /// A screenshot of about 3 MB, sent as the window sends a draft's files
+    /// and a note's (`post`, `post_note`) to a hosted yard whose edge carries
+    /// a call of 1 MiB at most: it goes to the yard in parts that each fit,
+    /// and the mail or the note carries it by the hash the last part's answer
+    /// gave. The same screenshot to a yard from before the parts is refused
+    /// by the edge, and the reason that marks the attachment says so in plain
+    /// words, for a mail and a note alike, with nothing sent.
+    #[test]
+    fn a_screenshot_of_three_megabytes_goes_through_the_edge_in_parts() {
+        use crate::fake::{Router, SESSION, TOKEN};
+
+        let mut bytes = png();
+        bytes.extend((0..3_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+        let shot = Attachment {
+            id: 1,
+            name: "screenshot.png".into(),
+            size: bytes.len() as u64,
+            bytes,
+            refused: None,
+        };
+        let hash = fetch::sha256(&shot.bytes);
+        let to = Target::Crew("yardmaster".into());
+
+        let far = Yard::start_tcp();
+        a_yard_of_jo(&far);
+        far.answer_parts(
+            shot.bytes.len(),
+            crate::api::BLOB_PART_BYTES,
+            &json!({"hash": hash, "type": "image/png", "bytes": shot.bytes.len()}).to_string(),
+        );
+        far.answer("Mail", "{}");
+        far.answer("AddNote", "{}");
+        let edge = Router::start(&far, SESSION);
+        let client = edge.client_with(TOKEN, SESSION);
+        let blobs = post(
+            &client,
+            "jo",
+            &to,
+            "Like this.",
+            std::slice::from_ref(&shot),
+        )
+        .unwrap();
+        assert_eq!(blobs[0].hash, hash);
+        assert_eq!(
+            far.asked("Mail"),
+            [
+                json!({"to": "yardmaster", "text": "Like this.", "actor": "jo",
+                "files": [{"hash": hash, "name": "screenshot.png"}]})
+            ]
+        );
+        post_note(
+            &client,
+            "jo",
+            "yd-crm",
+            "Look.",
+            std::slice::from_ref(&shot),
+        )
+        .unwrap();
+        assert_eq!(
+            far.asked("AddNote"),
+            [json!({"bead": "yd-crm", "text": "Look.", "actor": "jo",
+                "files": [{"hash": hash, "name": "screenshot.png"}]})]
+        );
+        // Eight parts for each, and no whole file.
+        assert_eq!(far.asked("PutBlobPart").len(), 16);
+        assert!(far.asked("PutBlob").is_empty());
+
+        // The same from a yard from before the parts.
+        let old = Yard::start_tcp();
+        a_yard_of_jo(&old);
+        old.answer(
+            "PutBlob",
+            &json!({"result": {"hash": hash, "type": "image/png", "bytes": shot.bytes.len()}})
+                .to_string(),
+        );
+        let edge = Router::start(&old, SESSION);
+        let client = edge.client_with(TOKEN, SESSION);
+        let reason = "the file is 2.9 MiB, and sent whole it makes a call over the edge's 1 MiB limit; this yard needs upgrading to take files in parts";
+        assert_eq!(
+            post(
+                &client,
+                "jo",
+                &to,
+                "Like this.",
+                std::slice::from_ref(&shot)
+            ),
+            Err((Some(1), reason.to_string()))
+        );
+        assert_eq!(
+            post_note(
+                &client,
+                "jo",
+                "yd-crm",
+                "Look.",
+                std::slice::from_ref(&shot)
+            ),
+            Err((Some(1), reason.to_string(), false))
+        );
+        for sent in ["PutBlob", "Mail", "AddNote"] {
+            assert_eq!(old.asked(sent), Vec::<Value>::new(), "{sent}");
+        }
     }
 
     #[test]
