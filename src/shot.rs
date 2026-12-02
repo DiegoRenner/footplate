@@ -4848,17 +4848,23 @@ fn crew_prime() -> String {
 
 /// The `Line` answer of the drift shots: yardr's depot as one store flow,
 /// `default`, whose stage files the repository's flow of that name holds
-/// too, in the shape the yard answers with. Right after `yardr flow
-/// copy-repo` (`edited` false) it carries no key, the files being the
-/// repository's as copied. After the first stage's file was edited
-/// (`edited`) the flow and that stage carry `differs_from_repo`, and its
-/// file has the text it was saved over beside the new one; `review` stays as
-/// the repository has it, so only the flow's key tells of it.
+/// too, in the shape the yard answers with. It carries `shadows`, as the yard
+/// says of any store flow in front of a repository file, so its top line says
+/// it is a copy whether or not it differs and with no copy made in this
+/// window, as after a restart. Right after `yardr flow copy-repo` (`edited`
+/// false) it has no `differs_from_repo` key, the files being the repository's
+/// as copied. After the first stage's file was edited (`edited`) the flow and
+/// that stage carry `differs_from_repo`, and its file has the text it was
+/// saved over beside the new one; `review` stays as the repository has it, so
+/// only the flow's key tells of it.
 fn line_drift(edited: bool) -> String {
     let copied = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → review\n";
     let saved = "A new bead waits here until someone has read it and shaped it.\n\nCheck that it names a depot and a goal before it moves on.\n\nOutcomes: `done` → review\n";
     let review = "A reviewer reads the change against the bead's goal.\n\nOutcomes: `done` → merged · `changes` → new\n";
-    let mut flow = json!({"name": "default", "type": "", "source": "store", "stages": [
+    let mut flow = json!({"name": "default", "type": "", "source": "store",
+        "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
+                    "back": "yardr depot source yardr flow depot"},
+        "stages": [
         {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
          "terminal": false, "other_routes": [], "open": 0,
          "stage_file": {"path": "/home/jo/.yardr/flows/default/new.md",
@@ -7294,15 +7300,24 @@ mod tests {
                 | "line-stage-drift-flow"
                 | "line-stage-drift-drawer" => {
                     // One store flow, read as the yard answers just after
-                    // `flow copy-repo` (no key anywhere) or after its first
-                    // stage's file was edited: the key stands on the flow and
-                    // on that stage alone, so the section says it of the
-                    // stage there and of the flow on `review`, and nothing on
-                    // the flow just copied.
+                    // `flow copy-repo` (no `differs_from_repo` anywhere) or
+                    // after its first stage's file was edited: the key stands
+                    // on the flow and on that stage alone, so the section says
+                    // it of the stage there and of the flow on `review`, and
+                    // nothing on the flow just copied. Either way the flow
+                    // says which file it stands in front of, and its top line
+                    // says it is a copy with no copy made in this window.
                     let line = yard.client().line("yardr").unwrap();
                     assert_eq!(line.flows.len(), 1, "{state}");
                     let flow = &line.flows[0];
                     assert_eq!(flow.source, "store", "{state}");
+                    let shadows = flow.shadows.as_ref().unwrap();
+                    assert_eq!(shadows.file, ".yardr/flows/default.flow", "{state}");
+                    assert_eq!(
+                        (shadows.source.as_str(), shadows.back.as_str()),
+                        ("repo@abcdef0", "yardr depot source yardr flow depot"),
+                        "{state}"
+                    );
                     let edited = *state != "line-stage-copied";
                     assert_eq!(flow.differs_from_repo, edited, "{state}");
                     assert_eq!(flow.stages[0].differs_from_repo, edited, "{state}");

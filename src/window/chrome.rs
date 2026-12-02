@@ -3925,6 +3925,7 @@ impl Footplate {
                                     Vec::new()
                                 });
                                 if session == this.session {
+                                    this.copies_read(&depot);
                                     this.stage_line_read(&depot, cx);
                                 }
                                 // The editor's and the hand-off's shots

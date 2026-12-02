@@ -691,13 +691,26 @@ from. The words are the flow's source:
   for a dir depot's): `shared from the repository (abcdef0)`, or `(directory)`.
   Its file is the repository's, which the yard does not write to, and
   Copy flows into yard… stands beside the words (below);
-- a flow this window made by a copy, for as long as the window stands: `yardr's
-  flows are copied into the yard; to go back, run` and the command the yard
-  named for going back, in the code face. The window holds the yard's answer to
-  the copy and claims no copy it did not see: the yard's read says nothing of
-  a copy where nothing differs, so any other store flow says `store flow`,
-  and adds `stands in front of the repository's flow` where the yard says the
-  flow reads other than the repository's;
+- a store flow that the yard's read says stands in front of a file of the
+  depot's repository (`shadows`, which the yard sends whether or not the flow
+  differs from that file, and whichever window made the copy, so it says the
+  same after a restart): `yardr's flows are copied into the yard from
+  .yardr/flows/default.flow (repo@abcdef0); to go back, run` and the command
+  the yard names for going back, the file and the command each in the code
+  face. The file, the source and the command are the yard's words as the line
+  was last read: the source is the repository as it stands now, and moves with
+  its base. A yard that names no command says no `to go back`. A pack's flow
+  in front of a repository's file was not copied from it, and says what a
+  line's flow says;
+- a store flow from a yard that sends no `shadows` (one from before it says
+  which file a flow stands in front of): the read says nothing of a copy where
+  nothing differs, so the window claims only a copy it saw, for as long as it
+  stands, with the yard's own answer to the copy held for it: `yardr's flows
+  are copied into the yard; to go back, run` and the command that answer
+  named. Any other store flow says `store flow`, and adds `stands in front of
+  the repository's flow` where the yard says the flow reads other than the
+  repository's. Once a read carries `shadows` for a copy, the answer held for
+  it goes;
 - a line's flow: `from line starter: you change the yard's version, applying
   again leaves it and writes only what the yard lacks`.
 
@@ -765,9 +778,9 @@ each flow it copied by the bead type it governs and the store flow it is now
 `<name>.local`). The window follows the flow you stood on to its copy in the
 Line window, in the drawer and in Build, the open editor with it, reads the
 line again, and the top line of each copied flow says the depot's flows are
-the yard's, with the command back that the yard named for it. Where the drawer
-has no top line, the line under the stage says the flows were copied and the
-file saved.
+copied into the yard from its file, with the command back that the yard names
+for it (the yard's read says it, as above). Where the drawer has no top line,
+the line under the stage says the flows were copied and the file saved.
 
 - A copy the yard refuses writes nothing. The editor says so in the yard's
   words, in red (`not copied, so nothing was saved: …`), over the repository's

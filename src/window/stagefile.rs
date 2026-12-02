@@ -212,9 +212,12 @@ pub(crate) struct StageSaved {
 
 /// A flow this window made by copying its depot's repository flows, from the
 /// yard's own answer (`CopiedFlow`): the store flow it is now and the command
-/// the yard names for going back to the repository's. Held for the window's
-/// life, since the yard's `Line` read says nothing of a copy where nothing
-/// differs, and the flow's top line claims only a copy it saw.
+/// the yard names for going back to the repository's. Held for a yard that
+/// sends no `shadows` on its `Line` read (yardr-449y), which says nothing of
+/// a copy where nothing differs, so that the flow's top line claims the copy
+/// this window saw. A read that carries `shadows` for the flow says it
+/// itself, and the held answer goes (`copies_read`). It goes for good, with
+/// the fallback of `model::line_source`, when no such yard is in use.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FlowCopied {
     pub(crate) depot: String,
@@ -997,9 +1000,33 @@ impl Footplate {
         );
     }
 
+    /// What the line read says of the copies this window holds, which it
+    /// asks after every read: a held answer goes once the read carries
+    /// `shadows` for its flow, since the read says the copy itself, with the
+    /// file and the source as well. What stays is a copy that no read says,
+    /// a yard that sends no `shadows` (yardr-449y).
+    pub(crate) fn copies_read(&mut self, depot: &str) {
+        let Some(line) = self
+            .model
+            .as_ref()
+            .and_then(|model| model.line_read_for(depot))
+        else {
+            return;
+        };
+        self.flows_copied.retain(|held| {
+            held.depot != depot
+                || !line.flows.iter().any(|flow| {
+                    flow.name == held.flow
+                        && flow.flow_type == held.flow_type
+                        && flow.shadows.is_some()
+                })
+        });
+    }
+
     /// What a copy the yard made changes in the window, for the flow `at`
     /// stood on and the others: the store flow each repository flow became
-    /// is held for its top line, with the command that goes back, and the
+    /// is held for its top line, with the command that goes back, for a yard
+    /// whose read will not say the copy (yardr-449y, `copies_read`), and the
     /// picks follow the flow of the same bead type to its copy, since the
     /// copy renames it: the Line window's where `picks` (it showed the flow),
     /// the drawer's, Build's and its pane's, and an editor open over a
@@ -1159,6 +1186,24 @@ impl Footplate {
             false => line.text_sm(),
         }
         .child(words)
+    }
+
+    /// A file or a command on the `code` ground, in the code face, as a path
+    /// stands on Build's sheet.
+    fn code_chip(text: String, selector: String, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let mut chip = div()
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .px(px(6.))
+            .rounded_sm()
+            .bg(palette.code)
+            .text_color(palette.text)
+            .text_size(rems(TYPE_CODE))
+            .child(text);
+        if let Some(mono) = select::mono(cx) {
+            chip = chip.font_family(mono);
+        }
+        chip
     }
 
     /// What a stage's file section says and offers, whole: the yard's warning
@@ -1336,9 +1381,12 @@ impl Footplate {
     /// words, said once for the flow (`model::line_source`), drawn in
     /// the Line window beside the flow picker and in Build's head with the
     /// flow's name. A repository's flow has Copy flows into yard… beside
-    /// it, which opens the copy's confirmation under the line; a flow this
-    /// window made by a copy says so, with the command the yard names for
-    /// going back. `selector` names its parts for a test, and `window` is
+    /// it, which opens the copy's confirmation under the line; a store flow
+    /// that the read says stands in front of a repository file says it is a
+    /// copy of it, with the source and the command the yard names for going
+    /// back, whichever window made the copy. A yard that sends no `shadows`
+    /// (yardr-449y) is told by the copy this window made, held in
+    /// `flows_copied`. `selector` names its parts for a test, and `window` is
     /// whether the Line window draws it, in its small text, where the copy
     /// moves that window's pick, and not Build's head, in the meta size. None
     /// where nothing is claimed of the flow's source.
@@ -1375,25 +1423,32 @@ impl Footplate {
                 palette.faint,
                 !window,
             ));
-        // The yard's command for going back is a command: in the code face,
-        // as a path is on Build's sheet.
+        // The repository file a copy stands in front of and the yard's command
+        // for going back stay as a person types them: in the code face, as a
+        // path is on Build's sheet, with the words after the file between.
+        if let Some(file) = said.file {
+            line = line.child(Self::code_chip(
+                file,
+                format!("{selector} file"),
+                palette,
+                cx,
+            ));
+        }
+        if !said.then.is_empty() {
+            line = line.child(Self::stage_words(
+                said.then,
+                format!("{selector} then"),
+                palette.faint,
+                !window,
+            ));
+        }
         if let Some(back) = said.back {
-            let mut chip = div()
-                .debug_selector({
-                    let selector = format!("{selector} back");
-                    move || selector.clone()
-                })
-                .flex_none()
-                .px(px(6.))
-                .rounded_sm()
-                .bg(palette.code)
-                .text_color(palette.text)
-                .text_size(rems(TYPE_CODE))
-                .child(back);
-            if let Some(mono) = select::mono(cx) {
-                chip = chip.font_family(mono);
-            }
-            line = line.child(chip);
+            line = line.child(Self::code_chip(
+                back,
+                format!("{selector} back"),
+                palette,
+                cx,
+            ));
         }
         if source.copies_first() && copying.is_none() {
             let key = model::line_flow_key(flow);

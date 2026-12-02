@@ -649,11 +649,35 @@ pub struct LineFlow {
     /// The store flow reads other than the repository's, as both stand now.
     #[serde(default)]
     pub differs_from_repo: bool,
+    /// The file of the depot's repository this store flow stands in front
+    /// of, whether or not anything differs: how a copy of the repository's
+    /// flows reads after the window that made it is gone. Absent on a
+    /// repository flow, on a store flow that stands in front of no file, and
+    /// on a yard from before the field (yardr-449y).
+    #[serde(default)]
+    pub shadows: Option<LineShadow>,
     /// Beads stranded in this flow at stages it no longer has.
     #[serde(default, deserialize_with = "or_default")]
     pub warnings: Vec<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub stages: Vec<LineStage>,
+}
+
+/// The repository file a store flow stands in front of, as the yard reads
+/// it now and keeps it nowhere: which file, the source the repository is
+/// read at, and the command that points the depot back at it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LineShadow {
+    /// The file as the depot's repository names it, `.yardr/flows/default.flow`.
+    #[serde(default)]
+    pub file: String,
+    /// `repo@<commit>` or `repo (directory)`, as a repository flow's `source`
+    /// says it; it moves with the base.
+    #[serde(default)]
+    pub source: String,
+    /// The yard's own command for going back, which footplate runs nowhere.
+    #[serde(default)]
+    pub back: String,
 }
 
 /// One stage of a line flow: where a bead in it may move, who serves
@@ -11656,6 +11680,50 @@ mod tests {
             "Mind the yard.\n"
         );
         assert!(line.crew[1].prompt.is_none());
+        // A yard from before `shadows` (yardr-449y) sends none, even on the
+        // store flow that differs: it reads as none.
+        assert!(line.flows.iter().all(|flow| flow.shadows.is_none()));
+
+        // A yard that has it names the repository file a store flow stands
+        // in front of, the source the repository is read at and the command
+        // back, whether or not the flow differs; a repository flow and a
+        // store flow in front of no file carry none.
+        yard.answer(
+            "Line",
+            r#"{"result": {"depot": "yardr", "kind": "git", "flows": [
+              {"name": "yardr.default", "type": "", "source": "store",
+               "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
+                           "back": "yardr depot source yardr flow depot"},
+               "stages": []},
+              {"name": "yardr.bug", "type": "bug", "source": "store", "differs_from_repo": true,
+               "shadows": {"file": ".yardr/flows/type/bug.flow", "source": "repo (directory)",
+                           "back": "yardr depot source yardr flow --type bug depot"},
+               "stages": []},
+              {"name": "default", "type": "task", "source": "repo@abcdef0", "stages": []},
+              {"name": "scratch", "type": "train", "source": "store", "stages": []}],
+              "crew": []}}"#,
+        );
+        let line = yard.client().line("yardr").unwrap();
+        assert_eq!(
+            line.flows[0].shadows,
+            Some(LineShadow {
+                file: ".yardr/flows/default.flow".into(),
+                source: "repo@abcdef0".into(),
+                back: "yardr depot source yardr flow depot".into(),
+            })
+        );
+        assert!(!line.flows[0].differs_from_repo);
+        assert_eq!(
+            line.flows[1].shadows,
+            Some(LineShadow {
+                file: ".yardr/flows/type/bug.flow".into(),
+                source: "repo (directory)".into(),
+                back: "yardr depot source yardr flow --type bug depot".into(),
+            })
+        );
+        assert!(line.flows[1].differs_from_repo);
+        assert_eq!(line.flows[2].shadows, None);
+        assert_eq!(line.flows[3].shadows, None);
     }
 
     #[test]

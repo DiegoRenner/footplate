@@ -544,10 +544,11 @@ picker in the Line window and under the flow's meta line in Build's head. Its
 parts stand in a row with 8px between them and wrap onto the next line where
 the pane is narrow. A repository's flow has Copy flows into yard… in the row
 after the words, a small button like the stage's controls, and its
-confirmation stands under the line; a flow this window copied says where the
-flows went, with the yard's command for going back in the code role on the
-`code` ground, a 4px radius and 6px of padding at its sides, as a path
-stands on Build's sheet.
+confirmation stands under the line; a store flow the yard's read says is a
+copy says where the flows went and from which file and source, with the file
+and the yard's command for going back each in the code role on the `code`
+ground, a 4px radius and 6px of padding at its sides, as a path stands on
+Build's sheet.
 
 The editor is the prompt editor's field (the `side` ground, a hairline,
 8 rems high at the least) with one quiet line of what Save… does, and

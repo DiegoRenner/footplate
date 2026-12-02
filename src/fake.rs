@@ -1656,12 +1656,14 @@ const NOT_WEIGHED: &str =
 /// test scripted no answer to them: the answers to `Line` it did script
 /// are the yard's flows and stage files, and the write changes those, so
 /// that the next read of the line shows what was written, as a yard's
-/// does. None where the call is neither, or no scripted line has what it
-/// names: a yard from before the calls, which says there is no such
-/// method. The yard's checks are the ones the window must meet — `weighed`,
-/// the file's digest as it was read, a store flow and not a repository's —
-/// and its warning is its own rule for the `## Ask` heading, nothing of
-/// the yard's real grammar.
+/// does: each flow a copy makes then stands in front of the repository file
+/// it came from, as `shadows`. None where the call is neither, or no scripted
+/// line has what it names: a yard from before the calls, which says there is
+/// no such method. The yard's checks are the ones the window must meet —
+/// `weighed`, the file's digest as it was read, a store flow and not a
+/// repository's — and its warning is its own rule for the `## Ask` heading,
+/// nothing of the yard's real grammar. A test of a yard from before `shadows`
+/// scripts the reads that follow a copy itself.
 fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
     let mut lines: Vec<(&mut Reply, Value)> = state
         .answers_for
@@ -1769,15 +1771,18 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
                 let name = flow["name"].as_str().unwrap_or_default().to_string();
                 let flow_type = flow["type"].as_str().unwrap_or_default().to_string();
                 // The depot's own flow takes the depot's name, a typed one
-                // `.local` after its own.
-                let (to, back) = match flow_type.is_empty() {
+                // `.local` after its own. The file it stands in front of and
+                // the command back are the yard's: `docs/api.md`'s `shadows`.
+                let (to, file, back) = match flow_type.is_empty() {
                     true => (
                         format!("{depot}.{name}"),
+                        ".yardr/flows/default.flow".to_string(),
                         format!("yardr depot source {depot} flow depot"),
                     ),
                     false => (
                         format!("{name}.local"),
-                        format!("yardr depot source {depot} flow type/{flow_type}"),
+                        format!(".yardr/flows/type/{flow_type}.flow"),
+                        format!("yardr depot source {depot} flow --type {flow_type} depot"),
                     ),
                 };
                 let mut stage_files = 0;
@@ -1789,8 +1794,11 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
                         file["digest"] = digest(&text).into();
                     }
                 }
+                // The next read of the line says what the flow stands in
+                // front of, whether or not anything differs.
+                flow["shadows"] = serde_json::json!({"file": file, "source": source, "back": back});
                 copied.push(serde_json::json!({
-                    "type": flow_type, "from": format!(".yardr/flows/{name}.flow"),
+                    "type": flow_type, "from": file,
                     "flow": to, "stage_files": stage_files, "replaced": false, "back": back,
                 }));
                 flow["name"] = to.into();

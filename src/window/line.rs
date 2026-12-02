@@ -2438,8 +2438,11 @@ impl Footplate {
     /// yard, `line-stage-copying` has that copy's confirmation open under it,
     /// and `line-stage-copy-review` has the stage file's editor at the review
     /// of a change, where the first save copies the depot's flows. The drift
-    /// shots stand on a store flow: `line-stage-copied` as a copy this window
-    /// made leaves its top line, `line-stage-drift` at the stage whose file
+    /// shots stand on a store flow whose read says which repository file it
+    /// stands in front of: `line-stage-copied` as it reads after a restart,
+    /// its top line saying the depot's flows are copied into the yard from
+    /// that file, with the source and the command back, though this window
+    /// made no copy; `line-stage-drift` at the stage whose file
     /// was edited since, and `line-stage-drift-flow` at the one whose file
     /// was not, which says the flow differs; those, and the copy shots, stand
     /// with the stage file's chip pressed open, since the open view is where
@@ -2669,16 +2672,12 @@ impl Footplate {
                 return;
             }
             "line-stage-copied" => {
-                // The depot's one flow is the store flow a copy this window
-                // made left, and its top line says so, with the command the
-                // yard names for going back.
+                // The depot's one flow is a store flow the yard's read says
+                // stands in front of the repository's file, and its top line
+                // says it is a copy of it, with the source and the command
+                // the yard names for going back: the window made no copy, as
+                // after a restart.
                 self.line_stage = "new".to_string();
-                self.flows_copied.push(super::stagefile::FlowCopied {
-                    depot: "yardr".into(),
-                    flow_type: String::new(),
-                    flow: "default".into(),
-                    back: "yardr depot source yardr flow depot".into(),
-                });
                 cx.notify();
                 return;
             }

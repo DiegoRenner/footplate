@@ -399,9 +399,15 @@ The window, its state and the yard:
     (`flow_source_line`, over `model::line_source`), which the Line window
     draws under its flow picker and Build in its head: a repository flow's
     has Copy flows into yard… and its confirmation (`StageCopy`, through the
-    same gate), a flow this window copied says the depot's flows are the
-    yard's with the yard's command back, held from the `CopiedFlow` answers
-    (`FlowCopied`, `Footplate::flows_copied`, never written to disk). The one
+    same gate), a store flow whose read carries `shadows` (`LineShadow`, in
+    `src/api.rs`) says the depot's flows are copied into the yard from that
+    file, with its source and the yard's command back, whichever window made
+    the copy and so after a restart too. A yard that sends no `shadows`
+    (yardr-449y) is told by the `CopiedFlow` answers the window holds
+    (`FlowCopied`, `Footplate::flows_copied`, never written to disk), which
+    `copies_read` lets go of once a read says the same, and which goes for
+    good with the fallback of `model::line_source` when no such yard is in
+    use. The one
     `StageEdit` on `Footplate` is the editor with its two steps: the text
     typed, and the review (`model::line_diff`, drawn by `change_box`, which
     the cards of Build's Save draw their change with too, at one line of
@@ -767,9 +773,11 @@ Setup, release and tests:
   answer is the yard's flows and stage files: where no answer to
   `PutStageFile` or `CopyRepoFlows` is scripted the yard writes to them
   (`weighed`, the digest it was read at and a repository flow refused, the
-  prior text shifted, a warning of an empty `## Ask`), so that the next
-  read shows what was written. `Yard::code` scripts a code card's sign-in
-  code, and `Yard::lose_code` the yard's refusal where it holds none;
+  prior text shifted, a warning of an empty `## Ask`, each copied flow's
+  `shadows`), so that the next read shows what was written; a test of a yard
+  from before `shadows` scripts the reads that follow a copy itself.
+  `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
+  yard's refusal where it holds none;
   `Yard::hold` scripts a mapping card's held
   messages for the person it asks alone, and `Yard::deliver` and
   `Yard::prune` a hook event's stored body, base64 as Go writes bytes, or

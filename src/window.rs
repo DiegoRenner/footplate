@@ -451,9 +451,10 @@ pub struct Footplate {
     /// made or the yard is left.
     stage_saved: Option<stagefile::StageSaved>,
     /// The flows this window made by copying a depot's repository flows,
-    /// each with the command the yard names for going back: what a store
-    /// flow's top line says of a copy it saw, until the yard is left. The
-    /// yard's own read says nothing of a copy where nothing differs.
+    /// each with the command the yard names for going back, until the yard
+    /// is left or a read says the same: what a store flow's top line says of
+    /// a copy it saw where the yard sends no `shadows` (yardr-449y), whose
+    /// read says nothing of a copy where nothing differs.
     flows_copied: Vec<stagefile::FlowCopied>,
     /// The last prompt edit the Line window sent, with the yardmaster's
     /// answer once one has come: the window says its card will stand in
@@ -17759,6 +17760,19 @@ yardr.dev
         json!({"name": name, "type": flow_type, "source": source, "stages": stages})
     }
 
+    /// Whether the line the window read of yardr has the store flow `name`
+    /// standing in front of a repository file, as the yard's read says a copy.
+    fn copy_read(v: &Footplate, name: &str) -> bool {
+        v.model
+            .as_ref()
+            .and_then(|m| m.line_read_for("yardr"))
+            .is_some_and(|line| {
+                line.flows
+                    .iter()
+                    .any(|flow| flow.name == name && flow.shadows.is_some())
+            })
+    }
+
     /// The text typed in the open stage file editor.
     fn stage_typed(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |v, cx| {
@@ -18277,9 +18291,11 @@ yardr.dev
     /// the weighty gate (the depot's name typed back where no unlock is
     /// offered) and only then asks the yard, with `weighed`. The yard's
     /// answer names the store flow each flow became by its bead type: the
-    /// window's pick follows the flow it stood on, the line is read again,
-    /// and the top line says the depot's flows are the yard's, with the
-    /// command back that the yard named for each.
+    /// window's pick follows the flow it stood on, and the line is read again:
+    /// its `shadows` say what each copy stands in front of, so the top line
+    /// says the depot's flows are copied into the yard from that file, with
+    /// the command back that the yard named, and the answers the window held
+    /// for the copies go.
     #[gpui::test]
     fn a_repository_flow_is_copied_into_the_yard_and_then_edits_in_place(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -18465,37 +18481,44 @@ yardr.dev
                 (picked.flow_type.as_str(), picked.name.as_str()),
                 ("task", "default.local")
             );
-            // The yard's own words for going back are held, for each flow it
-            // made, and the top line of the one the window stands on says so.
-            let back = |flow_type: &str, flow: &str, back: &str| stagefile::FlowCopied {
-                depot: "yardr".into(),
-                flow_type: flow_type.into(),
-                flow: flow.into(),
-                back: back.into(),
-            };
+            // The yard's read says each copy it made: the repository file the
+            // flow stands in front of, the source it is read at and the command
+            // for going back, and none for the store flow that was no copy.
+            // Since the read says it, the answers the window held are gone, and
+            // the top line of the flow the window stands on is the read's.
+            let shadows: Vec<_> = line
+                .flows
+                .iter()
+                .map(|flow| {
+                    flow.shadows
+                        .as_ref()
+                        .map(|from| (from.file.as_str(), from.source.as_str(), from.back.as_str()))
+                })
+                .collect();
             assert_eq!(
-                v.flows_copied,
+                shadows,
                 [
-                    back("", "yardr.default", "yardr depot source yardr flow depot"),
-                    back(
-                        "task",
-                        "default.local",
-                        "yardr depot source yardr flow type/task"
-                    ),
+                    Some((
+                        ".yardr/flows/default.flow",
+                        "repo@abcdef0",
+                        "yardr depot source yardr flow depot"
+                    )),
+                    Some((
+                        ".yardr/flows/type/task.flow",
+                        "repo@abcdef0",
+                        "yardr depot source yardr flow --type task depot"
+                    )),
+                    None,
                 ]
             );
+            assert!(v.flows_copied.is_empty(), "{:?}", v.flows_copied);
             assert_eq!(
-                model::line_source(
-                    picked,
-                    "yardr",
-                    v.flows_copied
-                        .iter()
-                        .find(|held| held.flow == picked.name)
-                        .map(|held| held.back.as_str())
-                ),
+                model::line_source(picked, "yardr", None),
                 Some(model::SourceLine {
-                    words: "yardr's flows are copied into the yard; to go back, run".into(),
-                    back: Some("yardr depot source yardr flow type/task".into()),
+                    words: "yardr's flows are copied into the yard from".into(),
+                    file: Some(".yardr/flows/type/task.flow".into()),
+                    then: "(repo@abcdef0); to go back, run".into(),
+                    back: Some("yardr depot source yardr flow --type task depot".into()),
                 })
             );
             assert!(
@@ -18510,6 +18533,8 @@ yardr.dev
         // flow, which has no copy to offer, with the yard's command for going
         // back in the code face, and the stage offers Edit.
         assert!(drawn(cx, "line source words"));
+        assert!(drawn(cx, "line source file"));
+        assert!(drawn(cx, "line source then"));
         assert!(drawn(cx, "line source back"));
         view.read_with(cx, |v, _| {
             let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
@@ -18571,7 +18596,10 @@ yardr.dev
     /// the yard named for the stage's bead type), with the text and the yard's
     /// words, and the next Save… is a plain save over the copy, which asks for
     /// no second copy. The calls come in that order, each with `weighed`, and
-    /// the save is over the digest the editor read.
+    /// the save is over the digest the editor read. The reads that follow the
+    /// copy are scripted with no `shadows`, as a yard from before the field
+    /// answers them, so the answer the window held for the copy is what says
+    /// it on the top line.
     #[gpui::test]
     fn a_repository_flow_s_first_save_copies_the_depot_s_flows_and_then_saves_over_the_copy(
         cx: &mut TestAppContext,
@@ -18792,6 +18820,18 @@ yardr.dev
                     })
             })
         });
+        // The reads of this yard are scripted with no `shadows`, as a yard
+        // from before the field answers: it says nothing of the copy it made,
+        // so the answer the window held says it, with the command the yard
+        // named, on the top line (yardr-449y).
+        view.read_with(cx, |v, _| {
+            assert!(!copy_read(v, "default.local"));
+            assert!(v.flows_copied.iter().any(|held| {
+                held.flow == "default.local"
+                    && held.back == "yardr depot source yardr flow --type task depot"
+            }));
+        });
+        assert!(drawn(cx, "line source back"));
         view.read_with(cx, |v, _| {
             let edit = v.stage_edit.as_ref().unwrap();
             assert!(!edit.sending);
@@ -19023,9 +19063,11 @@ yardr.dev
     /// file it stands in front of, a stage's file section says so, in the
     /// Line window and in the context drawer, which draw the one section: on
     /// the stage whose file differs, and on a stage whose own file does not,
-    /// for the flow; and the flow's top line says it stands in front of the
-    /// repository's (its words are `model::line_source`'s). A flow the
-    /// yard sends no key for has no such line. A window keeps the selector of
+    /// for the flow; and the flow's top line says it is a copy of the
+    /// repository's file, which the yard's read names with its source and the
+    /// command back though this window copied nothing, as after a restart (its
+    /// words are `model::line_source`'s). A flow the yard sends no key for has
+    /// no such line. A window keeps the selector of
     /// what it has drawn, so each check names a selector the window has not
     /// drawn before: the Line window's stages have one each, and the drawer
     /// opens on the flow with no key before the drawer has drawn any line.
@@ -19053,6 +19095,8 @@ yardr.dev
         );
         drifted["differs_from_repo"] = true.into();
         drifted["stages"][0]["differs_from_repo"] = true.into();
+        drifted["shadows"] = json!({"file": ".yardr/flows/default.flow",
+            "source": "repo@abcdef0", "back": "yardr depot source yardr flow depot"});
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &stage_file_flows());
@@ -19093,7 +19137,13 @@ yardr.dev
         wait(cx, "the first stage's line", |cx| {
             drawn(cx, "line stagefile new drift")
         });
+        // The top line is the read's: this window made no copy, and the flow
+        // says it is one, with the command the yard names for going back.
         assert!(drawn(cx, "line source words"));
+        assert!(drawn(cx, "line source file"));
+        assert!(drawn(cx, "line source then"));
+        assert!(drawn(cx, "line source back"));
+        view.read_with(cx, |v, _| assert!(v.flows_copied.is_empty()));
         click_on(cx, "line stage default review");
         wait(cx, "the second stage's chip", |cx| {
             drawn(cx, "line stagefile review")
@@ -26995,12 +27045,10 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
-        yard.answer_for(
-            "Line",
-            "depot",
-            "yardr",
-            &panel_line(&numbered("the check", 12)).to_string(),
-        );
+        let mut line = panel_line(&numbered("the check", 12));
+        line["result"]["flows"][0]["shadows"] = json!({"file": ".yardr/flows/default.flow",
+            "source": "repo@abcdef0", "back": "yardr depot source yardr flow depot"});
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
         let (view, cx) = opened_in_build(&yard, "repo", 1200., 800., cx);
         click_on(cx, "build stage new");
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile text"));
@@ -27069,9 +27117,30 @@ yardr.dev
                 v.build_pick.as_ref().map(|pick| pick.flow.as_str()),
                 Some("yardr.repo")
             );
-            assert_eq!(v.flows_copied.len(), 1);
-            assert_eq!(v.flows_copied[0].flow, "yardr.repo");
         });
+        // The read says the copy itself, with the file the flow stands in
+        // front of, and no answer is held for it: the head's top line is the
+        // read's.
+        wait(cx, "the read of the copy", |cx| {
+            view.read_with(cx, |v, _| copy_read(v, "yardr.repo"))
+        });
+        view.read_with(cx, |v, _| assert!(v.flows_copied.is_empty()));
+        // The default flow is a store flow in front of a repository file, as
+        // the yard's read says: Build's head says it is a copy of it, with
+        // the command the yard names for going back, as the Line window's
+        // does. (The stand-in's timetable does not know the flow the copy
+        // renamed, so the head of that one is not drawn here.)
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "default".into(), String::new()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the copied flow's head", |cx| {
+            drawn(cx, "build source back")
+        });
+        assert!(drawn(cx, "build source file") && drawn(cx, "build source then"));
     }
 
     /// A repository flow's stage file saves from Build's sheet as it does in
@@ -27149,7 +27218,8 @@ yardr.dev
                 v.build_pick.as_ref().map(|pick| pick.flow.as_str()),
                 Some("yardr.repo")
             );
-            assert_eq!(v.flows_copied.len(), 1);
+            assert!(copy_read(v, "yardr.repo"));
+            assert!(v.flows_copied.is_empty());
         });
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
