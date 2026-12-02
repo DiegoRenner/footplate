@@ -358,10 +358,10 @@ a far yard whose web view is the browser's address at the edge,
 `https://my.yardr.dev/?yard=mac`: the page's row carries Open, and nothing
 is asked of the edge), `run` (an
 open card of a run ask: the forged one of the run card's test, whose
-question forges the yard's lines), `run-pack` (an open card of a depot
-pack's re-apply, whose plan the card draws as what changes and what
-already matches), `run-pack-differs` (an open card of a depot pack's
-re-apply whose plan holds `differs` objects — a flow, a group and a stage
+question forges the yard's lines), `run-pack` (an open card of a
+line's re-apply to a depot, whose plan the card draws as what changes and what
+already matches), `run-pack-differs` (an open card of a line's
+re-apply to a depot whose plan holds `differs` objects — a flow, a group and a stage
 file — drawn in `The yard's own version stays` between what changes and
 what already matches), `frame` (a short-command run ask
 with its moves row and its bead's thread and image under it, its head
@@ -377,7 +377,7 @@ once", the mail its pick released read whole under it, as `Read message`
 shows it) and `hook-message` (the yard row with a hook delivery's notice read
 whole, as `Read whole` shows it; these two press their control themselves, as
 the script drives no pointer), `weighty-trojan` (a weighty run ask's
-card whose weight line carries a pack file's Trojan name, read as
+card whose weight line carries a line file's Trojan name, read as
 letters, beside a routine one's), `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and
@@ -435,8 +435,8 @@ it), `line-sent` (that window with the hand-off of an edit written over
 that prompt before it changed: the yardmaster's answer and Read again), `line-picker` (that window on a yard-wide rule's stage, with
 its serving picker under the Rule line, a group marked with Send live, and the route change the stream
 gave its Last change line), `line-refused` (that window
-with a stage removal refused where a bead stands in the stage), `line-pack` (that window on a pack's flow, at its
-middle stage: the Stages row's controls with the flow card's own words for a pack's flow under them), `line-stage-edit` (the context drawer's Stage tab on that pack's flow before any edit: the yard's warning of an empty `## Ask` in red, where the text comes from, Edit and Restore prior text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, and Confirm save), `line-stage-copy` (the Line window on the repository's flow, whose stage file says it is the repository's and offers Copy flow into yard…), `line-stage-copying` (that stage with the copy's confirmation open), `line-stage-copied` (the Line window on a store flow as `yardr flow copy-repo` leaves it, at a stage whose file is the repository's still: the section says it is a store flow and says nothing of the repository), `line-stage-drift` (that window once the stage's file was edited: the line in the accent text under the source line that says the file differs from the repository's), `line-stage-drift-flow` (that window at the stage whose file was not edited: the same line says the flow differs) and `line-stage-drift-drawer` (the context drawer's Stage tab on the edited stage, with that line), `old-lines` (the Lines pane against a yard too old to
+with a stage removal refused where a bead stands in the stage), `line-pack` (that window on a line's flow, at its
+middle stage: the Stages row's controls with the flow card's own words for a line's flow under them), `line-stage-edit` (the context drawer's Stage tab on that line's flow before any edit: the yard's warning of an empty `## Ask` in red, where the text comes from, Edit and Restore prior text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, and Confirm save), `line-stage-copy` (the Line window on the repository's flow, whose stage file says it is the repository's and offers Copy flow into yard…), `line-stage-copying` (that stage with the copy's confirmation open), `line-stage-copied` (the Line window on a store flow as `yardr flow copy-repo` leaves it, at a stage whose file is the repository's still: the section says it is a store flow and says nothing of the repository), `line-stage-drift` (that window once the stage's file was edited: the line in the accent text under the source line that says the file differs from the repository's), `line-stage-drift-flow` (that window at the stage whose file was not edited: the same line says the flow differs) and `line-stage-drift-drawer` (the context drawer's Stage tab on the edited stage, with that line), `old-lines` (the Lines pane against a yard too old to
 serve it, saying so in plain words), `grants` (the grants view open on
 its row, with a read, an update and an `--as` grant, and a source's named
 read call and update call), `pairing` (the Pair a phone pane open on

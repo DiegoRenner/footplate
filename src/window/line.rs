@@ -1754,7 +1754,7 @@ impl Footplate {
                         .text_color(palette.faint)
                         .debug_selector({
                             let stage = stage_name.clone();
-                            move || format!("line stages {stage} pack {name}")
+                            move || format!("line stages {stage} line {name}")
                         })
                         .child(text),
                 );

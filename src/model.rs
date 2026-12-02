@@ -10317,7 +10317,7 @@ where
         // carrying out failed as failed, with the failure under it.
         "answered" if ask.ran.is_some() => {
             let ran = ask.ran.as_ref().unwrap();
-            let line = plain(&ran.line());
+            let line = plain(&ran.line(ask.run.as_ref()));
             if ran.failed {
                 format!("approved, failed: {line}")
             } else if ran.result == CARRY_PENDING {
@@ -10420,7 +10420,7 @@ pub fn setup_keepable(setup: &Setup) -> bool {
 /// internal/store/runask_setup.go of the yardr repository).
 pub fn setup_summary(setup: &Setup) -> String {
     format!(
-        "yardr pack apply {}, the account {}, and the preset's grants to {}",
+        "yardr connector apply {}, the account {}, and the preset's grants to {}",
         plain(&setup.pack),
         setup
             .account
@@ -10501,12 +10501,16 @@ pub fn approved_line(approved: &api::Approved) -> String {
         result: approved.result.clone(),
         failed: false,
     };
+    let line = match approved.command.is_empty() {
+        true => plain(&ran.line(None)),
+        false => plain(&approved.command),
+    };
     if ran.result == CARRY_PENDING {
-        return format!("approved, being carried out: {}", plain(&ran.line()));
+        return format!("approved, being carried out: {line}");
     }
     match plain(&ran.result) {
-        result if result.is_empty() => format!("approved, ran: {}", plain(&ran.line())),
-        result => format!("approved, ran: {} · {result}", plain(&ran.line())),
+        result if result.is_empty() => format!("approved, ran: {line}"),
+        result => format!("approved, ran: {line} · {result}"),
     }
 }
 
@@ -13159,7 +13163,7 @@ pub fn line_pack_words(pack: &str, depot: &str) -> LinePackWords {
         whose: format!(
             "The flow was copied from the line {pack} into {into}: this sets the yard's version of it, and changes nothing of the line."
         ),
-        keeps: "yardr pack apply writes only what the yard lacks: the yard's version stays, and the plan reports it as differs.".to_string(),
+        keeps: "yardr line apply writes only what the yard lacks: the yard's version stays, and the plan reports it as differs.".to_string(),
     }
 }
 
@@ -23943,7 +23947,7 @@ mod tests {
         );
         assert_eq!(
             words.keeps,
-            "yardr pack apply writes only what the yard lacks: the yard's version stays, and the plan reports it as differs."
+            "yardr line apply writes only what the yard lacks: the yard's version stays, and the plan reports it as differs."
         );
         let bare = line_pack_words("starter", "");
         assert_eq!(
@@ -29349,6 +29353,7 @@ mod tests {
             argv: more_mail().argv,
             result: "peer airy: takes 300 mails and asks an hour, and 2400 files".into(),
             pairing: None,
+            command: String::new(),
         }
     }
 
@@ -29561,6 +29566,7 @@ mod tests {
             argv: more_mail().argv,
             result: CARRY_PENDING.into(),
             pairing: None,
+            command: String::new(),
         };
         m.approved("yd-link", 2710, &pending);
         let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
@@ -29571,6 +29577,17 @@ mod tests {
         assert_eq!(
             approved_line(&pending),
             "approved, being carried out: yardr peer allow airy --mail-limit 300"
+        );
+        // An import's approval keeps the yard's `pack` in its argv and
+        // says what ran in the card's words beside it.
+        let import = api::Approved {
+            argv: vec!["pack".into(), "apply".into(), "telegram".into()],
+            command: "yardr connector apply telegram".into(),
+            ..pending.clone()
+        };
+        assert_eq!(
+            approved_line(&import),
+            "approved, being carried out: yardr connector apply telegram"
         );
         // The queue read again once the yard carried it out: ran.
         m.decided[0].ran = Some(Ran {
@@ -29586,7 +29603,7 @@ mod tests {
         // Or failed, with the failure in words.
         m.decided[0].ran = Some(Ran {
             argv: more_mail().argv,
-            result: "pack telegram: nothing further was applied".into(),
+            result: "ask 7 was carded at ecbab09, and the yard reads ecbab10 now, whose connector differs: nothing further was applied. Ask again if it is still wanted, or finish it with yardr connector apply telegram in a terminal.".into(),
             failed: true,
         });
         let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
@@ -29596,7 +29613,9 @@ mod tests {
         );
         assert_eq!(
             detail.ran.as_ref().map(|ran| ran.result.as_str()),
-            Some("pack telegram: nothing further was applied")
+            Some(
+                "ask 7 was carded at ecbab09, and the yard reads ecbab10 now, whose connector differs: nothing further was applied. Ask again if it is still wanted, or finish it with yardr connector apply telegram in a terminal."
+            )
         );
     }
 
@@ -30078,9 +30097,9 @@ mod tests {
         assert_eq!(
             weight_line(
                 "code",
-                "the first install of pack trojan into depot north makes roles/07\u{202e}\u{2066}.md\u{1b}[31m\u{2028}x.md",
+                "the first install of line trojan into depot north makes roles/07\u{202e}\u{2066}.md\u{1b}[31m\u{2028}x.md",
             ),
-            "WEIGHTY · code: the first install of pack trojan into depot north makes roles/07.md[31mx.md"
+            "WEIGHTY · code: the first install of line trojan into depot north makes roles/07.md[31mx.md"
         );
         let mut m = with_a_run_ask(&[]);
         assert!(
@@ -30310,7 +30329,7 @@ mod tests {
                 .collect(),
             }],
             does: vec![
-                "pack courier (embedded in yardr doctest), of kind source, into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.".into(),
+                "connector courier (embedded in yardr doctest), into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.".into(),
                 "the account COURIER_ACCOUNT: already given for courier-existing (COURIER_ACCOUNT=jo@example.test, in /home/jo/.yardr/sources/courier-existing.env). Take it with --account courier-existing, or type another unseen (written to /home/jo/.yardr/sources/courier.env, named in the answer, never the value).".into(),
                 "grants to crew yardmaster — pick one:".into(),
             ],
@@ -30569,7 +30588,7 @@ mod tests {
         );
         assert_eq!(
             setup_summary(&courier()),
-            "yardr pack apply courier, the account COURIER_ACCOUNT, and the preset's grants to crew yardmaster"
+            "yardr connector apply courier, the account COURIER_ACCOUNT, and the preset's grants to crew yardmaster"
         );
     }
 

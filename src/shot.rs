@@ -2522,7 +2522,7 @@ fn populate(yard: &Yard, state: &str) {
                     {"seq": 13, "at": "2026-10-13T09:40:00Z", "from": "jo", "to": "yardmaster",
                      "text": "Can we get permission to edit?", "read": true},
                     {"seq": 14, "at": "2026-10-13T09:50:00Z", "from": "yardmaster", "to": "jo",
-                     "text": "Not with the Gmail pack as it is: it has four calls, and by design no edit, delete, send or labels. To allow draft edits I'd write a second source file for Gmail, and you'd approve it as a new source plus a grant.",
+                     "text": "Not with the Gmail connector as it is: it has four calls, and by design no edit, delete, send or labels. To allow draft edits I'd write a second source file for Gmail, and you'd approve it as a new source plus a grant.",
                      "read": true},
                     {"seq": 15, "at": "2026-10-13T10:00:00Z", "from": "jo", "to": "yardmaster",
                      "text": "Write it, and send Shai the new draft once the grant lands. Tell him the manager option is coming.",
@@ -2587,7 +2587,7 @@ fn populate(yard: &Yard, state: &str) {
                      "text": "correction the edit card is ask 6893, not 6891",
                      "read": true},
                     {"seq": 17, "at": day(1, "09:30:00"), "from": "jo", "to": "yardmaster",
-                     "text": "applied the docs pack",
+                     "text": "applied the docs connector",
                      "read": true},
                     {"seq": 18, "at": day(1, "09:33:00"), "from": "yardmaster", "to": "jo",
                      "text": "Thanks, google-docs now has replace. The invite moved: https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=abc123&dates=20261019",
@@ -3495,16 +3495,16 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer(
                 "UserAsks",
                 &json!({"result": {"open": [
-                    {"bead": "bead-s", "bead_title": "Install the trojan pack", "topic": "",
-                     "ask": 7, "question": "Install the pack trojan into north?",
+                    {"bead": "bead-s", "bead_title": "Install the trojan line", "topic": "",
+                     "ask": 7, "question": "Install the line trojan into north?",
                      "asker": "yardmaster", "since": "2026-10-10T10:00:00Z",
-                     "run": {"command": "yardr pack install trojan --depot north",
-                             "argv": ["pack", "install", "trojan", "--depot", "north"],
-                             "does": ["installs the pack trojan into the depot north"],
-                             "back": "yardr pack rm trojan --depot north takes it back out"},
+                     "run": {"command": "yardr line apply trojan --depot north",
+                             "argv": ["pack", "apply", "trojan", "--depot", "north"],
+                             "does": ["line trojan (embedded in yardr 1.2.3), of kind git, into depot north: 1 to create, 0 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
+                             "back": "no one command takes it back: read the standing state with yardr line check trojan --depot north in a terminal"},
                      "weight": [{"class": "code",
-                                 "line": "the first install of pack trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
-                    {"bead": "bead-s", "bead_title": "Install the trojan pack", "topic": "",
+                                 "line": "the first install of line trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
+                    {"bead": "bead-s", "bead_title": "Install the trojan line", "topic": "",
                      "ask": 8, "question": "List the yard's peers?",
                      "asker": "yardmaster", "since": "2026-10-10T10:05:00Z",
                      "run": {"command": "yardr peer list", "argv": ["peer", "list"],
@@ -3515,20 +3515,20 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer(
                 "Bead",
-                &json!({"result": {"id": "bead-s", "title": "Install the trojan pack",
+                &json!({"result": {"id": "bead-s", "title": "Install the trojan line",
                     "body": "The body.", "stage": "new", "labels": [], "notes": [],
                     "asks": [
                         {"ask": 7, "to": "jo", "asker": "yardmaster",
                          "since": "2026-10-10T10:00:00Z",
-                         "question": "Install the pack trojan into north?",
-                         "context": ["the pack brings a crew of its own."],
+                         "question": "Install the line trojan into north?",
+                         "context": ["the line brings a crew of its own."],
                          "options": [], "state": "open",
-                         "run": {"command": "yardr pack install trojan --depot north",
-                                 "argv": ["pack", "install", "trojan", "--depot", "north"],
-                                 "does": ["installs the pack trojan into the depot north"],
-                                 "back": "yardr pack rm trojan --depot north takes it back out"},
+                         "run": {"command": "yardr line apply trojan --depot north",
+                                 "argv": ["pack", "apply", "trojan", "--depot", "north"],
+                                 "does": ["line trojan (embedded in yardr 1.2.3), of kind git, into depot north: 1 to create, 0 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
+                                 "back": "no one command takes it back: read the standing state with yardr line check trojan --depot north in a terminal"},
                          "weight": [{"class": "code",
-                                     "line": "the first install of pack trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
+                                     "line": "the first install of line trojan into depot north makes roles/07\u{202e}\u{2066}.md[31m x.md"}]},
                         {"ask": 8, "to": "jo", "asker": "yardmaster",
                          "since": "2026-10-10T10:05:00Z",
                          "question": "List the yard's peers?",
@@ -4717,16 +4717,16 @@ fn queued_run(question: &str) -> serde_json::Value {
 /// yard keeps as they are.
 fn pack_run_of() -> serde_json::Value {
     json!({
-        "command": "yardr pack apply contributors --depot signalbox",
+        "command": "yardr line apply contributors --depot signalbox",
         "argv": ["pack", "apply", "contributors", "--depot", "signalbox"],
-        "description": "Import a pack into a depot: set the depot to what the pack says",
+        "description": "Import a line into depot signalbox: set the yard to what it says",
         "does": [
-            "pack contributors (embedded in yardr 5a4122c7c0b1), of kind dir, into the depot signalbox: it changes 1 flow and 1 stage map, and keeps 3 objects as the yard has them.",
+            "line contributors (embedded in yardr 5a4122c7c0b1), of kind dir, into depot signalbox: 0 to create, 2 to change, 4 unchanged, and 0 dropped and left where they stand. It asks nothing.",
             "flow contributors.pr: change, stage triage added: triage on pushed",
             "stage map gh (as yardmaster): change, one mapping added: pull_request synchronize, stage=triage, type=pr, to pushed.",
             "4 objects already match the yard, and are not changed.",
         ],
-        "back": "no one command takes this back: yardr pack check contributors --depot signalbox shows what stands",
+        "back": "no one command takes it back: read the standing state with yardr line check contributors --depot signalbox in a terminal",
         "back_by": "the operator",
         "pack": {"name": "contributors", "kind": "dir", "depot": "signalbox",
                  "label": "yardr 5a4122c7c0b1",
@@ -4738,11 +4738,11 @@ fn pack_run_of() -> serde_json::Value {
                       "changes": [{"field": "map", "old": "",
                                    "new": "pull_request synchronize · stage=triage · type=pr → pushed"}]},
                      {"kind": "crew", "name": "yardmaster", "action": "kept",
-                      "keeps": ["its role: the yard's copy, and the pack's roles/yardmaster.md is not set on it"]},
+                      "keeps": ["its role: the yard's copy, and the line's roles/yardmaster.md is not set on it"]},
                      {"kind": "group", "name": "reviewers", "action": "kept",
-                      "keeps": ["limit 4: the group is the yard's, and the pack's limit 2 is not set on it"]},
+                      "keeps": ["limit 4: the group is the yard's, and the line's limit 2 is not set on it"]},
                      {"kind": "group", "name": "signalbox-assembly", "action": "kept",
-                      "keeps": ["its cmd: set by hand, and the pack's scripts/merge-local is not set on it"]}
+                      "keeps": ["its cmd: set by hand, and the line's scripts/merge-local is not set on it"]}
                  ], "governs": [
                      {"type": "pr", "flow": "contributors.pr", "now": "contributors.pr"}
                  ]}}
@@ -4752,9 +4752,9 @@ fn pack_run_of() -> serde_json::Value {
 /// The pack ask 7 on bead-s as the queue lists it.
 fn queued_pack() -> serde_json::Value {
     json!({
-        "bead": "bead-s", "bead_title": "Contributors pack: move PRs on when pushed",
+        "bead": "bead-s", "bead_title": "Contributors line: move PRs on when pushed",
         "topic": "", "ask": 7,
-        "question": "Apply the contributors pack again, so pull requests waiting for a maintainer move on when the contributor pushes?",
+        "question": "Apply the contributors line again, so pull requests waiting for a maintainer move on when the contributor pushes?",
         "asker": "yardmaster",
         "since": "2026-10-10T10:00:00Z", "run": pack_run_of()
     })
@@ -4763,12 +4763,12 @@ fn queued_pack() -> serde_json::Value {
 /// The bead of that ask.
 fn bead_pack() -> String {
     json!({"result": {"id": "bead-s",
-        "title": "Contributors pack: move PRs on when the contributor pushes",
+        "title": "Contributors line: move PRs on when the contributor pushes",
         "body": "The body.", "stage": "new", "labels": [], "notes": [], "asks": [
             {"ask": 7, "to": "jo", "asker": "yardmaster",
              "since": "2026-10-10T10:00:00Z",
-             "question": "Apply the contributors pack again, so pull requests waiting for a maintainer move on when the contributor pushes?",
-             "context": ["The upgrade moved the pack past the depot."],
+             "question": "Apply the contributors line again, so pull requests waiting for a maintainer move on when the contributor pushes?",
+             "context": ["The upgrade moved the line past the depot."],
              "options": [], "state": "open", "run": pack_run_of()}]}})
     .to_string()
 }
@@ -4779,18 +4779,18 @@ fn bead_pack() -> String {
 /// them, beside what already matches.
 fn pack_differs_run_of() -> serde_json::Value {
     json!({
-        "command": "yardr pack apply starter --depot web",
+        "command": "yardr line apply starter --depot web",
         "argv": ["pack", "apply", "starter", "--depot", "web"],
-        "description": "Import a pack into a depot: write only what the yard lacks",
+        "description": "Import a line into depot web: set the yard to what it says",
         "does": [
-            "pack starter (embedded in yardr 0077eb255), of kind git, into the depot web: it creates 1 group, leaves 3 differing objects as the yard has them, and 2 objects already match.",
+            "line starter (embedded in yardr 0077eb255), of kind git, into depot web: 1 to create, 0 to change, 2 unchanged, 3 differ, and 0 dropped and left where they stand. It asks nothing.",
             "group web-checkers: create",
             "flow starter.default: differs, stages yard new, triage, review, merged, line new, review, merged; left as the yard has it",
             "group web-builders: differs, limit yard 3, line 2; left as the yard has it",
             "file flows/default/new.md: differs; left as the yard has it",
             "2 objects already match the yard, and are not changed.",
         ],
-        "back": "no one command takes this back: yardr pack check starter --depot web shows what stands",
+        "back": "no one command takes it back: read the standing state with yardr line check starter --depot web in a terminal",
         "back_by": "the operator",
         "pack": {"name": "starter", "kind": "git", "depot": "web",
                  "label": "yardr 0077eb255",
@@ -4995,7 +4995,7 @@ fn bead_secret(unconcealed: bool, harness: bool) -> String {
 /// it writes them: the pack, the credential, the call and the mint, the
 /// host above the account's, and the grants.
 const SETUP_HOST_TEMPLATE: &str = "https://{host}/api";
-const SETUP_HOST_PACK: &str = "pack courier (embedded in yardr 1.2.3), of kind source, into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.";
+const SETUP_HOST_PACK: &str = "connector courier (embedded in yardr 1.2.3), into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.";
 const SETUP_HOST_CREDENTIAL: &str = "source courier: its calls go to https://courier.example.com/api. Its credential is the variable COURIER_TOKEN (the name, never the value), minted from COURIER_ACCOUNT by courier-mint, sent in the header \"Authorization: Bearer {credential}\" on every call.";
 const SETUP_HOST_CALL: &str =
     "call ping (read): GET /me. It takes no parameter, and sends no query.";
@@ -6189,7 +6189,7 @@ mod tests {
                     assert!(weight.line.contains('\u{202e}'), "{state}");
                     assert_eq!(
                         crate::model::weight_line(&weight.class, &weight.line),
-                        "WEIGHTY · code: the first install of pack trojan into depot north makes roles/07.md[31m x.md",
+                        "WEIGHTY · code: the first install of line trojan into depot north makes roles/07.md[31m x.md",
                         "{state}"
                     );
                     assert!(loaded.asks.open[1].run.is_some(), "{state}");

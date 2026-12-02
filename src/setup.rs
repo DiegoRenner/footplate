@@ -2687,12 +2687,12 @@ mod tests {
             "depot-init",
             2,
             &json!({
-            "error": "depot init cannot ask without a terminal", "missing": ["--pack <name>"]}),
+            "error": "depot init cannot ask without a terminal", "missing": ["--line <name>"]}),
         );
         let refused = yardr.depot("essays", dir.path(), None, "claude", "jo");
         assert_eq!(
             refused.unwrap_err(),
-            "yardr asks for something footplate has no answer to: --pack <name>"
+            "yardr asks for something footplate has no answer to: --line <name>"
         );
         // A dir depot has no base.
         assert!(standin::calls(&yardr.program)[1].starts_with("[depot] [add] [--json]"));

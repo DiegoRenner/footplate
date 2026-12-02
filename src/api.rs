@@ -1824,9 +1824,25 @@ pub struct Ran {
 }
 
 impl Ran {
-    /// The command that ran, whole.
-    pub fn line(&self) -> String {
-        command_line(&self.argv)
+    /// The command that ran, whole, in the words of the card that proposed
+    /// it: the yard stores an import's argv as `pack` and words it by what
+    /// the card's first line names, a connector or a line (`CommandOf` in
+    /// internal/store/askran.go of the yardr repository), so a card that
+    /// opens with neither keeps the argv's words.
+    pub fn line(&self, run: Option<&Run>) -> String {
+        let noun = run
+            .filter(|_| self.argv.len() > 1 && self.argv.first().is_some_and(|word| word == "pack"))
+            .and_then(|run| run.does.first())
+            .and_then(|first| first.split(' ').next())
+            .filter(|noun| matches!(*noun, "connector" | "line"));
+        match noun {
+            Some(noun) => {
+                let mut argv = vec![noun.to_string()];
+                argv.extend_from_slice(&self.argv[1..]);
+                command_line(&argv)
+            }
+            None => command_line(&self.argv),
+        }
     }
 }
 
@@ -1870,6 +1886,11 @@ pub struct AskPairing {
 pub struct Approved {
     #[serde(default, deserialize_with = "or_default")]
     pub argv: Vec<String>,
+    /// The command as it ran in the card's words, where the argv keeps
+    /// the yard's own (an import's `pack`); absent on a yard from before
+    /// it said.
+    #[serde(default)]
+    pub command: String,
     #[serde(default)]
     pub result: String,
     #[serde(default)]
@@ -7753,7 +7774,7 @@ mod tests {
             "candidates": [{"source": "courier-existing",
                             "file": "/home/jo/.yardr/sources/courier-existing.env",
                             "values": {"COURIER_ACCOUNT": "jo@example.test"}}],
-            "does": ["pack courier (embedded in yardr doctest), of kind source, into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.",
+            "does": ["connector courier (embedded in yardr doctest), into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.",
                      "the account COURIER_ACCOUNT: already given for courier-existing (COURIER_ACCOUNT=jo@example.test, in /home/jo/.yardr/sources/courier-existing.env). Take it with --account courier-existing, or type another unseen (written to /home/jo/.yardr/sources/courier.env, named in the answer, never the value).",
                      "grants to crew yardmaster — pick one:"],
             "back": "yardr source rm courier; yardr source revoke courier <what> --crew yardmaster",
@@ -7799,7 +7820,10 @@ mod tests {
         assert_eq!(asks.decided[0].setup.as_ref(), Some(asked));
         assert_eq!(asks.decided[0].given, ["COURIER_ACCOUNT"]);
         let did = asks.decided[0].ran.as_ref().unwrap();
-        assert_eq!(did.line(), "yardr setup courier");
+        assert_eq!(
+            did.line(asks.decided[0].run.as_ref()),
+            "yardr setup courier"
+        );
         assert_eq!(did.result, "approved, to be carried out");
         // Any other ask has none.
         assert_eq!(asks.decided[1].setup, None);
@@ -7881,8 +7905,79 @@ mod tests {
         assert_eq!(asked.back, "yardr peer allow airy --mail-limit 30");
         assert_eq!(asks.decided[0].run.as_ref(), Some(asked));
         let did = asks.decided[0].ran.as_ref().unwrap();
-        assert_eq!(did.line(), "yardr peer allow airy --mail-limit 300");
+        assert_eq!(
+            did.line(Some(asked)),
+            "yardr peer allow airy --mail-limit 300"
+        );
         assert!(did.result.starts_with("peer airy: takes 300 mails"));
+        // An import's argv stays the yard's `pack`, and what ran is worded
+        // by the noun of its card's first line, as the yard words it; a
+        // card that opens with neither noun, or none, keeps the argv's.
+        let import = |argv: &[&str], does: &[&str]| {
+            let ran = Ran {
+                argv: argv.iter().map(|word| word.to_string()).collect(),
+                ..Ran::default()
+            };
+            let run = Run {
+                does: does.iter().map(|line| line.to_string()).collect(),
+                ..Run::default()
+            };
+            ran.line(Some(&run))
+        };
+        let connector =
+            ["connector telegram (embedded in yardr 1.2.3), into the yard: it adds 1 source."];
+        let line = ["line starter (yardr 1.2.3), of kind git, into depot web: 1 to create."];
+        for (argv, does, want) in [
+            (
+                &["pack", "apply", "telegram"][..],
+                &connector[..],
+                "yardr connector apply telegram",
+            ),
+            (
+                &["pack", "apply", "starter", "--depot", "web"],
+                &line,
+                "yardr line apply starter --depot web",
+            ),
+            (&["peer", "list"], &line, "yardr peer list"),
+        ] {
+            assert_eq!(import(argv, does), want, "{argv:?} {does:?}");
+        }
+        let connector_run = Run {
+            does: connector.iter().map(|line| line.to_string()).collect(),
+            ..Run::default()
+        };
+        let bare_argv = Ran {
+            argv: vec!["pack".into()],
+            ..Ran::default()
+        };
+        assert_eq!(
+            bare_argv.line(Some(&connector_run)),
+            command_line(&bare_argv.argv)
+        );
+        let older_card = Run {
+            does: vec!["older source card wording".into()],
+            ..Run::default()
+        };
+        let older_ran = Ran {
+            argv: ["pack", "apply", "telegram"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            ..Ran::default()
+        };
+        assert_eq!(
+            older_ran.line(Some(&older_card)),
+            command_line(&older_ran.argv)
+        );
+        assert_eq!(
+            older_ran.line(Some(&Run::default())),
+            command_line(&older_ran.argv)
+        );
+        let bare = Ran {
+            argv: vec!["pack".into(), "apply".into(), "telegram".into()],
+            ..Ran::default()
+        };
+        assert_eq!(bare.line(None), command_line(&bare.argv));
         // Any other ask has neither.
         assert_eq!((&asks.decided[1].run, &asks.decided[1].ran), (&None, &None));
         // The words alone are put together as the yard does it.
@@ -7920,9 +8015,9 @@ mod tests {
     fn a_run_ask_that_adds_a_source_carries_its_texts_and_its_pack() {
         let run: Run = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
-            "command": "yardr pack apply telegram",
-            "description": "Import a pack into the yard: set the yard to what the pack says",
-            "does": ["pack telegram (embedded in yardr ecbab09), of kind source, into the yard: it adds one source."],
+            "command": "yardr connector apply telegram",
+            "description": "Import a connector into the yard: set the yard to what it says",
+            "does": ["connector telegram (embedded in yardr ecbab09), into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It grants no call, makes no hook, and sets no credential's file."],
             "back": "yardr source rm telegram",
             "back_by": "the operator",
             "carried": [{
@@ -7941,7 +8036,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             run.description,
-            "Import a pack into the yard: set the yard to what the pack says"
+            "Import a connector into the yard: set the yard to what it says"
         );
         assert_eq!(run.back_by, "the operator");
         assert_eq!(run.carried.len(), 1);
@@ -7957,9 +8052,9 @@ mod tests {
 
         let depot: Run = serde_json::from_value(json!({
             "argv": ["pack", "apply", "starter"],
-            "command": "yardr pack apply starter",
-            "does": ["pack starter into the depot yard: it changes one file."],
-            "back": "yardr pack check starter --depot yard",
+            "command": "yardr line apply starter",
+            "does": ["line starter (ecbab09), of kind dir, into depot yard: 0 to create, 1 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
+            "back": "no one command takes it back: read the standing state with yardr line check starter --depot yard in a terminal",
             "back_by": "the operator",
             "pack": {"name": "starter", "kind": "dir", "depot": "yard", "label": "ecbab09",
                      "plan": {"objects": [
@@ -8033,7 +8128,7 @@ mod tests {
 
         let failed: Ran = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
-            "result": "pack telegram: nothing further was applied",
+            "result": "ask 7 was carded at ecbab09, and the yard reads ecbab10 now, whose connector differs: nothing further was applied. Ask again if it is still wanted, or finish it with yardr connector apply telegram in a terminal.",
             "failed": true
         }))
         .unwrap();
@@ -8042,7 +8137,7 @@ mod tests {
         // Absent where the approval ran in its own write.
         let ran: Ran = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
-            "result": "pack telegram: 1 source declared"
+            "result": "applied connector telegram to the yard: 1 created, 0 changed, 0 unchanged\ndeclared source telegram: added"
         }))
         .unwrap();
         assert!(!ran.failed);

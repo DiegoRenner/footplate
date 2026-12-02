@@ -19942,20 +19942,20 @@ yardr.dev
         // the flow card, never a bead of the depot (which has no file
         // of it), approving nothing.
         click_on(cx, "line flow managed pack starter");
-        wait(cx, "the pack flow", |cx| drawn(cx, "line detail intake"));
+        wait(cx, "the line's flow", |cx| drawn(cx, "line detail intake"));
         for control in ["add", "up", "down", "remove"] {
             assert!(
                 drawn(cx, &format!("line stages intake {control}")),
                 "{control}"
             );
         }
-        for words in ["door", "pack whose", "pack keeps"] {
+        for words in ["door", "line whose", "line keeps"] {
             assert!(drawn(cx, &format!("line stages intake {words}")), "{words}");
         }
-        assert!(!drawn(cx, "line stages intake pack take"));
+        assert!(!drawn(cx, "line stages intake line take"));
         assert_eq!(yard.asked("Mail").len(), 2);
         click_on(cx, "line stages intake down");
-        wait(cx, "the pack flow's card", |_| {
+        wait(cx, "the line's flow card", |_| {
             yard.asked("Mail").len() == 3
         });
         let pack_mail = yard.asked("Mail")[2]["text"].as_str().unwrap().to_string();
@@ -38682,13 +38682,12 @@ yardr.dev
             .collect()
     }
 
-    /// telegram's sentences as the yard cards them: the pack line, the
+    /// telegram's sentences as the yard cards them: the connector line, the
     /// credential with where it goes, the call with its path whole, the
     /// body, what it tells, and the command file with its hash whole.
-    const PACK_DESCRIPTION: &str =
-        "Import a pack into the yard: set the yard to what the pack says";
+    const PACK_DESCRIPTION: &str = "Import a connector into the yard: set the yard to what it says";
     const PACK_DOES: [&str; 7] = [
-        "pack telegram (embedded in yardr ecbab0933da6), of kind source, into the yard: it adds one source and copies 2 command files (4 commands), and changes nothing else. It grants no call, makes no hook, and sets no credential's file.",
+        "connector telegram (embedded in yardr ecbab0933da6), into the yard: it adds 1 source and copies 2 command files (4 commands), and changes nothing else. It grants no call, makes no hook, and sets no credential's file.",
         "source telegram: its calls go to https://api.telegram.org. Its credential is the variable TELEGRAM_BOT_TOKEN (the name, never the value), sent in the request path (credential.in_path: true): a call's path holds it, so it stands in the logs of every server on the way. It has no second credential for updates, no mint, and no header of its own.",
         "call message (update): POST /bot{credential}/sendMessage. It takes chat (string, required, pattern ^-?[0-9]+$), title (string, required, at most 250) and text (string, required, at most 3800), and sends no query.",
         "call message sends the body {chat_id: \"{chat}\", text: \"{title}\n{text}\"}: the chat and the title and text, no credential but the one in the path. Its answer is returned as it comes. The source names no check call and no idempotency header.",
@@ -38709,7 +38708,7 @@ yardr.dev
     fn run_pack() -> Value {
         json!({
             "argv": ["pack", "apply", "telegram"],
-            "command": "yardr pack apply telegram",
+            "command": "yardr connector apply telegram",
             "description": PACK_DESCRIPTION,
             "does": PACK_DOES,
             "back": PACK_BACK,
@@ -38804,10 +38803,10 @@ yardr.dev
         (view, cx)
     }
 
-    /// A depot re-apply's sentences as the yard cards them: the pack line,
+    /// A depot re-apply's sentences as the yard cards them: the line's line,
     /// the changed file with its hashes whole, and the counts.
     const DEPOT_DOES: [&str; 3] = [
-        "pack starter (embedded in yardr ecbab0933da6), of kind dir, into the depot yard: it changes 1 file and changes nothing else.",
+        "line starter (embedded in yardr ecbab0933da6), of kind dir, into depot yard: 0 to create, 1 to change, 2 unchanged, and 1 dropped and left where they stand. It asks nothing.",
         "file flows/default.md: change, sha256 1111111111111111111111111111111111111111111111111111111111111111 -> 2222222222222222222222222222222222222222222222222222222222222222, 2 insertions, 1 deletion",
         "2 objects unchanged, and 1 dropped but left where it stands.",
     ];
@@ -38822,10 +38821,10 @@ yardr.dev
     fn run_depot() -> Value {
         json!({
             "argv": ["pack", "apply", "starter"],
-            "command": "yardr pack apply starter",
-            "description": "Import a pack into a depot",
+            "command": "yardr line apply starter",
+            "description": "Import a line into depot yard: set the yard to what it says",
             "does": DEPOT_DOES,
-            "back": "no one command takes this back: yardr pack check starter --depot yard shows what stands",
+            "back": "no one command takes it back: read the standing state with yardr line check starter --depot yard in a terminal",
             "back_by": "the operator",
             "pack": {"name": "starter", "kind": "dir", "depot": "yard",
                      "label": "yardr ecbab0933da6",
@@ -38877,7 +38876,7 @@ yardr.dev
     fn queued_depot() -> Value {
         json!({
             "bead": "bead-s", "bead_title": "Keep the depot", "topic": "", "ask": 7,
-            "question": "Re-apply the starter pack?",
+            "question": "Re-apply the starter line?",
             "asker": "yardmaster",
             "since": "2026-10-10T10:00:00Z", "run": run_depot()
         })
@@ -38888,8 +38887,8 @@ yardr.dev
             "stage": "new", "labels": [], "notes": [], "asks": [
                 {"ask": 7, "to": "jo", "asker": "yardmaster",
                  "since": "2026-10-10T10:00:00Z",
-                 "question": "Re-apply the starter pack?",
-                 "context": ["the upgrade moved the pack past the depot."],
+                 "question": "Re-apply the starter line?",
+                 "context": ["the upgrade moved the line past the depot."],
                  "options": [], "state": "open", "run": run_depot()}]}})
         .to_string()
     }
@@ -39963,17 +39962,18 @@ yardr.dev
             "ApproveAsk",
             &json!({"result": {"bead": "bead-s", "ask": 7, "asker": "yardmaster",
                 "argv": ["pack", "apply", "telegram"], "does": PACK_DOES,
+                "command": "yardr connector apply telegram",
                 "result": "approved, to be carried out"}})
             .to_string(),
         );
         click_on(cx, "approve bead-s 7");
         wait(cx, "being carried out", |cx| {
-            notice(&view, cx) == "approved, being carried out: yardr pack apply telegram"
+            notice(&view, cx) == "approved, being carried out: yardr connector apply telegram"
         });
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: yardr pack apply telegram"
+            "approved, being carried out: yardr connector apply telegram"
         );
         open_decided(&view, cx, "bead-s", 7);
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
@@ -39992,7 +39992,7 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
-        let failure = "pack telegram: the copy failed: telegram/thread unwritable. Nothing further was applied. Finish it with yardr pack apply telegram.";
+        let failure = "the copy failed: telegram/thread unwritable. Finish it with yardr connector apply telegram in a terminal, or ask again if it is still wanted.";
         let (view, cx) = opened_on_a_decided_pack_ask(
             &yard,
             json!({"argv": ["pack", "apply", "telegram"], "result": failure, "failed": true}),
@@ -40002,7 +40002,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, failed: yardr pack apply telegram"
+            "approved, failed: yardr connector apply telegram"
         );
         assert_eq!(
             detail.ran.as_ref().map(|ran| ran.result.as_str()),
@@ -40025,7 +40025,7 @@ yardr.dev
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(
             detail.state_line,
-            "approved, being carried out: yardr pack apply telegram"
+            "approved, being carried out: yardr connector apply telegram"
         );
         assert!(drawn(cx, "run bead-s 7"));
         assert!(!drawn(cx, "ran bead-s 7"));
@@ -40230,9 +40230,9 @@ yardr.dev
         // and folding the rest behind its own Show K more control.
         let run_differs = json!({
             "argv": ["pack", "apply", "starter", "--depot", "web"],
-            "command": "yardr pack apply starter --depot web",
-            "description": "Import a pack into a depot",
-            "does": ["pack starter into depot web: creates 1 group, 4 differ, 2 unchanged."],
+            "command": "yardr line apply starter --depot web",
+            "description": "Import a line into depot web: set the yard to what it says",
+            "does": ["line starter (embedded in yardr ecbab09), of kind git, into depot web: 1 to create, 0 to change, 2 unchanged, 4 differ, and 0 dropped and left where they stand. It asks nothing."],
             "back": "no one command takes this back",
             "back_by": "the operator",
             "pack": {"name": "starter", "kind": "git", "depot": "web",
@@ -40298,9 +40298,9 @@ yardr.dev
         // What changes section and still draws the summary and differs.
         let run_unchanged_differs = json!({
             "argv": ["pack", "apply", "starter", "--depot", "web"],
-            "command": "yardr pack apply starter --depot web",
-            "description": "Import a pack into a depot",
-            "does": ["pack starter into depot web: nothing written, 1 differs."],
+            "command": "yardr line apply starter --depot web",
+            "description": "Import a line into depot web: set the yard to what it says",
+            "does": ["line starter (embedded in yardr ecbab09), of kind git, into depot web: 0 to create, 0 to change, 0 unchanged, 1 differ, and 0 dropped and left where they stand. It asks nothing."],
             "back": "no one command takes this back",
             "back_by": "the operator",
             "pack": {"name": "starter", "kind": "git", "depot": "web",
@@ -41026,7 +41026,7 @@ yardr.dev
     /// line, the credential with where it goes, the call with its path
     /// whole, the mint with its digest whole, the account, and the grants
     /// with their grantee.
-    const SETUP_PACK_LINE: &str = "pack courier (embedded in yardr doctest), of kind source, into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.";
+    const SETUP_PACK_LINE: &str = "connector courier (embedded in yardr doctest), into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.";
     const SETUP_CREDENTIAL: &str = "source courier: its calls go to https://courier.example.com/api. Its credential is the variable COURIER_TOKEN (the name, never the value), minted from COURIER_ACCOUNT by courier-mint, sent in the header \"Authorization: Bearer {credential}\" on every call.";
     const SETUP_CALL: &str =
         "call ping (read): GET /me. It takes no parameter, and sends no query.";
@@ -41999,7 +41999,7 @@ yardr.dev
         assert!(setup.does[3].contains(SETUP_MINT_SHA), "{}", setup.does[3]);
         assert_eq!(
             model::setup_summary(&setup),
-            "yardr pack apply courier, the account COURIER_ACCOUNT, and the preset's grants to crew yardmaster"
+            "yardr connector apply courier, the account COURIER_ACCOUNT, and the preset's grants to crew yardmaster"
         );
         // The asker's lines are marked as the asker's: none can begin as
         // a line of the yard's does.
@@ -42926,7 +42926,7 @@ yardr.dev
     fn a_run_ask_s_texts_are_the_terminal_s_in_its_order() {
         let run: api::Run = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
-            "command": "yardr pack apply telegram",
+            "command": "yardr connector apply telegram",
             "carried": [{
                 "name": "telegram",
                 "text": "name: telegram\n",
@@ -42977,8 +42977,8 @@ yardr.dev
     #[test]
     fn a_run_ask_s_card_says_what_the_command_does_and_who_takes_it_back() {
         assert_eq!(
-            description_line("Import a pack into the yard"),
-            "what the command does: Import a pack into the yard"
+            description_line("Import a connector into the yard"),
+            "what the command does: Import a connector into the yard"
         );
         assert_eq!(
             take_back_label("the operator"),
