@@ -112,6 +112,70 @@ in it set the size (`src/window/metrics.rs`).
 - The conversation's reading column stands full width up to 880,
   centred in the pane.
 
+## What every screen shares
+
+These rules hold for every screen, and a screen not yet built to one
+follows it at its next change. A screenshot or a window test can check
+each rule. Colours and type are named from the palette and the type
+scale above.
+
+- **Bands as rows.** A page's things stand as bands, one line each: 48
+  high, 6 between, on `raised` with a 1px `line` edge and an 8px radius
+  (`RADIUS_CARD`). At the left stands the 8px lamp (`ROW_LAMP`): `ok`
+  where the thing runs, a hollow `faint` ring where it is paused or
+  off, red (`warn`) where it failed. Then its name in the code role,
+  medium, with its state under it in the meta role where it is not
+  running (`paused`). Then the band's columns, which stand at the same
+  place in every band of the page: each a caption in the meta role,
+  `faint`, over its value in the code role, every value one size on one
+  baseline. A paused or off band's words are `faint`. The right end
+  holds the ⋯ and the band's switch where it has them, and nothing
+  else.
+- **A switch for two states.** Anything with two states the person
+  owns (on and off, running and paused) is a switch at the band's right
+  end, 30 by 18: `accent` when on, `strong` when off, its knob white.
+  Pulling it acts at once. Nothing asks first, no card opens and no
+  Undo text stands, since pulling it back is the undo. A pull the yard
+  refuses goes back to where it stood and fails at the row, as the next
+  rule says.
+- **The failure at the row.** A failed act turns the band's lamp red
+  (`warn`) and its edge the same red at half strength, and opens a
+  popover at the control that failed. The popover has the make of
+  Build's panel: `raised`, a 1px `line` edge, the popover's shadow and
+  an 8px notch toward the control. Its first line says what went back
+  (`<name> went back to paused`), in the label role and `warn`. The
+  next says why, in the body role and the yard's words. Where there is
+  a fix, a small button under the words offers it
+  (`Sign in to <harness>…`). The popover stays until the next act or
+  Esc.
+- **Menus float at the ⋯.** The ⋯ is a button 28 square with a 6px
+  radius (`RADIUS_CONTROL`), its glyph `faint`; while its menu stands
+  it is filled `open` and its glyph is `text`. The menu opens over the
+  page in the same make as the failure's popover, anchored to the
+  button with the notch toward it; nothing under it moves. Each item
+  holds its key at the right in the code role, `faint`. The
+  highlighted item is filled `accent`, with its label and key in
+  `on accent`. An item that removes something stands last, under a 1px
+  `strong` rule, in `warn`, and ends in … because it asks once more. A
+  band whose menu would hold one item shows that item as a button and
+  no ⋯.
+- **The page head.** 52 high with a 1px `line` under it. At the left
+  stands the page's title in the title role. At the right stand the
+  page's counts as small pills, each a lamp and its number in the meta
+  role (`● 14  ○ 9`), and after them the page's one button, a small
+  button, where the page has one. No large heading and no answer line
+  stand in the head or under it.
+- **The key hint bar.** The page's foot is one line, 32 high, under a
+  1px `line` hairline: each key that acts on this page now, in a key
+  chip like a move button's, with its word after it in the meta role,
+  `faint` (`tab switch  space pull  ⏎ edit`). Only keys that act on
+  this page stand in it. A key written ⌘ on macOS reads Ctrl on Linux
+  and Windows, in the bar and in a menu. Every act a page offers has a
+  key.
+- **No explaining paragraphs.** A page says what it is through its
+  title, labels, lamps and states. A sentence of help goes in a tooltip
+  or in docs/window.md.
+
 ## Rows
 
 One shape for every list's row: a lamp dot of 8px where the row carries
@@ -141,9 +205,9 @@ The open row is filled with `open`; a row under the pointer is told by
 its hairline alone, so exactly one row ever reads open. A section head
 is its title in the section role with its count in quiet words at the
 right (`2 to decide`, `none waiting`); counts are words, never a
-numeral badge, the yard's notices alone excepted. A topic's head
-stands over the open rows only where two asks or more share it beside
-another topic.
+numeral badge, the yard's notices and the page head's count pills
+(above) alone excepted. A topic's head stands over the open rows only
+where two asks or more share it beside another topic.
 
 ## Cards and the one-fill rule
 
