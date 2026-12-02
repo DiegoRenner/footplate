@@ -576,6 +576,7 @@ impl Footplate {
                     &model::line_flow_file(&flow.name),
                     &model::line_flow_file_text(proposed),
                     removed,
+                    &[],
                 );
                 let words = format!(
                     "Mailed the yardmaster to file a bead in depot {depot} for flow {}. It travels the depot's own flow and lands through its review; this window approves nothing.",
@@ -1480,7 +1481,14 @@ impl Footplate {
                                     );
                                 }
                                 let mail =
-                                    model::line_group_mail(&depot, &name, &form.runner);
+                                    model::line_group_mail(
+                                        &depot,
+                                        &model::NewGroup {
+                                            name: name.clone(),
+                                            runner: form.runner.clone(),
+                                            ..model::NewGroup::default()
+                                        },
+                                    );
                                 let words = format!(
                                     "Mailed the yardmaster to file the group card for {name}. The card will stand in Decide; this window approves nothing."
                                 );
@@ -2277,6 +2285,9 @@ impl Footplate {
                 | "build-prompt-card"
                 | "build-command-card"
                 | "build-flow-card"
+                | "build-plus-types"
+                | "build-plus-ready"
+                | "build-plus-pick"
         ) || self.line_edit.is_some()
             || self.line_sent.is_some()
             || self.stage_edit.is_some()
@@ -2284,6 +2295,7 @@ impl Footplate {
             || self.build_cmd.is_some()
             || self.build_prompt.is_some()
             || self.build_hot.is_some()
+            || self.build_plus.is_some()
             || self.build_cards.is_some()
             || self
                 .model
@@ -2308,7 +2320,8 @@ impl Footplate {
         // Stages row is live: none needs a prompt.
         match shot {
             "build-hover" | "build-added" | "build-prompt-edit" | "build-prompt-card"
-            | "build-command-card" | "build-flow-card" => {
+            | "build-command-card" | "build-flow-card" | "build-plus-types"
+            | "build-plus-ready" | "build-plus-pick" => {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
                 return;
@@ -2601,6 +2614,10 @@ impl Footplate {
         let carding = shot.ends_with("-card");
         match shot {
             "build-hover" => self.build_hot = Some(2),
+            "build-plus-types" | "build-plus-ready" | "build-plus-pick" => {
+                self.shot_build_plus(shot, window, cx);
+                return;
+            }
             "build-added" | "build-flow-card" => {
                 self.change(cx, |m| {
                     m.build_add_stage("yardr", &read, "review", "security");

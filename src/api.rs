@@ -778,6 +778,64 @@ pub struct LineStageFile {
     pub warning: String,
 }
 
+/// One stage `ReadyStages` answers: a reusable, non-terminal stage of a
+/// line this yard knows, which Build's "+" offers under its line's name
+/// as a ready stage of its type. The operator's to read, since it carries
+/// the stage file and the line's group's prompt whole.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ReadyStage {
+    /// The line's name.
+    pub line: String,
+    /// Where the line was read from, as `yardr line list` prints it.
+    #[serde(default)]
+    pub source: String,
+    pub flow: String,
+    /// The bead type of a typed flow, empty for a depot's own.
+    #[serde(default)]
+    pub flow_type: String,
+    pub stage: String,
+    /// `ai`, `human`, `script` or `peer`.
+    #[serde(default, rename = "type")]
+    pub stage_type: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub outcomes: Vec<String>,
+    /// The stage's ask, its template: what whoever works a bead in it is
+    /// shown. Empty where the stage has none. Never the group's prompt.
+    #[serde(default)]
+    pub stage_file: String,
+    /// The line's group for the stage; absent where it names none.
+    #[serde(default)]
+    pub group: Option<ReadyGroup>,
+    /// Why the line's source could not be read; such a record lists no
+    /// stages.
+    #[serde(default)]
+    pub error: String,
+}
+
+/// The line's group of a ready stage, as a `group add` card would carry it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ReadyGroup {
+    pub name: String,
+    /// `herdr`, `manual`, `exec` or `peer`.
+    #[serde(default)]
+    pub runner: String,
+    #[serde(default)]
+    pub kind: String,
+    /// The group's role text: another text than the stage file.
+    #[serde(default)]
+    pub prompt: String,
+    /// Why the prompt could not be read; empty where it could, or none is
+    /// named.
+    #[serde(default)]
+    pub prompt_error: String,
+    /// An exec group's command; empty on any other runner.
+    #[serde(default)]
+    pub cmd: String,
+    /// Whether a run ask's `group add` card can carry the group.
+    #[serde(default)]
+    pub card: bool,
+}
+
 /// What `CopyRepoFlows` answers: the depot, the repository commit its
 /// flows were copied from, each flow copied into the yard's store, and
 /// the flow files it left in the repository (`kept`).
@@ -5078,6 +5136,14 @@ impl Client {
         self.answer("Line", json!({ "depot": depot }))
     }
 
+    /// The ready stages of `stage_type` (`ai`, `human`, `script` or `peer`)
+    /// of every line the yard knows, in name order: what Build's "+" offers
+    /// once a type is picked. The operator's to read, as `Line` is: a stage
+    /// file and a group's prompt come whole. Changes nothing.
+    pub fn ready_stages(&self, stage_type: &str) -> Result<Vec<ReadyStage>> {
+        self.answer("ReadyStages", json!({ "type": stage_type }))
+    }
+
     /// Writes a store flow's stage file: `text` whole, over the file the
     /// read named by `expect_digest` (its digest, `none` where no file
     /// stands, or empty to take whatever stands), and answers the file as
@@ -6143,6 +6209,7 @@ const READS: &[&str] = &[
     "Arrivals",
     "Flows",
     "Line",
+    "ReadyStages",
     "SourceGrants",
     "SessionScreen",
     "TelemetryShow",
@@ -11052,6 +11119,42 @@ mod tests {
             "Mind the yard.\n"
         );
         assert!(line.crew[1].prompt.is_none());
+    }
+
+    #[test]
+    fn ready_stages_asks_by_type_and_reads_stage_and_group_text_whole() {
+        let old = Yard::start();
+        assert_eq!(
+            old.client().ready_stages("ai").unwrap_err().to_string(),
+            "no such method ReadyStages"
+        );
+
+        let yard = Yard::start();
+        yard.answer(
+            "ReadyStages",
+            r#"{"result": [{"line":"starter","source":"embedded in yardr",
+                "flow":"default","flow_type":"","stage":"check","type":"ai",
+                "outcomes":["done","changes"],"stage_file":"Check it.\n",
+                "group":{"name":"checkers","runner":"herdr","kind":"claude",
+                    "prompt":"You check it.\n","cmd":"","card":true}}]}"#,
+        );
+        let rows = yard.client().ready_stages("ai").unwrap();
+        assert_eq!(yard.asked("ReadyStages"), vec![json!({"type": "ai"})]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].line.as_str(), rows[0].stage.as_str()),
+            ("starter", "check")
+        );
+        assert_eq!(rows[0].stage_type, "ai");
+        assert_eq!(rows[0].outcomes, ["done", "changes"]);
+        assert_eq!(rows[0].stage_file, "Check it.\n");
+        let group = rows[0].group.as_ref().unwrap();
+        assert_eq!(
+            (group.name.as_str(), group.runner.as_str()),
+            ("checkers", "herdr")
+        );
+        assert_eq!(group.prompt, "You check it.\n");
+        assert!(group.card);
     }
 
     /// A stage file is written in its own call, by name on the socket and

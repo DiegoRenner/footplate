@@ -34,14 +34,14 @@ use super::metrics::{
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
     bot_glyph, field, link_word, person_glyph, plus_glyph, select_field, select_list,
-    select_option, shorten, small_button, terminal_glyph_at,
+    select_option, shorten, small_button, terminal_glyph_at, track_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
-use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage};
+use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
 use crate::input;
 use crate::model::{
     self, BuildCard, BuildStop, Change, ChangeKey, ChangeNow, FlowDoor, FlowView, Model,
-    PromptOwner, Selected, StageNameHeld, TextHeld,
+    PromptOwner, ReadyPick, ReadyWorks, Selected, StageNameHeld, StageType, TextHeld,
 };
 use crate::select;
 use crate::theme::{
@@ -83,14 +83,37 @@ pub(crate) struct BuildPrompt {
     pub(crate) field: Entity<input::Line>,
 }
 
-/// The naming of a stage a "+" was pressed for: the depot and flow, the
-/// stage the new one will stand after, and the field its name is typed in.
+/// The question a "+" was pressed for: the depot and flow, the stage the
+/// new one will stand after, and the field its name is typed in; then who
+/// works it (`kind`, the type tiles' pick, `None` while they stand) and,
+/// once a ready stage of that type is picked, what was picked of it.
 pub(crate) struct BuildPlus {
     pub(crate) depot: String,
     pub(crate) flow: String,
     pub(crate) flow_type: String,
     pub(crate) after: String,
     pub(crate) field: Entity<input::Line>,
+    pub(crate) kind: Option<StageType>,
+    pub(crate) ready: Option<BuildReady>,
+}
+
+/// A ready stage picked on a "+": the row as the yard sent it, where each
+/// of its outcomes leads (a stage of the flow, or none), who works it
+/// (`None` until it is chosen) and the field a new group's name is typed
+/// in, which holds the line's group's name at first.
+pub(crate) struct BuildReady {
+    pub(crate) row: ReadyStage,
+    pub(crate) outcomes: Vec<(String, Option<String>)>,
+    pub(crate) works: Option<BuildWorks>,
+    pub(crate) group: Entity<input::Line>,
+}
+
+/// Who works a ready stage, as picked: a group the line has, by name, or
+/// the line's group added new.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum BuildWorks {
+    Group(String),
+    New,
 }
 
 /// A glyph's size in a disc, as the kit draws it.
@@ -478,15 +501,165 @@ impl Footplate {
             this.build_add_plus(cx)
         })
         .detach();
-        window.focus(&field.focus_handle(cx));
+        // The type tiles stand first, with no field: the window keeps the
+        // focus, so that esc shuts the question.
+        window.focus(&self.focus.clone());
         self.build_plus = Some(BuildPlus {
             depot: depot.to_string(),
             flow: flow.to_string(),
             flow_type: flow_type.to_string(),
             after: after.to_string(),
             field,
+            kind: None,
+            ready: None,
         });
         cx.notify();
+    }
+
+    /// A type tile, on a "+": who works the stage. "Write a new one" stands
+    /// with the focus in its field, and the yard is asked for the ready
+    /// stages of the type, which stand under it.
+    fn build_pick_type(&mut self, kind: StageType, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(plus) = self.build_plus.as_mut() else {
+            return;
+        };
+        plus.kind = Some(kind);
+        plus.ready = None;
+        window.focus(&plus.field.focus_handle(cx));
+        self.change(cx, move |m| m.ask_ready(kind));
+    }
+
+    /// Back, from a type's choices or a ready stage's questions: one step.
+    fn build_plus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(plus) = self.build_plus.as_mut() else {
+            return;
+        };
+        match plus.ready.take() {
+            Some(_) => {
+                plus.field.update(cx, |field, cx| field.set_text("", cx));
+                window.focus(&plus.field.focus_handle(cx));
+            }
+            None => {
+                plus.kind = None;
+                window.focus(&self.focus.clone());
+            }
+        }
+        cx.notify();
+    }
+
+    /// A ready stage's row, on a "+": its name stands in the field, and its
+    /// outcomes and who works it are asked under it. Who works it is the
+    /// first group of the line of its type where there is one, else the
+    /// line's group as new where that is offered, else unchosen.
+    fn build_pick_ready(&mut self, row: ReadyStage, window: &mut Window, cx: &mut Context<Self>) {
+        let groups = self.build_groups_of();
+        let Some(plus) = self.build_plus.as_mut() else {
+            return;
+        };
+        let works = match (groups.first(), model::ready_new_group(&row)) {
+            (Some(group), _) => Some(BuildWorks::Group(group.clone())),
+            (None, Some(_)) => Some(BuildWorks::New),
+            (None, None) => None,
+        };
+        let group = cx.new(input::Line::new);
+        let name = row.group.as_ref().map_or(String::new(), |g| g.name.clone());
+        group.update(cx, |field, cx| field.set_text(&name, cx));
+        cx.observe(&group, |_, _, cx| cx.notify()).detach();
+        plus.field
+            .update(cx, |field, cx| field.set_text(&row.stage, cx));
+        window.focus(&plus.field.focus_handle(cx));
+        plus.ready = Some(BuildReady {
+            outcomes: row.outcomes.iter().map(|o| (o.clone(), None)).collect(),
+            row,
+            works,
+            group,
+        });
+        cx.notify();
+    }
+
+    /// The groups of the line a ready stage of the type picked may be
+    /// worked by: those of its runner.
+    fn build_groups_of(&self) -> Vec<String> {
+        let Some(plus) = self.build_plus.as_ref() else {
+            return Vec::new();
+        };
+        let runner = plus.kind.map_or("", StageType::runner);
+        self.model
+            .as_ref()
+            .and_then(|m| m.line_read_for(&plus.depot))
+            .map_or(Vec::new(), |line| model::line_groups_of(line, runner))
+    }
+
+    /// Where the ready stage's outcome `at` leads: a stage of the flow, or
+    /// none.
+    fn build_lead(&mut self, at: usize, to: Option<String>, cx: &mut Context<Self>) {
+        if let Some(outcome) = self
+            .build_plus
+            .as_mut()
+            .and_then(|plus| plus.ready.as_mut())
+            .and_then(|ready| ready.outcomes.get_mut(at))
+        {
+            outcome.1 = to;
+        }
+        cx.notify();
+    }
+
+    /// Who works the ready stage, as chosen.
+    fn build_works(&mut self, works: BuildWorks, cx: &mut Context<Self>) {
+        if let Some(ready) = self
+            .build_plus
+            .as_mut()
+            .and_then(|plus| plus.ready.as_mut())
+        {
+            ready.works = Some(works);
+        }
+        cx.notify();
+    }
+
+    /// The ready stage as the "+" would add it, with why Add is held where
+    /// it is: the name is held, who works it is unchosen, or a new group's
+    /// name is held.
+    fn build_ready_pick(
+        &self,
+        plus: &BuildPlus,
+        ready: &BuildReady,
+        cx: &App,
+    ) -> (Option<ReadyPick>, Option<String>) {
+        let Some(model) = self.model.as_ref() else {
+            return (None, None);
+        };
+        let Some((_, typed, held)) = self.build_plus_state(plus, cx) else {
+            return (None, None);
+        };
+        if let Some(held) = held {
+            return (None, Some(stage_held_words(held, &typed)));
+        }
+        let works = match &ready.works {
+            None => return (None, Some(WORKS_UNCHOSEN.to_string())),
+            Some(BuildWorks::Group(group)) => ReadyWorks::Group(group.clone()),
+            Some(BuildWorks::New) => {
+                let Some(mut group) = model::ready_new_group(&ready.row) else {
+                    return (None, Some(WORKS_UNCHOSEN.to_string()));
+                };
+                group.name = ready.group.read(cx).text().trim().to_string();
+                let line = model.line_read_for(&plus.depot);
+                if let Some(held) =
+                    line.and_then(|line| model.build_group_held(&plus.depot, line, &group.name))
+                {
+                    return (None, Some(group_held_words(held, &group.name)));
+                }
+                ReadyWorks::New(group)
+            }
+        };
+        (
+            Some(ReadyPick {
+                name: typed.trim().to_string(),
+                outcomes: ready.outcomes.clone(),
+                stage_file: ready.row.stage_file.clone(),
+                works,
+            }),
+            None,
+        )
     }
 
     /// The flow `plus` asks a name for, as the yard read it, and what the
@@ -511,12 +684,26 @@ impl Footplate {
     /// "+" was, as a change to the flow, marked proposed, and shuts the
     /// question. Held while the name is blank, breaks the yard's rule for
     /// a stage's name or is a stage's of the flow, and then nothing changes.
+    ///
+    /// A ready stage's Add puts it with what came with it
+    /// (`Model::build_add_ready`), held as `build_ready_pick` says.
     fn build_add_plus(&mut self, cx: &mut Context<Self>) {
         let Some(plus) = self.build_plus.as_ref() else {
             return;
         };
-        let Some((read, typed, None)) = self.build_plus_state(plus, cx) else {
+        if plus.kind.is_none() {
             return;
+        }
+        let Some((read, typed, held)) = self.build_plus_state(plus, cx) else {
+            return;
+        };
+        let ready = match &plus.ready {
+            Some(ready) => match self.build_ready_pick(plus, ready, cx) {
+                (Some(pick), _) => Some(pick),
+                (None, _) => return,
+            },
+            None if held.is_none() => None,
+            None => return,
         };
         let (depot, after) = (plus.depot.clone(), plus.after.clone());
         self.build_plus = None;
@@ -527,7 +714,10 @@ impl Footplate {
             let _ = handle.update(cx, |_, window, _| window.focus(&focus));
         });
         self.change(cx, move |m| {
-            m.build_add_stage(&depot, &read, &after, &typed);
+            match &ready {
+                Some(pick) => m.build_add_ready(&depot, &read, &after, pick),
+                None => m.build_add_stage(&depot, &read, &after, &typed),
+            };
             Vec::new()
         });
     }
@@ -1546,6 +1736,36 @@ const PROMPT_MOVED: &str = "This prompt changed since you read it, so Propose is
 
 /// What the question a "+" asks says of what Add does.
 const NAMING_SAYS: &str = "Add puts the stage on the line, marked proposed, with no moves, no stage file and no group yet. Nothing is filed until you Save.";
+
+/// What a ready stage's Add says where nothing holds it.
+const READY_SAYS: &str = "Add puts the stage on the line, marked proposed, with its moves, its stage file and who works it. Nothing is filed until you Save.";
+
+/// Why a ready stage's Add is held while who works it is unchosen.
+const WORKS_UNCHOSEN: &str = "Choose who works it.";
+
+/// What a type's choices say where the yard has no ready stage of it.
+const READY_NONE: &str = "No line of the yard has a ready stage of this type.";
+
+/// What the window says of a name held for a stage.
+fn stage_held_words(held: StageNameHeld, typed: &str) -> String {
+    match held {
+        StageNameHeld::Malformed => model::STAGE_NAME_RULE.to_string(),
+        StageNameHeld::Taken => format!("A stage of this flow is called {} already.", typed.trim()),
+        StageNameHeld::Blank => "Name the stage.".to_string(),
+    }
+}
+
+/// What the window says of a name held for a new group.
+fn group_held_words(held: StageNameHeld, typed: &str) -> String {
+    match held {
+        StageNameHeld::Malformed => {
+            "A group's name is letters, digits and . _ -, and starts with a letter or a digit."
+                .to_string()
+        }
+        StageNameHeld::Taken => format!("A group is called {} already.", typed.trim()),
+        StageNameHeld::Blank => "Name the new group.".to_string(),
+    }
+}
 
 /// What the view of the cards says under its head: that these are what the
 /// yardmaster is asked for, and that nothing stands in Decide yet.
@@ -2965,9 +3185,12 @@ impl Footplate {
             .into_any_element()
     }
 
-    /// The question a "+" asks, under the track: where the stage will stand,
-    /// the field its name is typed in, what Add does or why it is held, and
-    /// Cancel and Add. `None` where no "+" of this flow asks.
+    /// The question a "+" asks, under the track, in its steps: who works the
+    /// stage first, as four type tiles; then "Write a new one" (the field
+    /// its name is typed in, what Add does or why it is held, Cancel and
+    /// Add) with the ready stages of the type under it, by line; and for a
+    /// ready stage picked, its name, where its outcomes lead and who works
+    /// it. `None` where no "+" of this flow asks.
     fn build_naming(
         &self,
         depot: &str,
@@ -2979,74 +3202,436 @@ impl Footplate {
         let plus = self.build_plus.as_ref().filter(|plus| {
             plus.depot == depot && plus.flow == flow.name && plus.flow_type == flow.flow_type
         })?;
-        let typed = plus.field.read(cx).text().to_string();
-        let held = model::build_stage_held(&typed, &flow.stages);
-        let says = match held {
-            Some(StageNameHeld::Malformed) => model::STAGE_NAME_RULE.to_string(),
-            Some(StageNameHeld::Taken) => {
-                format!("A stage of this flow is called {} already.", typed.trim())
-            }
-            _ => NAMING_SAYS.to_string(),
+        let after = shorten(&plus.after, 32);
+        let head = match (plus.kind, &plus.ready) {
+            (None, _) => format!("New stage after {after}"),
+            (Some(kind), None) => format!("New {} stage after {after}", kind_words(kind)),
+            (Some(_), Some(ready)) => format!(
+                "Ready stage {} from {}, after {after}",
+                shorten(&ready.row.stage, 32),
+                shorten(&ready.row.line, 32)
+            ),
         };
-        let add = held
-            .is_none()
-            .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
-        Some(
-            div()
-                .debug_selector(|| "build naming".to_string())
-                .mx(px(build_margin(pane)))
-                .mt_2()
-                .p_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.raised)
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(rems(TYPE_SECTION))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("New stage after {}", shorten(&plus.after, 32))),
-                )
-                .child(
-                    field(plus.field.focus_handle(cx), plus.field.clone(), palette)
-                        .debug_selector(|| "build naming field".to_string()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .debug_selector(|| "build naming says".to_string())
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .child(says),
-                        )
-                        .child(
-                            small_button("Cancel".to_string(), palette)
-                                .id("build naming cancel")
-                                .debug_selector(|| "build naming cancel".to_string())
+        let mut block = div()
+            .debug_selector(|| "build naming".to_string())
+            .mx(px(build_margin(pane)))
+            .mt_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.raised)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(rems(TYPE_SECTION))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(head),
+                    )
+                    .when(plus.kind.is_some(), |row| {
+                        row.child(
+                            link_word("build naming back".to_string(), "Back".to_string(), palette)
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.build_cancel_plus(window, cx)
+                                    this.build_plus_back(window, cx)
                                 })),
                         )
-                        .child(card_button(
-                            "build naming add".to_string(),
-                            "Add".to_string(),
-                            palette,
-                            add,
-                        )),
+                    }),
+            );
+        block = match (plus.kind, &plus.ready) {
+            (None, _) => block.child(self.build_type_tiles(palette, cx)).child(
+                div().flex().flex_row().justify_end().child(
+                    small_button("Cancel".to_string(), palette)
+                        .id("build naming cancel")
+                        .debug_selector(|| "build naming cancel".to_string())
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.build_cancel_plus(window, cx)),
+                        ),
                 ),
-        )
+            ),
+            (Some(kind), None) => {
+                let typed = plus.field.read(cx).text().to_string();
+                let held = model::build_stage_held(&typed, &flow.stages);
+                let says = match held {
+                    Some(held @ (StageNameHeld::Malformed | StageNameHeld::Taken)) => {
+                        stage_held_words(held, &typed)
+                    }
+                    _ => NAMING_SAYS.to_string(),
+                };
+                let add = held
+                    .is_none()
+                    .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
+                block
+                    .child(
+                        div()
+                            .debug_selector(|| "build write new".to_string())
+                            .text_size(rems(TYPE_BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Write a new one"),
+                    )
+                    .child(
+                        field(plus.field.focus_handle(cx), plus.field.clone(), palette)
+                            .debug_selector(|| "build naming field".to_string()),
+                    )
+                    .child(self.build_naming_foot(says, add, palette, cx))
+                    .children(self.build_ready_list(kind, palette, cx))
+            }
+            (Some(_), Some(ready)) => {
+                self.build_ready_questions(plus, ready, flow, block, palette, cx)
+            }
+        };
+        Some(block)
     }
 
+    /// The foot of a step of the "+": what Add does or why it is held, then
+    /// Cancel and Add, dim where `add` is none.
+    fn build_naming_foot(
+        &self,
+        says: String,
+        add: Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector(|| "build naming says".to_string())
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(says),
+            )
+            .child(
+                small_button("Cancel".to_string(), palette)
+                    .id("build naming cancel")
+                    .debug_selector(|| "build naming cancel".to_string())
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.build_cancel_plus(window, cx)),
+                    ),
+            )
+            .child(card_button(
+                "build naming add".to_string(),
+                "Add".to_string(),
+                palette,
+                add,
+            ))
+    }
+
+    /// The four type tiles a "+" asks first: who works the stage, each with
+    /// its glyph and word, as the panel's tiles are drawn, and a press on
+    /// one picks it.
+    fn build_type_tiles(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let tiles = StageType::ALL.map(|kind| {
+            let tint = palette.faint;
+            let glyph: AnyElement = match kind {
+                StageType::Ai => bot_glyph(GLYPH, tint).into_any_element(),
+                StageType::Person => person_glyph(GLYPH, tint).into_any_element(),
+                StageType::Script => terminal_glyph_at(GLYPH, tint).into_any_element(),
+                StageType::Linked => track_glyph_at(GLYPH, tint).into_any_element(),
+            };
+            let at = format!("build plus type {}", kind.wire());
+            div()
+                .id(SharedString::from(at.clone()))
+                .debug_selector(move || at.clone())
+                .w(px(BUILD_TILE_WIDE))
+                .min_w(px(BUILD_TILE_LEAST))
+                .min_h(px(BUILD_TILE_HIGH))
+                .rounded_md()
+                .border_1()
+                .border_color(palette.strong)
+                .bg(palette.ground)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(2.))
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.hover))
+                .active(|style| style.bg(palette.open))
+                .child(glyph)
+                .child(
+                    div()
+                        .text_size(rems(TYPE_BODY))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text)
+                        .child(kind.word()),
+                )
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.build_pick_type(kind, window, cx)),
+                )
+        });
+        div()
+            .debug_selector(|| "build plus types".to_string())
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(tiles)
+    }
+
+    /// "Ready stages" under "Write a new one": the ready stages of `kind`
+    /// from the yard's lines, under each line's name, each row the stage's
+    /// name and its stage file's first line, and a press on one picks it.
+    /// None where the yard has no such call; while the read is on its way,
+    /// where it failed, and where no line has one, a line says so.
+    fn build_ready_list(
+        &self,
+        kind: StageType,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let model = self.model.as_ref()?;
+        if model.ready_unserved() {
+            return None;
+        }
+        let quiet = |words: String| {
+            div()
+                .debug_selector(|| "build ready says".to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words)
+        };
+        let mut list = div()
+            .debug_selector(|| "build ready".to_string())
+            .mt_1()
+            .pt_2()
+            .border_t_1()
+            .border_color(palette.line)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_size(rems(TYPE_BODY))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Ready stages"),
+            );
+        let rows = match (model.ready_stages(kind), model.ready_notice()) {
+            (_, Some(notice)) => return Some(list.child(quiet(notice.to_string()))),
+            (None, None) => {
+                return Some(list.child(quiet("Reading the yard's lines…".to_string())));
+            }
+            (Some(rows), None) => rows,
+        };
+        let lines = model::ready_by_line(rows);
+        if lines
+            .iter()
+            .all(|(_, rows)| rows.iter().all(|row| row.stage.is_empty()))
+        {
+            return Some(list.child(quiet(READY_NONE.to_string())));
+        }
+        for (line, rows) in lines {
+            list = list.child(
+                div()
+                    .pt_1()
+                    .text_size(rems(TYPE_META))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.faint)
+                    .child(shorten(line, 48)),
+            );
+            for row in rows {
+                if !row.error.is_empty() {
+                    list = list.child(quiet(format!("Not read: {}", row.error)));
+                    continue;
+                }
+                let at = format!("build ready {} {} {}", row.line, row.flow, row.stage);
+                let first = model::ready_first_line(row);
+                let picked = row.clone();
+                list = list.child(
+                    div()
+                        .id(SharedString::from(at.clone()))
+                        .debug_selector(move || at.clone())
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(palette.hover))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_BODY))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(shorten(&row.stage, 48)),
+                        )
+                        .children(first.map(|first| {
+                            div()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(shorten(&first, 72))
+                        }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.build_pick_ready(picked.clone(), window, cx)
+                        })),
+                );
+            }
+        }
+        Some(list)
+    }
+
+    /// A ready stage's questions: its name, in the field and editable;
+    /// where each of its outcomes leads, a stage of the flow or none; and
+    /// who works it, a group of the line of its type or, where a card can
+    /// carry it, the line's group as a new group under a name that can be
+    /// changed. Then what Add does or why it is held, Cancel and Add.
+    fn build_ready_questions(
+        &self,
+        plus: &BuildPlus,
+        ready: &BuildReady,
+        flow: &LineFlow,
+        block: Div,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let label = |words: &str| {
+            div()
+                .text_size(rems(TYPE_BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .child(words.to_string())
+        };
+        let typed = plus.field.read(cx).text().trim().to_string();
+        let leads: Vec<String> = flow
+            .stages
+            .iter()
+            .map(|stage| stage.stage.clone())
+            .filter(|stage| *stage != typed)
+            .collect();
+        let mut outcomes = div()
+            .debug_selector(|| "build ready outcomes".to_string())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(label("Where its outcomes lead"));
+        if ready.outcomes.is_empty() {
+            outcomes = outcomes.child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child("It names no outcome."),
+            );
+        }
+        for (at, (outcome, to)) in ready.outcomes.iter().enumerate() {
+            let mut choices = div().flex().flex_row().flex_wrap().gap_1();
+            for lead in std::iter::once(None).chain(leads.iter().map(Some)) {
+                let chosen = to.as_ref() == lead;
+                let word = lead.map_or("None".to_string(), |lead| shorten(lead, 24));
+                let id = format!(
+                    "build lead {outcome} {}",
+                    lead.map_or("none", String::as_str)
+                );
+                let lead = lead.cloned();
+                choices = choices.child(choice_chip(id, word, chosen, palette).on_click(
+                    cx.listener(move |this, _, _, cx| this.build_lead(at, lead.clone(), cx)),
+                ));
+            }
+            outcomes = outcomes.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(96.))
+                            .flex_none()
+                            .pt_1()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(shorten(outcome, 14)),
+                    )
+                    .child(choices.flex_1().min_w_0()),
+            );
+        }
+        let groups = self.build_groups_of();
+        let offered = model::ready_new_group(&ready.row);
+        let mut works = div()
+            .debug_selector(|| "build ready works".to_string())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(label("Who works it"));
+        let mut chips = div().flex().flex_row().flex_wrap().gap_1();
+        for group in &groups {
+            let chosen = ready.works.as_ref() == Some(&BuildWorks::Group(group.clone()));
+            let picked = group.clone();
+            chips = chips.child(
+                choice_chip(
+                    format!("build works {group}"),
+                    shorten(group, 24),
+                    chosen,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.build_works(BuildWorks::Group(picked.clone()), cx)
+                })),
+            );
+        }
+        if offered.is_some() {
+            let chosen = ready.works == Some(BuildWorks::New);
+            chips = chips.child(
+                choice_chip(
+                    "build works new".to_string(),
+                    "New group".to_string(),
+                    chosen,
+                    palette,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.build_works(BuildWorks::New, cx))),
+            );
+        }
+        works = works.child(chips);
+        if groups.is_empty() && offered.is_none() {
+            works = works.child(
+                div()
+                    .debug_selector(|| "build works none".to_string())
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(no_group_words(plus.kind)),
+            );
+        }
+        if ready.works == Some(BuildWorks::New) {
+            works = works
+                .child(
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(
+                            "The line's group, added under this name with its prompt and no env.",
+                        ),
+                )
+                .child(
+                    field(ready.group.focus_handle(cx), ready.group.clone(), palette)
+                        .debug_selector(|| "build works name".to_string()),
+                );
+        }
+        let (pick, held) = self.build_ready_pick(plus, ready, cx);
+        let says = held.unwrap_or_else(|| READY_SAYS.to_string());
+        let add = pick
+            .is_some()
+            .then(|| cx.listener(|this, _, _, cx| this.build_add_plus(cx)));
+        block
+            .child(label("Name"))
+            .child(
+                field(plus.field.focus_handle(cx), plus.field.clone(), palette)
+                    .debug_selector(|| "build naming field".to_string()),
+            )
+            .child(outcomes)
+            .child(works)
+            .child(self.build_naming_foot(says, add, palette, cx))
+    }
     /// What stands under the line's name where a change to the stages of
     /// `read` moved since it was proposed: its words, with Clear. `None`
     /// where none did.
@@ -3372,5 +3957,90 @@ fn paint_track(
         if let Ok(path) = head.build() {
             window.paint_path(path, curve);
         }
+    }
+}
+
+/// Who works a stage of `kind`, as a head says it: `New AI stage`.
+fn kind_words(kind: StageType) -> &'static str {
+    match kind {
+        StageType::Ai => "AI",
+        StageType::Person => "person's",
+        StageType::Script => "script",
+        StageType::Linked => "linked yard",
+    }
+}
+
+/// What stands where no group of the line can work a ready stage and the
+/// line's own cannot be added: a person's or another yard's is never added
+/// from here, since the card carries no members and no peer.
+fn no_group_words(kind: Option<StageType>) -> &'static str {
+    match kind {
+        Some(StageType::Person | StageType::Linked) => {
+            "No group of this line works stages of this type. Add one in a terminal first: a card carries no members and no linked yard."
+        }
+        _ => {
+            "No group of this line works stages of this type, and the line's own cannot be carried on a card."
+        }
+    }
+}
+
+/// One choice of a row of choices, as a chip: bordered and quiet, filled
+/// with the accent where it is chosen. `id` names it and a test finds it
+/// by that name.
+fn choice_chip(id: String, label: String, chosen: bool, palette: Palette) -> gpui::Stateful<Div> {
+    let at = format!("{id} {}", if chosen { "on" } else { "off" });
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || at.clone())
+        .px_2()
+        .py(px(2.))
+        .rounded_md()
+        .border_1()
+        .text_size(rems(TYPE_META))
+        .cursor_pointer()
+        .when(chosen, |el| {
+            el.border_color(palette.accent)
+                .bg(palette.accent)
+                .text_color(palette.on_accent)
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!chosen, |el| {
+            el.border_color(palette.strong)
+                .text_color(palette.text)
+                .hover(|style| style.bg(palette.hover))
+        })
+        .child(label)
+}
+
+#[cfg(debug_assertions)]
+impl Footplate {
+    /// The shots of the "+" after review, on yardr's default flow once its
+    /// line is read: `build-plus-types` is its first step, the four type
+    /// tiles; `build-plus-ready` AI picked, "Write a new one" over the ready
+    /// stages the yard read; `build-plus-pick` the first of those picked,
+    /// its first outcome led to approved and the line's group chosen as new.
+    pub(crate) fn shot_build_plus(
+        &mut self,
+        shot: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.build_press_plus(("yardr", "default", ""), "review", window, cx);
+        if shot == "build-plus-types" {
+            cx.notify();
+            return;
+        }
+        self.build_pick_type(StageType::Ai, window, cx);
+        if shot == "build-plus-pick" {
+            let rows: Vec<ReadyStage> =
+                serde_json::from_value(crate::shot::ready_stages()["result"].clone())
+                    .unwrap_or_default();
+            if let Some(row) = rows.into_iter().next() {
+                self.build_pick_ready(row, window, cx);
+                self.build_lead(0, Some("approved".into()), cx);
+                self.build_works(BuildWorks::New, cx);
+            }
+        }
+        cx.notify();
     }
 }

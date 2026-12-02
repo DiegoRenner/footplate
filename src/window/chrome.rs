@@ -3833,6 +3833,22 @@ impl Footplate {
                         },
                     )
                 }
+                // Made each time a "+" of Build picks a type. A yard too
+                // old for it has no call to make again.
+                Effect::ReadyStages { kind, generation } => self.ask_in(
+                    session,
+                    cx,
+                    move |client, _| client.ready_stages(kind.wire()),
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            match answered {
+                                Ok(rows) => m.ready_read(kind, generation, rows),
+                                Err(err) => m.ready_failed(generation, &err),
+                            }
+                            Vec::new()
+                        })
+                    },
+                ),
                 // Made only when a crew drawer opens, and never at a yard
                 // at an address: the yard serves the call on its socket
                 // alone. A yard too old for it has no call to make again.

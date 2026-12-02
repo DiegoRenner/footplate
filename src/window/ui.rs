@@ -136,7 +136,13 @@ pub(crate) fn glyph_circle(
 /// timetable's. Its strokes are the track-icon asset's (two rails 10
 /// apart, three sleepers, 24 by 24).
 pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
+    track_glyph_at(28., color)
+}
+
+/// The track glyph at `size` pixels: Build's Linked yard tile draws it at a
+/// tile glyph's size, beside the agents' and the script's.
+pub(crate) fn track_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
         let mut rails = gpui::PathBuilder::stroke(px(2. * s));
         glyph_line(&mut rails, o, s, 7., 1.5, 7., 22.5);
         glyph_line(&mut rails, o, s, 17., 1.5, 17., 22.5);

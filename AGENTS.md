@@ -148,10 +148,14 @@ The window, its state and the yard:
     the segmented) says how many wait with Undo and Save. The "+" is
     `build_plus_control` (a stroked glyph in two layers, so that `group_hover`
     swaps its colour with the fill), drawn after every stop where
-    `model::line_flow_door` offers a door; a press asks for a stage's name
-    (`build_press_plus`, `BuildPlus`, drawn by `build_naming`, held by
-    `model::build_stage_held`) and `build_add_plus` puts the change with
-    `Model::build_add_stage`. The track draws the flow with the stages added
+    `model::line_flow_door` offers a door; a press asks who works the stage
+    first (`build_press_plus`, `BuildPlus`, drawn by `build_naming`: four
+    type tiles, `model::StageType`), then a name for "Write a new one" (held
+    by `model::build_stage_held`) with the type's ready stages under it
+    (`build_ready_list`, read by `Model::ask_ready` from `ReadyStages`), and
+    for a ready stage picked (`BuildReady`) its name, where its outcomes lead
+    and who works it (`build_ready_questions`); `build_add_plus` puts the
+    change with `Model::build_add_stage` or `Model::build_add_ready`. The track draws the flow with the stages added
     to it (`Model::build_flow`): an added stage's column takes the mark and no
     press. Save (`build_save`) mails nothing: it opens the cards' view
     (`Footplate::build_cards`, `build_cards_sheet`, a `model::BuildCard` drawn
@@ -422,9 +426,11 @@ The window, its state and the yard:
   (`build_who`, `build_fold_words`, `build_meta`). Build's changes are one
   list of the model's (`Change`, kept through a yard lost and found and
   nowhere else): each is to one thing (`ChangeKey`: a group's `cmd`, a
-  group's prompt by the file and digest it was read at, or a flow's stages,
+  group's prompt by the file and digest it was read at, a flow's stages,
   which stand as one change by their names, one a line, so that the card's
-  change box is a diff of them), names its depot and holds the text the line
+  change box is a diff of them, with a ready stage's moves in `moves`; and
+  what a ready stage brings beside it: its stage file, a new group and a
+  route card, which `build_remove_stage` and `undo` take back with it), names its depot and holds the text the line
   had (`over`) and the one proposed; `propose` puts the newest and replaces
   one to the same key (held by `build_cmd_held` or `build_prompt_held`),
   `undo` drops the newest not mailed, `filed` marks what a Save's mail was
@@ -482,7 +488,9 @@ The window, its state and the yard:
   the yard's store holds of them, which runs nothing and is cheap: each
   provider's plan and usage windows with when the daemon told them, which
   source reads each kind's limits, the groups paused and the kinds signed
-  out (`ProviderStatus`).
+  out (`ProviderStatus`). `Client::ready_stages` is the operator's read of
+  the reusable stages of every line the yard knows, of one type, each with
+  its stage file and its line's group (`ReadyStage`).
 - `src/session.rs`: follows one yard on a thread: login, initial state
   (the queue open alone), stream, retry.
 - `src/e2e.rs`: the channel between a paired device and its yard, as bytes

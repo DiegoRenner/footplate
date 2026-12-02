@@ -317,6 +317,9 @@ pub const STATES: &[&str] = &[
     "build-prompt-card",
     "build-command-card",
     "build-flow-card",
+    "build-plus-types",
+    "build-plus-ready",
+    "build-plus-pick",
     "crew-context",
     "crew-prime",
     "keys",
@@ -1746,6 +1749,7 @@ fn populate(yard: &Yard, state: &str) {
         // stand under it as route strips.
         if builds(state) {
             yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
+            yard.answer("ReadyStages", &ready_stages().to_string());
         }
         // The drawer's depot reads the same way: footplate's default
         // flow at new, with its stage file, its serving group and the
@@ -1868,6 +1872,9 @@ fn populate(yard: &Yard, state: &str) {
         | "build-prompt-card"
         | "build-command-card"
         | "build-flow-card"
+        | "build-plus-types"
+        | "build-plus-ready"
+        | "build-plus-pick"
         | "crew-context"
         | "crew-prime"
         | "line-window"
@@ -3953,7 +3960,35 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-prompt-card"
             | "build-command-card"
             | "build-flow-card"
+            | "build-plus-types"
+            | "build-plus-ready"
+            | "build-plus-pick"
     )
+}
+
+/// The ready stages the "+" shots read, as `ReadyStages` answers them: two
+/// lines of the yard, one with a stage whose group a card carries.
+pub(crate) fn ready_stages() -> serde_json::Value {
+    json!({"result": [
+        {"line": "starter", "source": "embedded in yardr", "flow": "default",
+         "flow_type": "", "stage": "check", "type": "ai",
+         "outcomes": ["done", "changes"],
+         "stage_file": "# Check the change against its bead\n\nRead the bead and the diff.\n",
+         "group": {"name": "checkers", "runner": "herdr", "kind": "claude",
+                   "prompt": "You check changes against their beads.\n", "cmd": "",
+                   "card": true}},
+        {"line": "starter", "source": "embedded in yardr", "flow": "default",
+         "flow_type": "", "stage": "docs", "type": "ai",
+         "outcomes": ["done"],
+         "stage_file": "Bring the manual up to the change.\n"},
+        {"line": "signalbox", "source": "/home/jo/lines/signalbox", "flow": "default",
+         "flow_type": "", "stage": "design-review", "type": "ai",
+         "outcomes": ["approved", "changes"],
+         "stage_file": "## Review the design against the kit\n",
+         "group": {"name": "designers", "runner": "herdr", "kind": "claude",
+                   "prompt": "", "prompt_error": "permission denied", "cmd": "",
+                   "card": true}},
+    ]})
 }
 
 /// The line the Build shots draw: yardr's default flow, and under it the
@@ -5671,7 +5706,10 @@ mod tests {
                 | "build-prompt-edit"
                 | "build-prompt-card"
                 | "build-command-card"
-                | "build-flow-card" => {
+                | "build-flow-card"
+                | "build-plus-types"
+                | "build-plus-ready"
+                | "build-plus-pick" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
@@ -5729,7 +5767,13 @@ mod tests {
                             // a script's command; the rest read none.
                             let texts = !matches!(
                                 *state,
-                                "build-rest" | "build-hover" | "build-added" | "build-flow-card"
+                                "build-rest"
+                                    | "build-hover"
+                                    | "build-added"
+                                    | "build-flow-card"
+                                    | "build-plus-types"
+                                    | "build-plus-ready"
+                                    | "build-plus-pick"
                             );
                             let review = &stages[2];
                             let file = review.stage_file.as_ref();

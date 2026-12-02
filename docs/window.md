@@ -824,17 +824,49 @@ A "+" stands on the track after every stop, 28 pixels across and round, on the
 line: halfway to the next stop, and half a step past the last, where the line
 runs on to it, with a halo of the pane's ground round it that cuts the line.
 Under the pointer it fills at once with the button's fill, and nothing moves.
-A press asks for the name of a stage, in a row under the track (`New stage
-after review`): the window's field, what Add does or why it is held, Cancel and
-Add. A name is held while it is blank, breaks the yard's rule for a stage's name
-(letters, digits and `. _ / -`, starting with a letter or a digit, so none has a
-space) or is one of the flow's stages already; Enter adds where Add is not held.
-The stage stands where the "+" was, with a dashed accent ring and the `proposed`
-pill, with no moves, no stage file and no group yet, so the stage before it
-still goes on past it (its outcome is the curve it was) and the flow brings no
-bead to the new one until a move is made to it. Nothing opens a panel for it,
-and a press on it does nothing. A second "+" adds a second stage to the same
-change. A "+" is drawn on the flows a card or a bead can be filed for: a store
+A press asks, in a row under the track (`New stage after review`), who works
+the stage first: four tiles, AI, Person, Script and Linked yard, each with its
+glyph, and Cancel. A tile shows "Write a new one" first: the window's field,
+what Add does or why it is held, Cancel and Add. A name is held while it is
+blank, breaks the yard's rule for a stage's name (letters, digits and `. _ /
+-`, starting with a letter or a digit, so none has a space) or is one of the
+flow's stages already; Enter adds where Add is not held. Back steps back to the
+tiles. The stage stands where the "+" was, with a dashed accent ring and the
+`proposed` pill, with no moves, no stage file and no group yet, so the stage
+before it still goes on past it (its outcome is the curve it was) and the flow
+brings no bead to the new one until a move is made to it. Nothing opens a panel
+for it, and a press on it does nothing. A second "+" adds a second stage to the
+same change.
+
+Under "Write a new one" stand the "Ready stages" of that type: every reusable
+stage of every line the yard knows (`ReadyStages`), under each line's name,
+each row the stage's name and its stage file's first line. "Reading the yard's
+lines…" stands while they are read, and each pick of a tile reads them again.
+A yard without the call shows "Write a new one" alone, and is not asked again.
+A press on a row asks three things: the stage's name, the line's in the field
+and editable, held as a written one is; where each of its outcomes leads, a
+stage of this flow or None, as a row of choices for each; and who works it, a
+group of the line that runs stages of that type, or New group, the line's
+group added under a name the person can edit (it starts as the line's). New
+group is offered only where the card can carry the group: an AI group whose
+prompt was read, or a script's with a command of one word; never a person's or
+a linked yard's, since the card carries no members and no peer. Add is held
+while who works it is unchosen, or a new group's name is blank, breaks the
+rule, or is a group's of the line already.
+
+Add puts up to four changes on the line: the stage with the moves its outcomes
+were led along, on the flow's change; its stage file, the line's text whole,
+where it has one; the new group, with its kind, its command and its prompt
+(the group's role, never the stage file: the two texts are never copied into
+each other); and a route card where no rule of the line sends a stage of that
+name to the group that works it. Undo takes the stage back with all that came
+with it. Save mails them as parts in the order they are filed: the group, the
+flow, the stage file, the route, each saying what it needs filed before it. A
+store flow's stage file is the `flow set-stage <flow> <stage> --digest none`
+card; a repository flow's rides in the same depot bead as the flow file, at
+`.yardr/flows/<flow>/<stage>.md`, and is no card of its own.
+
+A "+" is drawn on the flows a card or a bead can be filed for: a store
 flow, a line's and a repository's; a directory depot's flow, which is the
 folder's file, and a type's flow, which this window does not edit, have none.
 
@@ -990,8 +1022,8 @@ flow are one change, since its card carries the whole flow, so Undo takes them
 back together.
 
 Build files nothing but that mail. Its other write is a stage file's, saved in
-place as the Line window saves it. The type tiles, a stage's route card, moving
-and removing stages and the yardmaster's column are other beads'; the Line
+place as the Line window saves it. Changing a stage's type, moving and
+removing stages and the yardmaster's column are other beads'; the Line
 window keeps routes, the Rule line, quotas and Served-by, and its Stages row
 moves and removes stages.
 

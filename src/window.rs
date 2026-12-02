@@ -24465,6 +24465,133 @@ yardr.dev
         ], "crew": []}})
     }
 
+    /// The "+" asks who works the stage first, as four type tiles; a tile
+    /// then shows "Write a new one" and, under it, the ready stages of that
+    /// type the yard reads from its lines, under each line's name. A ready
+    /// stage picked stands with its name in the field, where each of its
+    /// outcomes leads and who works it: a group of the line of its type, or
+    /// the line's group as new under a name that can be changed. Add puts
+    /// the stage with its file, its group and its route on the line.
+    #[gpui::test]
+    fn the_plus_asks_the_type_then_write_a_new_one_or_a_ready_stage(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &panel_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &panel_line(&numbered("the check", 12)).to_string(),
+        );
+        yard.answer(
+            "ReadyStages",
+            &json!({"result": [
+                {"line": "starter", "source": "embedded in yardr", "flow": "default",
+                 "flow_type": "", "stage": "check", "type": "ai",
+                 "outcomes": ["done", "question"],
+                 "stage_file": "# Check the bead\n\nRead it whole.\n",
+                 "group": {"name": "checkers", "runner": "herdr", "kind": "claude",
+                           "prompt": "You check beads.\n", "cmd": "", "card": true}},
+                {"line": "starter", "source": "embedded in yardr", "flow": "default",
+                 "flow_type": "", "stage": "polish", "type": "ai",
+                 "outcomes": ["done"], "stage_file": ""},
+            ]})
+            .to_string(),
+        );
+        let (view, cx) = opened_in_build(&yard, "default", 1200., 800., cx);
+        let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
+        };
+
+        click_on(cx, "build plus 1");
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        for kind in ["ai", "human", "script", "peer"] {
+            assert!(drawn(cx, &format!("build plus type {kind}")), "{kind}");
+        }
+        assert!(!drawn(cx, "build write new"));
+        click_on(cx, "build plus type ai");
+        wait(cx, "the ready stages", |cx| {
+            drawn(cx, "build ready starter default check")
+        });
+        assert!(drawn(cx, "build write new") && drawn(cx, "build naming field"));
+        assert!(drawn(cx, "build ready starter default polish"));
+        let (write, ready) = (
+            bounds_of(cx, "build write new"),
+            bounds_of(cx, "build ready"),
+        );
+        assert!(ready.top() >= write.bottom(), "{ready:?} under {write:?}");
+        assert_eq!(
+            yard.asked("ReadyStages")
+                .last()
+                .and_then(|args| args["type"].as_str().map(str::to_string))
+                .as_deref(),
+            Some("ai")
+        );
+
+        // A ready stage: its name in the field, its outcomes led nowhere at
+        // first, and the line's first agents' group working it.
+        click_on(cx, "build ready starter default check");
+        wait(cx, "the questions", |cx| drawn(cx, "build ready outcomes"));
+        let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                v.build_plus
+                    .as_ref()
+                    .map(|plus| plus.field.read(cx).text().to_string())
+            })
+        };
+        assert_eq!(typed(&view, cx).as_deref(), Some("check"));
+        assert!(drawn(cx, "build lead done none on"));
+        assert!(drawn(cx, "build works builders on"));
+        assert!(drawn(cx, "build works new off"));
+        click_on(cx, "build lead done approved off");
+        click_on(cx, "build works new off");
+        wait(cx, "the new group's name", |cx| {
+            drawn(cx, "build works name")
+        });
+        view.read_with(cx, |v, cx| {
+            let ready = v.build_plus.as_ref().unwrap().ready.as_ref().unwrap();
+            assert_eq!(ready.group.read(cx).text(), "checkers");
+            assert_eq!(
+                ready.outcomes,
+                [
+                    ("done".to_string(), Some("approved".to_string())),
+                    ("question".to_string(), None)
+                ]
+            );
+        });
+        // Add is held while the name is a stage's of the flow.
+        click_on(cx, "build naming field");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("review");
+        click_on(cx, "build naming add");
+        assert_eq!(counts(&view, cx), (0, 0));
+        click_on(cx, "build naming field");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("check");
+        click_on(cx, "build naming add");
+        wait(cx, "the stage", |cx| {
+            drawn(cx, "build stage proposed check")
+        });
+        view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
+        assert_eq!(counts(&view, cx), (4, 0));
+        view.read_with(cx, |v, _| {
+            let keys: Vec<model::ChangeKey> = v
+                .model
+                .as_ref()
+                .unwrap()
+                .changes("yardr")
+                .map(|change| change.key.clone())
+                .collect();
+            assert_eq!(keys.len(), 4);
+            assert!(keys.contains(&model::ChangeKey::GroupAdd {
+                name: "checkers".into(),
+                runner: "herdr".into(),
+                kind: "claude".into(),
+                cmd: String::new(),
+            }));
+        });
+    }
+
     /// The Providers view opened over Build's line steps its entries by tab,
     /// as it does over any mode: Build draws no list, so a step of the mode
     /// under the view is none, and the view's own list is the one that is
@@ -25119,9 +25246,28 @@ yardr.dev
         // name, or is one of a stage of the flow; Enter adds the stage where
         // it is not held, and it stands between review and approved, dashed
         // with its pill, and takes no pick.
+        // The question asks who works it first, as four type tiles; a tile
+        // shows "Write a new one", and this yard, which has no ReadyStages
+        // call, lists no ready stages under it.
         click_on(cx, "build plus 1");
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        for kind in ["ai", "human", "script", "peer"] {
+            assert!(drawn(cx, &format!("build plus type {kind}")), "{kind}");
+        }
+        click_on(cx, "build plus type ai");
         wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        assert!(drawn(cx, "build write new"));
         assert!(drawn(cx, "build naming says") && drawn(cx, "build naming cancel"));
+        // "Reading the yard's lines…" stood under it until the refusal, so
+        // the list's selector stays in the frame buffer: the model says it.
+        wait(cx, "the call refused", |cx| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().ready_unserved())
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert_eq!(model.ready_stages(model::StageType::Ai), None);
+            assert_eq!(model.ready_notice(), None);
+        });
         let (track, naming) = (bounds_of(cx, "build row"), bounds_of(cx, "build naming"));
         assert!(naming.top() >= track.bottom(), "{naming:?} under {track:?}");
         for held in ["", "security review", "review"] {
@@ -25252,7 +25398,14 @@ yardr.dev
             drawn(cx, "build plus 0") && drawn(cx, "build others")
         });
         click_on(cx, "build plus 0");
-        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        click_on(cx, "build plus type ai");
+        view.read_with(cx, |v, _| {
+            assert!(
+                v.build_plus
+                    .as_ref()
+                    .is_some_and(|plus| plus.kind.is_some())
+            )
+        });
         cx.simulate_input("lint");
         click_on(cx, "build naming add");
         wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));

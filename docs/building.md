@@ -530,8 +530,12 @@ dashed and proposed, with no moves, the head with `1 change`),
 kit's line typed in it), `build-prompt-card` (that prompt proposed and Save
 pressed: the card the yardmaster will be asked for, with its change box),
 `build-command-card` (the script's command proposed as `scripts/land` and Save
-pressed) and `build-flow-card` (the stage added and Save pressed: the flow card
-with the stage's change box and the flow as a route strip),
+pressed), `build-flow-card` (the stage added and Save pressed: the flow card
+with the stage's change box and the flow as a route strip), `build-plus-types`
+(the "+" after review pressed: its four type tiles), `build-plus-ready` (AI
+picked: "Write a new one" over the ready stages of two lines) and
+`build-plus-pick` (the first ready stage picked: its name, its first outcome
+led to approved, and the line's group chosen as a new group),
 `crew-context` (the yardmaster's conversation with the member's context
 drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories
