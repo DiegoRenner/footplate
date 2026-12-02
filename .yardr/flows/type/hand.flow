@@ -1,0 +1,21 @@
+# hand: the flow of depot footplate's beads of type hand, where a person takes
+# the bead's branch to their own machine and hands it back. out pushes
+# yard/<bead> to the remote (scripts/hand-out, the cmd of an exec group); the
+# person fetches it, commits on it, pushes it under the same name and says Done
+# on their card in hand; back fetches their head (scripts/hand-back), which it
+# takes only as a fast-forward. Review, review-security and landing follow as
+# for any bead. A failed out or back waits in decide for a person, who advances
+# it to the stage it should retry. The review's changes and a failed landing go
+# to new, where a builder fixes what the note names on the person's branch; the
+# person gets the branch again only when someone moves the bead from decide to
+# out.
+backlog -> out | decide
+out -> hand on done | decide on failed
+hand -> back on done | decide
+back -> review on done | decide on failed
+new -> review on done | decide on question
+review -> review-security on done | approved on done-safe | new on changes | decide on question
+review-security -> approved on done | new on changes | decide on question
+approved -> merged on done | new on failed | decide on question
+decide -> backlog | out | hand | back | new | review
+merged terminal

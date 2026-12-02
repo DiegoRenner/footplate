@@ -823,8 +823,10 @@ Setup, release and tests:
   worktree and on a remote without the branch. Each is the cmd of an exec
   group and ends in the flow's `done` or `failed`, or holds the bead where it
   names neither, as `scripts/release-stage` does. `scripts/test-hand.sh`
-  runs them against a bare remote and a stand-in yardr. The flow, groups and
-  routes that use them are the yard's, not this repository's.
+  runs them against a bare remote and a stand-in yardr. The flow that uses
+  them is `.yardr/flows/type/hand.flow` (type `hand`, its stage files in
+  `.yardr/flows/type/hand/`); the groups and routes are the yard's, not this
+  repository's.
 
 ## Conventions
 
