@@ -51,6 +51,16 @@ pub fn stage_file_reason(stage: &str, yard: &str) -> String {
     }
 }
 
+/// What the system shows with its prompt for a change to a prompt: whose it
+/// is (`kind` is `group` or `crew`, as the window says them), and in which
+/// yard.
+pub fn prompt_reason(kind: &str, name: &str, yard: &str) -> String {
+    match name.is_empty() {
+        true => format!("change a prompt in {yard}"),
+        false => format!("change the prompt of {kind} {name} in {yard}"),
+    }
+}
+
 /// What the system shows with its prompt for copying a depot's repository
 /// flows into the yard: the depot, and in which yard.
 pub fn copy_flows_reason(depot: &str, yard: &str) -> String {
@@ -398,8 +408,8 @@ mod tests {
             "approve the setup in plantime"
         );
         assert_eq!(give_reason(&[], "plantime"), "give the secret in plantime");
-        // A stage file's change and a repository flow's copy are named the
-        // same way, and are never empty either.
+        // A stage file's change, a prompt's and a repository flow's copy are
+        // named the same way, and are never empty either.
         assert_eq!(
             stage_file_reason("review", "plantime"),
             "change the stage file of review in plantime"
@@ -407,6 +417,18 @@ mod tests {
         assert_eq!(
             stage_file_reason("", "plantime"),
             "change a stage file in plantime"
+        );
+        assert_eq!(
+            prompt_reason("group", "builders", "plantime"),
+            "change the prompt of group builders in plantime"
+        );
+        assert_eq!(
+            prompt_reason("crew", "yardmaster", "plantime"),
+            "change the prompt of crew yardmaster in plantime"
+        );
+        assert_eq!(
+            prompt_reason("group", "", "plantime"),
+            "change a prompt in plantime"
         );
         assert_eq!(
             copy_flows_reason("yardr", "plantime"),

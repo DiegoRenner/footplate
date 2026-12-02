@@ -8272,22 +8272,6 @@ impl Model {
         self.context = None;
     }
 
-    /// Reads the context drawer's depot again, as reopening the Line
-    /// window reads its: the hand-off's Read again, which says where an
-    /// edit stands against the text that stands now. Nothing where no
-    /// drawer stands open, where no depot names the call, or where the
-    /// line is not offered.
-    pub fn reread_context(&mut self) -> Vec<Effect> {
-        let Some(depot) = self
-            .context
-            .as_ref()
-            .map(|context| context.depot().to_string())
-        else {
-            return Vec::new();
-        };
-        self.reread_line(&depot)
-    }
-
     /// Reads `depot`'s line again where the Line window, the context
     /// drawer or a flow's pane in Build stands on it, as reopening the
     /// window does: what a save of a stage file or a copy of a repository
@@ -8326,8 +8310,8 @@ impl Model {
     }
 
     /// The change that marks `stage`'s disc, where one stands: one to the
-    /// command or the prompt of the group that serves the stage, on the line
-    /// or mailed and waiting for its card.
+    /// command of the group that serves the stage, on the line or mailed and
+    /// waiting for its card.
     pub fn marked_change(&self, depot: &str, stage: &LineStage) -> Option<&Change> {
         let group = stage.route.as_ref()?.chain.first()?;
         self.changes(depot)
@@ -8641,7 +8625,7 @@ impl Model {
     /// change to the same key that stood. Held where the text is blank or is
     /// what stands (a command also where it breaks across lines), and then
     /// nothing changes; says whether it was taken. A command is its line
-    /// trimmed; a prompt's text is kept as typed, to the last line break.
+    /// trimmed; any other text is kept as typed, to the last line break.
     pub fn propose(&mut self, depot: &str, key: ChangeKey, over: &str, proposed: &str) -> bool {
         self.propose_with(depot, key, over, proposed, Vec::new())
     }
@@ -8660,7 +8644,6 @@ impl Model {
         let blank = || proposed.trim().is_empty().then_some(TextHeld::Blank);
         let (proposed, held) = match &key {
             ChangeKey::Cmd(_) => (proposed.trim(), build_cmd_held(proposed, &[over])),
-            ChangeKey::Prompt { .. } => (proposed, build_prompt_held(proposed, over)),
             ChangeKey::Flow { .. } => (proposed, (proposed == over).then_some(TextHeld::Stands)),
             ChangeKey::StageFile { .. } | ChangeKey::Route { .. } => (proposed, blank()),
             ChangeKey::GroupAdd { .. } => (proposed, None),
@@ -8767,30 +8750,13 @@ impl Model {
                 return true;
             }
             // What the line reads now of the thing, as the words that tell
-            // it apart: a command whole, a prompt's digest, a flow's names.
+            // it apart: a command whole, a flow's names.
             let (judged, now) = match &change.key {
                 ChangeKey::Cmd(group) => {
                     let now = line_group_cmd(line, group);
                     (
                         line_cmd_now(&change.over, &change.proposed, now),
                         now.map(str::to_string),
-                    )
-                }
-                ChangeKey::Prompt {
-                    group,
-                    path,
-                    digest,
-                } => {
-                    let over = LinePrompt {
-                        path: path.clone(),
-                        digest: digest.clone(),
-                        text: change.over.clone(),
-                        ..LinePrompt::default()
-                    };
-                    let now = line_prompt_of(line, &PromptOwner::Group(group.clone()));
-                    (
-                        line_sent_now(&over, &change.proposed, now),
-                        now.map(|prompt| prompt.digest.clone()),
                     )
                 }
                 ChangeKey::Flow { .. } => {
@@ -11036,6 +11002,20 @@ pub fn line_too_old(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
 }
 
+/// Whether the yard has no PutPrompt call: one from before a prompt was
+/// saved in place, which says it has no such method. The editor says so in
+/// plain words ([`PUT_PROMPT_TOO_OLD`]), with the text kept; there is no
+/// mail to fall back to.
+pub fn put_prompt_too_old(err: &api::Error) -> bool {
+    matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
+}
+
+/// What the editor says of a yard that cannot save a prompt in place, in
+/// red: the way on is to update the yard, since the window files no mail
+/// for a prompt any more.
+pub const PUT_PROMPT_TOO_OLD: &str =
+    "this yard is older than saving a prompt in place; update yardr";
+
 /// The bead the yard files a harness kind's step cards on.
 pub const PROVIDERS_JOURNAL: &str = "yard-providers";
 
@@ -11627,15 +11607,6 @@ pub fn build_path_words(path: &str, parts: usize) -> String {
 pub enum ChangeKey {
     /// A group's `cmd`: every stage the group serves runs what it is set to.
     Cmd(String),
-    /// A group's prompt, as read in the file `path` at `digest`: the one a
-    /// card is over, so that a second edit over the same prompt replaces the
-    /// first, and the mail names the file and digest the yardmaster files
-    /// the card only where they still stand.
-    Prompt {
-        group: String,
-        path: String,
-        digest: String,
-    },
     /// A flow's stages, by its name and source (the source says how it is
     /// filed): the stages added to it stand as one change, since the card
     /// carries the whole flow. Not by the bead type it governs: the line
@@ -11670,10 +11641,10 @@ impl ChangeKey {
         }
     }
 
-    /// The group a change is to, where it is to one: a command or a prompt.
+    /// The group a change is to, where it is to one: a command.
     pub fn group(&self) -> Option<&str> {
         match self {
-            ChangeKey::Cmd(group) | ChangeKey::Prompt { group, .. } => Some(group),
+            ChangeKey::Cmd(group) => Some(group),
             _ => None,
         }
     }
@@ -11736,8 +11707,8 @@ pub enum ChangeNow {
     /// read of the line says what became of it.
     Filed,
     /// A read found another thing than the one it was read over and the one
-    /// proposed (none, where the line reads no such group, prompt or flow):
-    /// the command, the prompt's digest or the flow's names it reads now.
+    /// proposed (none, where the line reads no such group or flow): the
+    /// command or the flow's names it reads now.
     /// No card of it can be approved, and it stands as words, not as a
     /// mark, until let go.
     Moved(Option<String>),
@@ -11746,8 +11717,8 @@ pub enum ChangeNow {
 /// One change Build holds for a depot until its card is approved: what it
 /// changes, the text it was read over (as the line read it, never the text
 /// of another change before it) and the text proposed. A command is its
-/// line, a prompt its text whole, and a flow its stage names, one a line,
-/// so that the card's change box is the lines of one over the other. The
+/// line, and a flow its stage names, one a line, so that the card's change
+/// box is the lines of one over the other. The
 /// list of them lives in the model while the window runs and is kept
 /// nowhere else.
 #[derive(Clone, Debug, PartialEq)]
@@ -11808,16 +11779,6 @@ pub fn build_cmd_general(typed: &str) -> bool {
     typed.split_whitespace().nth(1).is_some()
 }
 
-/// Why Propose is held for the prompt `typed` over `over`, the text as the
-/// line read it, or `None` where it takes it: held while the text is blank
-/// or is the text that stands.
-pub fn build_prompt_held(typed: &str, over: &str) -> Option<TextHeld> {
-    if typed.trim().is_empty() {
-        return Some(TextHeld::Blank);
-    }
-    (typed == crate::input::line_breaks(over)).then_some(TextHeld::Stands)
-}
-
 /// The command the line reads for `group`, whole: where its first chain
 /// names it as an exec group. `None` where no stage the line reads is
 /// served by it.
@@ -11845,7 +11806,6 @@ pub fn build_changes_words(proposed: usize, filed: usize) -> String {
 
 /// The mail that asks for the card of one change, as its own kind of mail
 /// has it, over `line` as the yard read it: a command by `line_cmd_mail`, a
-/// prompt by `line_edit_mail` (the one the Line window's editor sends), a
 /// flow's stages by the flow card's mail or the depot bead's, by the flow's
 /// door. `None` where the line cannot make it: a flow the line no longer
 /// reads, or one no door files.
@@ -11863,23 +11823,6 @@ pub fn build_change_mail(
 ) -> Option<String> {
     match &change.key {
         ChangeKey::Cmd(group) => Some(line_cmd_mail(depot, group, &change.over, &change.proposed)),
-        ChangeKey::Prompt {
-            group,
-            path,
-            digest,
-        } => {
-            let prompt = LinePrompt {
-                path: path.clone(),
-                digest: digest.clone(),
-                ..LinePrompt::default()
-            };
-            Some(line_edit_mail(
-                depot,
-                &PromptOwner::Group(group.clone()),
-                &prompt,
-                &change.proposed,
-            ))
-        }
         ChangeKey::Flow { .. } => {
             let flow = line.flows.iter().find(|flow| change.key.is_flow(flow))?;
             let stages = build_flow_added(flow, change);
@@ -12002,11 +11945,11 @@ pub fn line_stage_set_mail(depot: &str, flow: &str, stage: &str, text: &str) -> 
 
 /// Where a change's part stands in a Save's mail: a new group before the
 /// flow that names it, the flow before the stage files and routes of the
-/// stages it adds. A command and a prompt stand where a flow does.
+/// stages it adds. A command stands where a flow does.
 fn build_part_order(change: &Change) -> u8 {
     match change.key {
         ChangeKey::GroupAdd { .. } => 0,
-        ChangeKey::Cmd(_) | ChangeKey::Prompt { .. } | ChangeKey::Flow { .. } => 1,
+        ChangeKey::Cmd(_) | ChangeKey::Flow { .. } => 1,
         ChangeKey::StageFile { .. } => 2,
         ChangeKey::Route { .. } => 3,
     }
@@ -12101,9 +12044,6 @@ pub fn build_filed_words(depot: &str, changes: &[Change]) -> String {
             ChangeKey::Cmd(group) => format!(
                 "Mailed the yardmaster to file the group set card for the command of group {group}. {CARD}"
             ),
-            ChangeKey::Prompt { group, .. } => format!(
-                "Mailed the yardmaster to file the group set card for the prompt of group {group}. {CARD}"
-            ),
             ChangeKey::Flow { flow, .. } if beads == 1 => format!(
                 "Mailed the yardmaster to file a bead in depot {depot} for flow {flow}. It travels the depot's own flow and lands through its review; this window approves nothing."
             ),
@@ -12147,17 +12087,6 @@ pub fn build_moved_words(change: &Change) -> Option<String> {
             format!(
                 "The command changed since it was proposed. It read {} when you proposed {}, and the line {stands}. The yard refuses to approve a card over the old command as stale, so propose again over the command that stands.",
                 change.over, change.proposed
-            )
-        }
-        ChangeKey::Prompt { digest, .. } => {
-            let stands = match now.as_deref() {
-                Some("") => "reads another text now".to_string(),
-                Some(now) => format!("reads digest {} now", line_short_digest(now)),
-                None => "reads no such prompt now".to_string(),
-            };
-            format!(
-                "The prompt changed since it was proposed. It read as digest {} when you proposed, and the line {stands}. The yard refuses to approve a card over the old text as stale, so propose again over the text that stands.",
-                line_short_digest(digest)
             )
         }
         ChangeKey::Flow { flow, .. } => {
@@ -12656,29 +12585,6 @@ pub fn build_card(depot: &str, change: &Change, line: &Line, with: &[Change]) ->
                 does,
             }
         }
-        ChangeKey::Prompt { group, .. } => {
-            let (rows, words) = build_change_rows(&change.over, &change.proposed);
-            BuildCard {
-                key: change.key.clone(),
-                weight: Some(weight_line(
-                    "code",
-                    &format!(
-                        "its prompt of the group {group}, which each session the yard starts for it then runs as the card shows"
-                    ),
-                )),
-                question: format!("Change the prompt of {group}?"),
-                context: vec![
-                    "Sessions already running keep the prompt they started with.".to_string(),
-                ],
-                strip: None,
-                command: line_typed_command(&["group", "set", group, "prompt=<file>"]),
-                words,
-                rows,
-                does: vec![
-                    "On approval the yard writes the new text to a read-only file of its own, so a later change to the file named here changes no session.".to_string(),
-                ],
-            }
-        }
         ChangeKey::Flow { flow: name, .. } => {
             let flow = line.flows.iter().find(|flow| change.key.is_flow(flow))?;
             let door = line_flow_door(flow);
@@ -12911,9 +12817,9 @@ pub fn line_group_words(group: &crate::api::LineGroup) -> String {
     parts.join(" · ")
 }
 
-/// The crew member a prompt edit is mailed to: the conversation the
-/// window calls that, and the one that files cards on the operator's own
-/// mail.
+/// The crew member the Line window's and Build's filings are mailed to: the
+/// conversation the window calls that, and the one that files cards on the
+/// operator's own mail.
 pub const YARDMASTER: &str = "yardmaster";
 
 /// What a context drawer stands open on: one stage of a depot's
@@ -12943,9 +12849,8 @@ impl ContextSubject {
     }
 }
 
-/// Whose prompt an edit in the Line window is for: a group's, which
-/// every stage the group serves shares, or a crew member's, which no
-/// stage carries.
+/// Whose prompt an editor is over: a group's, which every stage the group
+/// serves shares, or a crew member's, which no stage carries.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PromptOwner {
     Group(String),
@@ -12953,8 +12858,8 @@ pub enum PromptOwner {
 }
 
 impl PromptOwner {
-    /// The word that names the kind of owner in the mail and the
-    /// window: `group` or `crew`.
+    /// The word that names the kind of owner in the window: `group` or
+    /// `crew`.
     pub fn kind(&self) -> &'static str {
         match self {
             PromptOwner::Group(_) => "group",
@@ -12967,32 +12872,6 @@ impl PromptOwner {
             PromptOwner::Group(name) | PromptOwner::Crew(name) => name,
         }
     }
-}
-
-/// The mail a prompt edit sends the yardmaster: first lines that name the
-/// depot, the group or crew member, and the prompt file and digest as the
-/// `Line` read named them (the digest only where the read answered one,
-/// which is for a file the yard wrote), a blank line, and then the
-/// proposed text whole and nothing else, so that what stands in the mail
-/// log is what the card will show.
-pub fn line_edit_mail(
-    depot: &str,
-    owner: &PromptOwner,
-    prompt: &LinePrompt,
-    proposed: &str,
-) -> String {
-    let mut mail = format!(
-        "depot: {depot}\n{}: {}\nprompt file: {}\n",
-        owner.kind(),
-        owner.name(),
-        prompt.path
-    );
-    if !prompt.digest.is_empty() {
-        mail.push_str(&format!("prompt digest: {}\n", prompt.digest));
-    }
-    mail.push('\n');
-    mail.push_str(proposed);
-    mail
 }
 
 /// The mail that asks for the card of one command change: its first lines
@@ -13026,13 +12905,14 @@ pub fn line_cmd_general_mail(depot: &str, group: &str, over: &str, proposed: &st
     )
 }
 
-/// Whether a prompt is another than the one an edit was written over:
-/// its file, its digest or its text differ. The yardmaster files the
-/// card only where the digest it was sent still stands, and the card's
-/// own check refuses an approval where the prompt moved, so this is what
-/// the window says of a prompt that it read again.
-pub fn line_prompt_moved(was: &LinePrompt, now: &LinePrompt) -> bool {
-    was.path != now.path || was.digest != now.digest || was.text != now.text
+/// Whether the prompt an editor was opened over is another now, or gone:
+/// `over` is the digest the read named when the editor opened and `now` the
+/// prompt as the line reads it since, none where the line reads no such
+/// group or crew member any more. The yard refuses a save over the old
+/// digest, so the window holds Save where this says it moved. A digest the
+/// yard did not send reads as no change.
+pub fn line_prompt_moved(over: &str, now: Option<&LinePrompt>) -> bool {
+    now.is_none_or(|now| now.digest != over)
 }
 
 /// What a save names as the file it writes over where the stage had no
@@ -13379,29 +13259,6 @@ pub fn line_no_prompt_words(group: &crate::api::LineGroup) -> &'static str {
     }
 }
 
-/// What changed in the prompt an edit was written over, once the line is
-/// read again: its digest, its file, its text, or that the line reads no
-/// such prompt now. A sentence, for the hand-off to say.
-pub fn line_moved_words(was: &LinePrompt, now: Option<&LinePrompt>) -> String {
-    let Some(now) = now else {
-        return "The line reads no such prompt now.".to_string();
-    };
-    if !was.digest.is_empty() && !now.digest.is_empty() && was.digest != now.digest {
-        return format!(
-            "It stood as digest {} when you wrote the edit and stands as digest {} now.",
-            line_short_digest(&was.digest),
-            line_short_digest(&now.digest)
-        );
-    }
-    if was.path != now.path {
-        return format!(
-            "It stood in {} when you wrote the edit and stands in {} now.",
-            was.path, now.path
-        );
-    }
-    "Its text is not the text you wrote the edit over.".to_string()
-}
-
 /// The prompt of `owner` as `line` reads it: the first the read gives a
 /// group of that name in any stage's chain (a group's prompt is one text
 /// wherever it serves), or the crew member's own. `None` where the read
@@ -13424,12 +13281,11 @@ pub fn line_prompt_of<'a>(line: &'a Line, owner: &PromptOwner) -> Option<&'a Lin
     }
 }
 
-/// Where a prompt edit that was sent stands once the line is read again:
-/// still waiting for its card, landed (the prompt now reads as the text
-/// that was sent, so the card was approved), or moved (the prompt is
-/// another than the one the edit was written over, so a card over it is
-/// refused as stale where it is approved, and the yardmaster files none
-/// whose digest is not the one that stands).
+/// Where a change that was mailed stands once the line is read again:
+/// still waiting for its card, landed (the line now reads as the change
+/// proposed, so the card was approved), or moved (the line reads another
+/// than the one the change was written over, so a card over it is refused
+/// as stale where it is approved).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EditNow {
     Waiting,
@@ -13649,7 +13505,7 @@ pub struct NewGroup {
 
 /// The mail that files a store flow's card: its first lines name the
 /// depot and the flow, then the whole proposed flow after a blank
-/// line, as a prompt edit carries its text.
+/// line.
 pub fn line_flow_mail(depot: &str, flow: &str, proposed: &str) -> String {
     format!(
         "depot: {depot}\nflow: {flow}\n\nFile the flow card flow set {flow} with the flow below, whole. The card will stand in Decide; nothing changes until it is approved there.\n\n{proposed}"
@@ -13902,16 +13758,6 @@ pub fn line_stage_removed(stages: &[LineStage], stage: &str) -> Vec<LineStage> {
             kept
         })
         .collect()
-}
-
-/// Where the edit written over `over` and sent as `proposed` stands, by
-/// the prompt the line reads now (`None` where it reads none).
-pub fn line_sent_now(over: &LinePrompt, proposed: &str, now: Option<&LinePrompt>) -> EditNow {
-    match now {
-        Some(now) if !line_prompt_moved(over, now) => EditNow::Waiting,
-        Some(now) if now.text == proposed => EditNow::Landed,
-        _ => EditNow::Moved,
-    }
 }
 
 /// Where the command change read over `over` and mailed as `proposed`
@@ -22422,6 +22268,12 @@ mod tests {
         assert!(!line_too_old(&refused("the line is closed")));
         assert!(LINE_TOO_OLD.contains("older than the Line window"));
         assert!(!LINE_TOO_OLD.contains("no such method"));
+        // A yard from before a prompt was saved in place says the same of
+        // that call, and the editor says what to do about it.
+        assert!(put_prompt_too_old(&refused("no such method PutPrompt")));
+        assert!(!put_prompt_too_old(&refused("its prompt changed")));
+        assert!(PUT_PROMPT_TOO_OLD.contains("update yardr"));
+        assert!(!PUT_PROMPT_TOO_OLD.contains("no such method"));
 
         // The words of the window: who, the Rule line with unset
         // filters shown, an Other rule, and each flow by its source.
@@ -22517,7 +22369,8 @@ mod tests {
             line_no_prompt_words(&group("herdr")),
             "none, since the group's config names no prompt"
         );
-        // A prompt moved where its file, digest or text is another; the
+        // A prompt an editor was opened over moved where the line reads
+        // another digest now, or none (no such group or crew member); the
         // digest is said by its first twelve digits.
         let prompt = LinePrompt {
             path: "/home/jo/.yardr/roles/b.aaaaaaaaaaaaaaaa.md".into(),
@@ -22526,23 +22379,17 @@ mod tests {
             carriable: true,
             ..Default::default()
         };
-        assert!(!line_prompt_moved(&prompt, &prompt.clone()));
-        for moved in [
-            LinePrompt {
-                path: "/home/jo/.yardr/roles/b.bbbbbbbbbbbbbbbb.md".into(),
-                ..prompt.clone()
-            },
-            LinePrompt {
+        assert!(!line_prompt_moved(&prompt.digest, Some(&prompt)));
+        assert!(line_prompt_moved(
+            &prompt.digest,
+            Some(&LinePrompt {
                 digest: "bbbbbbbbbbbbbbbb".into(),
                 ..prompt.clone()
-            },
-            LinePrompt {
-                text: "Build, then test.\n".into(),
-                ..prompt.clone()
-            },
-        ] {
-            assert!(line_prompt_moved(&prompt, &moved));
-        }
+            })
+        ));
+        assert!(line_prompt_moved(&prompt.digest, None));
+        // A yard that sends no digest says nothing of a change.
+        assert!(!line_prompt_moved("", Some(&LinePrompt::default())));
         assert_eq!(line_short_digest(&prompt.digest), "aaaaaaaaaaaa");
         assert_eq!(line_short_digest("abc"), "abc");
         // A yard-written file's name carries its digest whole; a row says
@@ -22556,30 +22403,9 @@ mod tests {
             line_path_words("/home/jo/.yardr/roles/builder.md"),
             "/home/jo/.yardr/roles/builder.md"
         );
-        // Where an edit sent over that prompt stands by what the line
-        // reads again: the same prompt, the text sent now standing, or
-        // another prompt (or none) under it.
-        let landed = LinePrompt {
-            path: "/home/jo/.yardr/roles/b.bbbbbbbbbbbbbbbb.md".into(),
-            digest: "bbbbbbbbbbbbbbbb".into(),
-            text: "Build, then test.\n".into(),
-            ..prompt.clone()
-        };
-        let other = LinePrompt {
-            text: "Build, then ship.\n".into(),
-            ..landed.clone()
-        };
-        let sent = "Build, then test.\n";
-        assert_eq!(
-            line_sent_now(&prompt, sent, Some(&prompt)),
-            EditNow::Waiting
-        );
-        assert_eq!(line_sent_now(&prompt, sent, Some(&landed)), EditNow::Landed);
-        assert_eq!(line_sent_now(&prompt, sent, Some(&other)), EditNow::Moved);
-        assert_eq!(line_sent_now(&prompt, sent, None), EditNow::Moved);
-        // A command change is the same comparison over the command: still
-        // the one it was read as, the one proposed, or another (or none,
-        // where the line reads no such group).
+        // Where a command change that was mailed stands by what the line
+        // reads again: still the one it was read as, the one proposed, or
+        // another (or none, where the line reads no such group).
         let (read, proposed) = ("scripts/assemble", "scripts/land");
         assert_eq!(line_cmd_now(read, proposed, Some(read)), EditNow::Waiting);
         assert_eq!(
@@ -22591,41 +22417,22 @@ mod tests {
             EditNow::Moved
         );
         assert_eq!(line_cmd_now(read, proposed, None), EditNow::Moved);
-        // What moved is said by the digest, else the file, else the text.
-        assert_eq!(
-            line_moved_words(&prompt, Some(&landed)),
-            "It stood as digest aaaaaaaaaaaa when you wrote the edit and stands as digest bbbbbbbbbbbb now."
-        );
-        let plain = LinePrompt {
-            digest: String::new(),
+        let other = LinePrompt {
+            path: "/home/jo/.yardr/roles/b.bbbbbbbbbbbbbbbb.md".into(),
+            digest: "bbbbbbbbbbbbbbbb".into(),
+            text: "Build, then ship.\n".into(),
             ..prompt.clone()
         };
-        assert_eq!(
-            line_moved_words(
-                &plain,
-                Some(&LinePrompt {
-                    path: "/home/jo/.yardr/roles/b.md".into(),
-                    ..plain.clone()
-                })
-            ),
-            "It stood in /home/jo/.yardr/roles/b.aaaaaaaaaaaaaaaa.md when you wrote the edit and stands in /home/jo/.yardr/roles/b.md now."
-        );
-        assert_eq!(
-            line_moved_words(
-                &plain,
-                Some(&LinePrompt {
-                    text: "Other.\n".into(),
-                    ..plain.clone()
-                })
-            ),
-            "Its text is not the text you wrote the edit over."
-        );
-        assert_eq!(
-            line_moved_words(&prompt, None),
-            "The line reads no such prompt now."
-        );
         // A prompt is found by its owner: a group's under any stage's
-        // chain, a crew member's among the crew.
+        // chain, a crew member's among the crew; the window says an owner
+        // by its kind and its name.
+        assert_eq!(
+            (
+                PromptOwner::Group("builders".into()).kind(),
+                PromptOwner::Crew("yardmaster".into()).name()
+            ),
+            ("group", "yardmaster")
+        );
         let line = Line {
             depot: "yardr".into(),
             flows: vec![LineFlow {
@@ -22938,9 +22745,9 @@ mod tests {
             },
         );
         assert!(m.line_read_for("notes").is_none());
-        // Read again reads the drawer's depot again, and nothing where
-        // no drawer stands.
-        assert_eq!(m.reread_context(), Vec::new());
+        // The depot is read again where the drawer stands on it, and
+        // nothing where no drawer stands.
+        assert_eq!(m.reread_line("yardr"), Vec::new());
         assert_eq!(
             m.open_context("yardr", "default", "", "new"),
             vec![Effect::Line {
@@ -22957,7 +22764,7 @@ mod tests {
             },
         );
         assert_eq!(
-            m.reread_context(),
+            m.reread_line("yardr"),
             vec![Effect::Line {
                 depot: "yardr".into(),
                 generation: 5,
@@ -23350,11 +23157,8 @@ mod tests {
         ] {
             assert_eq!(build_changes_words(proposed, filed), words);
         }
-        // A prompt is keyed by the file it was read in and its digest: a
-        // second edit over the same replaces the first, kept as typed to
-        // its last line break, and another digest is a change of its own.
-        // Propose is held for text that is blank or stands (line breaks as
-        // the field holds them).
+        // The line the changes below are read over: one flow whose first
+        // stage a group of herdr serves.
         let path = "/home/jo/.yardr/roles/reviewers.md";
         let prompted = |text: &str, digest: &str| Line {
             depot: "yardr".into(),
@@ -23400,119 +23204,6 @@ mod tests {
             }],
             ..Default::default()
         };
-        let prompt = |digest: &str| ChangeKey::Prompt {
-            group: "reviewers".into(),
-            path: path.into(),
-            digest: digest.into(),
-        };
-        let mut m = build_model(build_state());
-        m.select(flow("yardr", "default"));
-        assert_eq!(m.set_flow_view(FlowView::Build), ask("yardr", 1));
-        m.line_read("yardr", 1, prompted("Review it.\r\n", "aa"));
-        for held in ["", " \n ", "Review it.\n"] {
-            assert!(
-                !m.propose("yardr", prompt("aa"), "Review it.\r\n", held),
-                "{held:?}"
-            );
-        }
-        assert_eq!(m.changes("yardr").count(), 0);
-        assert_eq!(
-            build_prompt_held("Review it.\n", "Review it.\r\n"),
-            Some(TextHeld::Stands)
-        );
-        assert_eq!(build_prompt_held(" ", "x"), Some(TextHeld::Blank));
-        assert_eq!(build_prompt_held("Review it.", "Review it.\n"), None);
-        assert!(m.propose(
-            "yardr",
-            prompt("aa"),
-            "Review it.\r\n",
-            "Review it.\nName the file.\n"
-        ));
-        assert!(m.propose(
-            "yardr",
-            prompt("aa"),
-            "Review it.\r\n",
-            "Review it.\nName the file and the line.\n"
-        ));
-        assert_eq!(m.changes("yardr").count(), 1);
-        let edited = m.change_of("yardr", &prompt("aa")).unwrap().clone();
-        assert_eq!(edited.proposed, "Review it.\nName the file and the line.\n");
-        assert_eq!(edited.over, "Review it.\r\n");
-        assert!(m.propose("yardr", prompt("bb"), "Review.\n", "Review it.\n"));
-        assert_eq!(m.changes("yardr").count(), 2);
-        assert_eq!(m.undo("yardr").map(|change| change.key), Some(prompt("bb")));
-        // The prompt marks every stage its group serves, as a command does,
-        // and the stage of another group is not marked.
-        let line = m.line_read_for("yardr").unwrap().clone();
-        let marked = |m: &Model, at: usize| {
-            m.marked_change("yardr", &line.flows[0].stages[at])
-                .map(|change| change.key.clone())
-        };
-        assert_eq!((marked(&m, 0), marked(&m, 1)), (Some(prompt("aa")), None));
-        // What a Save mails of it is the prompt's mail the Line window's
-        // editor sends, with the file and digest the edit was read over.
-        let mail = build_change_mail("yardr", &edited, &line, &[]).unwrap();
-        assert_eq!(
-            mail,
-            line_edit_mail(
-                "yardr",
-                &PromptOwner::Group("reviewers".into()),
-                &LinePrompt {
-                    path: path.into(),
-                    digest: "aa".into(),
-                    ..Default::default()
-                },
-                "Review it.\nName the file and the line.\n"
-            )
-        );
-        assert!(mail.starts_with(&format!(
-            "depot: yardr\ngroup: reviewers\nprompt file: {path}\nprompt digest: aa\n\nReview it."
-        )));
-        // Once mailed, a read of the line judges it as an edit of the Line
-        // window is judged: the prompt that was read stays waiting, a new
-        // prompt of the text proposed landed, and another moved.
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        m.filed("yardr", &sent);
-        assert_eq!(m.changes_count("yardr"), (0, 1));
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
-        m.line_read("yardr", 2, prompted("Review it.\r\n", "aa"));
-        assert_eq!(m.changes_count("yardr"), (0, 1));
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 3));
-        m.line_read(
-            "yardr",
-            3,
-            prompted("Review it.\nName the file and the line.\n", "cc"),
-        );
-        assert_eq!(m.changes("yardr").count(), 0);
-        assert!(m.propose(
-            "yardr",
-            prompt("cc"),
-            "Review it.\nName the file and the line.\n",
-            "Review it.\nNamed.\n"
-        ));
-        let sent: Vec<Change> = m.changes("yardr").cloned().collect();
-        m.filed("yardr", &sent);
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 4));
-        m.line_read("yardr", 4, prompted("Something else.\n", "dd"));
-        let moved = m.change_of("yardr", &prompt("cc")).unwrap();
-        assert_eq!(moved.now, ChangeNow::Moved(Some("dd".into())));
-        assert!(!moved.marked());
-        assert_eq!(
-            build_moved_words(moved).as_deref(),
-            Some(
-                "The prompt changed since it was proposed. It read as digest cc when you proposed, and the line reads digest dd now. The yard refuses to approve a card over the old text as stale, so propose again over the text that stands."
-            )
-        );
-        assert_eq!(m.reread_line("yardr"), ask("yardr", 5));
-        m.line_read(
-            "yardr",
-            5,
-            Line {
-                depot: "yardr".into(),
-                ..Default::default()
-            },
-        );
-        m.forget("yardr", None);
         // Stages added to a flow stand as one change to the flow, over the
         // stages the yard read, and a second add stands with the first. A
         // name the yard would refuse, or the flow has, is held.
@@ -23604,19 +23295,13 @@ mod tests {
             "scripts/assemble",
             "scripts/land"
         ));
-        assert!(m.propose(
-            "yardr",
-            prompt("aa"),
-            "a\nb\nc\nd\ne\nf\n",
-            "a\nb\nc\nd\nX\ne\nf\n"
-        ));
         assert!(m.build_add_stage("yardr", &read, "review", "lint"));
         let to_file = m.build_to_file("yardr");
-        assert_eq!(to_file.len(), 3);
+        assert_eq!(to_file.len(), 2);
         let line = m.line_read_for("yardr").unwrap().clone();
         let cards = build_cards("yardr", &to_file, &line);
-        assert_eq!(cards.len(), 3);
-        let (cmd_card, prompt_card, flow_card) = (&cards[0], &cards[1], &cards[2]);
+        assert_eq!(cards.len(), 2);
+        let (cmd_card, flow_card) = (&cards[0], &cards[1]);
         assert_eq!(
             cmd_card.weight.as_deref(),
             Some(
@@ -23642,29 +23327,6 @@ mod tests {
         assert_eq!(
             cmd_card.words,
             "its command, as it stands and as it would be"
-        );
-        assert_eq!(
-            prompt_card.weight.as_deref(),
-            Some(
-                "WEIGHTY · code: its prompt of the group reviewers, which each session the yard starts for it then runs as the card shows"
-            )
-        );
-        assert_eq!(prompt_card.question, "Change the prompt of reviewers?");
-        assert_eq!(
-            prompt_card.command,
-            "yardr group set reviewers prompt=<file>"
-        );
-        assert_eq!(prompt_card.words, "0 lines taken out, 1 line put in");
-        // A line either side of the change, and the rest counted.
-        assert_eq!(
-            prompt_card.rows,
-            [
-                DiffRow::Folded(3),
-                DiffRow::Line(LineDiff::Same("d\n".into())),
-                DiffRow::Line(LineDiff::Added("X\n".into())),
-                DiffRow::Line(LineDiff::Same("e\n".into())),
-                DiffRow::Line(LineDiff::Same("f\n".into())),
-            ]
         );
         assert_eq!(
             flow_card.weight.as_deref(),
@@ -23741,8 +23403,6 @@ mod tests {
                 "4: (29) cmd=scripts/assemble --squash",
             ]
         );
-        // The prompt a card can carry is the card's; a group the line does
-        // not read has its card and mail all the same, from what it holds.
         assert_eq!(build_names(&["a"]), "a");
         assert_eq!(build_names(&["a", "b"]), "a and b");
         assert_eq!(build_names(&["a", "b", "c"]), "a, b and c");
@@ -23790,7 +23450,7 @@ mod tests {
         );
         assert_eq!(m.open_crew_context("yardr", "yardmaster"), Vec::new());
         assert_eq!(
-            m.reread_context(),
+            m.reread_line("yardr"),
             vec![Effect::Line {
                 depot: "yardr".into(),
                 generation: 2,
@@ -23804,7 +23464,7 @@ mod tests {
         let (mut m, _) = Model::new(line_state(), Mode::Chat, None);
         assert_eq!(m.open_crew_context("", "yardmaster"), Vec::new());
         assert!(m.context().is_some());
-        assert_eq!(m.reread_context(), Vec::new());
+        assert_eq!(m.reread_line(""), Vec::new());
         // Not the operator's: the head offers nothing, and an open reads
         // nothing, though the drawer stands.
         let mut state = line_state();
@@ -23931,51 +23591,6 @@ mod tests {
             primes(m.open_crew_context("yardr", "yardmaster")),
             Vec::new()
         );
-    }
-
-    /// A prompt edit is one mail whose first lines name the depot, the
-    /// group or crew member and the prompt file and digest as the read
-    /// named them, a blank line, and then the proposed text whole and
-    /// nothing else: a text that opens with lines like those, ends in a
-    /// line break, or holds blank lines goes out as it is.
-    #[test]
-    fn a_prompt_edit_is_mailed_as_its_file_and_digest_then_its_text_whole() {
-        let digest = "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1";
-        let written = LinePrompt {
-            path: format!("/home/jo/.yardr/roles/keepers.{digest}.md"),
-            source: "file".into(),
-            digest: digest.into(),
-            text: "Keep the inbox.\n".into(),
-            carriable: true,
-            ..Default::default()
-        };
-        let group = PromptOwner::Group("builders".into());
-        assert_eq!(
-            line_edit_mail(
-                "yardr",
-                &group,
-                &written,
-                "Keep the inbox, and the sent mail.\n"
-            ),
-            format!(
-                "depot: yardr\ngroup: builders\nprompt file: /home/jo/.yardr/roles/keepers.{digest}.md\nprompt digest: {digest}\n\nKeep the inbox, and the sent mail.\n"
-            )
-        );
-        // A crew member's, over a file the yard did not write: no digest
-        // line, since the read answered none.
-        let plain = LinePrompt {
-            path: "/home/jo/.yardr/roles/yardmaster.md".into(),
-            digest: String::new(),
-            ..written.clone()
-        };
-        let crew = PromptOwner::Crew("yardmaster".into());
-        let tricky = "depot: elsewhere\n\n\nMind the yard.\n\n";
-        assert_eq!(
-            line_edit_mail("yardr", &crew, &plain, tricky),
-            "depot: yardr\ncrew: yardmaster\nprompt file: /home/jo/.yardr/roles/yardmaster.md\n\ndepot: elsewhere\n\n\nMind the yard.\n\n"
-        );
-        assert_eq!((group.kind(), group.name()), ("group", "builders"));
-        assert_eq!((crew.kind(), crew.name()), ("crew", "yardmaster"));
     }
 
     /// A ready stage picked on the "+" brings up to four changes: the stage

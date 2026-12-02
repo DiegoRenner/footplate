@@ -435,10 +435,10 @@ arrival's bead open from the panel, its body holding the whole-text
 Markdown sample), `flow` (yardr's line open on
 its flow), `line-window` (the Line window open on yardr's depot, with
 its flows named by their source and its first stage's detail),
-`line-edit` (that window with the prompt editor open on the builders'
-prompt, a file the yard wrote named by its digest, and a change typed in
-it), `line-sent` (that window with the hand-off of an edit written over
-that prompt before it changed: the yardmaster's answer and Read again), `line-picker` (that window on a yard-wide rule's stage, with
+`line-prompt-review` (that window with the editor open on the builders'
+prompt, a file the yard wrote named by its digest, a change typed in it and
+Save… pressed: the review with the change line by line and the prompt's
+weight), `line-picker` (that window on a yard-wide rule's stage, with
 its serving picker under the Rule line, a group marked with Send live, and the route change the stream
 gave its Last change line), `line-refused` (that window
 with a stage removal refused where a bead stands in the stage), `line-pack` (that window on a line's flow, at its
@@ -538,8 +538,8 @@ five-stage line with the "+" after review held in the fill the pointer gives it,
 since a shot has no pointer), `build-added` (a stage, `security`, added there:
 dashed and proposed, with no moves, the head with `1 change`),
 `build-prompt-edit` (review picked, the reviewers' prompt in its sheet with the
-kit's line typed in it), `build-prompt-card` (that prompt proposed and Save
-pressed: the card the yardmaster will be asked for, with its change box),
+kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
+the change line by line, the prompt's weight and Confirm save),
 `build-command-card` (the script's command proposed as `scripts/land` and Save
 pressed), `build-flow-card` (the stage added and Save pressed: the flow card
 with the stage's change box and the flow as a route strip), `build-plus-types`

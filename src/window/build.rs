@@ -11,9 +11,11 @@
 //! place and folded at eight lines. The stage file's Edit opens the window's
 //! stage file editor (`src/window/stagefile.rs`, unchanged) in a sheet over
 //! the pane below the line's name, and the save is that editor's: a review,
-//! the weighty gate, then a write to the yard. The read is the drawer's and
-//! the Line window's (`Model::read_build_line`); the rules of what folds and
-//! what is drawn are the model's (`build_runs`, `build_routes`, `build_works`).
+//! the weighty gate, then a write to the yard. A group's prompt has the same
+//! Edit, sheet and save over the prompt (`PutPrompt`). The read is the
+//! drawer's and the Line window's (`Model::read_build_line`); the rules of
+//! what folds and what is drawn are the model's (`build_runs`,
+//! `build_routes`, `build_works`).
 
 use std::collections::HashSet;
 
@@ -31,7 +33,7 @@ use super::metrics::{
     BuildHead, build_floor, build_head, build_levels, build_margin, build_name_budget, build_notch,
     build_panel_inner, build_room, build_sheet_wide, build_track, build_who_budget, build_widths,
 };
-use super::stagefile::{StageAt, change_box};
+use super::stagefile::{EditAt, StageAt, change_box};
 use super::ui::{
     bot_glyph, field, link_word, person_glyph, plus_glyph, select_field, select_list,
     select_option, shorten, small_button, terminal_glyph_at, track_glyph_at,
@@ -67,19 +69,6 @@ pub(crate) type BuildOpen = (String, String, String);
 pub(crate) struct BuildCmd {
     pub(crate) depot: String,
     pub(crate) group: String,
-    pub(crate) field: Entity<input::Line>,
-}
-
-/// Build's prompt editor: the depot, flow (name and type) and group whose
-/// prompt it proposes a change to, the prompt as the read named it when it
-/// opened (what the change is over, and what a later read is compared with)
-/// and the field the text is typed in.
-pub(crate) struct BuildPrompt {
-    pub(crate) depot: String,
-    pub(crate) flow: String,
-    pub(crate) flow_type: String,
-    pub(crate) group: String,
-    pub(crate) over: LinePrompt,
     pub(crate) field: Entity<input::Line>,
 }
 
@@ -153,7 +142,6 @@ impl Footplate {
             self.build_open.clear();
             self.build_whole.clear();
             self.build_cmd = None;
-            self.build_prompt = None;
             self.build_plus = None;
             self.build_cards = None;
         }
@@ -186,18 +174,14 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether the focus is in one of Build's fields (the command's, the
-    /// prompt's or a new stage's name): its keys are text, as the Line
-    /// window's prompt editor's are.
+    /// Whether the focus is in one of Build's fields (the command's or a new
+    /// stage's name): its keys are text, as the editor's are. The prompt's
+    /// and the stage file's fields are the editor's (`stage_field_focused`).
     pub(crate) fn build_field_focused(&self, window: &Window, cx: &App) -> bool {
         let focused = |field: &Entity<input::Line>| field.focus_handle(cx).is_focused(window);
         self.build_cmd
             .as_ref()
             .is_some_and(|edit| focused(&edit.field))
-            || self
-                .build_prompt
-                .as_ref()
-                .is_some_and(|edit| focused(&edit.field))
             || self
                 .build_plus
                 .as_ref()
@@ -349,126 +333,6 @@ impl Footplate {
     /// stand on the line as they did.
     fn build_close_cards(&mut self, cx: &mut Context<Self>) {
         self.build_cards = None;
-        cx.notify();
-    }
-
-    /// The prompt text an editor opens over for `group`'s prompt as the
-    /// read named it: the text of the change that stands on it, on the line
-    /// or mailed and waiting, else the text the line read.
-    fn build_prompt_shown(&self, depot: &str, group: &str, prompt: &LinePrompt) -> String {
-        let key = ChangeKey::Prompt {
-            group: group.to_string(),
-            path: prompt.path.clone(),
-            digest: prompt.digest.clone(),
-        };
-        self.model
-            .as_ref()
-            .and_then(|m| m.change_of(depot, &key))
-            .filter(|change| change.marked())
-            .map_or_else(|| prompt.text.clone(), |change| change.proposed.clone())
-    }
-
-    /// Edit on a prompt a card can carry: opens the editor, in a sheet over
-    /// the pane, over `prompt` as the read named it, with the text that
-    /// stands in the field and the focus in it. One stands at a time: Edit
-    /// on the open one only takes the focus back.
-    pub(crate) fn build_edit_prompt(
-        &mut self,
-        flow: (&str, &str, &str),
-        group: &str,
-        prompt: &LinePrompt,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (depot, flow, flow_type) = flow;
-        if let Some(open) = self
-            .build_prompt
-            .as_ref()
-            .filter(|open| open.depot == depot && open.group == group)
-        {
-            window.focus(&open.field.focus_handle(cx));
-            return;
-        }
-        let shown = self.build_prompt_shown(depot, group, prompt);
-        let field = cx.new(input::Line::editor);
-        field.update(cx, |line, cx| {
-            line.set_text(&shown, cx);
-            // The text is read from its top, not from its end.
-            line.set_cursor(0, cx);
-        });
-        // Propose is dim while there is nothing to propose: drawn again with
-        // what is typed.
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
-        window.focus(&field.focus_handle(cx));
-        self.build_prompt = Some(BuildPrompt {
-            depot: depot.to_string(),
-            flow: flow.to_string(),
-            flow_type: flow_type.to_string(),
-            group: group.to_string(),
-            over: prompt.clone(),
-            field,
-        });
-        // The sheet opens at its top, however far down the page its button
-        // was.
-        self.decision.set_offset(gpui::point(px(0.), px(0.)));
-        cx.notify();
-    }
-
-    /// Whether the line as read says the prompt `edit` was opened over is
-    /// another now, or gone. A line not read at the moment says nothing.
-    fn build_prompt_moved(&self, edit: &BuildPrompt) -> bool {
-        let Some(line) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.line_read_for(&edit.depot))
-        else {
-            return false;
-        };
-        model::line_prompt_of(line, &PromptOwner::Group(edit.group.clone()))
-            .is_none_or(|now| model::line_prompt_moved(&edit.over, now))
-    }
-
-    /// Why Propose is held for `typed` in `edit`: it is blank, or is the
-    /// text the line read or the text a change on it already proposes.
-    fn build_prompt_held(&self, edit: &BuildPrompt, typed: &str) -> Option<TextHeld> {
-        model::build_prompt_held(typed, &edit.over.text).or_else(|| {
-            let held = self.build_prompt_shown(&edit.depot, &edit.group, &edit.over);
-            (typed == held).then_some(TextHeld::Stands)
-        })
-    }
-
-    /// Propose, on the prompt's sheet: puts the text typed on the line as a
-    /// change over the prompt as read, marked proposed, and shuts the sheet.
-    /// Held while the text is blank or stands, and while the prompt has moved
-    /// under the editor, and then nothing changes.
-    pub(crate) fn build_propose_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.build_prompt.as_ref() else {
-            return;
-        };
-        let typed = edit.field.read(cx).text().to_string();
-        if self.build_prompt_moved(edit) || self.build_prompt_held(edit, &typed).is_some() {
-            return;
-        }
-        let key = ChangeKey::Prompt {
-            group: edit.group.clone(),
-            path: edit.over.path.clone(),
-            digest: edit.over.digest.clone(),
-        };
-        let (depot, over) = (edit.depot.clone(), edit.over.text.clone());
-        self.build_prompt = None;
-        window.focus(&self.focus.clone());
-        self.change(cx, move |m| {
-            m.propose(&depot, key, &over, &typed);
-            Vec::new()
-        });
-    }
-
-    /// Cancel, on the prompt's sheet: shuts it, and what was typed goes with
-    /// it.
-    fn build_cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.build_prompt.take().is_some() {
-            window.focus(&self.focus.clone());
-        }
         cx.notify();
     }
 
@@ -1023,9 +887,13 @@ impl Footplate {
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, pane, palette, cx);
-        let editing = self.stage_edit.as_ref().map(|edit| &edit.at).filter(|at| {
-            at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type
-        });
+        let editing = self
+            .stage_edit
+            .as_ref()
+            .and_then(|edit| edit.at.stage())
+            .filter(|at| {
+                at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type
+            });
         let picked = self
             .build_pick
             .as_ref()
@@ -1038,15 +906,30 @@ impl Footplate {
                     .position(|stage| stage.stage == pick.stage)
             });
         // The layer over the pane, where one stands: the stage file's
-        // editor, the prompt's, or the cards a Save laid out. One stands at
-        // a time, since each is a layer that takes the presses.
-        let prompting = self.build_prompt.as_ref().filter(|edit| {
-            edit.depot == depot && edit.flow == flow.name && edit.flow_type == flow.flow_type
-        });
+        // editor, a group's prompt's (of a group a stage of this flow names),
+        // or the cards a Save laid out. One stands at a time, since each is
+        // a layer that takes the presses.
+        let prompting =
+            self.stage_edit
+                .as_ref()
+                .and_then(|edit| match &edit.at {
+                    EditAt::Prompt {
+                        depot: at,
+                        owner: PromptOwner::Group(group),
+                    } if at == depot => Some(group.as_str()),
+                    _ => None,
+                })
+                .filter(|group| {
+                    flow.stages.iter().any(|stage| {
+                        stage.route.as_ref().is_some_and(|route| {
+                            route.chain.iter().any(|served| served.name == *group)
+                        })
+                    })
+                });
         let sheet: Option<AnyElement> = if let Some(at) = editing {
             Some(self.build_sheet(at, flow, floor, pane, palette, cx))
-        } else if let Some(edit) = prompting {
-            Some(self.build_prompt_sheet(edit, flow, floor, pane, palette, cx))
+        } else if let Some(group) = prompting {
+            Some(self.build_prompt_sheet(depot, group, flow, floor, pane, palette, cx))
         } else if self.build_cards.as_deref() == Some(depot) {
             self.build_cards_sheet(model, depot, line, floor, pane, palette, cx)
         } else {
@@ -1730,13 +1613,6 @@ const CMD_SAYS: &str =
 const CMD_GENERAL: &str = "No group set card carries a command of several words, so the yardmaster files a general card, which shows it whole and unchecked. Nothing is filed until you Save.";
 const CMD_LINES: &str = "A command is one line, so Propose is held.";
 
-/// What the prompt's sheet says Propose does, which keys its field takes,
-/// and of a prompt that changed under it.
-const PROMPT_SAYS: &str =
-    "Propose keeps the text on the line, marked proposed. Nothing is filed until you Save.";
-const PROMPT_HINT: &str = "Enter breaks a line · esc leaves the field and keeps the text";
-const PROMPT_MOVED: &str = "This prompt changed since you read it, so Propose is held. Copy your text if you want it, cancel, and edit again over the text that stands now.";
-
 /// What the question a "+" asks says of what Add does.
 const NAMING_SAYS: &str = "Add puts the stage on the line, marked proposed, with no moves, no stage file and no group yet. Nothing is filed until you Save.";
 
@@ -2140,7 +2016,7 @@ impl Footplate {
                     if this
                         .stage_edit
                         .as_ref()
-                        .is_some_and(|edit| edit.at == opens)
+                        .is_some_and(|edit| edit.at.stage() == Some(&opens))
                     {
                         this.decision.set_offset(gpui::point(px(0.), px(0.)));
                     }
@@ -2185,9 +2061,8 @@ impl Footplate {
     /// The group's prompt read in place, as the stage file is, with an Edit
     /// where the read says a card can carry it: a prompt that no card can
     /// carry has its reason where an Edit would stand, and a group with no
-    /// prompt says why. A change on the line, or mailed and waiting, is what
-    /// stands here instead of the read, in a dashed frame with "proposed"
-    /// after the title; one that moved says so under it, with Clear.
+    /// prompt says why. Edit opens the editor in a sheet over the pane; what
+    /// a save of the prompt left stands under the read.
     fn build_prompt_read(
         &self,
         depot: &str,
@@ -2211,36 +2086,21 @@ impl Footplate {
                         .child(model::line_no_prompt_words(group)),
                 );
         };
-        let key = ChangeKey::Prompt {
-            group: group.name.clone(),
-            path: prompt.path.clone(),
-            digest: prompt.digest.clone(),
-        };
-        let marked = self
-            .model
-            .as_ref()
-            .and_then(|model| model.change_of(depot, &key))
-            .filter(|change| change.marked());
-        let shown = marked.map_or(prompt.text.as_str(), |change| change.proposed.as_str());
+        let owner = PromptOwner::Group(group.name.clone());
         let control = match (prompt.carriable, prompt.why.is_empty()) {
             (true, _) => {
-                let (at, group, prompt) = (
-                    (depot.to_string(), flow.name.clone(), flow.flow_type.clone()),
-                    group.name.clone(),
-                    prompt.clone(),
-                );
+                let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
                 Some(
                     small_button("Edit".to_string(), palette)
                         .id("build read prompt edit")
                         .debug_selector(|| "build read prompt edit".to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.build_edit_prompt(
-                                (&at.0, &at.1, &at.2),
-                                &group,
-                                &prompt,
-                                window,
-                                cx,
-                            )
+                            this.edit_prompt(&depot, &owner, &prompt, window, cx);
+                            // The sheet opens at its top, however far down
+                            // the page its button was.
+                            if this.prompt_edit_at(&depot, &owner).is_some() {
+                                this.decision.set_offset(gpui::point(px(0.), px(0.)));
+                            }
                         }))
                         .into_any_element(),
                 )
@@ -2269,41 +2129,16 @@ impl Footplate {
             )),
             "Prompt",
             Some(model::build_path_words(&prompt.path, 2)),
-            (!shown.is_empty()).then_some(shown),
+            (!prompt.text.is_empty()).then_some(prompt.text.as_str()),
             prompt_empty(prompt),
             control,
-            Some(marked.is_some()),
+            None,
             palette,
             cx,
         );
-        let moved = self.model.as_ref().and_then(|model| {
-            model.changes(depot).find(|change| {
-                matches!(&change.key, ChangeKey::Prompt { group: g, .. } if *g == group.name)
-                    && build_moved(change).is_some()
-            })
-        });
-        if let Some((change, words)) = moved.and_then(|c| Some((c, model::build_moved_words(c)?))) {
-            let (key, depot) = (change.key.clone(), depot.to_string());
-            read = read
-                .child(
-                    div()
-                        .debug_selector(|| "build prompt moved".to_string())
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(words),
-                )
-                .child(
-                    div().flex().flex_row().child(
-                        link_word(
-                            "build prompt moved clear".to_string(),
-                            "Clear".to_string(),
-                            palette,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.build_forget(&depot, Some(key.clone()), cx)
-                        })),
-                    ),
-                );
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "build prompt", true, palette)
+        {
+            read = read.child(saved);
         }
         read
     }
@@ -2790,131 +2625,51 @@ impl Footplate {
         }
     }
 
-    /// The sheet a group's prompt is edited in: the window's editor field at
-    /// the sheet's size, the head naming the prompt and its group, where its
-    /// text comes from under it, and at the foot what Propose does, what
-    /// the text changes once it differs, Cancel and Propose. Propose is held
-    /// while the text is blank or stands, and while the prompt has moved
-    /// under the editor, which says so; Esc leaves the field and keeps the
-    /// text.
+    /// The sheet a group's prompt is edited in, over the flow whose stage
+    /// the group serves: 756 wide at the most and 584 high, as the stage
+    /// file's is. Its head names the prompt and its group, under it stand
+    /// the prompt's file and what it is, and the editor of
+    /// `src/window/stagefile.rs` is drawn whole under that over a field that
+    /// takes what the sheet leaves. Its Cancel, Save…, review and Confirm
+    /// save are that editor's.
+    #[allow(clippy::too_many_arguments)]
     fn build_prompt_sheet(
         &self,
-        edit: &BuildPrompt,
+        depot: &str,
+        group: &str,
         flow: &LineFlow,
         floor: bool,
         pane: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let owner = PromptOwner::Group(group.to_string());
         let mono = select::mono(cx);
-        let typed = edit.field.read(cx).text().to_string();
-        let moved = self.build_prompt_moved(edit);
-        let held = self.build_prompt_held(edit, &typed);
         let head = sheet_head(
             "prompt",
-            &edit.group,
+            group,
             model::line_flow_heading(flow),
             mono.clone(),
             palette,
         );
+        let path = self
+            .model
+            .as_ref()
+            .and_then(|m| m.line_read_for(depot))
+            .and_then(|line| model::line_prompt_of(line, &owner))
+            .map(|prompt| model::build_path_words(&prompt.path, 4));
         let from = sheet_from(
-            Some(model::build_path_words(&edit.over.path, 4)),
+            path,
             Some(format!(
-                "the prompt of the group {} · read when each of its sessions starts",
-                edit.group
+                "the prompt of the group {group} · read when each of its sessions starts"
             )),
             mono,
             palette,
         );
-        // The field's box is a column that takes what the sheet leaves it,
-        // and the text scrolls in it.
-        let field_box = field(edit.field.focus_handle(cx), edit.field.clone(), palette)
-            .debug_selector(|| "build prompt editor".to_string())
-            .flex()
-            .flex_col()
-            .flex_grow()
-            .flex_shrink()
-            .flex_basis(rems(3.))
-            .min_h(rems(3.))
-            .overflow_hidden();
-        // What the text changes, said as the editor changes it; the words of
-        // what Propose does stand under it always.
-        let mut says = String::new();
-        if held.is_none() {
-            let diff = model::line_diff(&input::line_breaks(&edit.over.text), &typed);
-            let count =
-                |keep: fn(&model::LineDiff) -> bool| diff.iter().filter(|l| keep(l)).count();
-            says.push_str(&model::build_change_words(
-                count(|line| matches!(line, model::LineDiff::Removed(_))),
-                count(|line| matches!(line, model::LineDiff::Added(_))),
-            ));
-            says.push_str(". ");
-        }
-        says.push_str(PROMPT_SAYS);
-        let mut words = div().flex_1().min_w_0().flex().flex_col().gap_1().child(
-            div()
-                .debug_selector(|| "build prompt editor words".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(says),
-        );
-        words = words.child(
-            div()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(PROMPT_HINT),
-        );
-        if moved {
-            words = words.child(
-                div()
-                    .debug_selector(|| "build prompt editor moved".to_string())
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(PROMPT_MOVED),
-            );
-        }
-        let propose = (held.is_none() && !moved)
-            .then(|| cx.listener(|this, _, window, cx| this.build_propose_prompt(window, cx)));
-        let foot = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .child(words)
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(
-                        small_button("Cancel".to_string(), palette)
-                            .id("build prompt editor cancel")
-                            .debug_selector(|| "build prompt editor cancel".to_string())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.build_cancel_prompt(window, cx)
-                            })),
-                    )
-                    .child(card_button(
-                        "build prompt editor propose".to_string(),
-                        "Propose".to_string(),
-                        palette,
-                        propose,
-                    )),
-            );
-        self.build_layer(
-            "build sheet",
-            vec![
-                head.into_any_element(),
-                from.into_any_element(),
-                field_box.into_any_element(),
-                foot.into_any_element(),
-            ],
-            true,
-            floor,
-            pane,
-            palette,
-        )
+        let editor = self.prompt_sheet(depot, &owner, "build prompt", palette, cx);
+        let mut parts = vec![head.into_any_element(), from.into_any_element()];
+        parts.extend(editor.map(IntoElement::into_any_element));
+        self.build_layer("build sheet", parts, true, floor, pane, palette)
     }
 
     /// The view of the cards a Save lays out, in the sheet's place: one card

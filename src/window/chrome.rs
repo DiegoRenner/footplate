@@ -995,18 +995,14 @@ impl Footplate {
         self.switching = None;
         self.away_details = false;
         self.images.clear();
-        // The Line window's editor and hand-off name a prompt of the yard
-        // that is left.
-        self.line_edit = None;
+        // The Line window's editor names a prompt of the yard that is left.
         self.build_cmd = None;
-        self.build_prompt = None;
         self.build_plus = None;
         self.build_cards = None;
         self.stage_edit = None;
         self.stage_copy = None;
         self.stage_saved = None;
         self.flows_copied.clear();
-        self.line_sent = None;
         self.line_filing = false;
         self.line_served_marks.clear();
         self.line_served_sending = None;
@@ -3928,9 +3924,8 @@ impl Footplate {
                                     this.copies_read(&depot);
                                     this.stage_line_read(&depot, cx);
                                 }
-                                // The editor's and the hand-off's shots
-                                // open once the line is read: a debug
-                                // build's alone.
+                                // The editor's shots open once the line
+                                // is read: a debug build's alone.
                                 #[cfg(debug_assertions)]
                                 this.shot_line_window(cx);
                             }
@@ -4328,16 +4323,10 @@ impl Footplate {
         if self.feedback.is_some() {
             return self.feedback_step(window, cx);
         }
-        // So are the Line window's prompt editor's: a prompt is no list to
-        // step, and Tab in its field does nothing. Nor is a stage file's, nor
-        // Build's command field's.
-        if self
-            .line_edit
-            .as_ref()
-            .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
-            || self.stage_field_focused(window, cx)
-            || self.build_field_focused(window, cx)
-        {
+        // So are the editor's, a stage file's or a prompt's: a text is no
+        // list to step, and Tab in its field does nothing. Nor is Build's
+        // command field's.
+        if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
             return;
         }
         // The Providers view has a list of its own, two entries, which a step
@@ -4512,17 +4501,10 @@ impl Footplate {
             window.focus(&self.focus.clone());
             return;
         }
-        // Esc in the Line window's prompt editor leaves its field, and what
-        // is typed stays: Cancel is what drops it. So it does in a stage
-        // file's editor, in the name its review takes back and in Build's
-        // command field.
-        if self
-            .line_edit
-            .as_ref()
-            .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
-            || self.stage_field_focused(window, cx)
-            || self.build_field_focused(window, cx)
-        {
+        // Esc in the editor of a stage file or a prompt leaves its field, and
+        // what is typed stays: Cancel is what drops it. So it does in the
+        // name its review takes back and in Build's command field.
+        if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
             window.focus(&self.focus.clone());
             return;
         }
@@ -8245,8 +8227,7 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
         Ok("line-window")
-        | Ok("line-edit")
-        | Ok("line-sent")
+        | Ok("line-prompt-review")
         | Ok("line-picker")
         | Ok("line-refused")
         | Ok("line-pack")

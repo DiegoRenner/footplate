@@ -417,10 +417,6 @@ pub struct Footplate {
     /// typed in. One stands at a time, and the pick of another stage drops
     /// it.
     build_cmd: Option<build::BuildCmd>,
-    /// Build's prompt editor, while one is open: the group whose prompt it
-    /// proposes a change to, the prompt as the read named it, and the field
-    /// the text is typed in, in a sheet over the pane. One stands at a time.
-    build_prompt: Option<build::BuildPrompt>,
     /// The naming of a stage a "+" was pressed for, while one stands: where
     /// the stage will stand and the field its name is typed in.
     build_plus: Option<build::BuildPlus>,
@@ -435,20 +431,17 @@ pub struct Footplate {
     /// their key (`stagefile:<flow>:<stage>`, `prompt:<group>`,
     /// `crew:<name>`): a text a yard no longer serves is not asked.
     line_reads: HashSet<String>,
-    /// The Line window's prompt editor, while one is open: its prompt, the
-    /// text typed over the one that stands, and whether a send is on its way.
-    line_edit: Option<line::LineEdit>,
-    /// The stage file editor of the Line window and the context drawer,
-    /// while one is open: its stage, the file as the read named it, and
-    /// the text typed over it. It saves straight to the yard, after the
-    /// weighty gate, and holds no mail or card.
+    /// The editor of the Line window, the context drawer and Build's sheet,
+    /// while one is open: over a stage file or a prompt, the text as the
+    /// read named it, and the text typed over it. It saves straight to the
+    /// yard, after the weighty gate, and holds no mail or card.
     stage_edit: Option<stagefile::StageEdit>,
     /// The confirmation of copying a depot's repository flows into the
     /// yard, while one stands open under the top line of the flow it was
     /// asked from.
     stage_copy: Option<stagefile::StageCopy>,
-    /// What the last stage file save left under its stage, until another is
-    /// made or the yard is left.
+    /// What the last stage file or prompt save left under it, until another
+    /// is made or the yard is left.
     stage_saved: Option<stagefile::StageSaved>,
     /// The flows this window made by copying a depot's repository flows,
     /// each with the command the yard names for going back, until the yard
@@ -456,10 +449,6 @@ pub struct Footplate {
     /// a copy it saw where the yard sends no `shadows` (yardr-449y), whose
     /// read says nothing of a copy where nothing differs.
     flows_copied: Vec<stagefile::FlowCopied>,
-    /// The last prompt edit the Line window sent, with the yardmaster's
-    /// answer once one has come: the window says its card will stand in
-    /// Decide, and reads where it stands whenever the line is read again.
-    line_sent: Option<line::LineSent>,
     /// A stage or server filing of the Line window is on its way, so
     /// no second mail goes after it.
     line_filing: bool,
@@ -1100,17 +1089,14 @@ impl Footplate {
             build_scroll: ScrollHandle::new(),
             build_depots: false,
             build_cmd: None,
-            build_prompt: None,
             build_plus: None,
             build_cards: None,
             build_hot: None,
             line_reads: HashSet::new(),
-            line_edit: None,
             stage_edit: None,
             stage_copy: None,
             stage_saved: None,
             flows_copied: Vec::new(),
-            line_sent: None,
             line_filing: false,
             line_filed: None,
             line_refused: None,
@@ -1331,18 +1317,10 @@ impl Render for Footplate {
             // Nor with the Feedback form over it, whose fields take any
             // letter a card's keys are.
             _ if self.feedback.is_some() => CONTEXT,
-            // Nor with the focus in the Line window's prompt editor, whose
-            // field takes any letter a card's keys are.
-            _ if self
-                .line_edit
-                .as_ref()
-                .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window)) =>
-            {
-                CONTEXT
-            }
-            // Nor with the focus in the stage file editor's field or the
-            // name it takes back, which take any letter a card's keys are,
-            // nor in Build's command field, whose words have such letters.
+            // Nor with the focus in the editor's field, a stage file's or a
+            // prompt's, or the name it takes back, which take any letter a
+            // card's keys are, nor in Build's command field, whose words
+            // have such letters.
             _ if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) => {
                 CONTEXT
             }
@@ -17419,52 +17397,72 @@ yardr.dev
         );
     }
 
-    /// A prompt edit from the Line window: Edit opens the editor over the
-    /// text that stands, a group's and a crew member's alike, and Enter
-    /// breaks a line there; Send mails the yardmaster one mail whose first
-    /// lines name the depot, the group or crew member and the prompt file
-    /// and digest as the read named them, then the text whole; the window
-    /// then says the card will stand in Decide and approves nothing. The
-    /// yardmaster's answer is shown as it is with the read offered again,
-    /// and a read that finds the prompt changed says so; a mail the yard
-    /// refuses leaves the editor as it was.
-    #[gpui::test]
-    fn a_prompt_edit_is_mailed_to_the_yardmaster_and_the_card_stands_in_decide(
-        cx: &mut TestAppContext,
-    ) {
-        let digest = "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1";
-        let builders = format!("/home/jo/.yardr/roles/builders.{digest}.md");
-        let line = |crew_text: &str| {
-            json!({"result": {"depot": "yardr", "kind": "git", "flows": [
-                {"name": "default", "type": "", "source": "store", "stages": [
-                    {"stage": "new", "next": ["review"], "terminal": false,
-                     "route": {"id": "r-1", "scope": "this depot's own",
-                       "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-                       "chain": [{"name": "builders", "runner": "herdr", "kind": "claude",
-                         "prompt": {"path": builders, "source": "file", "found": builders,
-                                    "text": "Build the thing.\n", "digest": digest,
-                                    "carriable": true}}], "limit": 3},
-                     "other_routes": [], "open": 0}]}],
-              "crew": [{"name": "yardmaster", "prompt": {
-                          "path": "/home/jo/.yardr/roles/yardmaster.md", "source": "file",
-                          "found": "/home/jo/.yardr/roles/yardmaster.md",
-                          "text": crew_text, "carriable": true}}]}})
-            .to_string()
+    /// The Line answer of the prompt tests: one flow with one stage that a
+    /// herdr group serves, the group's prompt and a crew member's, each as
+    /// the yard reads a prompt it wrote: its file named by its digest.
+    fn prompt_line(builders: &str, yardmaster: &str) -> String {
+        let prompt = |name: &str, text: &str| {
+            let path = format!(
+                "/home/jo/.yardr/roles/{name}.{}.md",
+                crate::fake::digest(text)
+            );
+            json!({"path": path, "source": "file", "found": path, "text": text,
+                "digest": crate::fake::digest(text), "carriable": true})
         };
+        json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+            {"name": "default", "type": "", "source": "store", "stages": [
+                {"stage": "new", "next": ["review"], "terminal": false,
+                 "route": {"id": "r-1", "scope": "this depot's own",
+                   "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                   "chain": [{"name": "builders", "runner": "herdr", "kind": "claude",
+                     "prompt": prompt("builders", builders)}], "limit": 3},
+                 "other_routes": [], "open": 0}]}],
+          "crew": [{"name": "yardmaster", "prompt": prompt("yardmaster", yardmaster)}]}})
+        .to_string()
+    }
+
+    /// The builders' prompt is a relative role the yard's home holds, while
+    /// the crew member's is the file the yard wrote; the first is saved in
+    /// place and keeps this path in the Line read.
+    fn home_prompt_line(builders: &str, yardmaster: &str) -> String {
+        let mut line: Value = serde_json::from_str(&prompt_line(builders, yardmaster)).unwrap();
+        let prompt = &mut line["result"]["flows"][0]["stages"][0]["route"]["chain"][0]["prompt"];
+        prompt["path"] = "roles/builders.md".into();
+        prompt["source"] = "home".into();
+        prompt["found"] = "/home/jo/.yardr/roles/builders.md".into();
+        line.to_string()
+    }
+
+    /// A prompt is edited in place in the Line window, a group's and a crew
+    /// member's alike: Edit opens the editor over the text that stands, and
+    /// Enter breaks a line there; Save… shows the change line by line and
+    /// its weight; Confirm save passes the weighty gate, and then and not
+    /// before writes it through `PutPrompt` over the digest the prompt was
+    /// read at, with `weighed`, and mails nothing. An unlock that is
+    /// cancelled writes nothing. What the yard holds is read again, and a
+    /// line under the prompt says it was saved, where the old text is kept
+    /// and that a session already running keeps the prompt it started with;
+    /// one more Edit with the old text is the way back.
+    #[gpui::test]
+    fn a_prompt_is_saved_in_place_after_a_review_and_the_gate(cx: &mut TestAppContext) {
+        use stagefile::StageStep::{Edit, Review};
+        let (first, second) = (
+            "Build the thing.\n",
+            "Build the thing.\nLeave the branch with one commit per piece.\n",
+        );
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        yard.answer(
-            "Flows",
-            &json!({"result": {"travelling": 1, "depots": [
-                {"name": "yardr", "kind": "git", "travelling": 1, "flows": [
-                    {"name": "default", "type": "", "source": "store", "stages": [
-                        {"stage": "new", "group": "builders", "human": false, "lamp": "none",
-                         "beads": []}]}], "elsewhere": []}], "unassigned": []}})
-            .to_string(),
+        yard.answer("Flows", &stage_file_flows());
+        // The yard keeps the line the test scripts, and a write changes it:
+        // the next read shows what was saved.
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &home_prompt_line(first, "Mind the yard.\n"),
         );
-        yard.answer_for("Line", "depot", "yardr", &line("Mind the yard.\n"));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+        cx.simulate_resize(gpui::size(px(1280.), px(2400.)));
         to_timetable(&view, cx);
         view.update_in(cx, |v, window, cx| {
             v.select(Selected::Line("yardr".into()), window, cx)
@@ -17472,19 +17470,13 @@ yardr.dev
         wait(cx, "the depot's line", |cx| drawn(cx, "flow head yardr"));
         click_on(cx, "line window open yardr");
         wait(cx, "the line window", |cx| drawn(cx, "line rule new"));
-        let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, cx| {
-                v.line_edit
-                    .as_ref()
-                    .map(|edit| edit.field.read(cx).text().to_string())
-            })
-        };
 
         // Edit stands on the group's prompt and on the crew member's, each
         // in its chip's open view, and opens the editor over the text that
-        // stands, where the text was. Send is held while nothing is
-        // changed, and the words say before it what it does. The editor
-        // keeps its row open, and the chip takes no press while it stands.
+        // stands, where the text was. Save… is held while nothing is
+        // changed or all is blank, and the words say before it what it
+        // does. The editor keeps its row open, and the chip takes no press
+        // while it stands.
         click_on(cx, "line prompt new builders");
         click_on(cx, "line crew prompt yardmaster");
         assert!(drawn(cx, "line crew prompt yardmaster edit"));
@@ -17495,26 +17487,29 @@ yardr.dev
         assert_eq!(kept.len(), 2);
         click_on(cx, "line prompt new builders");
         assert_eq!(view.read_with(cx, |v, _| v.line_reads.clone()), kept);
-        assert_eq!(typed(&view, cx).as_deref(), Some("Build the thing.\n"));
-        click_on(cx, "line prompt new builders editor send");
-        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(first));
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        stage_type(&view, cx, " \n");
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
 
-        // The field is the editor's: a press in it has the focus (a press
-        // on the dim Send took it away), Enter breaks a line and sends
-        // nothing, Esc leaves the field and keeps the text, and another
-        // Edit, while text is typed, is not let drop it.
+        // The field is the editor's: a press in it has the focus, Enter
+        // breaks a line and does nothing else, Esc leaves the field and
+        // keeps the text, and another Edit, while text is typed, is not let
+        // drop it.
         click_on(cx, "line prompt new builders editor");
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("Build it carefully.");
         cx.simulate_keystrokes("enter");
         cx.simulate_input("Build the thing.");
         assert_eq!(
-            typed(&view, cx).as_deref(),
+            stage_typed(&view, cx).as_deref(),
             Some("Build it carefully.\nBuild the thing.")
         );
         cx.simulate_keystrokes("escape");
         assert_eq!(
-            typed(&view, cx).as_deref(),
+            stage_typed(&view, cx).as_deref(),
             Some("Build it carefully.\nBuild the thing.")
         );
         click_on(cx, "line crew prompt yardmaster edit");
@@ -17522,161 +17517,149 @@ yardr.dev
             notice(&view, cx),
             "finish or cancel the open edit of the prompt of group builders in yardr first"
         );
-        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
 
-        // A mail the yard refuses leaves the editor and its text as they
-        // were, with why, and sends nothing twice.
-        yard.answer(
-            "Mail",
-            r#"{"error": {"code": "error", "message": "the yardmaster is not taking mail"}}"#,
-        );
-        click_on(cx, "line prompt new builders editor send");
-        wait(cx, "the refusal", |cx| {
-            drawn(cx, "line prompt new builders editor said")
-        });
-        assert_eq!(yard.asked("Mail").len(), 1);
-        assert_eq!(
-            view.read_with(cx, |v, _| v.line_edit.as_ref().unwrap().said.clone())
-                .as_deref(),
-            Some("not sent: the yardmaster is not taking mail")
-        );
-        assert_eq!(
-            typed(&view, cx).as_deref(),
-            Some("Build it carefully.\nBuild the thing.")
-        );
-        view.read_with(cx, |v, _| assert!(v.line_sent.is_none()));
+        // Save… shows the change before anything is written, with its
+        // weight; nothing is asked of the yard yet.
+        stage_type(&view, cx, second);
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        for part in [
+            "review",
+            "review count",
+            "review weight",
+            "review diff",
+            "review same 0",
+            "review added 1",
+        ] {
+            assert!(
+                drawn(cx, &format!("line prompt new builders editor {part}")),
+                "{part}"
+            );
+        }
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+        // Back to edit keeps what was typed, and Save… comes to the same
+        // review again.
+        click_on(cx, "line prompt new builders editor back");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(second));
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
 
-        // Send mails the yardmaster, once: the depot, the group and the
-        // prompt file and digest as read, a blank line, and the text whole.
-        yard.answer("Mail", "{}");
-        // A pending request leaves its guard set. Cancel cannot remove it,
-        // and neither the button nor another call to Send makes a second
-        // mail.
-        view.update(cx, |v, cx| {
-            v.line_edit.as_mut().unwrap().sending = true;
-            cx.notify();
+        // An unlock that is cancelled writes nothing, and the review stands
+        // as it was. Passed, it writes once, whole, over the digest the
+        // prompt was read at, with the word that the gate was passed.
+        unlock_as(&view, cx, true, false);
+        click_on(cx, "line prompt new builders editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "line prompt new builders editor confirm");
+        wait(cx, "the save", |_| yard.asked("PutPrompt").len() == 1);
+        assert_eq!(
+            yard.asked("PutPrompt"),
+            vec![
+                json!({"depot": "yardr", "group": "builders", "text": second,
+                "expect_digest": crate::fake::digest(first), "actor": "jo", "weighed": true})
+            ]
+        );
+        // The line is read again and shows what the yard holds: the new
+        // text under its new digest. The editor is gone, and the line under
+        // the prompt says it was saved. Nothing was mailed or approved.
+        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
+        wait(cx, "the saved line", |cx| {
+            drawn(cx, "line prompt new builders saved")
         });
-        click_on(cx, "line prompt new builders editor cancel");
         view.read_with(cx, |v, _| {
-            assert!(v.line_edit.as_ref().unwrap().sending);
+            assert!(v.stage_edit.is_none());
+            let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+            let prompt = line.flows[0].stages[0].route.as_ref().unwrap().chain[0]
+                .prompt
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                (prompt.text.as_str(), prompt.digest.as_str()),
+                (second, crate::fake::digest(second).as_str())
+            );
+            assert_eq!(
+                (
+                    prompt.path.as_str(),
+                    prompt.source.as_str(),
+                    prompt.found.as_str()
+                ),
+                (
+                    "roles/builders.md",
+                    "home",
+                    "/home/jo/.yardr/roles/builders.md"
+                )
+            );
+            let saved = v.stage_saved.as_ref().unwrap();
+            assert!(
+                saved
+                    .words
+                    .starts_with("Saved. The text it replaced is kept in")
+            );
+            assert!(saved.words.contains(&crate::fake::digest(first)[..12]));
+            assert!(saved.words.contains(&model::line_path_words(&format!(
+                "/home/jo/.yardr/roles/builders.{}.md",
+                crate::fake::digest(first)
+            ))));
+            assert!(saved.words.contains("Edit and save that text again"));
+            assert!(saved.words.ends_with("keeps the prompt it started with."));
         });
-        click_on(cx, "line prompt new builders editor send");
-        view.update(cx, |v, cx| v.send_prompt_edit(cx));
-        assert_eq!(yard.asked("Mail").len(), 1);
-        view.update(cx, |v, cx| {
-            v.line_edit.as_mut().unwrap().sending = false;
-            cx.notify();
-        });
-        click_on(cx, "line prompt new builders editor send");
-        wait(cx, "the mail", |_| yard.asked("Mail").len() == 2);
-        let first = json!({"to": "yardmaster", "actor": "jo", "text": format!(
-            "depot: yardr\ngroup: builders\nprompt file: {builders}\nprompt digest: {digest}\n\nBuild it carefully.\nBuild the thing.")});
-        assert_eq!(yard.asked("Mail")[1], first);
-        wait(cx, "the hand-off", |cx| {
-            drawn(cx, "line prompt new builders sent waiting")
-        });
-        // The window says the card will stand in Decide and offers no
-        // approval: the editor is gone, the hand-off offers the read
-        // again and Clear, and nothing was approved.
-        view.read_with(cx, |v, _| assert!(v.line_edit.is_none()));
-        assert!(drawn(cx, "line prompt new builders sent read"));
-        assert!(drawn(cx, "line prompt new builders sent clear"));
+        // The chip stays open through the read, and there is no Restore:
+        // one more Edit with the old text is the way back.
         assert!(drawn(cx, "line prompt new builders edit"));
-        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-
-        // A crew member's prompt, with no digest to name, goes the same
-        // way, and takes the hand-off with it.
-        click_on(cx, "line crew prompt yardmaster edit");
-        assert_eq!(typed(&view, cx).as_deref(), Some("Mind the yard.\n"));
-        cx.simulate_input("Mind it well. ");
-        click_on(cx, "line crew prompt yardmaster editor send");
-        wait(cx, "the crew mail", |_| yard.asked("Mail").len() == 3);
+        assert!(!drawn(cx, "line prompt new builders restore"));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        click_on(cx, "line prompt new builders edit");
+        view.read_with(cx, |v, _| assert!(v.stage_saved.is_none()));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(second));
+        stage_type(&view, cx, first);
+        click_on(cx, "line prompt new builders editor save");
+        click_on(cx, "line prompt new builders editor confirm");
+        wait(cx, "the way back", |_| yard.asked("PutPrompt").len() == 2);
         assert_eq!(
-            yard.asked("Mail")[2],
-            json!({"to": "yardmaster", "actor": "jo", "text":
-                "depot: yardr\ncrew: yardmaster\nprompt file: /home/jo/.yardr/roles/yardmaster.md\n\nMind it well. Mind the yard.\n"})
+            yard.asked("PutPrompt")[1],
+            json!({"depot": "yardr", "group": "builders", "text": first,
+                "expect_digest": crate::fake::digest(second), "actor": "jo", "weighed": true})
         );
-        wait(cx, "the crew hand-off", |cx| {
-            drawn(cx, "line crew prompt yardmaster sent waiting")
+        wait(cx, "the line after the way back", |_| {
+            yard.asked("Line").len() == 3
+        });
+        wait(cx, "the saved line again", |cx| {
+            drawn(cx, "line prompt new builders saved")
         });
 
-        // The yardmaster's next mail is the answer, shown as it is; mail
-        // that came before the send was not.
-        let answer = "No card was filed: the prompt changed since it was read.";
-        yard.emit(
-            &json!({"seq": 31, "kind": "mail", "actor": "yardmaster", "at": "2026-10-08T09:40:00Z",
-                "data": {"to": "jo", "to_user": true, "text": answer}})
-            .to_string(),
+        // A crew member's prompt goes the same way, named as `crew` with no
+        // depot, over the digest it was read at.
+        click_on(cx, "line crew prompt yardmaster edit");
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Mind the yard.\n"));
+        assert!(drawn(cx, "line crew prompt yardmaster editor"));
+        cx.simulate_input("Mind it well. ");
+        click_on(cx, "line crew prompt yardmaster editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        click_on(cx, "line crew prompt yardmaster editor confirm");
+        wait(cx, "the crew save", |_| yard.asked("PutPrompt").len() == 3);
+        assert_eq!(
+            yard.asked("PutPrompt")[2],
+            json!({"crew": "yardmaster", "text": "Mind it well. Mind the yard.\n",
+                "expect_digest": crate::fake::digest("Mind the yard.\n"), "actor": "jo",
+                "weighed": true})
         );
-        wait(cx, "the answer", |cx| {
-            drawn(cx, "line crew prompt yardmaster sent answer")
+        wait(cx, "the crew's saved line", |cx| {
+            drawn(cx, "line crew prompt yardmaster saved")
         });
+        // The group's saved line gave way to the crew member's: one stands.
         view.read_with(cx, |v, _| {
             assert_eq!(
-                v.line_sent.as_ref().unwrap().answer.as_deref(),
-                Some(answer)
-            );
+                v.stage_saved.as_ref().unwrap().at,
+                stagefile::EditAt::prompt("yardr", &model::PromptOwner::Crew("yardmaster".into()))
+            )
         });
-
-        // Read again reads the line again. The prompt stands as it was, so
-        // the edit is still waiting; once it reads another, the window says
-        // it changed since it was read and why, and Edit opens over the
-        // text that stands now; and once it reads as the text sent, the
-        // card was approved.
-        let sent_now = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| {
-                let sent = v.line_sent.as_ref().unwrap();
-                let model = v.model.as_ref().unwrap();
-                let now = model
-                    .line_read_for(&sent.depot)
-                    .and_then(|line| model::line_prompt_of(line, &sent.owner));
-                model::line_sent_now(&sent.over, &sent.proposed, now)
-            })
-        };
-        let lines_read = |yard: &Yard, n: usize| yard.asked("Line").len() == n;
-        click_on(cx, "line crew prompt yardmaster sent read");
-        wait(cx, "the line read again", |_| lines_read(&yard, 2));
-        wait(cx, "the line", |cx| {
-            drawn(cx, "line crew prompt yardmaster")
-        });
-        // Reading the depot it stands on again leaves the chips as they were.
-        assert_eq!(view.read_with(cx, |v, _| v.line_reads.len()), 2);
-        assert_eq!(sent_now(&view, cx), model::EditNow::Waiting);
-        yard.answer_for(
-            "Line",
-            "depot",
-            "yardr",
-            &line("Mind the yard, differently.\n"),
-        );
-        click_on(cx, "line crew prompt yardmaster sent read");
-        wait(cx, "the changed line", |_| lines_read(&yard, 3));
-        wait(cx, "the moved hand-off", |cx| {
-            drawn(cx, "line crew prompt yardmaster sent moved")
-        });
-        assert_eq!(sent_now(&view, cx), model::EditNow::Moved);
-        click_on(cx, "line crew prompt yardmaster edit");
-        assert_eq!(
-            typed(&view, cx).as_deref(),
-            Some("Mind the yard, differently.\n")
-        );
-        click_on(cx, "line crew prompt yardmaster editor cancel");
-        view.read_with(cx, |v, _| assert!(v.line_edit.is_none()));
-        yard.answer_for(
-            "Line",
-            "depot",
-            "yardr",
-            &line("Mind it well. Mind the yard.\n"),
-        );
-        click_on(cx, "line crew prompt yardmaster sent read");
-        wait(cx, "the landed line", |_| lines_read(&yard, 4));
-        wait(cx, "the landed hand-off", |cx| {
-            drawn(cx, "line crew prompt yardmaster sent landed")
-        });
-        assert_eq!(sent_now(&view, cx), model::EditNow::Landed);
-        // Clear takes the hand-off away. The window approved nothing and
-        // wrote nothing but the mails.
-        click_on(cx, "line crew prompt yardmaster sent clear");
-        view.read_with(cx, |v, _| assert!(v.line_sent.is_none()));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
         assert!(
             yard.calls().iter().all(|call| matches!(
@@ -17704,11 +17687,177 @@ yardr.dev
                     | "Providers"
                     | "ProviderStatus"
                     | "Line"
-                    | "Mail"
+                    | "PutPrompt"
             )),
             "{:?}",
             yard.calls()
         );
+    }
+
+    /// Where the system offers no unlock, the group's or the crew member's
+    /// name typed back is the gate: with anything else the review says
+    /// nothing was saved and sends nothing. A save the yard refuses (a digest
+    /// that moved, or a yard from before the call) leaves the editor, its
+    /// review and the text typed as they were, with the yard's words, and
+    /// mails nothing in its place; and a prompt the line read again says is
+    /// another holds the save, whatever is typed.
+    #[gpui::test]
+    fn a_prompt_save_the_yard_refuses_or_that_moved_keeps_what_was_typed(cx: &mut TestAppContext) {
+        use stagefile::StageStep::{Edit, Review};
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &stage_file_flows());
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &prompt_line("Build the thing.\n", "Mind the yard.\n"),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(2400.)));
+        to_timetable(&view, cx);
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Line("yardr".into()), window, cx)
+        });
+        wait(cx, "the depot's line", |cx| drawn(cx, "flow head yardr"));
+        click_on(cx, "line window open yardr");
+        wait(cx, "the line window", |cx| drawn(cx, "line rule new"));
+        click_on(cx, "line prompt new builders");
+        click_on(cx, "line prompt new builders edit");
+        stage_type(&view, cx, "Build the thing, then test it.\n");
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        let said = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.stage_edit.as_ref().and_then(|edit| edit.said.clone())
+            })
+        };
+
+        // No unlock is offered: the review takes the group's name. With none
+        // typed, nothing is saved and nothing is asked.
+        assert!(!view.read_with(cx, |v, _| v.unlock_available()));
+        for part in ["review typeback", "review typeback words"] {
+            assert!(
+                drawn(cx, &format!("line prompt new builders editor {part}")),
+                "{part}"
+            );
+        }
+        click_on(cx, "line prompt new builders editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+        assert_eq!(
+            said(&view, cx).as_deref(),
+            Some("the group's name, builders, was not typed back, so nothing was saved")
+        );
+        assert!(drawn(cx, "line prompt new builders editor said"));
+        // The wrong name is no name, and the stage's is not the group's.
+        click_on(cx, "line prompt new builders editor review typeback");
+        cx.simulate_input("new");
+        click_on(cx, "line prompt new builders editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+
+        // A save the yard refuses because the prompt moved says so in the
+        // yard's words, and the review and the text stay.
+        let moved = "group builders: its prompt /home/jo/.yardr/roles/builders.md holds sha256 7c9e41d2b0a8, not the 3b1d90e4a6c2 it was read as: it changed since it was read";
+        yard.answer(
+            "PutPrompt",
+            &json!({"error": {"code": "error", "message": moved}}).to_string(),
+        );
+        click_on(cx, "line prompt new builders editor review typeback");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input("builders");
+        click_on(cx, "line prompt new builders editor confirm");
+        wait(cx, "the refusal", |_| yard.asked("PutPrompt").len() == 1);
+        wait(cx, "its words", |cx| {
+            said(&view, cx).is_some_and(|said| said.starts_with("not saved: "))
+        });
+        assert_eq!(said(&view, cx), Some(format!("not saved: {moved}")));
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Build the thing, then test it.\n")
+        );
+        view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
+        // The name is used up by a try, as the system's unlock is.
+        click_on(cx, "line prompt new builders editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutPrompt").len(), 1);
+
+        // A yard from before the call says so, in red, with the way on and
+        // no mail in its place; the editor stays as it was.
+        yard.answer(
+            "PutPrompt",
+            r#"{"error": {"code": "error", "message": "no such method PutPrompt"}}"#,
+        );
+        click_on(cx, "line prompt new builders editor review typeback");
+        cx.simulate_input("builders");
+        click_on(cx, "line prompt new builders editor confirm");
+        wait(cx, "the old yard", |_| yard.asked("PutPrompt").len() == 2);
+        wait(cx, "its words", |cx| {
+            said(&view, cx).is_some_and(|said| said.starts_with("this yard is older"))
+        });
+        assert_eq!(
+            said(&view, cx).as_deref(),
+            Some("this yard is older than saving a prompt in place; update yardr")
+        );
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Build the thing, then test it.\n")
+        );
+        assert_eq!(stage_step(&view, cx), Some(Review));
+
+        // A line read again that says the prompt is another holds the save:
+        // the editor says so, Confirm save and Save… send nothing, and the
+        // text typed stays for the person to copy.
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &prompt_line("Someone else was here.\n", "Mind the yard.\n"),
+        );
+        click_on(cx, "line depot yardr");
+        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
+        wait(cx, "the moved prompt", |cx| {
+            drawn(cx, "line prompt new builders editor moved")
+        });
+        click_on(cx, "line prompt new builders editor review typeback");
+        cx.simulate_input("builders");
+        click_on(cx, "line prompt new builders editor confirm");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutPrompt").len(), 2);
+        click_on(cx, "line prompt new builders editor back");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Build the thing, then test it.\n")
+        );
+        // Cancel drops it, and Edit opens over the text that stands now.
+        click_on(cx, "line prompt new builders editor cancel");
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        click_on(cx, "line prompt new builders edit");
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Someone else was here.\n")
+        );
+        click_on(cx, "line prompt new builders editor cancel");
+
+        // A crew member's is named as one where its name is typed back.
+        click_on(cx, "line crew prompt yardmaster");
+        click_on(cx, "line crew prompt yardmaster edit");
+        stage_type(&view, cx, "Mind the yard, well.\n");
+        click_on(cx, "line crew prompt yardmaster editor save");
+        click_on(cx, "line crew prompt yardmaster editor confirm");
+        cx.run_until_parked();
+        assert_eq!(
+            said(&view, cx).as_deref(),
+            Some("the crew member's name, yardmaster, was not typed back, so nothing was saved")
+        );
+        assert_eq!(yard.asked("PutPrompt").len(), 2);
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
     /// The Flows answer of the stage file tests: one depot, one flow, one
@@ -17914,7 +18063,10 @@ yardr.dev
         );
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(second.as_str()));
         view.read_with(cx, |v, _| {
-            assert_eq!(v.stage_edit.as_ref().unwrap().at.stage, "new")
+            assert_eq!(
+                v.stage_edit.as_ref().unwrap().at.stage().unwrap().stage,
+                "new"
+            )
         });
         click_on(cx, "line stage default new");
         wait(cx, "the first stage's editor", |cx| {
@@ -18550,7 +18702,10 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let edit = v.stage_edit.as_ref().unwrap();
             assert_eq!(
-                (edit.at.flow.as_str(), edit.at.flow_type.as_str()),
+                (
+                    edit.at.stage().unwrap().flow.as_str(),
+                    edit.at.stage().unwrap().flow_type.as_str(),
+                ),
                 ("default.local", "task")
             );
             assert_eq!(edit.over_digest, crate::fake::digest("Do it.\n"));
@@ -18573,7 +18728,7 @@ yardr.dev
             view.read_with(cx, |v, _| {
                 v.stage_saved
                     .as_ref()
-                    .is_some_and(|saved| saved.at.flow == "default.local")
+                    .is_some_and(|saved| saved.at.stage().unwrap().flow == "default.local")
             })
         });
         assert!(drawn(cx, "line stagefile todo saved"));
@@ -18714,7 +18869,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let edit = v.stage_edit.as_ref().unwrap();
             assert!(!edit.sending);
-            assert_eq!(edit.at.flow, "default");
+            assert_eq!(edit.at.stage().unwrap().flow, "default");
         });
 
         // A copy the yard refuses writes nothing: the yard's words, the text
@@ -18747,7 +18902,7 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let edit = v.stage_edit.as_ref().unwrap();
             assert!(!edit.sending);
-            assert_eq!(edit.at.flow, "default");
+            assert_eq!(edit.at.stage().unwrap().flow, "default");
         });
 
         // The copy goes and the save does not, the yard refusing it as the
@@ -18836,7 +18991,10 @@ yardr.dev
             let edit = v.stage_edit.as_ref().unwrap();
             assert!(!edit.sending);
             assert_eq!(
-                (edit.at.flow.as_str(), edit.at.flow_type.as_str()),
+                (
+                    edit.at.stage().unwrap().flow.as_str(),
+                    edit.at.stage().unwrap().flow_type.as_str(),
+                ),
                 ("default.local", "task")
             );
             assert_eq!(edit.over_text, "A newer baseline.\n");
@@ -18846,7 +19004,10 @@ yardr.dev
             let flow = line
                 .flows
                 .iter()
-                .find(|flow| flow.name == edit.at.flow && flow.flow_type == edit.at.flow_type)
+                .find(|flow| {
+                    flow.name == edit.at.stage().unwrap().flow
+                        && flow.flow_type == edit.at.stage().unwrap().flow_type
+                })
                 .unwrap();
             assert_eq!(flow.source, "store");
             assert!(!model::line_stage_source(flow).copies_first());
@@ -19044,7 +19205,7 @@ yardr.dev
                 v.stage_edit.is_none()
                     && v.stage_saved
                         .as_ref()
-                        .is_some_and(|saved| saved.at.flow == "notes.main")
+                        .is_some_and(|saved| saved.at.stage().unwrap().flow == "notes.main")
             })
         });
         view.read_with(cx, |v, _| {
@@ -19182,8 +19343,8 @@ yardr.dev
     }
 
     /// A press on a station opens the stage's context drawer; a press
-    /// on Context opens a crew member's. Their Line reads, tabs, and
-    /// hand-off are checked here. At 960 the drawer stands over the
+    /// on Context opens a crew member's. Their Line reads and tabs are
+    /// checked here. At 960 the drawer stands over the
     /// pane's right, at 1440 beside it. Esc, its × and leaving the
     /// subject shut it.
     #[gpui::test]
@@ -19371,16 +19532,16 @@ yardr.dev
             );
         }
 
-        // The Prompt tab stands the prompt with its file line, Propose
-        // an edit and Copy path, and Copy path returns the path whole.
+        // The Prompt tab stands the prompt with its file line, Edit and
+        // Copy path, and Copy path returns the path whole.
         click_on(cx, "context tab prompt");
         wait(cx, "the prompt", |cx| drawn(cx, "context prompt file"));
-        assert!(drawn(cx, "context propose"));
+        assert!(drawn(cx, "context edit"));
         assert!(drawn(cx, "context foot note"));
         let drawer = bounds_of(cx, "context drawer");
         for selector in [
             "context prompt file",
-            "context propose",
+            "context edit",
             "context copy path",
             "context foot note",
         ] {
@@ -19489,10 +19650,10 @@ yardr.dev
         click_on(cx, "talk context yardmaster");
         wait(cx, "the role", |cx| drawn(cx, "context role file"));
         assert_eq!(yard.asked("Line").len(), before + 1);
-        assert!(drawn(cx, "context propose"));
+        assert!(drawn(cx, "context edit"));
         assert!(drawn(cx, "context copy path"));
         let drawer = bounds_of(cx, "context drawer");
-        for selector in ["context role file", "context propose", "context copy path"] {
+        for selector in ["context role file", "context edit", "context copy path"] {
             assert!(
                 bounds_of(cx, selector).right() <= drawer.right(),
                 "{selector} extends past the crew drawer"
@@ -19799,16 +19960,15 @@ yardr.dev
         assert_eq!(prime_label(&other_view, cx, "operator_probe"), "Prime");
     }
 
-    /// Propose an edit in the drawer's Prompt tab mails the yardmaster
-    /// the Line window's mail — the depot, the group and the prompt
-    /// file and digest as read, then the text whole — and the hand-off
-    /// stands under the prompt, with Read again and Clear. Nothing is
-    /// approved.
+    /// Edit in the drawer's Prompt tab opens the Line window's editor under
+    /// the prompt, and its review and gate save it in place through
+    /// `PutPrompt`: the depot, the group, the text whole and the digest as
+    /// read, with no mail. What the save left stands under the prompt. The
+    /// crew drawer's Role tab does the same for a member, named as `crew`.
     #[gpui::test]
-    fn the_context_drawer_s_prompt_tab_mails_an_edit(cx: &mut TestAppContext) {
-        let digest = "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1";
-        let prompt = format!("/home/jo/.yardr/roles/builders.{digest}.md");
-        let crew_prompt = format!("/home/jo/.yardr/roles/yardmaster.{digest}.md");
+    fn the_context_drawer_s_prompt_tab_saves_an_edit_in_place(cx: &mut TestAppContext) {
+        use stagefile::StageStep::Review;
+        let (builders, yardmaster) = ("Build the thing.\n", "Mind the yard.\n");
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer(
@@ -19823,87 +19983,60 @@ yardr.dev
                  "elsewhere": []}], "unassigned": []}})
             .to_string(),
         );
-        yard.answer_for(
-            "Line",
-            "depot",
-            "yardr",
-            &json!({"result": {"depot": "yardr", "kind": "git", "flows": [
-                {"name": "default", "type": "", "source": "store", "stages": [
-                    {"stage": "new", "next": ["review"], "terminal": false,
-                     "route": {"id": "r-1", "scope": "this depot's own",
-                       "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-                       "chain": [{"name": "builders", "runner": "herdr", "kind": "claude",
-                         "prompt": {"path": prompt, "source": "file", "found": prompt,
-                                    "text": "Build the thing.\n", "digest": digest,
-                                    "carriable": true}}], "limit": 3},
-                     "other_routes": [], "open": 1,
-                     "stage_file": {"path": ".yardr/flows/default/new.md", "text": "Start here.\n"}}]}],
-              "crew": [{"name": "yardmaster",
-                "prompt": {"path": crew_prompt, "source": "file", "found": crew_prompt,
-                           "text": "Mind the yard.\n", "digest": digest, "carriable": true}}]}})
-            .to_string(),
-        );
-        yard.answer("Mail", "{}");
+        yard.answer_for("Line", "depot", "yardr", &prompt_line(builders, yardmaster));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
         to_timetable(&view, cx);
         view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
         wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
         click_on(cx, "panel station yardr default new open");
-        wait(cx, "the drawer", |cx| drawn(cx, "context stage file"));
+        wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
         click_on(cx, "context tab prompt");
         wait(cx, "the prompt", |cx| drawn(cx, "context prompt file"));
-        let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, cx| {
-                v.line_edit
-                    .as_ref()
-                    .map(|edit| edit.field.read(cx).text().to_string())
-            })
-        };
 
-        // Propose an edit opens the editor over the text that stands;
-        // Send is held while nothing is changed.
-        click_on(cx, "context propose");
+        // Edit, in the foot, opens the editor under the prompt over the text
+        // that stands, and the foot gives way to it; Save… is held while
+        // nothing is changed.
+        assert!(drawn(cx, "context foot note"));
+        click_on(cx, "context edit");
         wait(cx, "the editor", |cx| drawn(cx, "context prompt editor"));
         assert!(drawn(cx, "context prompt editor words"));
-        assert_eq!(typed(&view, cx).as_deref(), Some("Build the thing.\n"));
-        click_on(cx, "context prompt editor send");
-        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(builders));
+        click_on(cx, "context prompt editor save");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.stage_edit.as_ref().map(|edit| edit.step)),
+            Some(stagefile::StageStep::Edit)
+        );
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
 
-        // Send mails the yardmaster once, and the hand-off stands under
-        // the prompt, approving nothing.
+        // Save… and Confirm save write once, after the gate, and the line is
+        // read again; nothing is mailed, and the saved line stands under the
+        // prompt.
         click_on(cx, "context prompt editor");
         cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("Build it well.");
-        assert_eq!(typed(&view, cx).as_deref(), Some("Build it well."));
-        click_on(cx, "context prompt editor send");
-        wait(cx, "the mail", |_| yard.asked("Mail").len() == 1);
+        cx.simulate_input("Build it well.\n");
+        click_on(cx, "context prompt editor save");
         assert_eq!(
-            yard.asked("Mail")[0],
-            json!({"to": "yardmaster", "actor": "jo", "text": format!(
-                "depot: yardr\ngroup: builders\nprompt file: {prompt}\nprompt digest: {digest}\n\nBuild it well.")})
+            view.read_with(cx, |v, _| v.stage_edit.as_ref().map(|edit| edit.step)),
+            Some(Review)
         );
-        wait(cx, "the hand-off", |cx| {
-            drawn(cx, "context prompt sent waiting")
-        });
-        view.read_with(cx, |v, _| assert!(v.line_edit.is_none()));
-        assert!(drawn(cx, "context prompt sent read"));
-        assert!(drawn(cx, "context prompt sent clear"));
+        assert!(drawn(cx, "context prompt editor review weight"));
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "context prompt editor confirm");
+        wait(cx, "the save", |_| yard.asked("PutPrompt").len() == 1);
+        assert_eq!(
+            yard.asked("PutPrompt")[0],
+            json!({"depot": "yardr", "group": "builders", "text": "Build it well.\n",
+                "expect_digest": crate::fake::digest(builders), "actor": "jo", "weighed": true})
+        );
+        wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
+        wait(cx, "the saved line", |cx| drawn(cx, "context prompt saved"));
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
 
-        // Read again reads the drawer's depot again, and the drawer
-        // stands on; Clear takes the hand-off away.
-        click_on(cx, "context prompt sent read");
-        wait(cx, "the second read", |_| yard.asked("Line").len() == 2);
-        wait(cx, "the prompt again", |cx| {
-            drawn(cx, "context prompt file")
-        });
-        click_on(cx, "context prompt sent clear");
-        view.read_with(cx, |v, _| assert!(v.line_sent.is_none()));
-
-        // The crew drawer uses the same editor and hand-off, with its
-        // own crew key in the mail. The path and digest are the role's
-        // Line read, and nothing is approved.
+        // The crew drawer uses the same editor, with its member named as
+        // `crew` in the call and no depot. The digest is the role's Line read.
         view.update_in(cx, |v, window, cx| {
             v.select(Selected::Conversation("yardmaster".into()), window, cx)
         });
@@ -19912,34 +20045,26 @@ yardr.dev
         });
         click_on(cx, "talk context yardmaster");
         wait(cx, "the crew role", |cx| drawn(cx, "context role file"));
-        click_on(cx, "context propose");
+        click_on(cx, "context edit");
         wait(cx, "the role editor", |cx| drawn(cx, "context role editor"));
-        assert_eq!(typed(&view, cx).as_deref(), Some("Mind the yard.\n"));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(yardmaster));
         click_on(cx, "context role editor");
         cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("Mind the yard well.");
-        assert_eq!(typed(&view, cx).as_deref(), Some("Mind the yard well."));
-        click_on(cx, "context role editor send");
-        wait(cx, "the crew mail", |_| yard.asked("Mail").len() == 2);
+        cx.simulate_input("Mind the yard well.\n");
+        click_on(cx, "context role editor save");
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "context role editor confirm");
+        wait(cx, "the crew save", |_| yard.asked("PutPrompt").len() == 2);
         assert_eq!(
-            yard.asked("Mail")[1],
-            json!({"to": "yardmaster", "actor": "jo", "text": format!(
-                "depot: yardr\ncrew: yardmaster\nprompt file: {crew_prompt}\nprompt digest: {digest}\n\nMind the yard well.")})
+            yard.asked("PutPrompt")[1],
+            json!({"crew": "yardmaster", "text": "Mind the yard well.\n",
+                "expect_digest": crate::fake::digest(yardmaster), "actor": "jo", "weighed": true})
         );
-        wait(cx, "the crew hand-off", |cx| {
-            drawn(cx, "context role sent waiting")
+        wait(cx, "the crew's saved line", |cx| {
+            drawn(cx, "context role saved")
         });
-        assert!(drawn(cx, "context role sent read"));
-        assert!(drawn(cx, "context role sent clear"));
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-        let before = yard.asked("Line").len();
-        click_on(cx, "context role sent read");
-        wait(cx, "the crew reread", |_| {
-            yard.asked("Line").len() == before + 1
-        });
-        wait(cx, "the role again", |cx| drawn(cx, "context role file"));
-        click_on(cx, "context role sent clear");
-        view.read_with(cx, |v, _| assert!(v.line_sent.is_none()));
     }
 
     /// Served by… in the drawer's Group tab picks a group for the
@@ -26442,16 +26567,18 @@ yardr.dev
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
-    /// What Build proposes beside a command: a group's prompt, edited in a
-    /// sheet; a command of several words; and a stage added at a "+", whose
-    /// name a question under the track asks for. Each stands on the line
-    /// marked proposed. Save lays out the three cards the yardmaster will be
-    /// asked for, each with its weight line, its command block and its change
-    /// box, and mails nothing; Mail the yardmaster then mails once, with all
-    /// three, and approves nothing. A repository flow's stage is a bead the
-    /// depot files, and the card for it says so.
+    /// A group's prompt is edited in place from Build, in a sheet, and saves
+    /// as the Line window's does: no change stands on the line and nothing
+    /// is mailed. What Build proposes beside it: a command of several words,
+    /// and a stage added at a "+", whose name a question under the track
+    /// asks for. Each stands on the line marked proposed. Save lays out the
+    /// two cards the yardmaster will be asked for, each with its weight line,
+    /// its command block and its change box, and mails nothing; Mail the
+    /// yardmaster then mails once, with both, and approves nothing. A
+    /// repository flow's stage is a bead the depot files, and the card for
+    /// it says so.
     #[gpui::test]
-    fn a_prompt_a_longer_command_and_an_added_stage_are_laid_out_as_cards_and_mailed_once(
+    fn build_saves_a_prompt_in_place_and_lays_out_a_command_and_a_stage_as_cards(
         cx: &mut TestAppContext,
     ) {
         let yard = Yard::start();
@@ -26471,7 +26598,7 @@ yardr.dev
         };
 
         // The prompt of the reviewers: Edit opens its sheet under the line's
-        // name, over the text that stands, and Propose is held while the text
+        // name, over the text that stands, and Save… is held while the text
         // is that text.
         click_on(cx, "build stage review");
         wait(cx, "the panel", |cx| drawn(cx, "build read prompt edit"));
@@ -26483,37 +26610,49 @@ yardr.dev
         let (sheet, name) = (bounds_of(cx, "build sheet"), bounds_of(cx, "build meta"));
         assert!(sheet.top() >= name.bottom(), "{sheet:?} under {name:?}");
         assert!(sheet.size.width <= px(756.) && sheet.size.height <= px(584.));
-        let typed = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, cx| {
-                v.build_prompt
-                    .as_ref()
-                    .map(|edit| edit.field.read(cx).text().to_string())
-            })
-        };
         let rules = numbered("the rule", 10);
-        assert_eq!(typed(&view, cx).as_deref(), Some(rules.as_str()));
-        click_on(cx, "build prompt editor propose");
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(rules.as_str()));
+        click_on(cx, "build prompt editor save");
         assert_eq!(counts(&view, cx), (0, 0));
-        view.read_with(cx, |v, _| assert!(v.build_prompt.is_some()));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.stage_edit.as_ref().map(|edit| edit.step)),
+            Some(stagefile::StageStep::Edit)
+        );
         // Esc leaves the field with the text kept, and the sheet stays.
         click_on(cx, "build prompt editor");
         cx.simulate_keystrokes("escape");
-        view.read_with(cx, |v, _| assert!(v.build_prompt.is_some()));
-        // A line put in the text, and Propose keeps it on the line: the sheet
-        // shuts, the stage and the prompt's read carry the mark, and the head
-        // counts it.
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_some()));
+        // A line put in the text, and Save… shows the change and its weight,
+        // under the sheet's own head. Nothing is asked of the yard yet.
         let longer = format!("{rules}- the rule 11\n");
-        view.update(cx, |v, cx| {
-            let field = v.build_prompt.as_ref().unwrap().field.clone();
-            field.update(cx, |line, cx| line.set_text(&longer, cx));
+        stage_type(&view, cx, &longer);
+        click_on(cx, "build prompt editor save");
+        wait(cx, "the review", |cx| {
+            drawn(cx, "build prompt editor review weight")
         });
-        click_on(cx, "build prompt editor propose");
-        wait(cx, "the proposed prompt", |cx| {
-            drawn(cx, "build read prompt proposed")
-        });
-        view.read_with(cx, |v, _| assert!(v.build_prompt.is_none()));
-        assert!(drawn(cx, "build stage proposed review"));
-        assert_eq!(counts(&view, cx), (1, 0));
+        for part in ["review count", "review diff", "review added 4"] {
+            assert!(drawn(cx, &format!("build prompt editor {part}")), "{part}");
+        }
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+        // Confirm save passes the gate and writes once, whole, over the
+        // digest the prompt was read at: the sheet shuts, the line is read
+        // again, and what the save left stands under the prompt's read. The
+        // prompt is no change on the line and no stage carries the mark.
+        unlock_as(&view, cx, true, true);
+        click_on(cx, "build prompt editor confirm");
+        wait(cx, "the save", |_| yard.asked("PutPrompt").len() == 1);
+        assert_eq!(
+            yard.asked("PutPrompt"),
+            vec![
+                json!({"depot": "yardr", "group": "reviewers", "text": longer,
+                "expect_digest": "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1",
+                "actor": "jo", "weighed": true})
+            ]
+        );
+        wait(cx, "the saved prompt", |cx| drawn(cx, "build prompt saved"));
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        assert!(!drawn(cx, "build read prompt proposed"));
+        assert_eq!(counts(&view, cx), (0, 0));
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
 
         // The script's command of two words: Propose is taken.
@@ -26528,7 +26667,7 @@ yardr.dev
         wait(cx, "the command", |cx| {
             drawn(cx, "build cmd scripts/assemble --squash")
         });
-        assert_eq!(counts(&view, cx), (2, 0));
+        assert_eq!(counts(&view, cx), (1, 0));
 
         // A "+" after review asks for a name under the track. Add is held
         // while the name is blank, breaks the yard's rule for a stage's
@@ -26564,7 +26703,7 @@ yardr.dev
             cx.simulate_keystrokes("secondary-a");
             cx.simulate_input(held);
             click_on(cx, "build naming add");
-            assert_eq!(counts(&view, cx), (2, 0), "{held:?}");
+            assert_eq!(counts(&view, cx), (1, 0), "{held:?}");
             view.read_with(cx, |v, _| assert!(v.build_plus.is_some(), "{held:?}"));
         }
         click_on(cx, "build naming field");
@@ -26573,7 +26712,7 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
         view.read_with(cx, |v, _| assert!(v.build_plus.is_none()));
-        assert_eq!(counts(&view, cx), (3, 0));
+        assert_eq!(counts(&view, cx), (2, 0));
         let (review, lint, approved) = (
             bounds_of(cx, "build stage review").center().x,
             bounds_of(cx, "build stage lint").center().x,
@@ -26591,14 +26730,14 @@ yardr.dev
             )
         });
 
-        // Save lays the three out and mails nothing: a card for each change,
+        // Save lays the two out and mails nothing: a card for each change,
         // with its weight line, its command block and its change box, and
         // under them Mail the yardmaster and Close.
         click_on(cx, "build save");
-        wait(cx, "the cards", |cx| drawn(cx, "build card 2"));
+        wait(cx, "the cards", |cx| drawn(cx, "build card 1"));
         assert!(carded(&view, cx));
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
-        for n in 0..3 {
+        for n in 0..2 {
             for part in [
                 "build card",
                 "build card weight",
@@ -26610,7 +26749,7 @@ yardr.dev
             }
             assert!(drawn(cx, &format!("build card {n} change diff")), "{n}");
         }
-        assert!(drawn(cx, "build card strip 2"));
+        assert!(drawn(cx, "build card strip 1"));
         assert!(drawn(cx, "build cards mail") && drawn(cx, "build cards close"));
         let (sheet, foot) = (
             bounds_of(cx, "build cards"),
@@ -26624,35 +26763,29 @@ yardr.dev
             let asked: Vec<&str> = cards.iter().map(|card| card.question.as_str()).collect();
             assert_eq!(
                 asked,
-                [
-                    "Change the prompt of reviewers?",
-                    "Change what assembly runs?",
-                    "Add lint to default?"
-                ]
+                ["Change what assembly runs?", "Add lint to default?"]
             );
             assert_eq!(
-                cards[1].command,
+                cards[0].command,
                 "yardr group set assembly 'cmd=scripts/assemble --squash'"
             );
-            assert_eq!(cards[2].command, "yardr flow set default");
+            assert_eq!(cards[1].command, "yardr flow set default");
             assert!(cards.iter().all(|card| card.weight.is_some()));
         });
 
-        // Mail the yardmaster mails once, with all three, and shuts the view.
+        // Mail the yardmaster mails once, with both, and shuts the view.
         click_on(cx, "build cards mail");
         wait(cx, "the mail", |_| yard.asked("Mail").len() == 1);
         let mail = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
         assert!(
             mail.starts_with(
-                "depot: yardr\n3 changes to the line, each filed on its own, as its own part below says.\n\n"
+                "depot: yardr\n2 changes to the line, each filed on its own, as its own part below says.\n\n"
             ),
             "{mail}"
         );
-        assert_eq!(mail.matches("\n\n---\n\n").count(), 2);
-        assert!(mail.contains(
-            "depot: yardr\ngroup: reviewers\nprompt file: /home/jo/.yardr/roles/reviewers."
-        ));
-        assert!(mail.contains("\n- the rule 11\n"));
+        assert_eq!(mail.matches("\n\n---\n\n").count(), 1);
+        // The prompt was saved in place: no part of the mail is its.
+        assert!(!mail.contains("prompt file:"), "{mail}");
         assert!(
             mail.contains("\nG: group\nG: set\nG: assembly\nG: cmd=scripts/assemble --squash\n")
         );
@@ -26665,11 +26798,11 @@ yardr.dev
         );
         wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
         assert!(!carded(&view, cx));
-        assert_eq!(counts(&view, cx), (0, 3));
+        assert_eq!(counts(&view, cx), (0, 2));
         view.read_with(cx, |v, _| {
             assert_eq!(
                 v.line_filed.as_ref().unwrap().words,
-                "Mailed the yardmaster to file 3 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
+                "Mailed the yardmaster to file 2 cards, one for each change of the line. The cards will stand in Decide; this window approves nothing."
             );
         });
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());

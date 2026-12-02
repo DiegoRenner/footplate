@@ -594,10 +594,10 @@ whether a script, people or another yard serves it or the group's config
 names none. The chips are shut when the window opens or its depot
 changes, and stand as they are while the line is read again, so that the
 row a save was made in still says what the save left. It reads through `Line` when the window opens or
-its depot changes, and at no other time but the two writes of its own
-(a stage file saved, a repository flow copied), which read it again once
-the yard has answered: the window says to reopen it after a prompt's edit
-lands rather than pretending to be live. A yard from
+its depot changes, and at no other time but the writes of its own
+(a stage file or a prompt saved, a repository flow copied), which read it
+again once the yard has answered: where a filing is by mail the window says
+to reopen it once the card lands rather than pretending to be live. A yard from
 before the call says in its pane, in no red, that its yardr is older
 than the Line window, and the window is not offered again.
 
@@ -608,56 +608,56 @@ answers that a card can carry the prompt. That answer decides, not where
 the prompt's file stands. Where the read says a card cannot carry it, the
 read's reason stands in Edit's place, in the chip's open view. The reasons are a text
 longer than a card shows, a text a card does not show as written, and a
-depot's own relative role file. A prompt file the yard wrote is named by
-its digest, and a row says the digest by its first twelve digits.
+depot's own relative role file (which is changed in its repository, and
+not here). A prompt file the yard wrote is named by its digest, and a row
+says the digest by its first twelve digits.
 
-Edit, in the chip's open view, opens an editor where the text stood, over
-the text that stands, with the focus in it. The editor keeps the chip open
-and takes its place after the path, and Edit gives way to it. Enter breaks
-a line there, as shift+Enter does, and
-sends nothing. Send is the button, and it is held while the text is blank
-or is what stands. Esc leaves the field and keeps the text. Cancel drops
-it. One editor stands at a time. Edit elsewhere, while the open editor
-holds typed text, says to finish or cancel that one first.
+A prompt is edited as a stage file is ([the editor, the review and the
+gate](#the-editor-the-review-and-the-gate)), and it saves in place: no mail
+and no card, and no yardmaster between. The editor is the same one. Edit, in
+the chip's open view, opens it where the text stood, over the text that
+stands, with the focus in it, and Edit gives way to it. Enter breaks a line
+there and sends nothing, Esc leaves the field and keeps the text, Cancel
+drops it, and Save… is held while the text is blank or is what stands. One
+editor stands at a time, whether it is over a prompt or a stage file: Edit
+elsewhere, while the open editor holds typed text, says to finish or
+cancel that one first. It stands under every row that shows that prompt, in
+the Line window, in the context drawer's Prompt and Role tabs (where Edit
+is in the foot, with a note of what an edit does) and in Build's sheet
+(below), since the prompt is the group's or the crew member's whatever stage
+reads it.
 
-Before Send, the editor says what Send does. The mail is the filing, so
-the text stays in the mail log. The yardmaster files a card, which will
-stand in Decide, and nothing changes until you approve it there. A
-session already running keeps the prompt it started with.
+Save… opens the review, which writes nothing: the change line by line, as a
+stage file's is, and the weight, in the words of a card's: `WEIGHTY · code:
+changes what every new session of builders reads`, naming the group or the
+crew member. Confirm save passes the weighty gate before anything is
+written: the system's unlock where it offers one, and where it offers none
+the group's or the crew member's name typed back into the review's field,
+with anything else sending nothing. An unlock that is cancelled writes
+nothing, and the review stands as it was. Passed, the window writes the text
+whole through `PutPrompt`, over the digest the `Line` read named for the
+prompt, with `weighed`: a group's by its name and its depot, a crew member's
+by its name alone. The yard writes the prompt where it keeps it and answers
+it as it now stands, the editor closes and the line is read again.
 
-Send mails the yardmaster once, through `Mail`. The first lines name the
-depot, the group or crew member, the prompt file as the read named it,
-and its digest where the read answered one. A file the yard wrote has a
-digest. A blank line follows, then the proposed text whole and nothing
-else:
+Under the prompt a line says it was saved, where the text it replaced is
+kept (the file the yard names, which stays on disk, said as a row says a
+path), that one more Edit with that text, saved again, is the way back (there
+is no Restore for a prompt), and that a session already running keeps the
+prompt it started with. The line stands while the prompt reads as the one
+saved, and goes with the next edit.
 
-```text
-depot: yardr
-group: builders
-prompt file: /home/jo/.yardr/roles/builders.<digest>.md
-prompt digest: <digest>
-
-<the proposed text>
-```
-
-A crew member's prompt takes `crew: <name>` in place of the group line,
-and a prompt file the yard did not write has no digest line. The
-yardmaster files the card from the operator's own mail, and only where
-the prompt's digest now is the one it was sent. Until a filing call
-exists, it files by hand. A mail the yard refuses leaves the editor and
-its text as they were, with the reason.
-
-After Send, the window says under the prompt that the card will stand in
-Decide. It draws no approval, since every approval is Decide's. The
-yardmaster's next mail to you shows there as it is, beside Read again,
-which reads the line again, and Clear. When the line is read again, the
-window compares the prompt with the one the edit was written over. The
-same prompt means the edit is still waiting. The text that was sent
-means the card was approved. Anything else, a new digest, file or text,
-means the prompt changed since it was read, and the window says what
-changed. A card over the old text is stale, and the yard refuses to
-approve it. Edit then opens over the text that stands now. One hand-off
-stands at a time, and it goes when the yard is switched.
+The save is refused where the prompt moved since it was read: a line read
+again that says the prompt is another (another digest, or none) holds Save…
+and Confirm save, with a line saying so and the typed text kept, and a yard
+that refuses the call for the same reason, or for another (a text a card
+would refuse, a depot's own role file), says so in its words in red, in the
+editor, with the review and the text as they were. Copy the text out if you
+want it, cancel, and edit again over the text that stands. A yard from before
+the call, which has no `PutPrompt`, says in red `this yard is older than
+saving a prompt in place; update yardr`, with the text kept: there is no mail
+to fall back to. A yard that did not answer may or may not have written the
+prompt, and says so; the editor stays.
 
 ### Editing a stage file
 
@@ -1098,20 +1098,24 @@ are the open depot's, one list for the window's life: another depot's wait for
 its return, a yard lost and found takes none away, and none is kept for the
 next start. A second change to the same group's command replaces the first.
 
-A group's prompt is changed from its panel the same way, in a sheet. Edit, where
-the read says a card can carry the prompt, opens the window's editor in a sheet
-over the pane, as the stage file's does: its head names the prompt and its
-group, under it stand the prompt's file and what it is, its field takes the room
-the sheet leaves, and at its foot stand what the text changes (`0 lines taken
-out, 1 line put in`), what Propose does, Cancel and Propose. Propose keeps the
-text on the line as a change over the prompt as read, marked as a command is:
-every stage the group serves stands with the dashed ring and the pill, and the
-prompt's read stands in a dashed frame with the pill, showing the text proposed.
-It is held while the text is blank or is what stands, and while the prompt has
-moved under the editor (a line read again shows another file or digest), which
-the sheet says. Esc in the field leaves it with the text kept, Cancel drops it,
-and Edit again opens over the text proposed. A second edit over the same file and
-digest replaces the first.
+A group's prompt is changed from its panel in place, as a stage file is, in a
+sheet. Edit, where the read says a card can carry the prompt, opens the same
+editor in a sheet over the pane, as the stage file's does: its head names the
+prompt and its group, under it stand the prompt's file and what it is, and the
+editor stands whole under that, its field taking the room the sheet leaves. Its
+words and buttons are [a prompt's](#editing-a-prompt): Cancel drops the text,
+Esc in the field leaves it with the text kept, Save… shows the change line by
+line, with its weight (it is held while the text is blank or is what stands,
+and while the prompt has moved under the editor, a line read again showing
+another digest, which the sheet says), and Confirm save passes the weighty gate
+(the group's name typed back where no unlock is offered) before one write to
+the yard through `PutPrompt`, over the digest the prompt was read at. The sheet
+shuts once the save went, the line is read again, and under the prompt's read
+the line that says it was saved stands as in the Line window. The prompt is no
+change on the line: nothing of it is marked proposed, counted in the head or
+laid out in Save's cards, and nothing is mailed. The editor is the window's one:
+a prompt's editor opened in the Line window or the drawer stands in Build too,
+as the sheet, over a flow that has a stage the group serves.
 
 Save mails nothing. It lays out the cards the changes will ask the yardmaster
 for, in a view in the sheet's place, one for each change that is not mailed, each
@@ -1119,15 +1123,14 @@ with its weight line in the accent's text, its question and what it is, and its
 command block: what approving runs, whole, in the code face; the change box,
 with what it says of itself over it; and the yard's sentences for what approving
 does. The change box is the review's, with one line either side of a change where
-the review shows three: a prompt's text, a command's old line and new, a flow's
-stage names (the stages of a flow, with the new one a line put in). The cards
-are drafts in the yard's own words: a command of one word is the group set card,
-and one of several words the general card (`code`, shown whole and unchecked,
-good for an hour once it is filed, its words numbered); a prompt is the group
-set card with `prompt=<file>`, the yardmaster naming the file; a store flow's
-stage is the flow card (`yardr flow set <flow>`), and a repository flow's the
-bead the depot files, which no card weighs; a type's flow is filed by its own
-name, a type's repository flow over its own file (`type/<type>.flow`). The cards scroll between the words
+the review shows three: a command's old line and new, a flow's stage names (the
+stages of a flow, with the new one a line put in). The cards are drafts in the
+yard's own words: a command of one word is the group set card, and one of
+several words the general card (`code`, shown whole and unchecked, good for an
+hour once it is filed, its words numbered); a store flow's stage is the flow
+card (`yardr flow set <flow>`), and a repository flow's the bead the depot
+files, which no card weighs; a type's flow is filed by its own name, a type's
+repository flow over its own file (`type/<type>.flow`). The cards scroll between the words
 over them and the buttons under them, Close and Mail the yardmaster, which stand
 at the sheet's foot; Close, Esc and Undo shut the view, and nothing was mailed.
 
@@ -1137,10 +1140,8 @@ filed on its own where there are several. A command of one word asks for the
 group set card (`yardr group set <group> cmd=<command>`), with the depot, the
 group and the command it was read as and the one proposed; one of several words
 asks for a general card with one `G:` line for each word of `group set <group>
-cmd=<the whole line>`, the line itself one word; a prompt sends the text whole
-after the file and digest it was read over, as the Line window's editor sends it
-(`line_edit_mail`); a store flow sends the whole flow as its flow card carries
-it, and a repository flow the depot bead's mail. Each becomes its own card in
+cmd=<the whole line>`, the line itself one word; a store flow sends the whole
+flow as its flow card carries it, and a repository flow the depot bead's mail. Each becomes its own card in
 Decide (or a bead in the depot), and this window approves nothing. The view
 shuts once the mail has gone, the head says `Filed · waits in Decide`, and under
 the line's name stand the Line window's words (`Mailed the yardmaster to file
@@ -1149,16 +1150,16 @@ nothing.`), the yardmaster's next mail as the answer, Read again and Clear. A
 change that was mailed stays marked until a later read of the line says what
 became of it, which Read again makes, as does opening Build anew (leaving it for
 Decide to approve the card and coming back reads the line again): if the line
-now reads what was proposed (the command, the prompt's text, the flow's stages),
-the card was approved and the mark goes with the change; if it reads another,
-the change moved, the mark goes, and the panel says the command or the prompt
-changed since it was proposed (for a flow, the line's name does), with Clear.
+now reads what was proposed (the command, the flow's stages), the card was
+approved and the mark goes with the change; if it reads another, the change
+moved, the mark goes, and the panel says the command changed since it was
+proposed (for a flow, the line's name does), with Clear.
 Clear under the line's name lets go of what was mailed. The stages added to one
 flow are one change, since its card carries the whole flow, so Undo takes them
 back together.
 
-Build files nothing but that mail. Its other write is a stage file's, saved in
-place as the Line window saves it. Changing a stage's type, moving and
+Build files nothing but that mail. Its other writes are a stage file's and a
+group's prompt, each saved in place as the Line window saves them. Changing a stage's type, moving and
 removing stages and the yardmaster's column are other beads'; the Line
 window keeps routes, the Rule line, quotas and Served-by, and its Stages row
 moves and removes stages.

@@ -257,8 +257,7 @@ pub const STATES: &[&str] = &[
     "arrival",
     "flow",
     "line-window",
-    "line-edit",
-    "line-sent",
+    "line-prompt-review",
     "line-picker",
     "line-refused",
     "line-pack",
@@ -325,7 +324,7 @@ pub const STATES: &[&str] = &[
     "build-hover",
     "build-added",
     "build-prompt-edit",
-    "build-prompt-card",
+    "build-prompt-review",
     "build-command-card",
     "build-flow-card",
     "build-plus-types",
@@ -1876,15 +1875,14 @@ fn populate(yard: &Yard, state: &str) {
         // their source — a store flow, a pack's, a repository's and
         // a directory's — with an exec stage's cmd whole, a prompt
         // as a chip and a labelled yard-wide rule under Other rules.
-        // The editor's shot and the hand-off's read the same line: the
-        // builders' prompt is a file the yard wrote, named by its digest.
+        // The editor's shot reads the same line: the builders' prompt is a
+        // file the yard wrote, named by its digest.
         // The pack's flow has three stages, so that its middle one has
         // every control of the Stages row live.
         if matches!(
             state,
             "line-window"
-                | "line-edit"
-                | "line-sent"
+                | "line-prompt-review"
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
@@ -2110,7 +2108,7 @@ fn populate(yard: &Yard, state: &str) {
         | "build-hover"
         | "build-added"
         | "build-prompt-edit"
-        | "build-prompt-card"
+        | "build-prompt-review"
         | "build-command-card"
         | "build-flow-card"
         | "build-plus-types"
@@ -2121,8 +2119,7 @@ fn populate(yard: &Yard, state: &str) {
         | "crew-context"
         | "crew-prime"
         | "line-window"
-        | "line-edit"
-        | "line-sent"
+        | "line-prompt-review"
         | "line-picker"
         | "line-refused"
         | "line-pack"
@@ -4237,7 +4234,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-hover"
             | "build-added"
             | "build-prompt-edit"
-            | "build-prompt-card"
+            | "build-prompt-review"
             | "build-command-card"
             | "build-flow-card"
             | "build-plus-types"
@@ -4432,7 +4429,7 @@ fn build_line(state: &str) -> serde_json::Value {
             | "build-command-proposed"
             | "build-person"
             | "build-prompt-edit"
-            | "build-prompt-card"
+            | "build-prompt-review"
             | "build-command-card"
     ) {
         build_texts(&mut default);
@@ -6078,7 +6075,7 @@ mod tests {
                 | "build-hover"
                 | "build-added"
                 | "build-prompt-edit"
-                | "build-prompt-card"
+                | "build-prompt-review"
                 | "build-command-card"
                 | "build-flow-card"
                 | "build-plus-types"
@@ -7212,8 +7209,7 @@ mod tests {
                     assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
                 "line-window"
-                | "line-edit"
-                | "line-sent"
+                | "line-prompt-review"
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"

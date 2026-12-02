@@ -1652,18 +1652,19 @@ pub const CODE_GONE: &str = "This code is gone: the login it was for has ended."
 const NOT_WEIGHED: &str =
     "this change is weighty: the call says it was weighed, and this one did not";
 
-/// What the yard answers to `PutStageFile` and `CopyRepoFlows` where a
-/// test scripted no answer to them: the answers to `Line` it did script
-/// are the yard's flows and stage files, and the write changes those, so
-/// that the next read of the line shows what was written, as a yard's
-/// does: each flow a copy makes then stands in front of the repository file
-/// it came from, as `shadows`. None where the call is neither, or no scripted
-/// line has what it names: a yard from before the calls, which says there is
-/// no such method. The yard's checks are the ones the window must meet —
-/// `weighed`, the file's digest as it was read, a store flow and not a
-/// repository's — and its warning is its own rule for the `## Ask` heading,
-/// nothing of the yard's real grammar. A test of a yard from before `shadows`
-/// scripts the reads that follow a copy itself.
+/// What the yard answers to `PutStageFile`, `PutPrompt` and `CopyRepoFlows`
+/// where a test scripted no answer to them: the answers to `Line` it did
+/// script are the yard's flows, stage files and prompts, and the write
+/// changes those, so that the next read of the line shows what was written,
+/// as a yard's does: each flow a copy makes then stands in front of the
+/// repository file it came from, as `shadows`. None where the call is none
+/// of these, or no scripted line has what it names: a yard from before the
+/// calls, which says there is no such method. The yard's checks are the ones
+/// the window must meet — `weighed`, the digest of the file or prompt as it
+/// was read, a store flow and not a repository's, a prompt a card can carry
+/// — and its warning is its own rule for the `## Ask` heading, nothing of
+/// the yard's real grammar. A test of a yard from before `shadows` scripts
+/// the reads that follow a copy itself.
 fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
     let mut lines: Vec<(&mut Reply, Value)> = state
         .answers_for
@@ -1752,6 +1753,97 @@ fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
             }
             Some(answer(file))
         }
+        "PutPrompt" => {
+            let (kind, name) = match (args["group"].as_str(), args["crew"].as_str()) {
+                (Some(group), None) => ("group", group),
+                (None, Some(crew)) => ("crew", crew),
+                _ => return None,
+            };
+            // A group's prompt is read for a depot, a crew member's for none.
+            let depot = args["depot"].as_str().filter(|_| kind == "group");
+            let at = lines.iter_mut().position(|(_, line)| {
+                depot.is_none_or(|depot| line["result"]["depot"] == depot)
+                    && !prompts_in(line, kind, name).is_empty()
+            })?;
+            if args["weighed"] != true {
+                return Some(refusal(NOT_WEIGHED));
+            }
+            let standing = prompts_in(&mut lines[at].1, kind, name)[0].clone();
+            let subject = format!("{} {name}", kind.replace("crew", "crew member"));
+            if standing["carriable"] != true {
+                return Some(refusal(&format!(
+                    "{subject}: its prompt {} is not saved from a device: {}",
+                    standing["path"].as_str().unwrap_or_default(),
+                    standing["why"].as_str().unwrap_or_default()
+                )));
+            }
+            let text = args["text"].as_str().unwrap_or_default();
+            let stands = standing["text"].as_str().unwrap_or_default();
+            let now = match standing["digest"]
+                .as_str()
+                .filter(|digest| !digest.is_empty())
+            {
+                Some(digest) => digest.to_string(),
+                None => digest(stands),
+            };
+            // The digest the call names, as the yard holds it: a prompt that
+            // moved is refused unless it already reads as the text sent.
+            let over = args["expect_digest"].as_str().unwrap_or_default();
+            if now != over && stands != text {
+                return Some(refusal(&format!(
+                    "{subject}: its prompt {} holds sha256 {now}, not the {over} it was read as: it changed since it was read",
+                    standing["found"].as_str().unwrap_or_default()
+                )));
+            }
+            // A relative group role found in the yard's home is written in
+            // place: its config path and the file the Line reads stay put,
+            // while the old text is kept in a digest-named file. Every other
+            // carriable prompt is pointed at a new digest-named file.
+            let in_place = kind == "group"
+                && standing["source"] == "home"
+                && standing["path"]
+                    .as_str()
+                    .is_some_and(|path| !path.starts_with('/'));
+            let path = match in_place {
+                true => standing["path"].clone(),
+                false => format!("/home/jo/.yardr/roles/{name}.{}.md", digest(text)).into(),
+            };
+            let found = match in_place {
+                true => standing["found"].clone(),
+                false => path.clone(),
+            };
+            let source = match in_place {
+                true => standing["source"].clone(),
+                false => "file".into(),
+            };
+            let prompt = serde_json::json!({
+                "path": path, "source": source, "found": found, "text": text,
+                "digest": digest(text), "carriable": true,
+            });
+            // Every reading of the prompt moves to the new file, as the yard's
+            // next read of the line would say it.
+            for (reply, line) in &mut lines {
+                let mut changed = false;
+                for read in prompts_in(line, kind, name) {
+                    if read["source"] == standing["source"] && read["found"] == standing["found"] {
+                        *read = prompt.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    reply.body = line.to_string();
+                }
+            }
+            let mut saved = prompt;
+            if stands != text {
+                saved["prior_path"] = match in_place {
+                    true => format!("/home/jo/.yardr/roles/{name}.{now}.md").into(),
+                    false => standing["found"].clone(),
+                };
+                saved["prior_digest"] = now.into();
+            }
+            Some(answer(saved))
+        }
         "CopyRepoFlows" => {
             let depot = args["depot"].as_str()?;
             let at = lines
@@ -1837,6 +1929,36 @@ fn stage_in<'a>(line: &'a mut Value, flow: &str, stage: &str) -> Option<(String,
         .iter_mut()
         .find(|read| read["stage"] == stage)?;
     Some((source, stage))
+}
+
+/// Every prompt in a scripted answer to `Line` that is `name`'s: a group's,
+/// which every stage in every flow that names the group in its chain reads
+/// as one, or a crew member's.
+fn prompts_in<'a>(line: &'a mut Value, kind: &str, name: &str) -> Vec<&'a mut Value> {
+    let result = &mut line["result"];
+    let mut found = Vec::new();
+    match kind {
+        "crew" => {
+            for member in result["crew"].as_array_mut().into_iter().flatten() {
+                if member["name"] == name && member["prompt"].is_object() {
+                    found.push(&mut member["prompt"]);
+                }
+            }
+        }
+        _ => {
+            for flow in result["flows"].as_array_mut().into_iter().flatten() {
+                for stage in flow["stages"].as_array_mut().into_iter().flatten() {
+                    let chain = stage["route"]["chain"].as_array_mut();
+                    for group in chain.into_iter().flatten() {
+                        if group["name"] == name && group["prompt"].is_object() {
+                            found.push(&mut group["prompt"]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 /// What the stand-in yard finds wrong with a stage file's `## Ask`: the

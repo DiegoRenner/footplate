@@ -5,21 +5,23 @@
 //! chip (its kind, the text's first line and its lines counted) that a
 //! press opens to the path and the text whole, and the crew prompts
 //! below. A prompt the read says a card can carry has an Edit in the
-//! open view, an editor over the text that stands, whose Send mails the
-//! yardmaster the proposed text: the card it becomes stands in Decide,
-//! and this window approves nothing. A prompt the read says no card can
-//! carry has the reason in Edit's place. A stage file is the yard's own
-//! copy where its flow is the store's or a pack's, and saves straight
-//! to it from its own editor (`stagefile.rs`), after a review of the
-//! change and the weighty gate.
+//! open view, an editor over the text that stands, which saves straight to
+//! the yard's own copy as a stage file's does (`stagefile.rs`: the same
+//! editor, a review of the change and the weighty gate, then `PutPrompt`),
+//! with no mail and no card. A prompt the read says no card can carry has
+//! the reason in Edit's place. A stage file is the yard's own copy where
+//! its flow is the store's or a pack's, and saves straight to it from the
+//! same editor.
 //! What serves a stage and its stages are filed by mail: a Served-by
 //! picker under every Rule line and the Stages row mail the yardmaster
 //! the card or the depot bead each change stands on, and approve
 //! nothing here.
 
+#[cfg(debug_assertions)]
+use gpui::Window;
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, FontWeight, SharedString, Window, div, prelude::*,
-    px, rems,
+    AnyElement, Context, Div, Entity, Focusable, FontWeight, SharedString, div, prelude::*, px,
+    rems,
 };
 
 use super::Footplate;
@@ -34,66 +36,13 @@ use super::stagefile::StageAt;
 use super::ui::{field, fold_chevron, shorten, small_button};
 use crate::api::{Event, LineFlow, LinePrompt, LineStage};
 use crate::input;
-use crate::model::{self, EditNow, Model, PromptOwner, Selected};
+use crate::model::{self, Model, PromptOwner, Selected};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_META};
-
-/// What the editor says before Send, which is design yardr-y1cn's two
-/// costs of filing by mail. The mail is the filing, so the text stays in
-/// the mail log, and the edit waits on the yardmaster's next pass, so
-/// the card will stand in Decide and nothing has changed until it is
-/// approved there.
-const EDITOR_WORDS: &str = "The mail is the filing, so the text stays in the mail log. The yardmaster files a card, which will stand in Decide. Nothing changes until you approve it there, and a session already running keeps the prompt it started with.";
-
-/// What the editor says of a prompt that changed under it. The text
-/// typed is over the one that was read, so a card over it is stale.
-const EDITOR_MOVED: &str = "This prompt changed since you read it, so Send is held. Copy your text if you want it, cancel, and edit again over the text that stands now.";
 
 /// How many characters of the yardmaster's answer the row shows: the
 /// rest is in its mail.
 const ANSWER_CHARS: usize = 600;
-
-/// The Line window's prompt editor, while one is open: whose prompt, the
-/// prompt as the read named it when the editor opened (what the mail
-/// names, and what a later read is compared with) and the field the
-/// proposed text is typed in. One stands at a time, and one that holds
-/// typed text is never dropped by another's opening.
-pub(crate) struct LineEdit {
-    pub(crate) depot: String,
-    pub(crate) owner: PromptOwner,
-    /// The row the editor stands under: the prompt's text key.
-    pub(crate) key: String,
-    pub(crate) over: LinePrompt,
-    pub(crate) field: Entity<input::Line>,
-    /// A send is on its way: no second one goes after it.
-    pub(crate) sending: bool,
-    /// Why the last send did not go, in the yard's words, with what was
-    /// typed still in the field.
-    pub(crate) said: Option<String>,
-}
-
-impl LineEdit {
-    /// Whether the field holds more than the text the editor opened over.
-    fn changed(&self, cx: &gpui::App) -> bool {
-        self.field.read(cx).text() != input::line_breaks(&self.over.text)
-    }
-}
-
-/// The last prompt edit the Line window sent: whose, over which prompt,
-/// the text, and the yardmaster's answer once one has come. It stays,
-/// through reads of the line, until another is sent or it is cleared:
-/// where the line is read again its prompt says whether the edit is
-/// waiting, landed or moved.
-pub(crate) struct LineSent {
-    pub(crate) depot: String,
-    pub(crate) owner: PromptOwner,
-    pub(crate) over: LinePrompt,
-    pub(crate) proposed: String,
-    /// The newest event of the yard when the mail went: only mail after
-    /// it can be the answer.
-    pub(crate) after: u64,
-    pub(crate) answer: Option<String>,
-}
 
 /// The last stage or server filing the Line window mailed: what it
 /// asked for, in the window's words, and the yardmaster's answer once
@@ -242,188 +191,13 @@ pub(crate) fn filed_said(
 }
 
 impl Footplate {
-    /// Opens the editor over `over`, the prompt as the read named it, with
-    /// the text that stands in the field and the focus in it. One editor
-    /// stands at a time: Edit on the row that holds it only takes the focus
-    /// back, and Edit on another, while the one that stands holds typed
-    /// text, says to finish or cancel that first, so that no text typed is
-    /// ever dropped for another's opening.
-    pub(crate) fn edit_prompt(
-        &mut self,
-        depot: String,
-        owner: PromptOwner,
-        key: String,
-        over: LinePrompt,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(open) = self.line_edit.as_ref() {
-            if open.depot == depot && open.key == key {
-                window.focus(&open.field.focus_handle(cx));
-                return;
-            }
-            if open.changed(cx) {
-                let words = format!(
-                    "finish or cancel the open edit of the prompt of {} {} in {} first",
-                    open.owner.kind(),
-                    open.owner.name(),
-                    open.depot
-                );
-                return self.notice(words, cx);
-            }
-        }
-        let field = cx.new(input::Line::editor);
-        field.update(cx, |line, cx| {
-            line.set_text(&over.text, cx);
-            // The text is read from its top, not from its end.
-            line.set_cursor(0, cx);
-        });
-        // Send is dim while there is nothing to send: the window is drawn
-        // again with what is typed.
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
-        window.focus(&field.focus_handle(cx));
-        self.line_edit = Some(LineEdit {
-            depot,
-            owner,
-            key,
-            over,
-            field,
-            sending: false,
-            said: None,
-        });
-        self.notice(String::new(), cx);
-    }
-
-    /// Shuts the editor, and what was typed in it goes with it. A send
-    /// that is on its way cannot be recalled: keep the editor while it is
-    /// sending, so its guard prevents another edit from sending the same
-    /// mail again.
-    pub(crate) fn cancel_prompt_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.line_edit.as_ref().is_some_and(|edit| edit.sending) {
-            return;
-        }
-        if self.line_edit.take().is_some() {
-            window.focus(&self.focus.clone());
-        }
-        cx.notify();
-    }
-
-    /// Whether the line as read says the prompt `edit` was opened over is
-    /// another now, or gone. A line not read at the moment (a read is on
-    /// its way) says nothing.
-    fn line_edit_moved(&self, edit: &LineEdit) -> bool {
-        let Some(line) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.line_read_for(&edit.depot))
-        else {
-            return false;
-        };
-        model::line_prompt_of(line, &edit.owner)
-            .is_none_or(|now| model::line_prompt_moved(&edit.over, now))
-    }
-
-    /// Mails the yardmaster the proposed text, once: the mail names the
-    /// depot, the group or crew member and the prompt file and digest the
-    /// editor was opened over, and carries the text whole. Held while a
-    /// send is on its way, while the yard is reconnecting (nothing is
-    /// queued, so a mail sent as the connection broke cannot go twice),
-    /// while the prompt has moved under the editor, and while there is
-    /// nothing to send. A mail that went closes the editor and leaves the
-    /// hand-off; one that did not leaves the editor as it was, with why.
-    pub(crate) fn send_prompt_edit(&mut self, cx: &mut Context<Self>) {
-        if self.reconnecting() {
-            return;
-        }
-        let Some(edit) = self.line_edit.as_ref() else {
-            return;
-        };
-        let proposed = edit.field.read(cx).text().to_string();
-        if edit.sending || self.line_edit_moved(edit) || !sendable(&edit.over.text, &proposed) {
-            return;
-        }
-        let (depot, owner, over) = (edit.depot.clone(), edit.owner.clone(), edit.over.clone());
-        let editor = edit.field.entity_id();
-        // A yard with no yardmaster to write to refuses the mail in the
-        // same words: said before it goes, with the text kept.
-        let unwritable = self
-            .model
-            .as_ref()
-            .and_then(|m| m.unwritable(model::YARDMASTER));
-        if let Some(edit) = self.line_edit.as_mut() {
-            edit.sending = unwritable.is_none();
-            edit.said = unwritable.map(|why| format!("not sent: {why}"));
-            if !edit.sending {
-                return cx.notify();
-            }
-        }
-        cx.notify();
-        let mail = model::line_edit_mail(&depot, &owner, &over, &proposed);
-        let session = self.session;
-        self.ask_through(
-            cx,
-            move |client, me| client.mail(model::YARDMASTER, &mail, me, &[]),
-            move |this, sent, cx| {
-                // A yard that is not open any more shows nothing of this.
-                if this.session != session {
-                    return;
-                }
-                let mine = |this: &Self| {
-                    this.line_edit
-                        .as_ref()
-                        .is_some_and(|edit| edit.field.entity_id() == editor)
-                };
-                match sent {
-                    Ok(()) => {
-                        if mine(this) {
-                            this.line_edit = None;
-                            // The field held the focus and is not drawn
-                            // any more: esc is the window's.
-                            let (focus, handle) = (this.focus.clone(), this.handle);
-                            cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
-                            });
-                        }
-                        let after = this.model.as_ref().map_or(0, Model::events_seen);
-                        this.line_sent = Some(LineSent {
-                            depot,
-                            owner,
-                            over,
-                            proposed,
-                            after,
-                            answer: None,
-                        });
-                        this.change_in(session, cx, |m| m.sent(model::YARDMASTER));
-                    }
-                    Err(err) => {
-                        if mine(this)
-                            && let Some(edit) = this.line_edit.as_mut()
-                        {
-                            edit.sending = false;
-                            edit.said = Some(format!("not sent: {err}"));
-                        }
-                        cx.notify();
-                    }
-                }
-            },
-        );
-    }
-
     /// The stream told of `event`. Where it is the yardmaster's mail to the
-    /// person after a prompt edit went, the hand-off shows it as it is: the
-    /// answer, whether a card stands in Decide or the prompt changed since
-    /// it was read. Only the first mail after the send is taken.
+    /// person after a filing went, the filing shows it as it is: the
+    /// answer. Only the first mail after the send is taken.
     pub(crate) fn line_hears(&mut self, event: &Event) {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        if let Some(sent) = self.line_sent.as_mut()
-            && sent.answer.is_none()
-            && event.seq > sent.after
-            && let Some(text) = model.answer_in(event, model::YARDMASTER)
-        {
-            sent.answer = Some(text.trim().to_string());
-        }
         if let Some(filed) = self.line_filed.as_mut()
             && filed.answer.is_none()
             && event.seq > filed.after
@@ -1936,9 +1710,10 @@ impl Footplate {
     /// cannot where it says that. The gate is that answer alone, never
     /// the prompt's source. No Edit where the prompt's text could not be
     /// read: its tried paths and error stand under the row. The editor
-    /// stands where the text was, where it is open on this prompt, and
-    /// under the row stands the hand-off of an edit sent for the prompt's
-    /// owner.
+    /// stands where the text was, where it is open on this prompt (wherever
+    /// it was opened: the prompt is the group's or the member's, whichever
+    /// stage reads it), and under the row stands what the last save of it
+    /// left.
     #[allow(clippy::too_many_arguments)]
     fn line_prompt_row(
         &self,
@@ -1952,15 +1727,12 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let editing = self
-            .line_edit
-            .as_ref()
-            .filter(|edit| edit.depot == depot && edit.key == key);
+        let editor = self.prompt_editor(depot, &owner, &selector, false, palette, cx);
         // The Edit gives way to its editor, as the stage file's controls do.
-        let edit = match (editing.is_some(), prompt.carriable, prompt.why.is_empty()) {
+        let edit = match (editor.is_some(), prompt.carriable, prompt.why.is_empty()) {
             (true, _, _) => None,
             (false, true, _) => {
-                Some(self.line_edit_control(depot, &owner, &key, &selector, prompt, cx, palette))
+                Some(self.line_edit_control(depot, &owner, &selector, prompt, cx, palette))
             }
             (false, false, false) => Some(
                 div()
@@ -1975,7 +1747,6 @@ impl Footplate {
             ),
             (false, false, true) => None,
         };
-        let editor = editing.map(|edit| self.line_editor(edit, &selector, palette, cx));
         let open = self.line_text_open(&key, editor.is_some());
         let mut row = self.line_text_row(
             LineText {
@@ -2010,248 +1781,32 @@ impl Footplate {
                     }),
             );
         }
-        if let Some(sent) = self
-            .line_sent
-            .as_ref()
-            .filter(|sent| sent.depot == depot && sent.owner == owner)
-        {
-            row = row.child(self.line_hand_off(sent, &selector, palette, false, cx));
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, &selector, false, palette) {
+            row = row.child(saved);
         }
         row
     }
 
     /// The Edit of a carriable prompt, in its open view: it opens the
     /// editor over the text the read gave.
-    #[allow(clippy::too_many_arguments)]
     fn line_edit_control(
         &self,
         depot: &str,
         owner: &PromptOwner,
-        key: &str,
         selector: &str,
         prompt: &LinePrompt,
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> AnyElement {
         let selector = format!("{selector} edit");
-        let (depot, owner, key, prompt) = (
-            depot.to_string(),
-            owner.clone(),
-            key.to_string(),
-            prompt.clone(),
-        );
+        let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
         small_button("Edit".to_string(), palette)
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.edit_prompt(
-                    depot.clone(),
-                    owner.clone(),
-                    key.clone(),
-                    prompt.clone(),
-                    window,
-                    cx,
-                )
+                this.edit_prompt(&depot, &owner, &prompt, window, cx)
             }))
             .into_any_element()
-    }
-
-    /// The editor under a prompt's row: the field over the text that
-    /// stands, what Send does and what comes of it, said before Send, and
-    /// Cancel and Send. Send is held while the text is blank or what
-    /// stands, while a send is on its way and while the prompt has moved
-    /// under the editor, which says so. A send that did not go says why in
-    /// red, with the text as it was. The context drawer draws the same
-    /// editor under its prompt.
-    pub(crate) fn line_editor(
-        &self,
-        edit: &LineEdit,
-        selector: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let selector = format!("{selector} editor");
-        let typed = edit.field.read(cx).text().to_string();
-        let moved = self.line_edit_moved(edit);
-        let enabled = !edit.sending && !moved && sendable(&edit.over.text, &typed);
-        let over = match edit.over.digest.is_empty() {
-            true => "the prompt as read".to_string(),
-            false => format!(
-                "the prompt as read (digest {})",
-                model::line_short_digest(&edit.over.digest)
-            ),
-        };
-        let mut editor = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                field(edit.field.focus_handle(cx), edit.field.clone(), palette)
-                    .min_h(rems(8.))
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || selector.clone()
-                    }),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || format!("{selector} words")
-                    })
-                    .child(format!(
-                        "Send mails the yardmaster this text, whole, over {over}. {EDITOR_WORDS}"
-                    )),
-            );
-        if moved {
-            editor = editor.child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || format!("{selector} moved")
-                    })
-                    .child(EDITOR_MOVED),
-            );
-        }
-        if let Some(said) = &edit.said {
-            editor = editor.child(
-                div()
-                    .text_sm()
-                    .text_color(palette.warn)
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || format!("{selector} said")
-                    })
-                    .child(said.clone()),
-            );
-        }
-        let send = match edit.sending {
-            true => "Sending…",
-            false => "Send",
-        };
-        let click = enabled.then(|| cx.listener(|this, _, _, cx| this.send_prompt_edit(cx)));
-        editor.child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    small_button("Cancel".to_string(), palette)
-                        .id(SharedString::from(format!("{selector} cancel")))
-                        .debug_selector({
-                            let selector = selector.clone();
-                            move || format!("{selector} cancel")
-                        })
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.cancel_prompt_edit(window, cx)),
-                        ),
-                )
-                .child(card_button(
-                    format!("{selector} send"),
-                    send.to_string(),
-                    palette,
-                    click,
-                )),
-        )
-    }
-
-    /// What stands under a prompt after an edit was sent for it: that the
-    /// card will stand in Decide and that this window approves nothing,
-    /// or, once the line is read again, that the prompt now reads as the
-    /// text sent or changed since it was read, with the yardmaster's
-    /// answer under it when one has come. Read again reads the line again;
-    /// Clear takes the hand-off away. The context drawer draws the same
-    /// row under its prompt, and there Read again reads the drawer's
-    /// depot again instead of opening the Line window.
-    pub(crate) fn line_hand_off(
-        &self,
-        sent: &LineSent,
-        selector: &str,
-        palette: Palette,
-        drawer: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let selector = format!("{selector} sent");
-        let now = self
-            .model
-            .as_ref()
-            .and_then(|m| m.line_read_for(&sent.depot))
-            .and_then(|line| model::line_prompt_of(line, &sent.owner));
-        let (state, words) = match model::line_sent_now(&sent.over, &sent.proposed, now) {
-            EditNow::Waiting => (
-                "waiting",
-                "Sent to the yardmaster. The card will stand in Decide. Nothing changes until you approve it there, and this window approves nothing.".to_string(),
-            ),
-            EditNow::Landed => (
-                "landed",
-                "The prompt now reads as the text you sent, so its card was approved.".to_string(),
-            ),
-            EditNow::Moved => (
-                "moved",
-                format!(
-                    "This prompt changed since it was read. {} The yard refuses to approve a card over the old text as stale, so edit again over the text that stands.",
-                    model::line_moved_words(&sent.over, now)
-                ),
-            ),
-        };
-        let depot = sent.depot.clone();
-        let mut hand_off = div().flex().flex_col().gap_1().child(
-            div()
-                .text_sm()
-                .text_color(palette.faint)
-                .debug_selector({
-                    let selector = selector.clone();
-                    move || format!("{selector} {state}")
-                })
-                .child(words),
-        );
-        if let Some(answer) = &sent.answer {
-            hand_off = hand_off.child(
-                div()
-                    .text_sm()
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || format!("{selector} answer")
-                    })
-                    .child(format!(
-                        "The yardmaster wrote: {}",
-                        shorten(answer, ANSWER_CHARS)
-                    )),
-            );
-        }
-        hand_off.child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    small_button("Read again".to_string(), palette)
-                        .id(SharedString::from(format!("{selector} read")))
-                        .debug_selector({
-                            let selector = selector.clone();
-                            move || format!("{selector} read")
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| match drawer {
-                            true => this.reread_context(cx),
-                            false => this.select(Selected::LineWindow(depot.clone()), window, cx),
-                        })),
-                )
-                .child(
-                    small_button("Clear".to_string(), palette)
-                        .id(SharedString::from(format!("{selector} clear")))
-                        .debug_selector({
-                            let selector = selector.clone();
-                            move || format!("{selector} clear")
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.line_sent = None;
-                            cx.notify();
-                        })),
-                ),
-        )
     }
 
     /// Whether a text's row stands open: its chip was pressed, or an editor
@@ -2424,12 +1979,11 @@ struct LineText<'a> {
 
 #[cfg(debug_assertions)]
 impl Footplate {
-    /// The editor's and the hand-off's shots, once the line is read:
-    /// `line-edit` opens the editor on the first stage's first prompt a card
-    /// can carry, with a change typed in it, and `line-sent` stands the
-    /// hand-off of an edit written over that prompt as it stood before it
-    /// changed, with the yardmaster's answer; `line-pack` stands on the
-    /// pack's flow, at its middle stage. `line-stage-review` opens the stage
+    /// The editor's shots, once the line is read: `line-prompt-review` opens
+    /// the editor on the first stage's first prompt a card can carry, with a
+    /// change typed in it and Save… pressed, so that the review shows the
+    /// change and its weight; `line-pack` stands on the pack's flow, at its
+    /// middle stage. `line-stage-review` opens the stage
     /// file editor of the pack's flow, in the drawer standing on it, at the
     /// review of a change typed over its text (`line-stage-edit` is that
     /// drawer before any edit, with the file's words and controls);
@@ -2454,8 +2008,7 @@ impl Footplate {
         let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
         if !matches!(
             shot.as_str(),
-            "line-edit"
-                | "line-sent"
+            "line-prompt-review"
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
@@ -2477,20 +2030,17 @@ impl Footplate {
                 | "build-hover"
                 | "build-added"
                 | "build-prompt-edit"
-                | "build-prompt-card"
+                | "build-prompt-review"
                 | "build-command-card"
                 | "build-flow-card"
                 | "build-plus-types"
                 | "build-plus-ready"
                 | "build-plus-pick"
                 | "build-typed-added"
-        ) || self.line_edit.is_some()
-            || self.line_sent.is_some()
-            || self.stage_edit.is_some()
+        ) || self.stage_edit.is_some()
             || self.stage_copy.is_some()
             || !self.flows_copied.is_empty()
             || self.build_cmd.is_some()
-            || self.build_prompt.is_some()
             || self.build_hot.is_some()
             || self.build_plus.is_some()
             || self.build_cards.is_some()
@@ -2534,9 +2084,16 @@ impl Footplate {
         // pack's on its flow's middle stage, where every control of the
         // Stages row is live: none needs a prompt.
         match shot {
-            "build-hover" | "build-added" | "build-prompt-edit" | "build-prompt-card"
-            | "build-command-card" | "build-flow-card" | "build-plus-types"
-            | "build-plus-ready" | "build-plus-pick" | "build-typed-added" => {
+            "build-hover"
+            | "build-added"
+            | "build-prompt-edit"
+            | "build-prompt-review"
+            | "build-command-card"
+            | "build-flow-card"
+            | "build-plus-types"
+            | "build-plus-ready"
+            | "build-plus-pick"
+            | "build-typed-added" => {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
                 return;
@@ -2796,54 +2353,28 @@ impl Footplate {
                 let stage = flow.stages.first()?;
                 stage.route.as_ref()?.chain.iter().find_map(|group| {
                     let prompt = group.prompt.as_ref().filter(|prompt| prompt.carriable)?;
-                    let key = format!(
-                        "prompt:{}:{}:{}:{}:{}",
-                        flow.flow_type, flow.name, flow.source, stage.stage, group.name
-                    );
-                    Some((key, group.name.clone(), prompt.clone()))
+                    Some((group.name.clone(), prompt.clone()))
                 })
             });
-        let Some((key, group, prompt)) = found else {
+        let Some((group, prompt)) = found else {
             return;
         };
-        let owner = PromptOwner::Group(group);
-        match shot {
-            "line-edit" => {
-                self.edit_prompt("yardr".into(), owner, key, prompt.clone(), window, cx);
-                if let Some(edit) = self.line_edit.as_ref() {
-                    let typed = format!(
-                        "{}Leave the branch with one commit per piece.\n",
-                        prompt.text
-                    );
-                    edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
-                }
+        if shot == "line-prompt-review" {
+            // The builders' prompt, a line added to it, and Save… pressed:
+            // the review shows the change and its weight.
+            let owner = PromptOwner::Group(group);
+            self.edit_prompt("yardr", &owner, &prompt, window, cx);
+            let typed = format!(
+                "{}Leave the branch with one commit per piece.\n",
+                prompt.text
+            );
+            if let Some(edit) = self.stage_edit.as_ref() {
+                edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
             }
-            "line-sent" => {
-                let digest = "9d01c7a2e5f3b84610ad3c2f5e7b9a0c1d4e6f8a2b3c5d7e9f0a1b2c3d4e5f60";
-                let over = LinePrompt {
-                    path: format!("/home/jo/.yardr/roles/builders.{digest}.md"),
-                    found: format!("/home/jo/.yardr/roles/builders.{digest}.md"),
-                    digest: digest.into(),
-                    text: "Build the thing.\n".into(),
-                    ..prompt
-                };
-                self.line_sent = Some(LineSent {
-                    depot: "yardr".into(),
-                    owner,
-                    over,
-                    proposed: "Build the thing.\nLeave the branch with one commit per piece.\n"
-                        .into(),
-                    after: 0,
-                    answer: Some(
-                        "No card was filed: the prompt changed since it was read. Read the line again, then send the edit over the text that stands."
-                            .into(),
-                    ),
-                });
-            }
-            _ => {}
+            self.review_stage_edit(window, cx);
         }
         // The prompt's row stands near the foot of the pane at the shot's
-        // size: the editor's words and its Send, or the hand-off, are below.
+        // size: the review and its buttons are below.
         self.decision.scroll_to_bottom();
         cx.notify();
     }
@@ -2853,7 +2384,7 @@ impl Footplate {
     /// pointer gives it; `build-added` has a stage added there (`security`,
     /// dashed and proposed, with no moves); `build-prompt-edit` is the
     /// reviewers' prompt in its sheet with the kit's line typed in it, and
-    /// `build-prompt-card` that prompt proposed with Save pressed;
+    /// `build-prompt-review` that sheet with Save… pressed, at its review;
     /// `build-command-card` is the script's multiword command proposed and
     /// Save pressed, so the general card's whole command is visible;
     /// `build-flow-card` the stage added and Save pressed. Each card is the
@@ -2926,17 +2457,22 @@ impl Footplate {
                     flow_type: String::new(),
                     stage: "review".into(),
                 });
-                self.build_edit_prompt(("yardr", "default", ""), &group, &prompt, window, cx);
-                if let Some(edit) = self.build_prompt.as_ref() {
+                self.edit_prompt("yardr", &PromptOwner::Group(group), &prompt, window, cx);
+                if let Some(edit) = self.stage_edit.as_ref() {
                     edit.field.update(cx, |line, cx| {
                         line.set_text(&typed, cx);
                         // Read from its top, as an editor opens.
                         line.set_cursor(0, cx);
                     });
                 }
-                if carding {
-                    self.build_propose_prompt(window, cx);
+                // The review is the sheet with Save… pressed: the change, its
+                // weight and the gate.
+                if shot == "build-prompt-review" {
+                    self.review_stage_edit(window, cx);
                 }
+                // The sheet opens at its top, however far down the page its
+                // button was.
+                self.decision.set_offset(gpui::point(px(0.), px(0.)));
             }
         }
         if carding {

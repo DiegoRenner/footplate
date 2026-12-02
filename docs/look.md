@@ -495,10 +495,10 @@ group and Send mails its route card, or the depot's set-aside card for
 a yard-wide rule, as the Line window's picker does. No route reads as a warn
 with the accent edge, and a stage that closes the bead as the same
 shape muted, with no pick. The foot holds Copy path as a link word
-that returns the path whole; on a prompt, Propose an edit stands
-before it with the note of what an edit does, and the Line window's
-editor and hand-off stand under the prompt, the foot going while the
-editor stands.
+that returns the path whole; on a prompt, Edit stands before it with
+the note of what an edit does, and the stage file's editor stands under
+the prompt, over the prompt, with the line a save left after it, the
+foot going while the editor stands.
 
 A text of the Line window (a stage file, a group's prompt, a crew member's)
 stands as a chip: one control at least 28 high (`LINE_CHIP_H`), the control's
@@ -550,11 +550,11 @@ and the yard's command for going back each in the code role on the `code`
 ground, a 4px radius and 6px of padding at its sides, as a path stands on
 Build's sheet.
 
-The editor is the prompt editor's field (the `side` ground, a hairline,
-8 rems high at the least) with one quiet line of what Save… does, and
-Cancel and Save…, the button held (outlined, in the disabled text) while
-there is nothing to save. Save… opens the review in its place: `Review change` in the label
-role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
+The editor, a stage file's and a prompt's alike, is the window's field (the
+`side` ground, a hairline, 8 rems high at the least) with one quiet line of
+what Save… does, and Cancel and Save…, the button held (outlined, in the
+disabled text) while there is nothing to save. Save… opens the review in its
+place: `Review change` in the label role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
 change in a box on the `raised` ground with a hairline and a 6px radius,
 and under it the weight in the accent text colour, as a card's head
 says it (`WEIGHTY · code: …`), never in red; on a repository's flow a second
@@ -565,13 +565,15 @@ code role, one row a line with a 10-wide marker before it: `-` and the
 line in `warn` for what is taken out, `+` and the line in `ok` for what is
 put in, and what stands round them in quiet text, three lines either
 side of a change and a longer run as one quiet row (`12 unchanged
-lines`). Where the system offers no unlock, the stage's name is typed
-back in a field under the weight, with the words that ask for it above
-it. Cancel, Back to edit and Confirm save stand under it, the last the
+lines`). Where the system offers no unlock, the stage's name (a prompt's:
+the group's or the crew member's) is typed back in a field under the weight,
+with the words that ask for it above it. Cancel, Back to edit and Confirm save stand under it, the last the
 filled button. A refusal and a name that was not typed back stand over
 the buttons in `warn`; a file that moved says so in quiet text.
 What the last save left stands under the section as one quiet
-line, or in `warn` where the yard warned of the saved file's `## Ask`.
+line, or in `warn` where the yard warned of the saved file's `## Ask`; a
+prompt's stands under the prompt, and says where the old text is kept and
+that a session already running keeps what it started with.
 Copy flows into yard… opens its confirmation under the top line the same way:
 what it copies, the weight, the depot's name where no unlock is offered, and
 Cancel and Confirm copy.
@@ -597,9 +599,9 @@ digest in a file name said by its first twelve, over `depot X · N
 lines · read when its session starts` — and the role as the window's
 Markdown, folded past 30 lines behind `N more lines · Show the whole
 file`. Where the read has no role prompt it says `No role prompt.`
-The foot holds Propose an edit with the note of what an edit does and
-Copy path; the Line window's editor and hand-off stand under the role,
-the foot going while the editor stands.
+The foot holds Edit with the note of what an edit does and Copy path;
+the editor stands under the role, with the line a save left after it, the
+foot going while the editor stands.
 
 The Prime tab opens with what the member's session reads when it
 starts, in order, with the yard's command for the whole (`yardr prime

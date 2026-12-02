@@ -6,8 +6,9 @@
 //! crew member's conversation head opens the member's. Either stands
 //! beside the pane where the pane keeps its width past it, and over
 //! the pane's right where it does not. Its Line read is the Line
-//! window's, over another selection; its prompt editor, hand-off and
-//! Served-by picker are the Line window's rows, drawn here.
+//! window's, over another selection; its prompt editor (the stage file's
+//! editor over the prompt) and Served-by picker are the Line window's
+//! rows, drawn here.
 
 use gpui::{
     ClipboardItem, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
@@ -513,10 +514,9 @@ fn prime_list(
     list
 }
 
-/// What an edit does, under Propose an edit on either drawer's prompt:
-/// one mail to the yardmaster, and the change back as a card in
-/// Decide.
-const EDIT_NOTE: &str = "An edit goes to the yardmaster as one mail with the whole text, the file and the digest as read; the change comes back to you as a card in Decide.";
+/// What an edit does, under Edit on either drawer's prompt: it saves in
+/// place, after the review and the gate, with no card.
+const EDIT_NOTE: &str = "Save… shows the change line by line first. Once you confirm it, the yard writes the prompt itself, with no card; a session already running keeps the prompt it started with.";
 
 impl Footplate {
     /// Stands the context drawer open on `stage` of the flow, and reads
@@ -637,13 +637,6 @@ impl Footplate {
             m.shut_context();
             Vec::new()
         });
-    }
-
-    /// Reads the context drawer's depot again: the hand-off's Read
-    /// again, which says where an edit stands against the text that
-    /// stands now.
-    pub(crate) fn reread_context(&mut self, cx: &mut Context<Self>) {
-        self.change(cx, |m| m.reread_context());
     }
 
     /// Opens the drawer's `tab`, from its top.
@@ -772,7 +765,7 @@ impl Footplate {
             ContextSubject::Stage { .. } => match Self::context_stage(open, model) {
                 Some(stage) => (
                     self.context_body(open, model, stage, palette, cx),
-                    self.context_footer(open, model, stage, palette, cx),
+                    self.context_footer(open, stage, palette, cx),
                 ),
                 None => (self.context_empty(open, model, palette), None),
             },
@@ -1009,7 +1002,7 @@ impl Footplate {
         match open.tab {
             ContextTab::Stage => self.context_stage_tab(open, model, stage, palette, cx),
             ContextTab::Group => self.context_group_tab(open, model, stage, palette, cx),
-            ContextTab::Prompt => self.context_prompt_tab(open, model, stage, palette, cx),
+            ContextTab::Prompt => self.context_prompt_tab(open, stage, palette, cx),
             // No crew tab stands on a stage.
             ContextTab::Role | ContextTab::Prime => div(),
         }
@@ -1559,12 +1552,11 @@ impl Footplate {
     }
 
     /// The Prompt tab: the serving group's prompt rendered as the
-    /// window's Markdown, with the Line window's editor and hand-off
-    /// under it where an edit stands open or went.
+    /// window's Markdown, with the prompt's editor under it where one
+    /// stands open, and what a save of it left.
     fn context_prompt_tab(
         &self,
         open: &ContextOpen,
-        model: &Model,
         stage: &LineStage,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -1616,44 +1608,22 @@ impl Footplate {
                     }),
             );
         }
-        let read = Self::context_flow(open, model);
-        let edit_key = read
-            .map(|flow| {
-                format!(
-                    "prompt:{}:{}:{}:{}:{}",
-                    flow.flow_type, flow.name, flow.source, stage.stage, group.name
-                )
-            })
-            .unwrap_or_default();
-        if let Some(edit) = self
-            .line_edit
-            .as_ref()
-            .filter(|edit| edit.depot == *depot && edit.key == edit_key)
+        let owner = PromptOwner::Group(group.name.clone());
+        if let Some(editor) = self.prompt_editor(depot, &owner, "context prompt", true, palette, cx)
         {
-            tab = tab.child(div().px_4().pb_3().child(self.line_editor(
-                edit,
-                "context prompt",
-                palette,
-                cx,
-            )));
+            tab = tab.child(div().px_4().pb_3().child(editor));
         }
-        if let Some(sent) = self.line_sent.as_ref().filter(|sent| {
-            sent.depot == *depot && sent.owner == PromptOwner::Group(group.name.clone())
-        }) {
-            tab = tab.child(div().px_4().pb_3().child(self.line_hand_off(
-                sent,
-                "context prompt",
-                palette,
-                true,
-                cx,
-            )));
+        if let Some(saved) =
+            self.prompt_saved(depot, &owner, prompt, "context prompt", true, palette)
+        {
+            tab = tab.child(div().px_4().pb_3().child(saved));
         }
         tab
     }
 
     /// The Role tab: the member's role prompt rendered as the window's
-    /// Markdown, with the Line window's editor and hand-off under it
-    /// where an edit stands open or went.
+    /// Markdown, with the prompt's editor under it where one stands open,
+    /// and what a save of it left.
     fn context_role_tab(
         &self,
         open: &ContextOpen,
@@ -1703,31 +1673,12 @@ impl Footplate {
             );
         }
         let owner = PromptOwner::Crew(member.clone());
-        let edit_key = format!("crew:{member}");
-        if let Some(edit) = self
-            .line_edit
-            .as_ref()
-            .filter(|edit| edit.depot == *depot && edit.key == edit_key)
-        {
-            tab = tab.child(div().px_4().pb_3().child(self.line_editor(
-                edit,
-                "context role",
-                palette,
-                cx,
-            )));
+        if let Some(editor) = self.prompt_editor(depot, &owner, "context role", true, palette, cx) {
+            tab = tab.child(div().px_4().pb_3().child(editor));
         }
-        if let Some(sent) = self
-            .line_sent
-            .as_ref()
-            .filter(|sent| sent.depot == *depot && sent.owner == owner)
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context role", true, palette)
         {
-            tab = tab.child(div().px_4().pb_3().child(self.line_hand_off(
-                sent,
-                "context role",
-                palette,
-                true,
-                cx,
-            )));
+            tab = tab.child(div().px_4().pb_3().child(saved));
         }
         tab
     }
@@ -1815,13 +1766,12 @@ impl Footplate {
     }
 
     /// A stage drawer's foot: Copy path on a file, and on a prompt
-    /// Propose an edit with what an edit does. The Group tab carries
-    /// none: its Served by… stands in its body. None while the prompt's
-    /// editor stands open: its Send and Cancel are the foot then.
+    /// Edit with what an edit does. The Group tab carries none: its
+    /// Served by… stands in its body. None while the prompt's editor stands
+    /// open: its Cancel and Save… are the foot then.
     fn context_footer(
         &self,
         open: &ContextOpen,
-        model: &Model,
         stage: &LineStage,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -1854,16 +1804,8 @@ impl Footplate {
                 };
                 let group = stage.route.as_ref().and_then(|route| route.chain.first())?;
                 let prompt = group.prompt.as_ref()?;
-                let flow = Self::context_flow(open, model)?;
-                let key = format!(
-                    "prompt:{}:{}:{}:{}:{}",
-                    flow.flow_type, flow.name, flow.source, stage.stage, group.name
-                );
-                if self
-                    .line_edit
-                    .as_ref()
-                    .is_some_and(|edit| edit.depot == *depot && edit.key == key)
-                {
+                let owner = PromptOwner::Group(group.name.clone());
+                if self.prompt_edit_at(depot, &owner).is_some() {
                     return None;
                 }
                 let mut foot = div()
@@ -1881,24 +1823,13 @@ impl Footplate {
                 match (prompt.carriable, prompt.why.is_empty()) {
                     (true, _) => {
                         editable = true;
-                        let (depot, owner, prompt) = (
-                            depot.clone(),
-                            PromptOwner::Group(group.name.clone()),
-                            prompt.clone(),
-                        );
+                        let (depot, prompt) = (depot.clone(), prompt.clone());
                         foot = foot.child(
-                            small_button("Propose an edit".to_string(), palette)
-                                .id("context propose")
-                                .debug_selector(|| "context propose".to_string())
+                            small_button("Edit".to_string(), palette)
+                                .id("context edit")
+                                .debug_selector(|| "context edit".to_string())
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.edit_prompt(
-                                        depot.clone(),
-                                        owner.clone(),
-                                        key.clone(),
-                                        prompt.clone(),
-                                        window,
-                                        cx,
-                                    )
+                                    this.edit_prompt(&depot, &owner, &prompt, window, cx)
                                 })),
                         );
                     }
@@ -1907,7 +1838,7 @@ impl Footplate {
                             div()
                                 .text_size(rems(TYPE_META))
                                 .text_color(palette.faint)
-                                .debug_selector(|| "context propose why".to_string())
+                                .debug_selector(|| "context edit why".to_string())
                                 .child(prompt.why.clone()),
                         );
                     }
@@ -1929,10 +1860,9 @@ impl Footplate {
         }
     }
 
-    /// A crew drawer's foot: on the Role tab Propose an edit with what
-    /// an edit does, and Copy path. The Prime tab lists, and carries
-    /// none. None while the role's editor stands open: its Send and
-    /// Cancel are the foot then.
+    /// A crew drawer's foot: on the Role tab Edit with what an edit does,
+    /// and Copy path. The Prime tab lists, and carries none. None while the
+    /// role's editor stands open: its Cancel and Save… are the foot then.
     fn context_crew_footer(
         &self,
         open: &ContextOpen,
@@ -1947,12 +1877,8 @@ impl Footplate {
             return None;
         }
         let prompt = Self::context_role(open, model)?;
-        let key = format!("crew:{member}");
-        if self
-            .line_edit
-            .as_ref()
-            .is_some_and(|edit| edit.depot == *depot && edit.key == key)
-        {
+        let owner = PromptOwner::Crew(member.clone());
+        if self.prompt_edit_at(depot, &owner).is_some() {
             return None;
         }
         let mut foot = div()
@@ -1970,24 +1896,13 @@ impl Footplate {
         match (prompt.carriable, prompt.why.is_empty()) {
             (true, _) => {
                 editable = true;
-                let (depot, owner, prompt) = (
-                    depot.clone(),
-                    PromptOwner::Crew(member.clone()),
-                    prompt.clone(),
-                );
+                let (depot, prompt) = (depot.clone(), prompt.clone());
                 foot = foot.child(
-                    small_button("Propose an edit".to_string(), palette)
-                        .id("context propose")
-                        .debug_selector(|| "context propose".to_string())
+                    small_button("Edit".to_string(), palette)
+                        .id("context edit")
+                        .debug_selector(|| "context edit".to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.edit_prompt(
-                                depot.clone(),
-                                owner.clone(),
-                                key.clone(),
-                                prompt.clone(),
-                                window,
-                                cx,
-                            )
+                            this.edit_prompt(&depot, &owner, &prompt, window, cx)
                         })),
                 );
             }
@@ -1996,7 +1911,7 @@ impl Footplate {
                     div()
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
-                        .debug_selector(|| "context propose why".to_string())
+                        .debug_selector(|| "context edit why".to_string())
                         .child(prompt.why.clone()),
                 );
             }

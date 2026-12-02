@@ -828,6 +828,15 @@ pub struct LinePrompt {
     pub tried: Vec<String>,
     #[serde(default)]
     pub error: String,
+    /// What `PutPrompt` answers beside the prompt as it now stands: the file
+    /// that holds the text the save replaced, which stays on disk, so that
+    /// one more save of the old text puts it back. Empty on a read, and
+    /// where the save replaced none.
+    #[serde(default)]
+    pub prior_path: String,
+    /// The SHA-256 of that text; empty as `prior_path` is.
+    #[serde(default)]
+    pub prior_digest: String,
 }
 
 /// A stage's file: its path as `flow show` names it, and its text whole,
@@ -5375,6 +5384,47 @@ impl Client {
             args["weighed"] = json!(true);
         }
         self.answer("PutStageFile", args)
+    }
+
+    /// Writes the prompt of a herdr group or of a crew member, as the
+    /// approval of a `group set` or `crew set` prompt card does, at once and
+    /// with no card: `text` whole, over the prompt the read named by
+    /// `expect_digest` (the `digest` of the `LinePrompt` it read). One of
+    /// `group` and `crew` is named, the other left empty and left out of the
+    /// call; `depot` is the one a group's prompt was read for, and is left
+    /// out where empty. The yard answers the prompt as it now stands, with
+    /// the file the text it replaced is kept in (`prior_path`,
+    /// `prior_digest`), and says no in its own words to a prompt that moved
+    /// since the read, a depot's own role file and a prompt no card can
+    /// carry. `weighed` is the client's word that its person saw the
+    /// change's weight and passed its gate: the yard refuses a write
+    /// without it. It goes only where it is said. Not a read: a timeout on
+    /// it may have written the prompt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_prompt(
+        &self,
+        depot: &str,
+        group: &str,
+        crew: &str,
+        text: &str,
+        expect_digest: &str,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<LinePrompt> {
+        let mut args = json!({
+            "text": text,
+            "expect_digest": expect_digest,
+            "actor": actor,
+        });
+        for (name, value) in [("depot", depot), ("group", group), ("crew", crew)] {
+            if !value.is_empty() {
+                args[name] = json!(value);
+            }
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutPrompt", args)
     }
 
     /// Copies the depot's repository flows into the yard's store, whole
@@ -11831,6 +11881,95 @@ mod tests {
             // whether it wrote.
             yard.answer_nothing("PutStageFile");
             let err = put(&digest, true).unwrap_err();
+            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A prompt is written in its own call, by name on the socket and at an
+    /// address alike: the depot a group's was read for, the one of group and
+    /// crew member that is named (the other is left out), the text whole,
+    /// the digest it was read at and the operator, with the client's word
+    /// that its person passed the gate only where it is said. The yard
+    /// answers the prompt as it now stands with the file it kept the old
+    /// text in, and says no in its own words, whole.
+    #[test]
+    fn a_prompt_is_put_by_name_over_the_digest_it_was_read_at() {
+        let digest = "c3".repeat(32);
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as of any method.
+            let err = client
+                .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                .unwrap_err();
+            assert_eq!(err.to_string(), "no such method PutPrompt", "{way}");
+            yard.answer(
+                "PutPrompt",
+                &json!({"result": {
+                    "path": "/home/jo/.yardr/roles/keepers.26.md", "source": "file",
+                    "found": "/home/jo/.yardr/roles/keepers.26.md", "text": "Keep.\n",
+                    "digest": "26".repeat(32),
+                    "prior_path": "/home/jo/.yardr/roles/keepers.c3.md",
+                    "prior_digest": digest, "carriable": true}})
+                .to_string(),
+            );
+            let prompt = client
+                .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutPrompt").last(),
+                Some(
+                    &json!({"depot": "notes", "group": "keepers", "text": "Keep.\n",
+                    "expect_digest": digest, "actor": "jo", "weighed": true})
+                ),
+                "{way}"
+            );
+            assert_eq!(prompt.path, "/home/jo/.yardr/roles/keepers.26.md", "{way}");
+            assert_eq!(prompt.digest, "26".repeat(32), "{way}");
+            assert_eq!(
+                prompt.prior_path, "/home/jo/.yardr/roles/keepers.c3.md",
+                "{way}"
+            );
+            assert_eq!(prompt.prior_digest, digest, "{way}");
+            // A crew member is named in the place of the group, with no
+            // depot, and the client's word is left out where it is not said.
+            client
+                .put_prompt("", "", "jo", "Keep.\n", &digest, "jo", false)
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutPrompt").last(),
+                Some(&json!({"crew": "jo", "text": "Keep.\n",
+                    "expect_digest": digest, "actor": "jo"})),
+                "{way}"
+            );
+            // A read of the line names no prior: those fields stay empty.
+            let read: LinePrompt = serde_json::from_str(r#"{"path": "roles/a.md"}"#).unwrap();
+            assert_eq!(
+                (read.prior_path.as_str(), read.prior_digest.as_str()),
+                ("", "")
+            );
+            // A write is no read: a timeout on it may have written the prompt.
+            assert!(!reads("PutPrompt"), "{way}");
+            // The yard says no, in its words, whole.
+            let refusal = "group keepers: its prompt roles/keepers.md holds sha256 7c9e41, not the c3c3c3 it was read as: it changed since it was read";
+            yard.answer(
+                "PutPrompt",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(
+                client
+                    .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                    .unwrap_err()
+                    .to_string(),
+                refusal,
+                "{way}"
+            );
+            // The yard went away over the call: no reply, and no word on
+            // whether it wrote.
+            yard.answer_nothing("PutPrompt");
+            let err = client
+                .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                .unwrap_err();
             assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
         }
     }

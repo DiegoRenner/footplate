@@ -174,7 +174,7 @@
 # five-stage line with the "+" after review held in the pointer's fill),
 # `build-added` (a stage added there, dashed and proposed), `build-prompt-edit`
 # (review's group prompt in its sheet, a line typed in it),
-# `build-prompt-card` (that prompt proposed, Save pressed: its card),
+# `build-prompt-review` (that sheet with Save… pressed: its review),
 # `build-command-card` (the script's command proposed and Save pressed) and
 # `build-flow-card` (the stage added and Save pressed), `build-typed` (the
 # design flow, a flow of a bead type, in Build, with the "+" after each

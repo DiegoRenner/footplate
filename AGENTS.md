@@ -149,15 +149,15 @@ The window, its state and the yard:
     (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
     `model::build_cmd_held` (several words are taken: a general card files
     them). A prompt a card can carry has an Edit as well (`build_prompt_read`):
-    `build_edit_prompt` opens `build_prompt_sheet`, the window's editor
-    in a sheet (`Footplate::build_prompt`, `BuildPrompt`), whose Propose
-    (`build_propose_prompt`) is held by `model::build_prompt_held` and by the
-    prompt having moved under it (`model::line_prompt_moved`, as the Line
-    window's editor holds Send). What Propose keeps is a `model::Change`
-    (below): every stage its group serves stands dashed with a `proposed` pill
-    (`proposed_tag`, `border_dashed`) and the command's or prompt's read in a
-    dashed frame (`build_read`'s `mark`), and the head (`build_changes`, beside
-    the segmented) says how many wait with Undo and Save. The "+" is
+    it opens `stagefile.rs`'s editor over the prompt (`Footplate::edit_prompt`)
+    and `build_prompt_sheet` draws it in a sheet, as `build_sheet` draws a
+    stage file's, over the flow that has a stage the group serves; its Save…,
+    review and Confirm save are that editor's, and the save is `PutPrompt`
+    (no change on the line, no mail). What Propose keeps of a command is a
+    `model::Change` (below): every stage its group serves stands dashed with a
+    `proposed` pill (`proposed_tag`, `border_dashed`) and the command's read in
+    a dashed frame (`build_read`'s `mark`), and the head (`build_changes`,
+    beside the segmented) says how many wait with Undo and Save. The "+" is
     `build_plus_control` (a stroked glyph in two layers, so that `group_hover`
     swaps its colour with the fill), drawn after every stop where
     `model::line_flow_door` offers a door; a press asks who works the stage
@@ -204,11 +204,12 @@ The window, its state and the yard:
     serving group, the group's prompt — opened from a pressed station)
     or a crew member's (its head and two tabs — the role, the prime —
     opened from the conversation head's Context button), its foot with
-    Copy path and Propose an edit, and what opens and shuts it. Its
+    Copy path and Edit on a prompt, and what opens and shuts it. Its
     Line read is the Line window's, over another selection; its prompt
-    editor, hand-off and Served-by picker are the Line window's rows,
-    drawn here, and its Stage tab draws `src/window/stagefile.rs`'s
-    section and editor over the file. A crew drawer's Prime tab is not the line's: it lists
+    editor (`stagefile.rs`'s, over the prompt, with the line a save left)
+    and Served-by picker are the Line window's rows, drawn here, and its
+    Stage tab draws `src/window/stagefile.rs`'s section and editor over the
+    file. A crew drawer's Prime tab is not the line's: it lists
     the yard's `Prime` answer for its member (`Model::prime_read_for`),
     asked for when the drawer opens, on the socket alone (a yard at an
     address says the prime is read on the yard's machine, and is not
@@ -237,15 +238,12 @@ The window, its state and the yard:
     the chip open. The chips are shut by opening the window or changing its
     depot (`Footplate::select`) and stand through a read made again after a
     save. The crew prompts stand below, over the `Line` call, read when the
-    window opens or its depot changes. Its one write by mail is the prompt
-    editor: Edit opens an `input::Line::editor` where the prompt's text
-    stood, over the text that stands, and Send mails the yardmaster one `Mail`
-    (the depot, the group or crew member, the prompt file and digest
-    as read, then the proposed text whole: `model::line_edit_mail`);
-    the row then says the card will stand in Decide, shows the
-    yardmaster's next mail as the answer, and says where the edit
-    stands whenever the line is read again (waiting, landed or moved).
-    Its other writes file by the same door: a Served-by picker under
+    window opens or its depot changes. A prompt is edited in place, as a stage
+    file is: Edit opens `stagefile.rs`'s editor over the prompt
+    (`Footplate::edit_prompt`, an `EditAt::Prompt`) where the prompt's text
+    stood, and its review and gate end in one `PutPrompt` (no mail, no card:
+    `line_prompt_row` draws the editor and the line a save left,
+    `Footplate::prompt_saved`). Its writes by mail file by the same door: a Served-by picker under
     every Rule line (the representative's and each Other rule's,
     naming its rule, scope and filters first) mails the route card
     of a depot's own rule or the set-aside of a yard-wide one, New
@@ -388,7 +386,26 @@ The window, its state and the yard:
   - `src/window/stagefile.rs`: a stage file edited in place, which the
     Line window's stage detail, the context drawer's Stage tab and Build's
     sheet (`stage_file_sheet`, the same editor over a field that takes the
-    sheet's height) draw, on every flow whose source `model::StageSource`
+    sheet's height) draw, and a prompt edited by the same editor, which the
+    Line window's prompt rows, the drawer's Prompt and Role tabs and Build's
+    prompt sheet (`prompt_editor`, `prompt_sheet`) draw. Which of the two an
+    editor is over is `EditAt` (`StageFile(StageAt)`, or `Prompt` with its
+    depot and `model::PromptOwner`): the editor, its review and its gate are
+    one, and what differs is small: the digest the moved check holds (a
+    stage file's, `model::line_stage_file_moved`; a prompt's,
+    `model::line_prompt_moved`), the name the gate takes back (the stage's, the
+    group's or the crew member's), the weight, the unlock's reason
+    (`unlock::stage_file_reason`, `prompt_reason`) and the write
+    (`put_stage_file_in`, `put_prompt_in`: `PutPrompt` over the digest the
+    `Line` read named, `weighed`, the depot only for a group; a yard that has
+    no such method is said in `model::PUT_PROMPT_TOO_OLD`, with the text
+    kept and no mail in its place). A prompt's save reads the line again and
+    leaves one line under the prompt (`prompt_saved`, over `StageSaved`): that
+    it was saved, the file the yard kept the old text in (`prior_path`), that
+    one more Edit with that text is the way back (no Restore), and that a
+    session already running keeps its prompt. One editor stands at a time,
+    over either. The stage file's section stands on every flow whose source
+    `model::StageSource`
     knows (`editable`): the yard's warning of a broken `## Ask` in warn,
     where the yard says a store flow differs from the repository's a line
     saying so in the accent text (`model::line_drift_words`), and the
@@ -490,19 +507,17 @@ The window, its state and the yard:
   (`build_who`, `build_fold_words`, `build_meta`). Build's changes are one
   list of the model's (`Change`, kept through a yard lost and found and
   nowhere else): each is to one thing (`ChangeKey`: a group's `cmd`, a
-  group's prompt by the file and digest it was read at, a flow's stages,
-  which stand as one change by their names, one a line, so that the card's
+  flow's stages, which stand as one change by their names, one a line, so that the card's
   change box is a diff of them, with a ready stage's moves in `moves`; and
   what a ready stage brings beside it: its stage file, a new group and a
   route card, which `build_remove_stage` and `undo` take back with it, and
   which find their flow by its name, of whatever bead type
   (`line_flow_named`)), names its depot and holds the text the line
   had (`over`) and the one proposed; `propose` puts the newest and replaces
-  one to the same key (held by `build_cmd_held` or `build_prompt_held`),
+  one to the same key (held by `build_cmd_held`),
   `undo` drops the newest not mailed, `filed` marks what a Save's mail was
   of, and `line_read` settles what was mailed by one comparison,
-  `line_cmd_now` (a flow's names too) beside `line_sent_now` (a prompt's):
-  landed (the change goes), moved (it stands as words until `forget`) or
+  `line_cmd_now` (a flow's names too): landed (the change goes), moved (it stands as words until `forget`) or
   still waiting (it stays marked). The track's flow with the stages added to
   it is `build_flow` (`build_flow_added` lays them in, `build_add_stage` adds
   one). A stage is filed by the flow's door (`flow_door`, by its source
@@ -511,7 +526,7 @@ The window, its state and the yard:
   and a type's flow is filed by its own name, `type/<type>.flow` for a
   repository's). The mails are
   `line_cmd_mail` (a command of several words is `line_cmd_general_mail`,
-  one `G:` line a word), `line_edit_mail` for a prompt, `line_flow_mail` or
+  one `G:` line a word), `line_flow_mail` or
   `line_flow_bead_mail` for a flow, each made for a change by
   `build_change_mail` and joined by `build_save_mail`; `build_cards` draws
   the card of each from the line in the yard's own words (`BuildCard`), for
@@ -704,10 +719,11 @@ Platform surface:
 - `src/unlock.rs`: the system's unlock in front of a weighty approval
   (the Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's
-  approval or giving, a stage file's change, a repository flow's copy);
-  where no unlock is offered, the card takes the ask's number typed back
-  instead (`Approval::TypeBack`), and a stage file's or a copy's review
-  the stage's or the depot's name.
+  approval or giving, a stage file's change, a prompt's, a repository flow's
+  copy); where no unlock is offered, the card takes the ask's number typed
+  back instead (`Approval::TypeBack`), and a stage file's, a prompt's or a
+  copy's review the stage's, the group's or crew member's, or the depot's
+  name.
 - `src/titlebar.rs`: the window's title bar options per platform, and on
   macOS, where the content reaches up into it, the drag and double-click on
   the window's top strip, which gpui has no call for there.
@@ -770,12 +786,14 @@ Setup, release and tests:
   reference, not to the module that uses it, and able to resolve the audio
   otherwise than it was asked). `Yard::start()` is the
   socket's on unix and the TCP one's on Windows. A test's scripted `Line`
-  answer is the yard's flows and stage files: where no answer to
-  `PutStageFile` or `CopyRepoFlows` is scripted the yard writes to them
-  (`weighed`, the digest it was read at and a repository flow refused, the
-  prior text shifted, a warning of an empty `## Ask`, each copied flow's
-  `shadows`), so that the next read shows what was written; a test of a yard
-  from before `shadows` scripts the reads that follow a copy itself.
+  answer is the yard's flows, stage files and prompts: where no answer to
+  `PutStageFile`, `PutPrompt` or `CopyRepoFlows` is scripted the yard writes
+  to them (`weighed`, the digest it was read at, a repository flow refused or
+  a prompt no card can carry, the prior text shifted or the prior file named,
+  a warning of an empty `## Ask`, each copied flow's `shadows`), so that the
+  next read shows what was written; a test of a yard from before `shadows`
+  scripts the reads that follow a copy itself, and one of a yard from before
+  `PutPrompt` scripts its refusal as `no such method`.
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
   `Yard::hold` scripts a mapping card's held
