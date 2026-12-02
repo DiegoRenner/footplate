@@ -154,8 +154,9 @@ fn unserved_words(depot: &str, flow: &str, stage: &str) -> String {
     )
 }
 
-/// A file's lines counted, as a file line says them.
-fn counted_lines(lines: usize) -> String {
+/// A file's lines counted, as a file line says them (and as the Line
+/// window's chip does).
+pub(super) fn counted_lines(lines: usize) -> String {
     match lines {
         1 => "1 line".to_string(),
         lines => format!("{lines} lines"),

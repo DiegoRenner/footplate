@@ -930,6 +930,9 @@ impl Footplate {
         self.emoji_hover = None;
         self.drawer = None;
         self.context = None;
+        // The Line window's open chips are the left yard's: the next yard's
+        // stage files and prompts are other texts, and stand shut.
+        self.line_reads.clear();
         let words = std::mem::take(&mut self.ask_words);
         if !words.is_empty() {
             self.kept_words.insert(self.yard.clone(), words);
@@ -3864,13 +3867,11 @@ impl Footplate {
                     })
                     .detach();
                 }
-                // Made only when the Line window opens or its depot
-                // changes. A new read folds every text until it is
-                // explicitly read again.
+                // Made when the Line window opens or its depot changes,
+                // and again after a save or a copy; only the opening folds
+                // the texts (`select`), so that the row a save was made in
+                // still says what the save left.
                 Effect::Line { depot, generation } => {
-                    if session == self.session {
-                        self.line_reads.clear();
-                    }
                     self.ask_in(
                         session,
                         cx,
@@ -4217,6 +4218,17 @@ impl Footplate {
 
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
         self.shut_sheets();
+        // Opening the Line window, or changing its depot, folds every text
+        // until its chip is pressed open again; reading the depot it stands
+        // on again (Read again) leaves them as they stand.
+        if let Selected::LineWindow(depot) = &sel
+            && !matches!(
+                self.model.as_ref().and_then(|m| m.selected()),
+                Some(Selected::LineWindow(open)) if open == depot
+            )
+        {
+            self.line_reads.clear();
+        }
         self.change(cx, |m| m.select(sel));
         // What is typed goes to a conversation; elsewhere the window holds
         // the keys, and `x` marks a notice read.
@@ -8198,7 +8210,9 @@ fn shot_selected() -> Option<Selected> {
         | Ok("line-stage-copied")
         | Ok("line-stage-drift")
         | Ok("line-stage-drift-flow")
-        | Ok("line-stage-drift-drawer") => {
+        | Ok("line-stage-drift-drawer")
+        | Ok("line-chips")
+        | Ok("line-chip-open") => {
             return Some(Selected::LineWindow("yardr".into()));
         }
         Ok("grants") => return Some(Selected::Grants),

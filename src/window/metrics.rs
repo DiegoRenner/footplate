@@ -379,6 +379,46 @@ pub(crate) fn line_flow_dir_budget(pane: f32, rem: f32, words_len: usize, dir_le
     )
 }
 
+/// A Line window chip's height in pixels at the least: the Context button's
+/// 28, a control for a text that stands in a column of words.
+pub(crate) const LINE_CHIP_H: f32 = 28.;
+
+/// How many chars of a chip's kind (`Prompt · <group>`) stand before an
+/// ellipsis (`ui::shorten`): the group's name is the part that can be long,
+/// and the kind keeps its place whole so that the first line gives way.
+pub(crate) const LINE_CHIP_KIND_CHARS: usize = 32;
+
+/// The fewest chars of a chip's first line worth showing where it has to be
+/// cut: with less room than this the chip says its kind and its lines counted
+/// alone, since a sliver of a line tells nothing.
+pub(crate) const LINE_CHIP_FIRST_LEAST: usize = 6;
+
+/// The chars before an ellipsis in a Line window chip's first line: the room
+/// past the body's padding (a rem either side), the chip's border and its
+/// padding (half a rem either side), the three gaps between its four parts,
+/// its fold's chevron at the right end (`ROW_MARK`) and the kind and the line
+/// count, which stand whole. The room moves with the pane, so the budget is
+/// figured from its width, as the flow list's are; the line's `truncate()`
+/// cuts what is left where the pane is narrower still. `None` where the line
+/// would be cut to less than [`LINE_CHIP_FIRST_LEAST`]: the chip leaves it out.
+pub(crate) fn line_chip_budget(
+    pane: f32,
+    rem: f32,
+    kind_len: usize,
+    count_len: usize,
+    first_len: usize,
+) -> Option<usize> {
+    let scale = rem / 16.;
+    let fixed = 2. * rem + 2. + rem + 1.5 * rem + ROW_MARK;
+    let advance = 7. * scale;
+    let visible = ((pane - fixed - (kind_len + count_len) as f32 * advance).max(0.) / advance)
+        .floor() as usize;
+    if first_len > visible && visible < LINE_CHIP_FIRST_LEAST {
+        return None;
+    }
+    Some(before_ellipsis(first_len, visible))
+}
+
 /// The fewest readable chars a track head's flow name keeps: where the
 /// budget with the chip falls below this and the name is cut, the chip
 /// yields and the name is budgeted without it, since the name identifies
@@ -1056,6 +1096,38 @@ mod tests {
         assert!(!line_track_overflows(pane_width(px(960.), 16.), 16., 3));
         assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 1));
         assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 0));
+        // A chip's first line, after its kind and its count: cut with an
+        // ellipsis at 960 and, for the shorter kind, at 624; whole at 1440; a
+        // larger text leaves it less room; and where the room is under
+        // [`LINE_CHIP_FIRST_LEAST`] chars, as the prompt's chip at 624 has
+        // it, the line is left out.
+        let first = "Run the depot's test command before handing on.";
+        let budget = |window: f32, rem: f32, kind: &str, count: &str| {
+            line_chip_budget(
+                pane_width(px(window), rem),
+                rem,
+                kind.chars().count(),
+                count.chars().count(),
+                first.chars().count(),
+            )
+        };
+        let (prompt, lines) = ("Prompt · builders", "2 lines");
+        assert_eq!(budget(624., 16., prompt, lines), None);
+        let cut = budget(624., 16., "Stage file", "11 lines").unwrap();
+        assert_eq!(shorten(first, cut), "Run the de…");
+        let cut = budget(960., 16., prompt, lines).unwrap();
+        assert_eq!(
+            shorten(first, cut),
+            "Run the depot's test command before hand…"
+        );
+        let whole = budget(1440., 16., prompt, lines).unwrap();
+        assert_eq!(shorten(first, whole), first);
+        assert!(budget(960., 20., prompt, lines).unwrap() < cut);
+        // A line short enough to stand whole is never left out.
+        assert_eq!(
+            line_chip_budget(pane_width(px(624.), 16.), 16., 19, 7, 2),
+            Some(2)
+        );
     }
 
     /// Build's line fits its stops to the pane as the drawing does: five

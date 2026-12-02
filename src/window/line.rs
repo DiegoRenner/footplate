@@ -1,15 +1,17 @@
 //! The Line window: one depot's line read whole through `Line` —
 //! its flows named by their source, the stage track in the flow
 //! map's words, the stage detail with its Rule line, its chain, its
-//! Other rules and its next stages, its stage file and prompts each
-//! behind Read, and the crew prompts below. A prompt the read says a
-//! card can carry has an Edit, an editor over the text that stands,
-//! whose Send mails the yardmaster the proposed text: the card it
-//! becomes stands in Decide, and this window approves nothing. A
-//! prompt the read says no card can carry has the reason in Edit's
-//! place. A stage file is the yard's own copy where its flow is the
-//! store's or a pack's, and saves straight to it from its own editor
-//! (`stagefile.rs`), after a review of the change and the weighty gate.
+//! Other rules and its next stages, its stage file and prompts each a
+//! chip (its kind, the text's first line and its lines counted) that a
+//! press opens to the path and the text whole, and the crew prompts
+//! below. A prompt the read says a card can carry has an Edit in the
+//! open view, an editor over the text that stands, whose Send mails the
+//! yardmaster the proposed text: the card it becomes stands in Decide,
+//! and this window approves nothing. A prompt the read says no card can
+//! carry has the reason in Edit's place. A stage file is the yard's own
+//! copy where its flow is the store's or a pack's, and saves straight
+//! to it from its own editor (`stagefile.rs`), after a review of the
+//! change and the weighty gate.
 //! What serves a stage and its stages are filed by mail: a Served-by
 //! picker under every Rule line and the Stages row mail the yardmaster
 //! the card or the depot bead each change stands on, and approve
@@ -22,14 +24,19 @@ use gpui::{
 
 use super::Footplate;
 use super::ask::card_button;
-use super::metrics::{LINE_TRACK_CELL, line_flow_dir_budget, line_track_overflows};
+use super::context::counted_lines;
+use super::metrics::{
+    LINE_CHIP_H, LINE_CHIP_KIND_CHARS, LINE_TRACK_CELL, line_chip_budget, line_flow_dir_budget,
+    line_track_overflows,
+};
 use super::panel::{buffer_stop, panel_track_line};
 use super::stagefile::StageAt;
-use super::ui::{field, shorten, small_button};
+use super::ui::{field, fold_chevron, shorten, small_button};
 use crate::api::{Event, LineFlow, LinePrompt, LineStage};
 use crate::input;
 use crate::model::{self, EditNow, Model, PromptOwner, Selected};
-use crate::theme::{Palette, TYPE_META};
+use crate::select;
+use crate::theme::{Palette, TYPE_CODE, TYPE_META};
 
 /// What the editor says before Send, which is design yardr-y1cn's two
 /// costs of filing by mail. The mail is the filing, so the text stays in
@@ -127,6 +134,60 @@ fn served_key(
 ) -> (String, String, String) {
     let token = rule.map(|(id, _, _)| id).unwrap_or("none");
     (depot.to_string(), stage.to_string(), token.to_string())
+}
+
+/// The place a stage file's chip keeps in `line_reads`: its flow, by its
+/// type, name and source, and its stage.
+fn stage_file_key(flow: &LineFlow, stage: &str) -> String {
+    format!(
+        "stagefile:{}:{}:{}:{}",
+        flow.flow_type, flow.name, flow.source, stage
+    )
+}
+
+/// The place a group's prompt's chip keeps in `line_reads`: the stage file's
+/// flow and stage, and the group.
+fn prompt_key(flow: &LineFlow, stage: &str, group: &str) -> String {
+    format!(
+        "prompt:{}:{}:{}:{}:{}",
+        flow.flow_type, flow.name, flow.source, stage, group
+    )
+}
+
+/// Keeps the Line window's open texts with a repository flow when a copy
+/// gives it the store's name and source. The window's keys name that source,
+/// so without moving them an open row would fold as soon as its editor leaves.
+pub(crate) fn remap_flow_text_reads(
+    reads: &mut std::collections::HashSet<String>,
+    from: &LineFlow,
+    to: &LineFlow,
+) {
+    for stage in &from.stages {
+        if stage.stage_file.is_some() {
+            remap_text_read(
+                reads,
+                stage_file_key(from, &stage.stage),
+                stage_file_key(to, &stage.stage),
+            );
+        }
+        if let Some(route) = &stage.route {
+            for group in &route.chain {
+                if group.prompt.is_some() {
+                    remap_text_read(
+                        reads,
+                        prompt_key(from, &stage.stage, &group.name),
+                        prompt_key(to, &stage.stage, &group.name),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn remap_text_read(reads: &mut std::collections::HashSet<String>, from: String, to: String) {
+    if reads.remove(&from) {
+        reads.insert(to);
+    }
 }
 
 /// The card a served pick goes by, in the picker's words: a depot's
@@ -797,10 +858,12 @@ impl Footplate {
                         .find(|stage| stage.stage == self.line_stage)
                         .or_else(|| flow.stages.first());
                     if let Some(stage) = stage {
-                        body = body.child(self.line_detail(depot, flow, stage, palette, cx));
+                        body = body.child(
+                            self.line_detail(depot, flow, stage, pane_width, rem, palette, cx),
+                        );
                     }
                 }
-                body = body.child(self.line_crew(line, palette, cx));
+                body = body.child(self.line_crew(line, pane_width, rem, palette, cx));
             }
         }
         pane.children(self.reconnect_strip(palette))
@@ -938,12 +1001,16 @@ impl Footplate {
 
     /// One stage's detail under the track: its headline, its Rule
     /// line, its chain, its Other rules, its next stages, its stage
-    /// file and its groups' prompts, each behind Read.
+    /// file and its groups' prompts, each a chip. `pane_width` and `rem`
+    /// are what the chips' first lines are cut to.
+    #[allow(clippy::too_many_arguments)]
     fn line_detail(
         &self,
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
+        pane_width: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1130,22 +1197,20 @@ impl Footplate {
                     .child(warning.clone()),
             );
         }
-        detail = detail.child(self.line_stage_file(depot, flow, stage, palette, cx));
+        detail =
+            detail.child(self.line_stage_file(depot, flow, stage, pane_width, rem, palette, cx));
         if let Some(route) = &stage.route {
             for group in &route.chain {
                 match &group.prompt {
                     Some(prompt) => {
-                        let head = model::line_prompt_head(prompt);
                         detail = detail.child(self.line_prompt_row(
                             depot,
                             PromptOwner::Group(group.name.clone()),
-                            head,
-                            format!(
-                                "prompt:{}:{}:{}:{}:{}",
-                                flow.flow_type, flow.name, flow.source, stage.stage, group.name
-                            ),
+                            prompt_key(flow, &stage.stage, &group.name),
                             format!("line prompt {} {}", stage.stage, group.name),
                             prompt,
+                            pane_width,
+                            rem,
                             palette,
                             cx,
                         ));
@@ -1183,62 +1248,73 @@ impl Footplate {
         detail
     }
 
-    /// A stage's file section: its head with Read, under it the controls
-    /// (Edit, or Add stage file where none stands, Restore prior text…; a
-    /// repository's flow has them too, its first save copying the depot's
-    /// flows), and the stage file editor under the text where one stands open
-    /// over the stage. Where the stage has no file the head
-    /// says so. The context drawer's Stage tab draws the same section over
+    /// A stage's file: a chip, and under the chip the yard's warning of its
+    /// `## Ask` where it has one. Pressed, the chip opens the path, the text
+    /// whole and the section's controls (Edit, or Add stage file where none
+    /// stands, Restore prior text…; a repository's flow has them too, its
+    /// first save copying the depot's flows), and the stage file editor
+    /// stands where the text was while one is open over the stage. Where the
+    /// stage has no file the row says so, with Add stage file beside it and
+    /// no chip. The context drawer's Stage tab draws the same section over
     /// its own head.
+    #[allow(clippy::too_many_arguments)]
     fn line_stage_file(
         &self,
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
+        pane_width: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let at = StageAt::of(depot, flow, &stage.stage);
         let selector = format!("line stagefile {}", stage.stage);
-        let under = self.stage_file_source(&at, flow, stage, &selector, false, palette, cx);
-        let editing = self.stage_edit.as_ref().is_some_and(|edit| edit.at == at);
-        let mut row = match &stage.stage_file {
+        let editor = self.stage_file_editor(&at, &selector, false, palette, cx);
+        match &stage.stage_file {
             Some(file) => {
-                let key = format!(
-                    "stagefile:{}:{}:{}:{}",
-                    flow.flow_type, flow.name, flow.source, stage.stage
-                );
+                let key = stage_file_key(flow, &stage.stage);
+                let open = self.line_text_open(&key, editor.is_some());
+                let (warning, under) =
+                    self.stage_file_halves(&at, flow, stage, &selector, open, palette, cx);
                 self.line_text_row(
-                    format!("Stage file · {}", file.path),
-                    selector.clone(),
-                    key,
-                    &file.text,
-                    None,
-                    under,
-                    editing,
+                    LineText {
+                        kind: "Stage file".to_string(),
+                        path: file.path.clone(),
+                        selector,
+                        key,
+                        open,
+                        text: &file.text,
+                        warning,
+                        edit: None,
+                        under,
+                        editor,
+                    },
+                    pane_width,
+                    rem,
                     palette,
                     cx,
                 )
             }
-            None => div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .debug_selector({
-                            let selector = selector.clone();
-                            move || selector.clone()
-                        })
-                        .child("Stage file · none"),
-                )
-                .children(under),
-        };
-        if let Some(editor) = self.stage_file_editor(&at, &selector, false, palette, cx) {
-            row = row.child(editor);
+            None => {
+                let under = self.stage_file_source(&at, flow, stage, &selector, false, palette, cx);
+                let row = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .debug_selector({
+                                let selector = selector.clone();
+                                move || selector.clone()
+                            })
+                            .child("Stage file · none"),
+                    )
+                    .children(under);
+                row.children(editor)
+            }
         }
-        row
     }
 
     /// One rule's Served-by picker, standing under the Rule line it
@@ -1802,10 +1878,12 @@ impl Footplate {
     }
 
     /// The crew below the flows: one row per member, its prompt
-    /// behind Read where its config names one.
+    /// a chip where its config names one.
     fn line_crew(
         &self,
         line: &crate::api::Line,
+        pane_width: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1832,14 +1910,14 @@ impl Footplate {
             );
             match &member.prompt {
                 Some(prompt) => {
-                    let head = model::line_prompt_head(prompt);
                     crew = crew.child(self.line_prompt_row(
                         &line.depot,
                         PromptOwner::Crew(member.name.clone()),
-                        head,
                         format!("crew:{}", member.name),
                         format!("line crew prompt {}", member.name),
                         prompt,
+                        pane_width,
+                        rem,
                         palette,
                         cx,
                     ));
@@ -1852,22 +1930,25 @@ impl Footplate {
         crew
     }
 
-    /// A prompt's row: its head, Read for its text, and beside Read an
+    /// A prompt's row: a chip, named by the group or the crew member the
+    /// prompt is of, which opens to the path, the text and, after them, an
     /// Edit where the read says a card can carry the prompt, or why one
     /// cannot where it says that. The gate is that answer alone, never
     /// the prompt's source. No Edit where the prompt's text could not be
-    /// read: its tried paths and error stand in its place. Under the row
-    /// stand the editor, where it is open on this prompt, and the
-    /// hand-off of an edit sent for the prompt's owner.
+    /// read: its tried paths and error stand under the row. The editor
+    /// stands where the text was, where it is open on this prompt, and
+    /// under the row stands the hand-off of an edit sent for the prompt's
+    /// owner.
     #[allow(clippy::too_many_arguments)]
     fn line_prompt_row(
         &self,
         depot: &str,
         owner: PromptOwner,
-        head: String,
         key: String,
         selector: String,
         prompt: &LinePrompt,
+        pane_width: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -1875,11 +1956,13 @@ impl Footplate {
             .line_edit
             .as_ref()
             .filter(|edit| edit.depot == depot && edit.key == key);
-        let edit = match (prompt.carriable, prompt.why.is_empty()) {
-            (true, _) => {
+        // The Edit gives way to its editor, as the stage file's controls do.
+        let edit = match (editing.is_some(), prompt.carriable, prompt.why.is_empty()) {
+            (true, _, _) => None,
+            (false, true, _) => {
                 Some(self.line_edit_control(depot, &owner, &key, &selector, prompt, cx, palette))
             }
-            (false, false) => Some(
+            (false, false, false) => Some(
                 div()
                     .text_sm()
                     .text_color(palette.faint)
@@ -1890,16 +1973,25 @@ impl Footplate {
                     .child(prompt.why.clone())
                     .into_any_element(),
             ),
-            (false, true) => None,
+            (false, false, true) => None,
         };
+        let editor = editing.map(|edit| self.line_editor(edit, &selector, palette, cx));
+        let open = self.line_text_open(&key, editor.is_some());
         let mut row = self.line_text_row(
-            head,
-            selector.clone(),
-            key,
-            &prompt.text,
-            edit,
-            None,
-            editing.is_some(),
+            LineText {
+                kind: format!("Prompt · {}", owner.name()),
+                path: model::line_prompt_path(prompt),
+                selector: selector.clone(),
+                key,
+                open,
+                text: &prompt.text,
+                warning: None,
+                edit,
+                under: None,
+                editor,
+            },
+            pane_width,
+            rem,
             palette,
             cx,
         );
@@ -1918,9 +2010,6 @@ impl Footplate {
                     }),
             );
         }
-        if let Some(edit) = editing {
-            row = row.child(self.line_editor(edit, &selector, palette, cx));
-        }
         if let Some(sent) = self
             .line_sent
             .as_ref()
@@ -1931,8 +2020,8 @@ impl Footplate {
         row
     }
 
-    /// The Edit beside a carriable prompt's Read: it opens the editor
-    /// over the text the read gave.
+    /// The Edit of a carriable prompt, in its open view: it opens the
+    /// editor over the text the read gave.
     #[allow(clippy::too_many_arguments)]
     fn line_edit_control(
         &self,
@@ -2165,75 +2254,172 @@ impl Footplate {
         )
     }
 
-    /// One text's row: its head with Read, which stands its text open
-    /// below (unless an editor stands over it instead), and, where `edit`
-    /// stands, the Edit or the reason none does, beside Read. `under` is
-    /// what stands between the head and the text: a stage file's section.
-    #[allow(clippy::too_many_arguments)]
+    /// Whether a text's row stands open: its chip was pressed, or an editor
+    /// stands over it, which keeps it open.
+    fn line_text_open(&self, key: &str, editing: bool) -> bool {
+        editing || self.line_reads.contains(key)
+    }
+
+    /// One text as a chip with its open view under it. The chip is one
+    /// control: the text's kind, its first line cut to the pane and its
+    /// lines counted, with the accent edge while the row is open; a press
+    /// opens it or shuts it (`line_reads`, by the row's key). Under the chip
+    /// stands the yard's warning of the text, where it has one, open or
+    /// shut. The open view holds the path first, then the text whole, then
+    /// the Edit (or the reason none stands) and what else the text has
+    /// (`under`: a stage file's section). An editor stands where the text
+    /// would, and keeps the row open: the chip takes no press while it does.
     fn line_text_row(
         &self,
-        head: String,
-        selector: String,
-        key: String,
-        text: &str,
-        edit: Option<AnyElement>,
-        under: Option<Div>,
-        editing: bool,
+        part: LineText<'_>,
+        pane_width: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let open = self.line_reads.contains(&key) && !editing;
-        let mut row = div().flex().flex_col().gap_1().child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .debug_selector({
-                            let selector = selector.clone();
-                            move || selector.clone()
-                        })
-                        .child(head),
-                )
-                .child(
-                    small_button("Read".to_string(), palette)
-                        .id(SharedString::from(format!("{selector} read")))
-                        .debug_selector({
-                            let selector = selector.clone();
-                            move || format!("{selector} read")
-                        })
-                        .on_click(cx.listener({
-                            let key = key.clone();
-                            move |this, _, _, cx| {
-                                if !this.line_reads.remove(&key) {
-                                    this.line_reads.insert(key.clone());
-                                }
-                                cx.notify();
-                            }
-                        })),
-                )
-                .children(edit),
-        );
-        if let Some(under) = under {
-            row = row.child(under);
-        }
-        if open {
-            row = row.child(
+        let LineText {
+            kind,
+            path,
+            selector,
+            key,
+            open,
+            text,
+            warning,
+            edit,
+            under,
+            editor,
+        } = part;
+        let (first, lines) = model::line_text_glance(text);
+        let kind = shorten(&kind, LINE_CHIP_KIND_CHARS);
+        let count = counted_lines(lines);
+        // Where the pane has no room for a line worth showing the chip
+        // names its kind and its lines alone.
+        let first = match line_chip_budget(
+            pane_width,
+            rem,
+            kind.chars().count(),
+            count.chars().count(),
+            first.chars().count(),
+        ) {
+            Some(budget) => shorten(first, budget),
+            None => String::new(),
+        };
+        let toggles = editor.is_none();
+        let chip = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector({
+                let selector = selector.clone();
+                move || selector.clone()
+            })
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .min_h(px(LINE_CHIP_H))
+            .px_2()
+            .rounded_md()
+            .border_1()
+            .border_color(match open {
+                true => palette.accent,
+                false => palette.line,
+            })
+            .text_size(rems(TYPE_META))
+            .child(
                 div()
-                    .text_sm()
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || format!("{selector} text")
-                    })
-                    .child(text.to_string()),
-            );
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text)
+                    .child(kind),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(palette.faint)
+                    .child(first),
+            )
+            .child(div().flex_none().text_color(palette.faint).child(count))
+            .child(fold_chevron(open, palette.faint))
+            .when(toggles, |chip| {
+                chip.cursor_pointer()
+                    .hover(|style| style.bg(palette.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.line_reads.remove(&key) {
+                            this.line_reads.insert(key.clone());
+                        }
+                        cx.notify();
+                    }))
+            });
+        let mut row = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(chip)
+            .children(warning);
+        if open {
+            let mut path = div()
+                .debug_selector({
+                    let selector = selector.clone();
+                    move || format!("{selector} path")
+                })
+                .text_size(rems(TYPE_CODE))
+                .text_color(palette.faint)
+                .child(path);
+            if let Some(mono) = select::mono(cx) {
+                path = path.font_family(mono);
+            }
+            let mut view = div().flex().flex_col().gap_1().child(path);
+            // The text whole, but for the line break that ends it, which
+            // would stand as a blank line before what follows.
+            let shown = text.trim_end_matches(['\r', '\n']);
+            match editor {
+                Some(editor) => view = view.child(editor),
+                None if !shown.is_empty() => {
+                    view = view.child(
+                        div()
+                            .text_sm()
+                            .debug_selector({
+                                let selector = selector.clone();
+                                move || format!("{selector} text")
+                            })
+                            .child(shown.to_string()),
+                    )
+                }
+                None => {}
+            }
+            // The Edit stands in a row of its own: a button as a column's
+            // child would take the pane's whole width.
+            let edit = edit.map(|edit| div().flex().flex_row().flex_wrap().child(edit));
+            row = row.child(view.children(edit).children(under));
         }
         row
     }
+}
+
+/// One text of the Line window as `line_text_row` draws it: a stage file or
+/// a prompt, and what stands round it.
+struct LineText<'a> {
+    /// What the chip calls the text: `Stage file`, `Prompt · builders`.
+    kind: String,
+    /// Where the text was read from, which the open view says first.
+    path: String,
+    /// Where a test finds the chip; the open view's parts are found after it.
+    selector: String,
+    /// The row's place in `line_reads`, where a press on the chip keeps it.
+    key: String,
+    /// Whether the row stands open (`Footplate::line_text_open`).
+    open: bool,
+    text: &'a str,
+    /// The yard's warning of the text, which stands under the chip whether
+    /// the row is open or shut.
+    warning: Option<AnyElement>,
+    /// The Edit, or the reason none stands, in the open view.
+    edit: Option<AnyElement>,
+    /// What else the open view holds, under the Edit: a stage file's section.
+    under: Option<Div>,
+    /// The editor over the text, which stands where the text would.
+    editor: Option<Div>,
 }
 
 #[cfg(debug_assertions)]
@@ -2255,7 +2441,12 @@ impl Footplate {
     /// shots stand on a store flow: `line-stage-copied` as a copy this window
     /// made leaves its top line, `line-stage-drift` at the stage whose file
     /// was edited since, and `line-stage-drift-flow` at the one whose file
-    /// was not, which says the flow differs. Once; a debug build's alone.
+    /// was not, which says the flow differs; those, and the copy shots, stand
+    /// with the stage file's chip pressed open, since the open view is where
+    /// the line and the Edit are. `line-chips` stands on the first stage of
+    /// the depot's flow with its chips shut, the yard's warning of the stage
+    /// file under its own, and `line-chip-open` with the stage file's and the
+    /// builders' prompt's pressed open. Once; a debug build's alone.
     pub(crate) fn shot_line_window(&mut self, cx: &mut Context<Self>) {
         let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
         if !matches!(
@@ -2272,6 +2463,8 @@ impl Footplate {
                 | "line-stage-copied"
                 | "line-stage-drift"
                 | "line-stage-drift-flow"
+                | "line-chips"
+                | "line-chip-open"
                 | "build-agent"
                 | "build-agent-edit"
                 | "build-command"
@@ -2312,6 +2505,24 @@ impl Footplate {
             });
         })
         .detach();
+    }
+
+    /// Presses open, as a person would, the stage file's chip of `stage` in
+    /// yardr's flow `flow`, and the prompt's of `group` in it where one is
+    /// named.
+    fn shot_open_chips(&mut self, flow: &str, stage: &str, group: Option<&str>) {
+        let keys: Vec<String> = self
+            .model
+            .as_ref()
+            .and_then(|m| m.line_read_for("yardr"))
+            .and_then(|line| line.flows.iter().find(|read| read.name == flow))
+            .map(|read| {
+                let mut keys = vec![stage_file_key(read, stage)];
+                keys.extend(group.map(|group| prompt_key(read, stage, group)));
+                keys
+            })
+            .unwrap_or_default();
+        self.line_reads.extend(keys);
     }
 
     fn shot_line_edit(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2437,6 +2648,7 @@ impl Footplate {
                 if let Some((flow_at, at, file, key)) = found {
                     self.line_flow = key.clone();
                     self.line_stage = "new".to_string();
+                    self.shot_open_chips("repo", "new", None);
                     if shot == "line-stage-copying" {
                         self.ask_copy_flow(flow_at, key, true, window, cx);
                     }
@@ -2479,6 +2691,20 @@ impl Footplate {
                     _ => "new",
                 }
                 .to_string();
+                self.shot_open_chips("default", &self.line_stage.clone(), None);
+                self.decision.scroll_to_bottom();
+                cx.notify();
+                return;
+            }
+            "line-chips" | "line-chip-open" => {
+                // The depot's one flow at its first stage, whose texts stand
+                // as chips: the stage file's under its warning, the groups'
+                // prompts and the crew's. The open shot has the stage file's
+                // and the builders' prompt's pressed open.
+                self.line_stage = "new".to_string();
+                if shot == "line-chip-open" {
+                    self.shot_open_chips("default", "new", Some("builders"));
+                }
                 self.decision.scroll_to_bottom();
                 cx.notify();
                 return;

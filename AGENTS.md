@@ -225,14 +225,21 @@ The window, its state and the yard:
     come from), the stage track in the flow map's words, warnings for beads stranded
     outside a flow, the stage detail with its
     Rule line, chain, Other rules and next stages, its stage file and
-    prompts each behind Read (Edit on a prompt the read answers
-    carriable, group and crew alike, and on that answer alone; the
-    read's reason where it says a card cannot) and a stage file behind
-    Read with its own section (`src/window/stagefile.rs`'s), and the
-    crew prompts below, over the `Line` call, read when the
+    prompts each a chip (`line_text_row`: the kind, the text's first line
+    cut to the pane by `metrics.rs`'s `line_chip_budget`, its lines counted,
+    the accent edge while open, kept in `line_reads` by the row's key), whose
+    press opens the path and the text whole in place with, after them, an
+    Edit on a prompt the read answers carriable, group and crew alike, and
+    on that answer alone, or the read's reason where it says a card cannot,
+    and a stage file's own section (`src/window/stagefile.rs`'s, in two
+    halves: the yard's warning stays under the chip, shut or open, and the
+    rest is the open view's); an editor stands where the text was and keeps
+    the chip open. The chips are shut by opening the window or changing its
+    depot (`Footplate::select`) and stand through a read made again after a
+    save. The crew prompts stand below, over the `Line` call, read when the
     window opens or its depot changes. Its one write by mail is the prompt
-    editor: Edit opens an `input::Line::editor` under the prompt's row
-    over the text that stands, and Send mails the yardmaster one `Mail`
+    editor: Edit opens an `input::Line::editor` where the prompt's text
+    stood, over the text that stands, and Send mails the yardmaster one `Mail`
     (the depot, the group or crew member, the prompt file and digest
     as read, then the proposed text whole: `model::line_edit_mail`);
     the row then says the card will stand in Decide, shows the
@@ -372,7 +379,9 @@ The window, its state and the yard:
     knows (`editable`): the yard's warning of a broken `## Ask` in warn,
     where the yard says a store flow differs from the repository's a line
     saying so in the accent text (`model::line_drift_words`), and the
-    controls that follow (Edit or Add stage file, Restore prior text…). Where
+    controls that follow (Edit or Add stage file, Restore prior text…); the
+    section is `stage_file_source` whole, and the Line window's chip takes it
+    as `stage_file_halves`. Where
     the flow's stage files come from is said once, on the flow's top line
     (`flow_source_line`, over `model::line_source`), which the Line window
     draws under its flow picker and Build in its head: a repository flow's

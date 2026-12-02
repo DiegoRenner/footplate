@@ -573,13 +573,27 @@ Other rules with each further rule's id, scope, filters and first
 group, its next stages, and the open beads in the stage. An exec
 stage shows its `cmd` whole; a manual stage shows its members; a
 terminal stage says entering it closes the bead. The stage file and
-each herdr group's prompt stand behind Read, and the crew's prompts
-stand below the flows the same way. A stage file's section says where
-its text comes from and offers the edit that follows from it
-([Editing a stage file](#editing-a-stage-file)); the context drawer's
-Stage tab draws the same section. A group with no prompt says so on the stage,
+each herdr group's prompt stand as a chip, and the crew's prompts
+stand below the flows the same way. A chip is one small control: the
+kind of the text (`Stage file`, `Prompt · builders`), its first line cut
+to one line with an ellipsis (left out where the pane has no room for a
+line worth showing), and how many lines it has in quiet words
+(`11 lines`), with a chevron at its end. A press opens it in place, the
+accent on its edge: the path the text was read from, as a quiet first
+line, then the text whole, then its Edit (a prompt no card can carry has
+the read's reason in Edit's place) and, on a stage file, the rest of its
+section, which offers the edit that follows from its flow's source
+([Editing a stage file](#editing-a-stage-file)). A second press shuts it,
+and shut, nothing of the text stands but the chip, apart from the yard's
+warning of a stage file's broken `## Ask`, which stands in red under its
+chip, shut or open. A stage with no stage file says `Stage file · none`,
+with Add stage file beside it, and has no chip. The context drawer's Stage
+tab draws the same section whole, under its own head. A group with no
+prompt says so on the stage,
 whether a script, people or another yard serves it or the group's config
-names none. It reads through `Line` when the window opens or
+names none. The chips are shut when the window opens or its depot
+changes, and stand as they are while the line is read again, so that the
+row a save was made in still says what the save left. It reads through `Line` when the window opens or
 its depot changes, and at no other time but the two writes of its own
 (a stage file saved, a repository flow copied), which read it again once
 the yard has answered: the window says to reopen it after a prompt's edit
@@ -592,13 +606,15 @@ than the Line window, and the window is not offered again.
 A group's prompt and a crew member's have an Edit where the `Line` read
 answers that a card can carry the prompt. That answer decides, not where
 the prompt's file stands. Where the read says a card cannot carry it, the
-read's reason stands in Edit's place, beside Read. The reasons are a text
+read's reason stands in Edit's place, in the chip's open view. The reasons are a text
 longer than a card shows, a text a card does not show as written, and a
 depot's own relative role file. A prompt file the yard wrote is named by
 its digest, and a row says the digest by its first twelve digits.
 
-Edit opens an editor under the prompt's row, over the text that stands,
-with the focus in it. Enter breaks a line there, as shift+Enter does, and
+Edit, in the chip's open view, opens an editor where the text stood, over
+the text that stands, with the focus in it. The editor keeps the chip open
+and takes its place after the path, and Edit gives way to it. Enter breaks
+a line there, as shift+Enter does, and
 sends nothing. Send is the button, and it is held while the text is blank
 or is what stands. Esc leaves the field and keeps the text. Cancel drops
 it. One editor stands at a time. Edit elsewhere, while the open editor
@@ -646,13 +662,15 @@ stands at a time, and it goes when the yard is switched.
 ### Editing a stage file
 
 A stage file is the text a session in the stage reads when it starts. Every
-stage file has an Edit, in the Line window's stage detail, in the context
-drawer's Stage tab and in Build's panel (Add stage file where the stage has
-none), and the edit saves in place: no mail, no card and no yardmaster
-between. A file of a flow whose source this window does not know has none.
-Where a flow's stage files come from is said once, at the top of the flow
-(below), and not under each stage. The Line window's stage detail and the
-drawer's Stage tab draw the same section under the file's head:
+stage file has an Edit, in the open view of its chip in the Line window's stage
+detail, in the context drawer's Stage tab and in Build's panel (Add stage file
+where the stage has none), and the edit saves in place: no mail, no card and no
+yardmaster between. A file of a flow whose source this window does not know has
+none. Where a flow's stage files come from is said once, at the top of the flow
+(below), and not under each stage. The Line window's chip and the drawer's
+Stage tab draw the same section under the file's head, the Line window in two
+halves, the warning under the chip, shut or open, and the rest in the open
+view:
 
 - the yard's warning, in red, where the file's `## Ask` is broken. The
   yard saves such a file all the same, and says so on every read until

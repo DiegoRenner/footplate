@@ -24,7 +24,7 @@ use gpui::{
 
 use super::Footplate;
 use super::ask::card_button;
-use super::line::sendable;
+use super::line::{remap_flow_text_reads, sendable};
 use super::ui::{field, small_button};
 use crate::api::{CopiedFlows, Error, LineFlow, LineStage, LineStageFile};
 use crate::input;
@@ -1027,6 +1027,33 @@ impl Footplate {
                     && ((edit.flow == at.flow && edit.flow_type == at.flow_type)
                         || self.stage_copies_first(edit))
             });
+        // A copy changes the flow identity in every chip key. Carry open
+        // texts onto the store flows, including the editor's row, so a
+        // successful save leaves its result visible after the editor closes.
+        let text_reads = self
+            .model
+            .as_ref()
+            .and_then(|model| model.line_read_for(&at.depot))
+            .map(|line| {
+                line.flows
+                    .iter()
+                    .filter(|flow| model::line_stage_source(flow).copies_first())
+                    .filter_map(|from| {
+                        let made = copied
+                            .flows
+                            .iter()
+                            .find(|made| made.flow_type == from.flow_type)?;
+                        let mut to = from.clone();
+                        to.name = made.flow.clone();
+                        to.source = "store".to_string();
+                        Some((from.clone(), to))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for (from, to) in text_reads {
+            remap_flow_text_reads(&mut self.line_reads, &from, &to);
+        }
         for made in &copied.flows {
             let held = FlowCopied {
                 depot: at.depot.clone(),
@@ -1134,18 +1161,19 @@ impl Footplate {
         .child(words)
     }
 
-    /// What a stage's file section says and offers: the yard's warning of its
-    /// `## Ask`, where it has one, in warn; where the yard says the store
-    /// flow differs from the repository's, a line saying so; the controls —
-    /// Edit, or Add stage file where none stands, on every flow whose source
-    /// the window knows (a repository's too: its first save copies the
-    /// depot's flows, which the review says), and Restore prior text… where
-    /// the yard kept the text before the last save; and what the last save
-    /// left. Where the flow's stage files come from is not said here: it is
-    /// said once, on the flow's top line (`flow_source_line`). `selector` is
-    /// where the section's parts are found, and `drawer` the text size of the
-    /// surface it stands on. The Line window and the context drawer draw it
-    /// alike, each over its own head and text.
+    /// What a stage's file section says and offers, whole: the yard's warning
+    /// of its `## Ask`, where it has one, in warn; where the yard says the
+    /// store flow differs from the repository's, a line saying so; the
+    /// controls — Edit, or Add stage file where none stands, on every flow
+    /// whose source the window knows (a repository's too: its first save
+    /// copies the depot's flows, which the review says), and Restore prior
+    /// text… where the yard kept the text before the last save; and what the
+    /// last save left. Where the flow's stage files come from is not said
+    /// here: it is said once, on the flow's top line (`flow_source_line`).
+    /// `selector` is where the section's parts are found, and `drawer` the
+    /// text size of the surface it stands on. The context drawer and Build
+    /// draw it whole, each over its own head and text; the Line window draws
+    /// it in two halves (`stage_file_halves`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn stage_file_source(
         &self,
@@ -1157,19 +1185,67 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let (warning, rest) =
+            self.stage_file_parts(at, flow, stage, selector, drawer, true, palette, cx);
+        let section: Vec<AnyElement> = warning.into_iter().chain(rest).collect();
+        (!section.is_empty()).then(|| div().flex().flex_col().gap_1().children(section))
+    }
+
+    /// The same section in two halves, for a text that stands as a chip
+    /// (`line_text_row`): the yard's warning of its `## Ask`, which stands
+    /// under the chip whether the chip is open or shut, and the rest (the
+    /// difference, the controls, what the last save left), which stands in
+    /// the open view alone. `open` is whether the rest is drawn: where the
+    /// last save's own line says the warning and stands in view, the warning
+    /// is not said twice, and shut, where that line is not drawn, it is.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn stage_file_halves(
+        &self,
+        at: &StageAt,
+        flow: &LineFlow,
+        stage: &LineStage,
+        selector: &str,
+        open: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, Option<Div>) {
+        let (warning, rest) =
+            self.stage_file_parts(at, flow, stage, selector, false, open, palette, cx);
+        (
+            warning,
+            (!rest.is_empty()).then(|| div().flex().flex_col().gap_1().children(rest)),
+        )
+    }
+
+    /// The section's parts: the warning, which has its place first, and the
+    /// rest in the order they stand. Where `open` is false the rest is left
+    /// out, and with it the line of a save, which could have said the
+    /// warning in its stead.
+    #[allow(clippy::too_many_arguments)]
+    fn stage_file_parts(
+        &self,
+        at: &StageAt,
+        flow: &LineFlow,
+        stage: &LineStage,
+        selector: &str,
+        drawer: bool,
+        open: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, Vec<AnyElement>) {
         let source = model::line_stage_source(flow);
         let file = stage.stage_file.as_ref();
         let saved = self.stage_saved.as_ref().filter(|saved| {
             saved.at == *at && file.is_some_and(|file| file.digest == saved.digest)
         });
-        let mut section: Vec<AnyElement> = Vec::new();
         // The warning right under the head, unless the line of the save
-        // that was just made says it already.
+        // that was just made says it already, and stands where it is read.
+        let mut warning = None;
         if let Some(file) = file
             && !file.warning.is_empty()
-            && !saved.is_some_and(|saved| saved.warning == file.warning)
+            && !(open && saved.is_some_and(|saved| saved.warning == file.warning))
         {
-            section.push(
+            warning = Some(
                 Self::stage_words(
                     file.warning.clone(),
                     format!("{selector} warning"),
@@ -1179,6 +1255,10 @@ impl Footplate {
                 .into_any_element(),
             );
         }
+        if !open {
+            return (warning, Vec::new());
+        }
+        let mut section: Vec<AnyElement> = Vec::new();
         // In the accent text and not in warn: a difference is no error, and
         // the line offers nothing to do about it here.
         if let Some(words) = model::line_drift_words(flow, stage) {
@@ -1249,7 +1329,7 @@ impl Footplate {
                 .into_any_element(),
             );
         }
-        (!section.is_empty()).then(|| div().flex().flex_col().gap_1().children(section))
+        (warning, section)
     }
 
     /// The top line of a flow: where its stage files come from, in a few

@@ -11269,17 +11269,30 @@ pub fn line_flow_dir_words(flow: &LineFlow, dir: &str) -> String {
     format!("{name} ({} {})", source_words(&flow.source), dir)
 }
 
-/// One prompt's head in the Line window: its path with its source
-/// beside it where the read named one.
-pub fn line_prompt_head(prompt: &crate::api::LinePrompt) -> String {
+/// Where one prompt was read from, as the Line window's open view says it
+/// first: its path with its source beside it where the read named one.
+pub fn line_prompt_path(prompt: &crate::api::LinePrompt) -> String {
     match prompt.source.is_empty() {
-        true => format!("Prompt · {}", line_path_words(&prompt.path)),
+        true => line_path_words(&prompt.path),
         false => format!(
-            "Prompt · {} ({})",
+            "{} ({})",
             line_path_words(&prompt.path),
             source_words(&prompt.source)
         ),
     }
+}
+
+/// What a text's chip in the Line window says of it: its first line with
+/// anything on it, trimmed (a heading's or a list's marks stay, as written),
+/// and how many lines it has in all, counted as a file line of the context
+/// drawer counts them. A text with nothing on it has no first line.
+pub fn line_text_glance(text: &str) -> (&str, usize) {
+    let first = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    (first, text.lines().count())
 }
 
 /// A flow's picker identity: its type, name, source and directory keep
@@ -22542,28 +22555,40 @@ mod tests {
             "default (line starter)"
         );
         assert_eq!(
-            line_prompt_head(&LinePrompt {
+            line_prompt_path(&LinePrompt {
                 path: "roles/builder.md".into(),
                 source: "pack starter".into(),
                 ..Default::default()
             }),
-            "Prompt · roles/builder.md (line starter)"
+            "roles/builder.md (line starter)"
         );
         assert_eq!(
-            line_prompt_head(&LinePrompt {
+            line_prompt_path(&LinePrompt {
                 path: "roles/builder.md".into(),
                 source: "home".into(),
                 ..Default::default()
             }),
-            "Prompt · roles/builder.md (home)"
+            "roles/builder.md (home)"
         );
         assert_eq!(
-            line_prompt_head(&LinePrompt {
+            line_prompt_path(&LinePrompt {
                 path: "roles/builder.md".into(),
                 ..Default::default()
             }),
-            "Prompt · roles/builder.md"
+            "roles/builder.md"
         );
+        // A text's chip names its first line with anything on it, trimmed
+        // and otherwise as written, and counts the lines as the drawer's
+        // file lines do: a blank line first, a heading's marks, no newline
+        // at the end, and nothing at all.
+        assert_eq!(line_text_glance("Start here.\n"), ("Start here.", 1));
+        assert_eq!(
+            line_text_glance("\n  \n  # Review it\n\nthen test"),
+            ("# Review it", 5)
+        );
+        assert_eq!(line_text_glance("one\ntwo\n\n"), ("one", 3));
+        assert_eq!(line_text_glance(" \n"), ("", 1));
+        assert_eq!(line_text_glance(""), ("", 0));
         assert_eq!(
             line_flow_words(&LineFlow {
                 name: "default".into(),

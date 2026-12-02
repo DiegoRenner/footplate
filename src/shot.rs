@@ -267,6 +267,8 @@ pub const STATES: &[&str] = &[
     "line-stage-drift",
     "line-stage-drift-flow",
     "line-stage-drift-drawer",
+    "line-chips",
+    "line-chip-open",
     "old-lines",
     "grants",
     "pairing",
@@ -1835,7 +1837,7 @@ fn populate(yard: &Yard, state: &str) {
         // The line the Line window reads: yardr's flows named by
         // their source — a store flow, a pack's, a repository's and
         // a directory's — with an exec stage's cmd whole, a prompt
-        // behind Read and a labelled yard-wide rule under Other rules.
+        // as a chip and a labelled yard-wide rule under Other rules.
         // The editor's shot and the hand-off's read the same line: the
         // builders' prompt is a file the yard wrote, named by its digest.
         // The pack's flow has three stages, so that its middle one has
@@ -1936,6 +1938,12 @@ fn populate(yard: &Yard, state: &str) {
                 "yardr",
                 &line_drift(state != "line-stage-copied"),
             );
+        }
+        // The chip shots read yardr's default flow at its first stage: a
+        // stage file the yard warns of, two prompts and the crew's, each a
+        // text of several lines, which the Line window shows as chips.
+        if matches!(state, "line-chips" | "line-chip-open") {
+            yard.answer_for("Line", "depot", "yardr", &line_chips());
         }
         // The Build shots read yardr's line: its default flow, drawn as
         // the track, and two more of the flows the timetable lists, which
@@ -2087,6 +2095,8 @@ fn populate(yard: &Yard, state: &str) {
         | "line-stage-drift"
         | "line-stage-drift-flow"
         | "line-stage-drift-drawer"
+        | "line-chips"
+        | "line-chip-open"
         | "old-lines"
         | "switcher"
         | "switcher-shut"
@@ -4825,6 +4835,48 @@ fn line_drift(edited: bool) -> String {
     json!({"result": {"depot": "yardr", "kind": "git", "flows": [flow], "crew": []}}).to_string()
 }
 
+/// The Line the chip shots read: yardr's default flow, whose first stage has
+/// a stage file of eleven lines with an empty `## Ask`, which the yard warns
+/// of, and a chain of two groups: the builders', a prompt a card can carry
+/// whose first line is longer than a chip holds, and the reviewers', one no
+/// card can carry. The crew's yardmaster has a prompt of three lines. A chip
+/// shows each text's first line and its lines counted; shut, only the
+/// warning stands under the stage file's, and open, the path, the text whole
+/// and its Edit or the reason none stands.
+fn line_chips() -> String {
+    let stage_file = "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit;\n- a note on the bead says what changed and what was verified.\n\nOutcomes: `done` → review · `question` → decide\n\n## Ask\n";
+    let builders = "You implement one bead, in its own worktree on a branch named for it, and hand it on once the depot's test command passes.\n\n1. Read the bead first: its goal, its notes and its edges.\n2. Write a plan note before you start.\n3. Run the depot's test command before you hand on.\n4. Commit as you go, each piece that builds.\n";
+    let reviewers = "You review the finished bead against its goal.\nWhat you can fix, fix; send nothing back for a typo.\n";
+    let builders_path = "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md";
+    json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+        {"name": "default", "type": "", "source": "store", "stages": [
+            {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
+             "route": {"id": "r-1", "scope": "this depot's own",
+               "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+               "chain": [
+                 {"name": "builders", "runner": "herdr", "kind": "claude", "model": "opus",
+                  "prompt": {"path": builders_path, "source": "file", "found": builders_path,
+                             "text": builders, "digest": crate::fake::digest(builders),
+                             "carriable": true}},
+                 {"name": "reviewers", "when": "Weekly<80", "runner": "herdr", "kind": "codex",
+                  "prompt": {"path": "/home/jo/.yardr/roles/reviewers.md", "source": "file",
+                             "found": "/home/jo/.yardr/roles/reviewers.md", "text": reviewers,
+                             "carriable": false,
+                             "why": "it does not stand as a regular file under the yard's home"}}],
+               "limit": 3},
+             "other_routes": [], "open": 1,
+             "stage_file": {"path": "/home/jo/.yardr/flows/default/new.md",
+               "text": stage_file, "digest": crate::fake::digest(stage_file),
+               "warning": "/home/jo/.yardr/flows/default/new.md: the ## Ask section is empty"}},
+            {"stage": "review", "next": ["merged"], "terminal": false, "other_routes": [], "open": 0},
+            {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]}],
+      "crew": [{"name": "yardmaster", "prompt": {"path": "/home/jo/.yardr/roles/yardmaster.md",
+                  "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
+                  "text": "You are the yardmaster: you shape the yard's work and file its cards.\n\nTalk with the person in their own words.\n",
+                  "carriable": true}}]}})
+    .to_string()
+}
+
 fn flows_frame() -> String {
     json!({"result": {
         "travelling": 1,
@@ -7214,6 +7266,29 @@ mod tests {
                         64,
                         "{state}"
                     );
+                }
+                "line-chips" | "line-chip-open" => {
+                    // The line the chips are of: the first stage's file
+                    // with the warning the yard sends, the builders' prompt
+                    // a card can carry and a first line a chip cuts, the
+                    // reviewers' that none can, and the crew's.
+                    let line = yard.client().line("yardr").unwrap();
+                    let stage = &line.flows[0].stages[0];
+                    let file = stage.stage_file.as_ref().unwrap();
+                    assert!(
+                        file.warning.ends_with("the ## Ask section is empty"),
+                        "{state}"
+                    );
+                    assert_eq!(crate::model::line_text_glance(&file.text).1, 11, "{state}");
+                    let chain = &stage.route.as_ref().unwrap().chain;
+                    let builders = chain[0].prompt.as_ref().unwrap();
+                    assert!(builders.carriable, "{state}");
+                    let (first, lines) = crate::model::line_text_glance(&builders.text);
+                    assert_eq!((lines, first.chars().count() > 100), (6, true), "{state}");
+                    let reviewers = chain[1].prompt.as_ref().unwrap();
+                    assert!(!reviewers.carriable && !reviewers.why.is_empty(), "{state}");
+                    let crew = line.crew[0].prompt.as_ref().unwrap();
+                    assert_eq!(crate::model::line_text_glance(&crew.text).1, 3, "{state}");
                 }
                 _ => unreachable!("a state with no coverage: {state}"),
             }

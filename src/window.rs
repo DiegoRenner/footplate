@@ -16973,7 +16973,7 @@ yardr.dev
 
     /// The Line window: opened from a depot's line, it names each
     /// flow by its source, shows an exec stage's cmd whole, a
-    /// prompt's text behind Read and a labelled second rule under
+    /// prompt's text behind its chip and a labelled second rule under
     /// Other rules, and makes no write call.
     #[gpui::test]
     fn the_line_window_names_flows_by_source_and_writes_nothing(cx: &mut TestAppContext) {
@@ -17062,7 +17062,9 @@ yardr.dev
               "crew": []}}"#,
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+        // Tall enough for the crew's chips, which stand below the stage's
+        // open views, to take a press.
+        cx.simulate_resize(gpui::size(px(1280.), px(2400.)));
         to_timetable(&view, cx);
         view.update_in(cx, |v, window, cx| {
             v.select(Selected::Line("yardr".into()), window, cx)
@@ -17095,7 +17097,9 @@ yardr.dev
             "line next new",
             "line stagefile new",
             "line prompt new builders",
-            "line prompt new builders edit",
+            "line prompt new lengthy",
+            "line crew prompt yardmaster",
+            "line crew prompt reader",
             "line crew yardmaster",
         ] {
             assert!(drawn(cx, selector), "{selector}");
@@ -17122,40 +17126,55 @@ yardr.dev
                 "r-2 · yard-wide · type task · labels eyes · priority P0-P1 · for any originator"
             );
         });
-        // The stage file and the prompt stand behind Read. A store flow's
+        // The stage file and the prompt stand as chips, and shut they hold
+        // nothing of their own: no path, no text and no Edit, which stand in
+        // the open view. A press opens a chip and a second press shuts it
+        // (the window keeps the chips open as `line_reads`). A store flow's
         // stage file has an Edit of its own (stagefile.rs): it is the
         // yard's copy, and no reason is given for an edit that is not
         // offered. The flow's top line says where its stage files come
         // from, once, and no stage says it again.
-        assert!(!drawn(cx, "line stagefile new text"));
-        assert!(!drawn(cx, "line prompt new builders text"));
-        click_on(cx, "line stagefile new read");
-        click_on(cx, "line prompt new builders read");
+        let opened = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.line_reads.len())
+        };
+        for part in ["text", "path", "edit"] {
+            assert!(!drawn(cx, &format!("line stagefile new {part}")), "{part}");
+            assert!(
+                !drawn(cx, &format!("line prompt new builders {part}")),
+                "{part}"
+            );
+        }
+        assert_eq!(opened(&view, cx), 0);
+        click_on(cx, "line stagefile new");
+        click_on(cx, "line prompt new builders");
         cx.run_until_parked();
-        assert!(drawn(cx, "line stagefile new text"));
-        assert!(drawn(cx, "line prompt new builders text"));
+        assert_eq!(opened(&view, cx), 2);
+        for part in ["text", "path", "edit"] {
+            assert!(drawn(cx, &format!("line stagefile new {part}")), "{part}");
+            assert!(
+                drawn(cx, &format!("line prompt new builders {part}")),
+                "{part}"
+            );
+        }
+        click_on(cx, "line prompt new builders");
+        assert_eq!(opened(&view, cx), 1);
+        click_on(cx, "line prompt new builders");
+        assert_eq!(opened(&view, cx), 2);
         assert!(drawn(cx, "line source words"));
         assert!(!drawn(cx, "line stagefile new source"));
-        assert!(drawn(cx, "line stagefile new edit"));
         assert!(!drawn(cx, "line stagefile new add"));
         assert!(!drawn(cx, "line stagefile new copy"));
         assert!(!drawn(cx, "line stagefile new edit why"));
         // Edit stands only where the read answers a prompt carriable,
         // group and crew alike, and on nothing else: a prompt a card
         // cannot carry (for its length, its text, or being a depot's own
-        // relative file) shows Read and the read's reason where Edit would
-        // stand, and a group with no prompt says so on the stage.
-        for selector in [
-            "line prompt new builders edit",
-            "line crew prompt yardmaster edit",
-        ] {
-            assert!(drawn(cx, selector), "{selector}");
-        }
+        // relative file) shows the read's reason where Edit would stand,
+        // and a group with no prompt says so on the stage. Each stands in
+        // its chip's open view.
+        click_on(cx, "line crew prompt yardmaster");
+        assert!(drawn(cx, "line crew prompt yardmaster edit"));
         for group in ["lengthy", "texty", "relative"] {
-            assert!(
-                drawn(cx, &format!("line prompt new {group} read")),
-                "{group}"
-            );
+            click_on(cx, &format!("line prompt new {group}"));
             assert!(
                 drawn(cx, &format!("line prompt new {group} edit why")),
                 "{group}"
@@ -17165,6 +17184,7 @@ yardr.dev
                 "{group}"
             );
         }
+        click_on(cx, "line crew prompt reader");
         assert!(drawn(cx, "line crew prompt reader edit why"));
         assert!(!drawn(cx, "line crew prompt reader edit"));
         assert!(drawn(cx, "line prompt new bare none"));
@@ -17232,7 +17252,7 @@ yardr.dev
             vec![json!({"depot": "yardr"}), json!({"depot": "notes"})]
         );
         // Returning to the other depot re-reads it, and its texts are
-        // folded again until Read is pressed in this open.
+        // folded again until their chips are pressed in this open.
         click_on(cx, "line depot yardr");
         wait(cx, "the reopened yardr line", |cx| {
             view.read_with(cx, |v, _| {
@@ -17249,6 +17269,13 @@ yardr.dev
                 json!({"depot": "yardr"})
             ]
         );
+        view.read_with(cx, |v, _| assert!(v.line_reads.is_empty()));
+        // A yard that is left takes its open chips with it.
+        view.update(cx, |v, cx| {
+            v.line_reads
+                .insert("stagefile::default:store:new".to_string());
+            v.leave_yard("elsewhere", true, cx);
+        });
         view.read_with(cx, |v, _| assert!(v.line_reads.is_empty()));
         assert!(
             yard.calls().iter().all(|call| matches!(
@@ -17343,13 +17370,21 @@ yardr.dev
             })
         };
 
-        // Edit stands on the group's prompt and on the crew member's, and
-        // opens the editor over the text that stands. Send is held while
-        // nothing is changed, and the words say before it what it does.
+        // Edit stands on the group's prompt and on the crew member's, each
+        // in its chip's open view, and opens the editor over the text that
+        // stands, where the text was. Send is held while nothing is
+        // changed, and the words say before it what it does. The editor
+        // keeps its row open, and the chip takes no press while it stands.
+        click_on(cx, "line prompt new builders");
+        click_on(cx, "line crew prompt yardmaster");
         assert!(drawn(cx, "line crew prompt yardmaster edit"));
         click_on(cx, "line prompt new builders edit");
         assert!(drawn(cx, "line prompt new builders editor"));
         assert!(drawn(cx, "line prompt new builders editor words"));
+        let kept = view.read_with(cx, |v, _| v.line_reads.clone());
+        assert_eq!(kept.len(), 2);
+        click_on(cx, "line prompt new builders");
+        assert_eq!(view.read_with(cx, |v, _| v.line_reads.clone()), kept);
         assert_eq!(typed(&view, cx).as_deref(), Some("Build the thing.\n"));
         click_on(cx, "line prompt new builders editor send");
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
@@ -17494,6 +17529,8 @@ yardr.dev
         wait(cx, "the line", |cx| {
             drawn(cx, "line crew prompt yardmaster")
         });
+        // Reading the depot it stands on again leaves the chips as they were.
+        assert_eq!(view.read_with(cx, |v, _| v.line_reads.len()), 2);
         assert_eq!(sent_now(&view, cx), model::EditNow::Waiting);
         yard.answer_for(
             "Line",
@@ -17681,18 +17718,22 @@ yardr.dev
         });
         wait(cx, "the depot's line", |cx| drawn(cx, "flow head yardr"));
         click_on(cx, "line window open yardr");
-        wait(cx, "the stage file", |cx| {
-            drawn(cx, "line stagefile new edit")
-        });
+        wait(cx, "the stage file", |cx| drawn(cx, "line stagefile new"));
 
         // The flow says where its stage files come from once, on its top
         // line, and no stage says it again; a store flow has no copy to
-        // offer there. The stage's file offers Edit; with no earlier text
-        // there is no Restore, and nothing is wrong with it. A stage with no
-        // file offers Add stage file, and one the yard warns of says so in
-        // its own words.
+        // offer there. The stage file is a chip, and its open view offers
+        // Edit; with no earlier text there is no Restore, and nothing is
+        // wrong with it. A stage with no file offers Add stage file, with no
+        // chip, and one the yard warns of says so in its own words under its
+        // chip, which is shut: nothing else of it stands.
         assert!(drawn(cx, "line source words"));
         assert!(!drawn(cx, "line source copy"));
+        assert!(!drawn(cx, "line stagefile new edit"));
+        click_on(cx, "line stagefile new");
+        wait(cx, "the stage file's open view", |cx| {
+            drawn(cx, "line stagefile new edit")
+        });
         assert!(!drawn(cx, "line stagefile new source"));
         assert!(!drawn(cx, "line stagefile new restore"));
         assert!(!drawn(cx, "line stagefile new warning"));
@@ -17701,10 +17742,14 @@ yardr.dev
             drawn(cx, "line stagefile merged add")
         });
         assert!(!drawn(cx, "line stagefile merged source"));
+        assert!(!drawn(cx, "line stagefile merged path"));
         click_on(cx, "line stage default review");
         wait(cx, "the warned stage", |cx| {
             drawn(cx, "line stagefile review warning")
         });
+        assert!(drawn(cx, "line stagefile review"));
+        assert!(!drawn(cx, "line stagefile review edit"));
+        assert!(!drawn(cx, "line stagefile review path"));
         click_on(cx, "line stage default new");
         wait(cx, "the first stage", |cx| {
             drawn(cx, "line stagefile new edit")
@@ -17736,8 +17781,9 @@ yardr.dev
         stage_type(&view, cx, &second);
         click_on(cx, "line stage default review");
         wait(cx, "the warned stage again", |cx| {
-            drawn(cx, "line stagefile review edit")
+            drawn(cx, "line stagefile review")
         });
+        click_on(cx, "line stagefile review");
         click_on(cx, "line stagefile review edit");
         assert_eq!(
             notice(&view, cx),
@@ -17860,6 +17906,11 @@ yardr.dev
         wait(cx, "the saved line", |cx| {
             drawn(cx, "line stagefile new saved")
         });
+        // The read made again after a save leaves the chip open: the row a
+        // save was made in still says what the save left.
+        view.read_with(cx, |v, _| {
+            assert!(v.line_reads.contains("stagefile::default:store:new"))
+        });
         view.read_with(cx, |v, _| {
             assert!(v.stage_edit.is_none());
             let line = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
@@ -17933,6 +17984,14 @@ yardr.dev
             assert_eq!(file.text, "Start here.\n## Ask\n");
             assert_eq!(file.warning, broken);
         });
+        // While the chip stands open the save's own line says the broken
+        // `## Ask`, so the yard's warning is not said twice; shut, where
+        // that line is not drawn, the warning stands under the chip. (The
+        // warning of `new` has not been drawn before this point.)
+        assert!(!drawn(cx, "line stagefile new warning"));
+        click_on(cx, "line stagefile new");
+        assert!(drawn(cx, "line stagefile new warning"));
+        click_on(cx, "line stagefile new");
         // Another edit takes the saved line away, and the warning of the
         // line stands in its place.
         click_on(cx, "line stagefile new edit");
@@ -17975,9 +18034,8 @@ yardr.dev
         });
         wait(cx, "the depot's line", |cx| drawn(cx, "flow head yardr"));
         click_on(cx, "line window open yardr");
-        wait(cx, "the stage file", |cx| {
-            drawn(cx, "line stagefile new edit")
-        });
+        wait(cx, "the stage file", |cx| drawn(cx, "line stagefile new"));
+        click_on(cx, "line stagefile new");
         click_on(cx, "line stagefile new edit");
         stage_type(&view, cx, "Start here, then test.\n");
         click_on(cx, "line stagefile new editor save");
@@ -18144,12 +18202,13 @@ yardr.dev
 
         // The flow's top line says where its stage files come from, once, and
         // offers the copy; the stage's own section says nothing of it. Its
-        // stage file has an Edit all the same, and no Add or Restore, since
-        // it has a file and no earlier text; a stage with no file offers Add
-        // stage file, whatever the flow's source.
+        // stage file has an Edit all the same, in its open view, and no Add
+        // or Restore, since it has a file and no earlier text; a stage with
+        // no file offers Add stage file, whatever the flow's source.
         assert!(drawn(cx, "line source words"));
         assert!(!drawn(cx, "line stagefile inbox source"));
         assert!(!drawn(cx, "line stagefile inbox copy"));
+        click_on(cx, "line stagefile inbox");
         assert!(drawn(cx, "line stagefile inbox edit"));
         for part in ["add", "restore"] {
             assert!(
@@ -18165,11 +18224,16 @@ yardr.dev
         // top line. An editor open over the stage while its flow is copied
         // follows it to the copy with what was typed.
         click_on(cx, "line flow task default repo@abcdef0");
-        wait(cx, "the typed flow", |cx| {
-            drawn(cx, "line stagefile todo edit")
-        });
+        wait(cx, "the typed flow", |cx| drawn(cx, "line stagefile todo"));
         assert!(!drawn(cx, "line source copy words"));
+        click_on(cx, "line stagefile todo");
         click_on(cx, "line stagefile todo edit");
+        view.read_with(cx, |v, _| {
+            assert!(
+                v.line_reads
+                    .contains("stagefile:task:default:repo@abcdef0:todo")
+            );
+        });
         stage_type(&view, cx, "Do it, twice.\n");
         click_on(cx, "line source copy");
         for part in [
@@ -18325,6 +18389,11 @@ yardr.dev
                     back: Some("yardr depot source yardr flow type/task".into()),
                 })
             );
+            assert!(
+                v.line_reads
+                    .contains("stagefile:task:default.local:store:todo"),
+                "the open stage file chip follows its flow"
+            );
             // A copy leaves no line under a stage: the top line says it.
             assert!(v.stage_saved.is_none());
         });
@@ -18366,6 +18435,20 @@ yardr.dev
             json!({"flow": "default.local", "stage": "todo", "text": "Do it, twice.\n",
                 "expect_digest": crate::fake::digest("Do it.\n"), "actor": "jo", "weighed": true})
         );
+        wait(cx, "the saved text in the open chip", |cx| {
+            view.read_with(cx, |v, _| {
+                v.stage_saved
+                    .as_ref()
+                    .is_some_and(|saved| saved.at.flow == "default.local")
+            })
+        });
+        assert!(drawn(cx, "line stagefile todo saved"));
+        view.read_with(cx, |v, _| {
+            assert!(
+                v.line_reads
+                    .contains("stagefile:task:default.local:store:todo")
+            );
+        });
         assert_eq!(yard.asked("CopyRepoFlows").len(), 2);
     }
 
@@ -18410,9 +18493,8 @@ yardr.dev
         click_on(cx, "line window open yardr");
         wait(cx, "the line", |cx| drawn(cx, "line source copy"));
         click_on(cx, "line flow task default repo@abcdef0");
-        wait(cx, "the typed flow", |cx| {
-            drawn(cx, "line stagefile todo edit")
-        });
+        wait(cx, "the typed flow", |cx| drawn(cx, "line stagefile todo"));
+        click_on(cx, "line stagefile todo");
         click_on(cx, "line stagefile todo edit");
         let (first, typed) = ("Do it.\n", "Do it, then check it.\n");
         stage_type(&view, cx, typed);
@@ -18887,17 +18969,28 @@ yardr.dev
         to_timetable(&view, cx);
 
         // The Line window, a stage at a time: the one whose file differs
-        // and the one that stands in a flow that differs.
+        // and the one that stands in a flow that differs, each said in the
+        // open view of its stage file's chip and not under the shut one.
         view.update_in(cx, |v, window, cx| {
             v.select(Selected::Line("yardr".into()), window, cx)
         });
         wait(cx, "the depot's line", |cx| drawn(cx, "flow head yardr"));
         click_on(cx, "line window open yardr");
+        wait(cx, "the first stage's chip", |cx| {
+            drawn(cx, "line stagefile new")
+        });
+        assert!(!drawn(cx, "line stagefile new drift"));
+        click_on(cx, "line stagefile new");
         wait(cx, "the first stage's line", |cx| {
             drawn(cx, "line stagefile new drift")
         });
         assert!(drawn(cx, "line source words"));
         click_on(cx, "line stage default review");
+        wait(cx, "the second stage's chip", |cx| {
+            drawn(cx, "line stagefile review")
+        });
+        assert!(!drawn(cx, "line stagefile review drift"));
+        click_on(cx, "line stagefile review");
         wait(cx, "the second stage's line", |cx| {
             drawn(cx, "line stagefile review drift")
         });

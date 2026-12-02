@@ -500,7 +500,30 @@ before it with the note of what an edit does, and the Line window's
 editor and hand-off stand under the prompt, the foot going while the
 editor stands.
 
-The Stage tab, and the Line window's stage file under its own head, share
+A text of the Line window (a stage file, a group's prompt, a crew member's)
+stands as a chip: one control at least 28 high (`LINE_CHIP_H`), the control's
+6px radius, 8 of padding at its sides and 8 between its parts, all in the
+meta role. The kind (`Stage file`, `Prompt · builders`, cut at 32 chars) is in
+the text colour at medium weight; then the text's first line with anything on
+it in `faint`, which takes the room that is left and ends in an ellipsis
+(`line_chip_budget`, figured from the pane, with `truncate()` as the second
+net); then the lines counted in `faint`, as a file line of the drawer says
+them (`11 lines`); and the fold's chevron at the end, down while it is open.
+Its edge is a 1px `line`, and the `accent` while the text stands open, as a
+chosen lever's is; under the pointer it takes `hover`. A text with no first
+line shows none, and says `0 lines`; where the pane has no room for six chars
+of a line that has to be cut (`LINE_CHIP_FIRST_LEAST`), as at the window's
+floor, the chip says its kind and its lines alone. The press opens it in
+place: under the chip the path in the code role in `faint`, the text whole in
+the Line window's small text, without the line break that ends it, the Edit
+(or the read's reason, quiet), in a row of its own so that it keeps its width,
+and the rest of the stage file's section. The yard's warning of a stage file's broken `## Ask` stands in
+`warn` right under the chip, shut or open. An editor stands where the text was
+and keeps the chip open, which takes no press while it stands, and the Edit
+gives way to it. A stage with no stage file has `Stage file · none` and Add
+stage file, and no chip.
+
+The Stage tab, and the Line window's stage file in its chip's open view, share
 one section for what can be done with the text (`stagefile.rs`). Each line
 is quiet in the meta role (the Line window's small text) except two. The
 yard's warning of a broken `## Ask` stands first, right under the file line,
