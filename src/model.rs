@@ -12789,7 +12789,7 @@ pub fn line_prompt_moved(was: &LinePrompt, now: &LinePrompt) -> bool {
 pub const STAGE_FILE_NONE: &str = "none";
 
 /// Where a flow's stage files come from, which says whether this window
-/// edits them in place.
+/// offers an Edit on them and whether the first save copies the flows first.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StageSource {
     /// The yard's store: its stage files are the yard's own.
@@ -12799,8 +12799,8 @@ pub enum StageSource {
     /// only what the yard lacks.
     Pack(String),
     /// A repository's flow, the commit it was read at or `directory`:
-    /// the file is the repository's, copied into the yard's store before
-    /// its stages edit here.
+    /// the file is the repository's, and the first save copies the depot's
+    /// repository flows into the yard's store, then saves over the copy.
     Repo(String),
     /// A source this window does not know: nothing is claimed of it and
     /// nothing is offered.
@@ -12825,14 +12825,23 @@ pub fn line_stage_source(flow: &LineFlow) -> StageSource {
 }
 
 impl StageSource {
-    /// Whether the stage files edit in place: the yard's store holds them.
+    /// Whether a stage file has an Edit (an Add stage file where it has
+    /// none): every source this window knows. A repository's is saved over a
+    /// copy (`copies_first`), the others over the file the yard holds.
     pub fn editable(&self) -> bool {
-        matches!(self, StageSource::Store | StageSource::Pack(_))
+        !matches!(self, StageSource::Other)
     }
 
-    /// What a stage's file section says of where its text comes from, and
-    /// what that means for editing it; none for a source nothing is
-    /// claimed of.
+    /// Whether the first save copies the depot's repository flows into the
+    /// yard's store before it writes: the stage file is the repository's,
+    /// which the yard does not write to.
+    pub fn copies_first(&self) -> bool {
+        matches!(self, StageSource::Repo(_))
+    }
+
+    /// What the flow's top line says of where its stage files come from;
+    /// none for a source nothing is claimed of. A repository's flow names
+    /// the commit it was read at, or says `directory`.
     pub fn words(&self) -> Option<String> {
         match self {
             StageSource::Store => Some("store flow".to_string()),
@@ -12840,10 +12849,47 @@ impl StageSource {
                 "from line {pack}: you change the yard's version, applying again leaves it and writes only what the yard lacks"
             )),
             StageSource::Repo(from) => Some(format!(
-                "from repository ({from}): copy this flow into the yard before editing its stages"
+                "shared from the repository ({})",
+                from.strip_prefix("repo@").unwrap_or(from)
             )),
             StageSource::Other => None,
         }
+    }
+}
+
+/// What a flow's top line says: its words and, where this window saw the
+/// copy, the command the yard names for going back, which the window draws
+/// in the code face after the words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceLine {
+    pub words: String,
+    pub back: Option<String>,
+}
+
+/// The top line of a flow, in the Line window beside the flow picker and in
+/// Build's head with the flow's name: where its stage files come from, said
+/// once for the whole flow and not under each stage. `copied` is the yard's
+/// own command for going back (`CopiedFlow.back`) where this window just made
+/// the flow by copying the depot's repository flows, and none elsewhere: the
+/// yard's `Line` read says nothing of a copy where nothing differs, so a store
+/// flow the window did not see copied claims none, and says it stands in
+/// front of the repository's flow only where the yard says it differs.
+pub fn line_source(flow: &LineFlow, depot: &str, copied: Option<&str>) -> Option<SourceLine> {
+    let source = line_stage_source(flow);
+    let said = |words: String| SourceLine { words, back: None };
+    match (&source, copied) {
+        (StageSource::Store, Some("")) => {
+            Some(said(format!("{depot}'s flows are copied into the yard")))
+        }
+        (StageSource::Store, Some(back)) => Some(SourceLine {
+            words: format!("{depot}'s flows are copied into the yard; to go back, run"),
+            back: Some(back.to_string()),
+        }),
+        (StageSource::Store, None) if flow.differs_from_repo => Some(said(format!(
+            "{} · stands in front of the repository's flow",
+            source.words()?
+        ))),
+        _ => source.words().map(said),
     }
 }
 
@@ -21412,11 +21458,12 @@ mod tests {
         assert_eq!(line_diff_rows(&[], 2), Vec::new());
     }
 
-    /// A stage's file says where its text comes from in words of the
-    /// flow's source, and offers an edit only where the yard's store holds
-    /// it; it says too where the yard finds the store flow other than the
-    /// repository's, of the stage or of the flow; and an editor over a file
-    /// knows when the file moved under it.
+    /// A flow's top line says where its stage files come from, once, in words
+    /// of the flow's source; every source this window knows offers an Edit,
+    /// and a repository's copies the depot's flows first; a store flow says it
+    /// stands in front of the repository's only where the yard says it differs,
+    /// and says it was copied only where this window made the copy; and an
+    /// editor over a file knows when the file moved under it.
     #[test]
     fn a_stage_file_says_where_it_comes_from_and_whether_it_moved() {
         let flow = |source: &str| LineFlow {
@@ -21437,18 +21484,26 @@ mod tests {
         );
         assert_eq!(source("somewhere else"), StageSource::Other);
         assert_eq!(source(""), StageSource::Other);
-        assert_eq!(
-            [source("store"), source("pack starter")].map(|from| from.editable()),
-            [true, true]
-        );
+        // Edit is offered on every source but one nothing is known of; only
+        // a repository's flow is copied into the yard by the first save.
         assert_eq!(
             [
+                source("store"),
+                source("pack starter"),
                 source("repo@abcdef0"),
                 source("repo (directory)"),
-                source("")
+                source("somewhere else"),
+                source(""),
             ]
-            .map(|from| from.editable()),
-            [false, false, false]
+            .map(|from| (from.editable(), from.copies_first())),
+            [
+                (true, false),
+                (true, false),
+                (true, true),
+                (true, true),
+                (false, false),
+                (false, false),
+            ]
         );
         assert_eq!(source("store").words().as_deref(), Some("store flow"));
         assert_eq!(
@@ -21459,17 +21514,74 @@ mod tests {
         );
         assert_eq!(
             source("repo@abcdef0").words().as_deref(),
-            Some(
-                "from repository (repo@abcdef0): copy this flow into the yard before editing its stages"
-            )
+            Some("shared from the repository (abcdef0)")
         );
         assert_eq!(
             source("repo (directory)").words().as_deref(),
-            Some(
-                "from repository (directory): copy this flow into the yard before editing its stages"
-            )
+            Some("shared from the repository (directory)")
         );
         assert_eq!(source("somewhere else").words(), None);
+
+        // The top line is `words()` for a flow no copy was seen of, with the
+        // yard's own say added where a store flow differs from the
+        // repository's; and where this window made the copy it names the
+        // depot's flows and the command that goes back, which is the yard's
+        // and which the window draws apart, in the code face.
+        let top = |source: &str, differs: bool, copied: Option<&str>| {
+            let mut flow = flow(source);
+            flow.differs_from_repo = differs;
+            line_source(&flow, "yardr", copied)
+        };
+        let said = |words: &str| {
+            Some(SourceLine {
+                words: words.into(),
+                back: None,
+            })
+        };
+        assert_eq!(
+            top("repo@abcdef0", false, None),
+            said("shared from the repository (abcdef0)")
+        );
+        assert_eq!(
+            top("repo (directory)", false, None),
+            said("shared from the repository (directory)")
+        );
+        assert_eq!(top("store", false, None), said("store flow"));
+        assert_eq!(
+            top("store", true, None),
+            said("store flow · stands in front of the repository's flow")
+        );
+        let back = "yardr depot source yardr flow depot";
+        assert_eq!(
+            top("store", false, Some(back)),
+            Some(SourceLine {
+                words: "yardr's flows are copied into the yard; to go back, run".into(),
+                back: Some(back.into()),
+            })
+        );
+        // A copy the window saw says so before the yard says anything differs,
+        // and over what the yard says; a yard that named no command says none.
+        assert_eq!(
+            top("store", true, Some(back)),
+            top("store", false, Some(back))
+        );
+        assert_eq!(
+            top("store", false, Some("")),
+            said("yardr's flows are copied into the yard")
+        );
+        // Another source claims no copy, whatever the window holds, and the
+        // yard's difference is a store flow's alone.
+        assert_eq!(
+            top("pack starter", true, Some("back")),
+            source("pack starter")
+                .words()
+                .map(|words| SourceLine { words, back: None })
+        );
+        assert_eq!(
+            top("repo@abcdef0", true, Some("back")),
+            said("shared from the repository (abcdef0)")
+        );
+        assert_eq!(top("somewhere else", true, Some("back")), None);
 
         // Where the yard says the store flow differs from the repository's,
         // the stage's own words are the stage's, even where it has no file

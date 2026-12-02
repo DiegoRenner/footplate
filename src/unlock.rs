@@ -60,6 +60,19 @@ pub fn copy_flows_reason(depot: &str, yard: &str) -> String {
     }
 }
 
+/// What the system shows with its prompt for a save of a repository flow's
+/// stage file, which copies the depot's repository flows into the yard first:
+/// one unlock for both changes, so it names both, the copy and the stage, and
+/// in which yard.
+pub fn copy_and_save_reason(stage: &str, depot: &str, yard: &str) -> String {
+    match (stage.is_empty(), depot.is_empty()) {
+        (false, false) => format!(
+            "copy the repository flows of {depot} and change the stage file of {stage} in {yard}"
+        ),
+        _ => format!("copy repository flows and change a stage file in {yard}"),
+    }
+}
+
 /// Whether the system offers the gate: macOS with a policy the person
 /// can pass, Linux with polkit answering and footplate's action
 /// installed, nothing elsewhere. Asked where a weighty card is drawn, and
@@ -403,6 +416,18 @@ mod tests {
             copy_flows_reason("", "plantime"),
             "copy repository flows into plantime"
         );
+        // One unlock for a save that copies first names both changes, and
+        // is never empty either.
+        assert_eq!(
+            copy_and_save_reason("review", "yardr", "plantime"),
+            "copy the repository flows of yardr and change the stage file of review in plantime"
+        );
+        for (stage, depot) in [("", "yardr"), ("review", ""), ("", "")] {
+            assert_eq!(
+                copy_and_save_reason(stage, depot, "plantime"),
+                "copy repository flows and change a stage file in plantime"
+            );
+        }
     }
 
     #[test]

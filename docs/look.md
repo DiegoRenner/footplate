@@ -501,24 +501,30 @@ editor and hand-off stand under the prompt, the foot going while the
 editor stands.
 
 The Stage tab, and the Line window's stage file under its own head, share
-one section for where the text comes from and what can be done with it
-(`stagefile.rs`). Each line is quiet in the meta role (the Line window's
-small text) except two. The yard's warning of a broken `## Ask` stands
-first, right under the file line, in `warn`: its words are the yard's.
-Then one line says where the text comes from (`store flow`, `from line X:
-you change the yard's version, applying again leaves it and writes only
-what the yard lacks`, `from repository (repo@abcdef0): copy this flow into
-the yard before editing its stages`). Where the yard says the store flow differs from the
-repository's, one line more follows it, in the accent text colour and
-never in `warn`, since a difference is no error (`differs from the
+one section for what can be done with the text (`stagefile.rs`). Each line
+is quiet in the meta role (the Line window's small text) except two. The
+yard's warning of a broken `## Ask` stands first, right under the file line,
+in `warn`: its words are the yard's. Where the yard says the store flow
+differs from the repository's, one line follows it, in the accent text colour
+and never in `warn`, since a difference is no error (`differs from the
 repository's file: …` on the stage whose file differs, `this flow
 differs from the repository's: …` on any other stage of the flow). Then
 the controls as small buttons, 32 high with the strong
 edge: Edit, or Add stage file where none stands, and Restore prior text…
-where the yard kept the text before the last save; Copy flow into yard…
-in place of them on a repository's stage. While the editor stands over
-the stage the controls give way to it, and the file's rendered text with
-them.
+where the yard kept the text before the last save; a repository's stage has
+them too. While the editor stands over the stage the controls give way to it,
+and the file's rendered text with them.
+
+Where the flow's stage files come from is said once, on the flow's top line,
+and under no stage: one quiet line in the same meta role, under the flow
+picker in the Line window and under the flow's meta line in Build's head. Its
+parts stand in a row with 8px between them and wrap onto the next line where
+the pane is narrow. A repository's flow has Copy flows into yard… in the row
+after the words, a small button like the stage's controls, and its
+confirmation stands under the line; a flow this window copied says where the
+flows went, with the yard's command for going back in the code role on the
+`code` ground, a 4px radius and 6px of padding at its sides, as a path
+stands on Build's sheet.
 
 The editor is the prompt editor's field (the `side` ground, a hairline,
 8 rems high at the least) with one quiet line of what Save… does, and
@@ -527,7 +533,10 @@ there is nothing to save. Save… opens the review in its place: `Review change`
 role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
 change in a box on the `raised` ground with a hairline and a 6px radius,
 and under it the weight in the accent text colour, as a card's head
-says it (`WEIGHTY · code: …`), never in red. The change is set in the
+says it (`WEIGHTY · code: …`), never in red; on a repository's flow a second
+weight of the same colour follows it, the copy's, and one sentence in quiet
+text stands between the change and the weights, that the save first copies
+the depot's flows. The change is set in the
 code role, one row a line with a 10-wide marker before it: `-` and the
 line in `warn` for what is taken out, `+` and the line in `ok` for what is
 put in, and what stands round them in quiet text, three lines either
@@ -537,11 +546,11 @@ back in a field under the weight, with the words that ask for it above
 it. Cancel, Back to edit and Confirm save stand under it, the last the
 filled button. A refusal and a name that was not typed back stand over
 the buttons in `warn`; a file that moved says so in quiet text.
-What the last save or copy left stands under the section as one quiet
+What the last save left stands under the section as one quiet
 line, or in `warn` where the yard warned of the saved file's `## Ask`.
-Copy flow into yard… opens its confirmation the same way: what it copies,
-the weight, the depot's name where no unlock is offered, and Cancel and
-Confirm copy.
+Copy flows into yard… opens its confirmation under the top line the same way:
+what it copies, the weight, the depot's name where no unlock is offered, and
+Cancel and Confirm copy.
 
 ## Crew
 

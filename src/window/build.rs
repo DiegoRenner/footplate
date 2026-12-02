@@ -1016,7 +1016,10 @@ impl Footplate {
             .iter()
             .filter(|stop| matches!(stop, BuildStop::Fold(_)))
             .count();
-        let name = build_name(flow, folded, palette);
+        // Where the flow's stage files come from: its Copy flows into yard…
+        // does not move the Line window's pick.
+        let source = self.flow_source_line(depot, flow, "build source", false, palette, cx);
+        let name = build_name(flow, folded, source, palette);
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, pane, palette, cx);
@@ -2105,11 +2108,11 @@ impl Footplate {
     }
 
     /// The stage file read in place: its name, its first eight lines and
-    /// the fold, with an Edit where the flow's stage files edit in place
-    /// (an Add stage file where the stage has none), which opens the
-    /// sheet. On a flow whose stage files are not the yard's own the
-    /// section the Line window draws stands under it instead, with its
-    /// words and its Copy flow into yard….
+    /// the fold, with an Edit (an Add stage file where the stage has none),
+    /// which opens the sheet, on every flow whose source the window knows: a
+    /// repository's too, whose first save copies the depot's flows, which the
+    /// review says. On a flow of a source it does not know the section the
+    /// Line window draws stands under it instead.
     fn build_stage_read(
         &self,
         depot: &str,
@@ -3766,8 +3769,15 @@ fn sheet_from(
 }
 
 /// The line's name and what it holds, which stand over the track and over
-/// the sheet.
-fn build_name(flow: &LineFlow, folded: usize, palette: Palette) -> gpui::Div {
+/// the sheet, and under them where its stage files come from (`source`, the
+/// flow's top line, which has the copy's confirmation under it where that
+/// stands open).
+fn build_name(
+    flow: &LineFlow,
+    folded: usize,
+    source: Option<gpui::Div>,
+    palette: Palette,
+) -> gpui::Div {
     div()
         .px_4()
         .pt_4()
@@ -3788,6 +3798,7 @@ fn build_name(flow: &LineFlow, folded: usize, palette: Palette) -> gpui::Div {
                 .text_color(palette.faint)
                 .child(model::build_meta(flow, folded)),
         )
+        .children(source)
 }
 
 /// The key a text of the panel stands open under: its depot, its flow, its

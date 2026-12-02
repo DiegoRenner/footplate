@@ -7,11 +7,15 @@
 //! weighty gate (the system's unlock, or the stage's name typed back where
 //! none is offered) and only then writes, over the digest the file was
 //! read at, so that a file that moved since is refused and the text typed
-//! stays. A stage file of a repository flow is the repository's: nothing
-//! edits it here, and Copy flow into yard… (`CopyRepoFlows`, through the
-//! same gate) makes the depot's flows the store's, after which its stages
-//! edit in place. Restore prior text… puts back the text the file stood as
-//! before its last save, through the same review and gate.
+//! stays. A stage file of a repository flow is the repository's, which the
+//! yard does not write to: its Edit is the same editor, and the first save
+//! copies all of the depot's repository flows into the yard's store
+//! (`CopyRepoFlows`) and saves the text over the copy, in one review and
+//! behind one gate, the review saying so. Where the flows come from is said
+//! once, on the flow's top line (`flow_source_line`), which also has Copy
+//! flows into yard… for a copy with no edit. Restore prior text… puts back
+//! the text the file stood as before its last save, through the same review
+//! and gate.
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, FontWeight, SharedString,
@@ -22,9 +26,9 @@ use super::Footplate;
 use super::ask::card_button;
 use super::line::sendable;
 use super::ui::{field, small_button};
-use crate::api::{Error, LineFlow, LineStage, LineStageFile};
+use crate::api::{CopiedFlows, Error, LineFlow, LineStage, LineStageFile};
 use crate::input;
-use crate::model::{self, DiffRow, LineDiff, STAGE_FILE_NONE, StageSource};
+use crate::model::{self, DiffRow, LineDiff, STAGE_FILE_NONE};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
 use crate::unlock;
@@ -46,12 +50,37 @@ const EDITOR_MOVED: &str = "This stage file changed since you read it, so Save i
 /// the stage reads when it starts.
 const SAVE_WEIGHT: &str = "changes what every future session in this stage reads";
 
+/// What the yard does with the flows it copied: the confirmation of a copy
+/// and the review of a save that copies first say it in the same words.
+macro_rules! copy_holds {
+    () => {
+        "and the yard holds them from then on. A later change in the repository no longer governs them until you switch the depot's flows back, which the yard names when it is done."
+    };
+}
+
 /// What the copy says it does, and what it does not: the repository's own
 /// flows stay where they are, and the yard says the command that goes back.
-const COPY_WORDS: &str = "This copies the flows of the depot's repository into the yard's store, with their stage files, and the yard holds them from then on. A later change in the repository no longer governs them until you switch the depot's flows back, which the yard names when it is done. Every stage then edits in place.";
+const COPY_WORDS: &str = concat!(
+    "This copies the flows of the depot's repository into the yard's store, with their stage files, ",
+    copy_holds!(),
+    " Every stage then edits in place."
+);
 
 /// What the copy changes, in the weighty class's words.
 const COPY_WEIGHT: &str = "copies the depot's repository flows into the yard, which then holds them instead of the repository";
+
+/// What the review of a save on a repository flow says under the change,
+/// once: that the save copies the depot's flows first, and what that costs.
+fn save_copies_words(depot: &str) -> String {
+    format!(
+        concat!(
+            "Saving first copies all of {}'s repository flows into the yard's store, with their stage files, ",
+            copy_holds!(),
+            " Your change is then saved over the copy."
+        ),
+        depot
+    )
+}
 
 /// One stage of one flow of one depot: what an editor, a copy and a saved
 /// line stand over.
@@ -137,6 +166,10 @@ pub(crate) struct StageEdit {
     pub(crate) typeback: Entity<input::Line>,
     /// A save is on its way: no second one goes after it.
     pub(crate) sending: bool,
+    /// A save after a repository copy failed: read the copied file again
+    /// before offering another try, so the review and digest stand on what
+    /// the yard holds now.
+    pub(crate) refresh_after_copy: bool,
     /// Why the last save did not go, in the yard's words, with what was
     /// typed still in the field.
     pub(crate) said: Option<String>,
@@ -150,8 +183,9 @@ impl StageEdit {
 }
 
 /// The copy of a depot's repository flows into the yard, while its
-/// confirmation stands open under the stage it was asked from.
+/// confirmation stands open under the top line of the flow it was asked from.
 pub(crate) struct StageCopy {
+    /// The flow it was asked from, and no stage: it is the flow's.
     pub(crate) at: StageAt,
     /// The Line window's pick of the flow it was asked from.
     pub(crate) flow_key: String,
@@ -164,29 +198,54 @@ pub(crate) struct StageCopy {
     pub(crate) said: Option<String>,
 }
 
-/// What the last save or copy left under its stage, in words: that it went
-/// and what the yard said of the file, or what the copy made. It stands
-/// while the file is the one that was saved.
+/// What the last save left under its stage, in words: that it went and what
+/// the yard said of the file. It stands while the file is the one that was
+/// saved.
 pub(crate) struct StageSaved {
     pub(crate) at: StageAt,
-    /// The digest of the file as saved; none for a copy, whose line
-    /// stands until another is made.
-    pub(crate) digest: Option<String>,
+    /// The digest of the file as saved.
+    pub(crate) digest: String,
     pub(crate) words: String,
     /// The yard's warning of the file saved, which the line says in warn.
     pub(crate) warning: String,
 }
 
+/// A flow this window made by copying its depot's repository flows, from the
+/// yard's own answer (`CopiedFlow`): the store flow it is now and the command
+/// the yard names for going back to the repository's. Held for the window's
+/// life, since the yard's `Line` read says nothing of a copy where nothing
+/// differs, and the flow's top line claims only a copy it saw.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FlowCopied {
+    pub(crate) depot: String,
+    /// The bead type it governs, `""` for the depot's own.
+    pub(crate) flow_type: String,
+    /// The store flow's name.
+    pub(crate) flow: String,
+    pub(crate) back: String,
+}
+
 /// What the review says over its field where this window has no gate: what
-/// to type and why, in the terminal's words.
-pub(crate) fn typeback_stage_line(stage: &str) -> String {
-    format!("type the stage's name, {stage}, to save this weighty change")
+/// to type and why, in the terminal's words. Where the save copies the
+/// depot's flows first it is the one name for both.
+pub(crate) fn typeback_stage_line(stage: &str, copies: bool) -> String {
+    match copies {
+        true => format!(
+            "type the stage's name, {stage}, to copy the repository flows and save this weighty change"
+        ),
+        false => format!("type the stage's name, {stage}, to save this weighty change"),
+    }
 }
 
 /// What the editor says where the field holds anything but the stage's
 /// name: nothing was written.
-pub(crate) fn typeback_stage_mismatch(stage: &str) -> String {
-    format!("the stage's name, {stage}, was not typed back, so nothing was saved")
+pub(crate) fn typeback_stage_mismatch(stage: &str, copies: bool) -> String {
+    match copies {
+        true => {
+            format!("the stage's name, {stage}, was not typed back, so nothing was copied or saved")
+        }
+        false => format!("the stage's name, {stage}, was not typed back, so nothing was saved"),
+    }
 }
 
 /// What the copy says over its field where this window has no gate.
@@ -209,6 +268,46 @@ fn failed_words(verb: &str, err: &Error) -> String {
     }
 }
 
+/// How a save that copies first says the copy did not go: the yard's words,
+/// and that nothing was saved, since the save waits for the copy. A copy with
+/// no answer may have gone, which the yard's own words say.
+fn copy_failed_words(err: &Error) -> String {
+    match err {
+        Error::Refused { .. } | Error::Slow { sent: false, .. } => {
+            format!("not copied, so nothing was saved: {err}")
+        }
+        _ => format!("the copy got no answer, so the save was not sent: {err}"),
+    }
+}
+
+/// How a save that followed a copy says it did not go: the copy stands, in
+/// the yard's store, and the yard's words say why the save did not. A call
+/// with no answer says what the yard does not know.
+fn save_after_copy_failed_words(err: &Error) -> String {
+    match err {
+        Error::Refused { .. } | Error::Slow { sent: false, .. } => {
+            format!("the flows are copied into the yard; the save did not go: {err}")
+        }
+        _ => format!("the flows are copied into the yard; the save got no answer: {err}"),
+    }
+}
+
+/// What the line under a stage says of a save the yard took: that it went,
+/// that the depot's flows were copied first where they were, and where the
+/// yard found the file's `## Ask` broken, that it keeps it all the same.
+fn saved_words(copied: bool, warning: &str) -> String {
+    match (copied, warning.is_empty()) {
+        (false, true) => "Saved. Restore prior text… puts back the text it replaced.".to_string(),
+        (false, false) => {
+            format!("Saved with a broken ## Ask, which the yard keeps all the same: {warning}")
+        }
+        (true, true) => "The depot's flows are copied into the yard, and this stage file is saved. Restore prior text… puts back the text it replaced.".to_string(),
+        (true, false) => format!(
+            "The depot's flows are copied into the yard, and this stage file is saved with a broken ## Ask, which the yard keeps all the same: {warning}"
+        ),
+    }
+}
+
 impl Footplate {
     /// The editor, while it stands over `at`.
     fn stage_edit_at(&self, at: &StageAt) -> Option<&StageEdit> {
@@ -227,19 +326,113 @@ impl Footplate {
             .is_some_and(|copy| copy.typeback.focus_handle(cx).is_focused(window))
     }
 
-    /// The stage as the line reads it now, by the name and type of its
-    /// flow. None where the line is not read at the moment, or the flow or
-    /// the stage is gone from it.
-    fn stage_read(&self, at: &StageAt) -> Option<&LineStage> {
+    /// The flow as the line reads it now, by its name and type. None where
+    /// the line is not read at the moment, or the flow is gone from it.
+    fn stage_flow_read(&self, at: &StageAt) -> Option<&LineFlow> {
         self.model
             .as_ref()?
             .line_read_for(&at.depot)?
             .flows
             .iter()
-            .find(|flow| flow.name == at.flow && flow.flow_type == at.flow_type)?
+            .find(|flow| flow.name == at.flow && flow.flow_type == at.flow_type)
+    }
+
+    /// The stage as the line reads it now, by the name and type of its
+    /// flow. None where the line is not read at the moment, or the flow or
+    /// the stage is gone from it.
+    fn stage_read(&self, at: &StageAt) -> Option<&LineStage> {
+        self.stage_flow_read(at)?
             .stages
             .iter()
             .find(|stage| stage.stage == at.stage)
+    }
+
+    /// A copy succeeded but its save did not: the copied file may have
+    /// changed between the read and the write. Keep what was typed, but
+    /// stand the next review over the file the yard now holds.
+    pub(crate) fn stage_line_read(&mut self, depot: &str, cx: &mut Context<Self>) {
+        let Some(edit) = self
+            .stage_edit
+            .as_ref()
+            .filter(|edit| edit.refresh_after_copy && edit.at.depot == depot)
+        else {
+            return;
+        };
+        let at = edit.at.clone();
+        let proposed = edit.field.read(cx).text().to_string();
+        let Some(stage) = self.stage_read(&at) else {
+            return;
+        };
+        let file = stage
+            .stage_file
+            .as_ref()
+            .map(|file| (file.digest.clone(), file.text.clone(), file.warning.clone()));
+        let (digest, over_text, warning) = match &file {
+            Some((digest, text, warning)) => (digest.clone(), text.clone(), warning.clone()),
+            None => (STAGE_FILE_NONE.to_string(), String::new(), String::new()),
+        };
+        if file.as_ref().is_some_and(|(_, text, _)| text == &proposed) {
+            self.stage_edit = None;
+            self.stage_saved = Some(StageSaved {
+                at,
+                digest,
+                words: saved_words(true, &warning),
+                warning,
+            });
+            let (focus, handle) = (self.focus.clone(), self.handle);
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+            });
+        } else if let Some(edit) = self.stage_edit.as_mut() {
+            edit.over_digest = digest;
+            edit.over_text = over_text.clone();
+            if edit.step == StageStep::Review {
+                edit.review = Reviewed::of(&over_text, &proposed);
+            }
+            edit.refresh_after_copy = false;
+        }
+        cx.notify();
+    }
+
+    /// A fresh read could not answer after a copied save failed. The copy
+    /// itself is known to have gone, so allow another guarded save over it;
+    /// the yard still checks the digest before writing.
+    pub(crate) fn stage_line_failed(&mut self, depot: &str, cx: &mut Context<Self>) {
+        if let Some(edit) = self.stage_edit.as_mut()
+            && edit.refresh_after_copy
+            && edit.at.depot == depot
+        {
+            edit.refresh_after_copy = false;
+            cx.notify();
+        }
+    }
+
+    /// Whether a save of the stage's file copies the depot's repository
+    /// flows into the yard first: its flow is a repository's, as the line
+    /// reads it now.
+    fn stage_copies_first(&self, at: &StageAt) -> bool {
+        self.stage_flow_read(at)
+            .is_some_and(|flow| model::line_stage_source(flow).copies_first())
+    }
+
+    /// Whether the Line window shows `at`'s flow in the open depot: its pick
+    /// is the flow, or is none or gone and the flow is the first the line
+    /// reads, which is the one the window shows then. The pick follows the
+    /// flow through a copy that renames it.
+    fn line_window_shows(&self, at: &StageAt) -> bool {
+        let Some(line) = self
+            .model
+            .as_ref()
+            .and_then(|model| model.line_read_for(&at.depot))
+        else {
+            return false;
+        };
+        let shown = line
+            .flows
+            .iter()
+            .find(|flow| model::line_flow_key(flow) == self.line_flow)
+            .or_else(|| line.flows.first());
+        shown.is_some_and(|flow| flow.name == at.flow && flow.flow_type == at.flow_type)
     }
 
     /// Whether the line as read says the file `edit` was opened over is
@@ -320,6 +513,7 @@ impl Footplate {
             review,
             typeback,
             sending: false,
+            refresh_after_copy: false,
             said: None,
         });
         self.stage_saved = None;
@@ -414,7 +608,10 @@ impl Footplate {
     /// Where the system offers no unlock the stage's name is typed back
     /// first, and anything else sends nothing. A save the yard took closes
     /// the editor and reads the line again; one it refused, or that got no
-    /// answer, leaves the editor with the text and the yard's words.
+    /// answer, leaves the editor with the text and the yard's words. On a
+    /// repository flow the one gate is for two writes: the copy of the
+    /// depot's repository flows first, then the save over the copy
+    /// (`copy_then_put_in`).
     pub(crate) fn confirm_stage_edit(&mut self, cx: &mut Context<Self>) {
         if self.reconnecting() {
             return;
@@ -443,14 +640,16 @@ impl Footplate {
         let proposed = edit.field.read(cx).text().to_string();
         if edit.step != StageStep::Review
             || edit.sending
+            || edit.refresh_after_copy
             || self.stage_edit_moved(edit)
             || !sendable(&edit.over_text, &proposed)
         {
             return;
         }
+        let copies = self.stage_copies_first(&edit.at);
         let typed_back = !self.unlock_available();
         if typed_back && edit.typeback.read(cx).text().trim() != edit.at.stage {
-            let said = typeback_stage_mismatch(&edit.at.stage);
+            let said = typeback_stage_mismatch(&edit.at.stage, copies);
             if let Some(edit) = self.stage_edit.as_mut() {
                 edit.said = Some(said);
             }
@@ -458,15 +657,20 @@ impl Footplate {
         }
         let (at, over_digest) = (edit.at.clone(), edit.over_digest.clone());
         let (editor, typeback) = (edit.field.entity_id(), edit.typeback.clone());
+        let picks = copies && self.line_window_shows(&at);
         if let Some(edit) = self.stage_edit.as_mut() {
             edit.sending = true;
             edit.said = None;
         }
         cx.notify();
         let session = self.session;
-        let reason = unlock::stage_file_reason(&at.stage, &self.yard);
-        let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| {
-            this.put_stage_file_in(session, at, over_digest, proposed, editor, cx)
+        let reason = match copies {
+            true => unlock::copy_and_save_reason(&at.stage, &at.depot, &self.yard),
+            false => unlock::stage_file_reason(&at.stage, &self.yard),
+        };
+        let go = move |this: &mut Self, session: u64, cx: &mut Context<Self>| match copies {
+            true => this.copy_then_put_in(session, at, over_digest, proposed, editor, picks, cx),
+            false => this.put_stage_file_in(session, at, over_digest, proposed, editor, false, cx),
         };
         match typed_back {
             // The name is used up: each weighty change asks again, as the
@@ -489,10 +693,83 @@ impl Footplate {
         }
     }
 
+    /// The first save on a repository flow, after its one gate: the copy of
+    /// the depot's repository flows (`CopyRepoFlows`, `weighed`), then, on the
+    /// flow the yard says it made of this one, the save (`PutStageFile`,
+    /// `weighed`) over the digest the editor read, which the copy leaves as
+    /// it was since it carries the repository's text. The copy that went is
+    /// followed (`follow_copy`) whatever the save does, so that a save the
+    /// yard refuses leaves the editor open on the copy with the text typed
+    /// and the yard's words, and Save… over it is a plain save. A copy that
+    /// did not go writes nothing, and the editor stays over the repository's
+    /// flow with the text.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_then_put_in(
+        &mut self,
+        session: u64,
+        at: StageAt,
+        over_digest: String,
+        proposed: String,
+        editor: gpui::EntityId,
+        picks: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let depot = at.depot.clone();
+        self.ask_in(
+            session,
+            cx,
+            move |client, me| client.copy_repo_flows(&depot, me, true),
+            move |this, copied, cx| {
+                if this.session != session {
+                    return;
+                }
+                let mine = |this: &Self| {
+                    this.stage_edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.field.entity_id() == editor)
+                };
+                let stopped = |this: &mut Self, said: String, cx: &mut Context<Self>| {
+                    if mine(this)
+                        && let Some(edit) = this.stage_edit.as_mut()
+                    {
+                        edit.sending = false;
+                        edit.said = Some(said);
+                    }
+                    cx.notify();
+                };
+                match copied {
+                    Err(err) => stopped(this, copy_failed_words(&err), cx),
+                    Ok(copied) => match this.follow_copy(session, &at, &copied, picks, cx) {
+                        Some(now) => this.put_stage_file_in(
+                            session,
+                            now,
+                            over_digest,
+                            proposed,
+                            editor,
+                            true,
+                            cx,
+                        ),
+                        // The yard copied what it holds of the repository's,
+                        // and none of it governs this bead type: the editor
+                        // has nowhere to save over.
+                        None => stopped(
+                            this,
+                            "the flows are copied into the yard; the save did not go: the copy has no flow of this stage's bead type".to_string(),
+                            cx,
+                        ),
+                    },
+                }
+            },
+        );
+    }
+
     /// Writes the file: the call is `PutStageFile` with the gate passed
     /// (`weighed`), over the digest the editor read it at. What the yard
     /// answers is the file as it now stands, with its warning where its
-    /// `## Ask` is broken: the save went all the same.
+    /// `## Ask` is broken: the save went all the same. `copied` is whether
+    /// the depot's flows were copied just before, which the words of the
+    /// save and of a refusal of it say.
+    #[allow(clippy::too_many_arguments)]
     fn put_stage_file_in(
         &mut self,
         session: u64,
@@ -500,6 +777,7 @@ impl Footplate {
         over_digest: String,
         proposed: String,
         editor: gpui::EntityId,
+        copied: bool,
         cx: &mut Context<Self>,
     ) {
         let (flow, stage) = (at.flow.clone(), at.stage.clone());
@@ -530,18 +808,10 @@ impl Footplate {
                                 let _ = handle.update(cx, |_, window, _| window.focus(&focus));
                             });
                         }
-                        let words = match file.warning.is_empty() {
-                            true => "Saved. Restore prior text… puts back the text it replaced."
-                                .to_string(),
-                            false => format!(
-                                "Saved with a broken ## Ask, which the yard keeps all the same: {}",
-                                file.warning
-                            ),
-                        };
                         this.stage_saved = Some(StageSaved {
-                            digest: Some(file.digest),
+                            digest: file.digest,
+                            words: saved_words(copied, &file.warning),
                             warning: file.warning,
-                            words,
                             at: at.clone(),
                         });
                         // The line as the yard holds it now: the file, its
@@ -553,7 +823,15 @@ impl Footplate {
                             && let Some(edit) = this.stage_edit.as_mut()
                         {
                             edit.sending = false;
-                            edit.said = Some(failed_words("saved", &err));
+                            edit.said = Some(match copied {
+                                true => save_after_copy_failed_words(&err),
+                                false => failed_words("saved", &err),
+                            });
+                            edit.refresh_after_copy = copied;
+                        }
+                        if copied {
+                            let depot = at.depot.clone();
+                            this.change_in(session, cx, |m| m.reread_line(&depot));
                         }
                         cx.notify();
                     }
@@ -562,9 +840,9 @@ impl Footplate {
         );
     }
 
-    /// Copy flow into yard…: opens the confirmation of copying the depot's
-    /// repository flows, under the stage it was asked from. One stands at a
-    /// time.
+    /// Copy flows into yard…: opens the confirmation of copying the depot's
+    /// repository flows, under the top line of the flow it was asked from.
+    /// One stands at a time.
     pub(crate) fn ask_copy_flow(
         &mut self,
         at: StageAt,
@@ -675,8 +953,9 @@ impl Footplate {
     }
 
     /// Copies the flows: the call is `CopyRepoFlows` with the gate passed
-    /// (`weighed`). The yard answers each flow it copied by the bead type
-    /// it governs and the store flow it is now.
+    /// (`weighed`). The yard answers each flow it copied by the bead type it
+    /// governs and the store flow it is now, which the window follows
+    /// (`follow_copy`).
     fn copy_repo_flows_in(&mut self, session: u64, at: StageAt, cx: &mut Context<Self>) {
         let depot = at.depot.clone();
         self.ask_in(
@@ -689,83 +968,22 @@ impl Footplate {
                 }
                 match copied {
                     Ok(copied) => {
-                        let copy = this.stage_copy.take();
-                        // The flow the person stood on is now the store flow
-                        // of the same bead type: the pick and the drawer
-                        // follow it, and the line is read again to show it.
-                        let made = copied
-                            .flows
-                            .iter()
-                            .find(|made| made.flow_type == at.flow_type);
-                        let mut now = at.clone();
-                        if let Some(made) = made {
-                            now.flow = made.flow.clone();
-                            let key = model::line_flow_key(&LineFlow {
-                                name: made.flow.clone(),
-                                flow_type: at.flow_type.clone(),
-                                source: "store".to_string(),
-                                ..Default::default()
-                            });
-                            if copy
-                                .as_ref()
-                                .is_some_and(|copy| copy.from_window || this.line_flow == copy.flow_key)
-                            {
-                                this.line_flow = key;
+                        let mut copy = this.stage_copy.take();
+                        // An answer with no flow in it copied nothing: the
+                        // confirmation says so and stands.
+                        if copied.flows.is_empty() {
+                            if let Some(copy) = copy.as_mut() {
+                                copy.sending = false;
+                                copy.said =
+                                    Some("The yard had no repository flows to copy.".into());
                             }
-                            if let Some(open) = this.context.as_mut()
-                                && let model::ContextSubject::Stage {
-                                    depot,
-                                    flow,
-                                    flow_type,
-                                    ..
-                                } = &mut open.subject
-                                && *depot == at.depot
-                                && *flow_type == at.flow_type
-                                && *flow == at.flow
-                            {
-                                *flow = made.flow.clone();
-                            }
+                            this.stage_copy = copy;
+                            return cx.notify();
                         }
-                        let made_words = copied
-                            .flows
-                            .iter()
-                            .map(|made| match made.back.is_empty() {
-                                true => made.flow.clone(),
-                                false => format!("{} (back: {})", made.flow, made.back),
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let words = match copied.flows.len() {
-                            0 => "The yard had no repository flows to copy.".to_string(),
-                            _ => format!(
-                                "Copied into the yard as {made_words}. Its stages edit in place now."
-                            ),
-                        };
-                        this.stage_saved = Some(StageSaved {
-                            at: now.clone(),
-                            digest: None,
-                            words,
-                            warning: String::new(),
+                        let picks = copy.as_ref().is_some_and(|copy| {
+                            copy.from_window || this.line_flow == copy.flow_key
                         });
-                        let (depot, flow_type, from, to) = (
-                            at.depot.clone(),
-                            at.flow_type.clone(),
-                            at.flow.clone(),
-                            now.flow.clone(),
-                        );
-                        // Build's pick and pane follow it as well.
-                        if let Some(pick) = this.build_pick.as_mut()
-                            && pick.depot == depot
-                            && pick.flow_type == flow_type
-                            && pick.flow == from
-                        {
-                            pick.flow = to.clone();
-                        }
-                        this.change_in(session, cx, move |m| {
-                            m.rename_context_flow(&depot, &flow_type, &from, &to);
-                            m.rename_selected_flow(&depot, &flow_type, &from, &to);
-                            m.reread_line(&depot)
-                        });
+                        this.follow_copy(session, &at, &copied, picks, cx);
                     }
                     Err(err) => {
                         if let Some(copy) = this.stage_copy.as_mut() {
@@ -777,6 +995,111 @@ impl Footplate {
                 }
             },
         );
+    }
+
+    /// What a copy the yard made changes in the window, for the flow `at`
+    /// stood on and the others: the store flow each repository flow became
+    /// is held for its top line, with the command that goes back, and the
+    /// picks follow the flow of the same bead type to its copy, since the
+    /// copy renames it: the Line window's where `picks` (it showed the flow),
+    /// the drawer's, Build's and its pane's, and an editor open over a
+    /// repository flow of the depot, which stays open over the copy with its
+    /// text (the copy carries the repository's, so its digest holds). The
+    /// line is read again to show the copy. Gives the stage as it stands on
+    /// the copy, none where the yard made none of `at`'s bead type.
+    fn follow_copy(
+        &mut self,
+        session: u64,
+        at: &StageAt,
+        copied: &CopiedFlows,
+        picks: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<StageAt> {
+        // An editor over the flow the person stood on, or over another
+        // repository flow of the depot by what the line reads of it now
+        // (before the line is read again), follows it to its copy.
+        let editing = self
+            .stage_edit
+            .as_ref()
+            .map(|edit| edit.at.clone())
+            .filter(|edit| {
+                edit.depot == at.depot
+                    && ((edit.flow == at.flow && edit.flow_type == at.flow_type)
+                        || self.stage_copies_first(edit))
+            });
+        for made in &copied.flows {
+            let held = FlowCopied {
+                depot: at.depot.clone(),
+                flow_type: made.flow_type.clone(),
+                flow: made.flow.clone(),
+                back: made.back.clone(),
+            };
+            match self.flows_copied.iter_mut().find(|had| {
+                (&had.depot, &had.flow_type, &had.flow)
+                    == (&held.depot, &held.flow_type, &held.flow)
+            }) {
+                Some(had) => *had = held,
+                None => self.flows_copied.push(held),
+            }
+            if let Some(edit) = self.stage_edit.as_mut()
+                && editing
+                    .as_ref()
+                    .is_some_and(|was| edit.at == *was && was.flow_type == made.flow_type)
+            {
+                edit.at.flow = made.flow.clone();
+            }
+        }
+        // The flow the person stood on is now the store flow of the same
+        // bead type: the pick and the drawer follow it.
+        let made = copied
+            .flows
+            .iter()
+            .find(|made| made.flow_type == at.flow_type);
+        let mut now = at.clone();
+        if let Some(made) = made {
+            now.flow = made.flow.clone();
+            if picks {
+                self.line_flow = model::line_flow_key(&LineFlow {
+                    name: made.flow.clone(),
+                    flow_type: at.flow_type.clone(),
+                    source: "store".to_string(),
+                    ..Default::default()
+                });
+            }
+            if let Some(open) = self.context.as_mut()
+                && let model::ContextSubject::Stage {
+                    depot,
+                    flow,
+                    flow_type,
+                    ..
+                } = &mut open.subject
+                && *depot == at.depot
+                && *flow_type == at.flow_type
+                && *flow == at.flow
+            {
+                *flow = made.flow.clone();
+            }
+        }
+        let (depot, flow_type, from, to) = (
+            at.depot.clone(),
+            at.flow_type.clone(),
+            at.flow.clone(),
+            now.flow.clone(),
+        );
+        // Build's pick and pane follow it as well.
+        if let Some(pick) = self.build_pick.as_mut()
+            && pick.depot == depot
+            && pick.flow_type == flow_type
+            && pick.flow == from
+        {
+            pick.flow = to.clone();
+        }
+        self.change_in(session, cx, move |m| {
+            m.rename_context_flow(&depot, &flow_type, &from, &to);
+            m.rename_selected_flow(&depot, &flow_type, &from, &to);
+            m.reread_line(&depot)
+        });
+        made.map(|_| now)
     }
 
     /// One control of a stage file's section: a small button the test finds
@@ -811,19 +1134,18 @@ impl Footplate {
         .child(words)
     }
 
-    /// Where a stage's text comes from and what can be done with it: the
-    /// yard's warning of its `## Ask`, where it has one, in warn; the
-    /// provenance line; where the yard says the store flow differs from the
-    /// repository's, a line saying so; the controls that follow from the
-    /// provenance — Edit, or Add stage file where none stands, and Restore
-    /// prior text… where the yard kept the text before the last save, on a
-    /// flow of the yard's store or a pack's; Copy flow into yard… on a
-    /// repository's, which is not edited here — with the copy's
-    /// confirmation under them where it stands, and what the last save or
-    /// copy left. `selector` is where the section's parts are found, and
-    /// `drawer` the text size of the surface it stands on. The Line window
-    /// and the context drawer draw it alike, each over its own head and
-    /// text.
+    /// What a stage's file section says and offers: the yard's warning of its
+    /// `## Ask`, where it has one, in warn; where the yard says the store
+    /// flow differs from the repository's, a line saying so; the controls —
+    /// Edit, or Add stage file where none stands, on every flow whose source
+    /// the window knows (a repository's too: its first save copies the
+    /// depot's flows, which the review says), and Restore prior text… where
+    /// the yard kept the text before the last save; and what the last save
+    /// left. Where the flow's stage files come from is not said here: it is
+    /// said once, on the flow's top line (`flow_source_line`). `selector` is
+    /// where the section's parts are found, and `drawer` the text size of the
+    /// surface it stands on. The Line window and the context drawer draw it
+    /// alike, each over its own head and text.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn stage_file_source(
         &self,
@@ -838,12 +1160,7 @@ impl Footplate {
         let source = model::line_stage_source(flow);
         let file = stage.stage_file.as_ref();
         let saved = self.stage_saved.as_ref().filter(|saved| {
-            saved.at == *at
-                && match (&saved.digest, file) {
-                    (Some(digest), Some(file)) => *digest == file.digest,
-                    (Some(_), None) => false,
-                    (None, _) => true,
-                }
+            saved.at == *at && file.is_some_and(|file| file.digest == saved.digest)
         });
         let mut section: Vec<AnyElement> = Vec::new();
         // The warning right under the head, unless the line of the save
@@ -862,12 +1179,6 @@ impl Footplate {
                 .into_any_element(),
             );
         }
-        if let Some(words) = source.words() {
-            section.push(
-                Self::stage_words(words, format!("{selector} source"), palette.faint, drawer)
-                    .into_any_element(),
-            );
-        }
         // In the accent text and not in warn: a difference is no error, and
         // the line offers nothing to do about it here.
         if let Some(words) = model::line_drift_words(flow, stage) {
@@ -882,10 +1193,8 @@ impl Footplate {
             );
         }
         let editing = self.stage_edit_at(at).is_some();
-        let mut controls = div().flex().flex_row().flex_wrap().gap_2();
-        let mut offered = false;
         if source.editable() && !editing {
-            offered = true;
+            let mut controls = div().flex().flex_row().flex_wrap().gap_2();
             let (opens, shown) = (at.clone(), file.cloned());
             match file {
                 Some(_) => {
@@ -923,31 +1232,7 @@ impl Footplate {
                     }),
                 ));
             }
-        }
-        let copying = self
-            .stage_copy
-            .as_ref()
-            .filter(|copy| copy.at.depot == at.depot);
-        if matches!(source, StageSource::Repo(_)) && copying.is_none() {
-            offered = true;
-            let (asks, key) = (at.clone(), model::line_flow_key(flow));
-            controls = controls.child(Self::stage_control(
-                format!("{selector} copy"),
-                "Copy flow into yard…",
-                palette,
-                cx.listener(move |this, _, window, cx| {
-                    this.ask_copy_flow(asks.clone(), key.clone(), !drawer, window, cx)
-                }),
-            ));
-        }
-        if offered {
             section.push(controls.into_any_element());
-        }
-        if let Some(copy) = copying.filter(|_| matches!(source, StageSource::Repo(_))) {
-            section.push(
-                self.stage_copy_block(copy, selector, drawer, palette, cx)
-                    .into_any_element(),
-            );
         }
         if let Some(saved) = saved {
             let color = match saved.warning.is_empty() {
@@ -967,7 +1252,88 @@ impl Footplate {
         (!section.is_empty()).then(|| div().flex().flex_col().gap_1().children(section))
     }
 
-    /// The confirmation of Copy flow into yard…: what moves, what the yard
+    /// The top line of a flow: where its stage files come from, in a few
+    /// words, said once for the flow (`model::line_source`), drawn in
+    /// the Line window beside the flow picker and in Build's head with the
+    /// flow's name. A repository's flow has Copy flows into yard… beside
+    /// it, which opens the copy's confirmation under the line; a flow this
+    /// window made by a copy says so, with the command the yard names for
+    /// going back. `selector` names its parts for a test, and `window` is
+    /// whether the Line window draws it, in its small text, where the copy
+    /// moves that window's pick, and not Build's head, in the meta size. None
+    /// where nothing is claimed of the flow's source.
+    pub(crate) fn flow_source_line(
+        &self,
+        depot: &str,
+        flow: &LineFlow,
+        selector: &str,
+        window: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let copied = self
+            .flows_copied
+            .iter()
+            .find(|held| {
+                held.depot == depot && held.flow == flow.name && held.flow_type == flow.flow_type
+            })
+            .map(|held| held.back.as_str());
+        let said = model::line_source(flow, depot, copied)?;
+        let source = model::line_stage_source(flow);
+        let at = StageAt::of(depot, flow, "");
+        let copying = self.stage_copy.as_ref().filter(|copy| copy.at == at);
+        let mut line = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .gap_y_1()
+            .child(Self::stage_words(
+                said.words,
+                format!("{selector} words"),
+                palette.faint,
+                !window,
+            ));
+        // The yard's command for going back is a command: in the code face,
+        // as a path is on Build's sheet.
+        if let Some(back) = said.back {
+            let mut chip = div()
+                .debug_selector({
+                    let selector = format!("{selector} back");
+                    move || selector.clone()
+                })
+                .flex_none()
+                .px(px(6.))
+                .rounded_sm()
+                .bg(palette.code)
+                .text_color(palette.text)
+                .text_size(rems(TYPE_CODE))
+                .child(back);
+            if let Some(mono) = select::mono(cx) {
+                chip = chip.font_family(mono);
+            }
+            line = line.child(chip);
+        }
+        if source.copies_first() && copying.is_none() {
+            let key = model::line_flow_key(flow);
+            line = line.child(Self::stage_control(
+                format!("{selector} copy"),
+                "Copy flows into yard…",
+                palette,
+                cx.listener(move |this, _, win, cx| {
+                    this.ask_copy_flow(at.clone(), key.clone(), window, win, cx)
+                }),
+            ));
+        }
+        let mut block = div().flex().flex_col().gap_2().child(line);
+        if let Some(copy) = copying {
+            block = block.child(self.stage_copy_block(copy, selector, !window, palette, cx));
+        }
+        Some(block)
+    }
+
+    /// The confirmation of Copy flows into yard…: what moves, what the yard
     /// does not do, the weighty line, the depot's name to type back where
     /// no unlock is offered, why the last try did not go, and Cancel and
     /// Confirm copy.
@@ -1074,9 +1440,10 @@ impl Footplate {
     /// stage: while the text is edited, the field over the file as it was
     /// read, what Save… does, why Save is held where the file moved, why
     /// the last save did not go, and Cancel and Save…; in the review, what
-    /// changes line by line, the weighty line, the stage's name to type
-    /// back where no unlock is offered, and Cancel, Back to edit and
-    /// Confirm save. Save and Confirm save are held while the text is blank
+    /// changes line by line, on a repository's flow that the save copies the
+    /// depot's flows first, the weighty line (the copy's beside the save's),
+    /// the stage's name to type back where no unlock is offered, and Cancel,
+    /// Back to edit and Confirm save. Save and Confirm save are held while the text is blank
     /// or is what stands, while a save is on its way and while the file has
     /// moved under the editor. None where no editor stands over the stage.
     pub(crate) fn stage_file_editor(
@@ -1120,7 +1487,10 @@ impl Footplate {
         let selector = format!("{selector} editor");
         let proposed = edit.field.read(cx).text().to_string();
         let moved = self.stage_edit_moved(edit);
-        let enabled = !edit.sending && !moved && sendable(&edit.over_text, &proposed);
+        let enabled = !edit.sending
+            && !edit.refresh_after_copy
+            && !moved
+            && sendable(&edit.over_text, &proposed);
         let mut editor = div()
             .flex()
             .flex_col()
@@ -1184,6 +1554,7 @@ impl Footplate {
                 ));
             }
             StageStep::Review => {
+                let copies = self.stage_copies_first(at);
                 let restores = !proposed.is_empty()
                     && self
                         .stage_read(at)
@@ -1212,17 +1583,36 @@ impl Footplate {
                         palette.faint,
                         drawer,
                     ))
-                    .child(self.stage_diff(&edit.review, &selector, palette, cx))
-                    .child(Self::stage_words(
-                        model::weight_line("code", SAVE_WEIGHT),
-                        format!("{selector} review weight"),
+                    .child(self.stage_diff(&edit.review, &selector, palette, cx));
+                // A save on a repository's flow copies the depot's flows
+                // first, which the review says once, under the change, with
+                // the copy's weight beside the save's.
+                if copies {
+                    editor = editor.child(Self::stage_words(
+                        save_copies_words(&at.depot),
+                        format!("{selector} review copies"),
+                        palette.faint,
+                        drawer,
+                    ));
+                }
+                editor = editor.child(Self::stage_words(
+                    model::weight_line("code", SAVE_WEIGHT),
+                    format!("{selector} review weight"),
+                    palette.text_accent,
+                    drawer,
+                ));
+                if copies {
+                    editor = editor.child(Self::stage_words(
+                        model::weight_line("code", COPY_WEIGHT),
+                        format!("{selector} review copy weight"),
                         palette.text_accent,
                         drawer,
                     ));
+                }
                 if !self.unlock_available() {
                     editor = editor.child(self.stage_typeback(
                         &edit.typeback,
-                        typeback_stage_line(&at.stage),
+                        typeback_stage_line(&at.stage, copies),
                         &format!("{selector} review"),
                         drawer,
                         palette,

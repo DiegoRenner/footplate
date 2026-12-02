@@ -138,8 +138,11 @@ The window, its state and the yard:
     other flows stand under it (`build_layer` is that layer for each sheet
     and the cards' view below, with `sheet_head` and `sheet_from` its head
     and where its text comes from). Esc, Cancel, Save…, the review and Confirm
-    save are that editor's, and a repository flow's file shows
-    `stage_file_source` instead of an Edit. At the floor the panel is a page
+    save are that editor's, and a repository flow's file has the same Edit,
+    whose first save copies the depot's flows (`stagefile.rs`). The head
+    (`build_name`) ends with the flow's top line, `stagefile.rs`'s
+    `flow_source_line`, with Copy flows into yard… and its confirmation.
+    At the floor the panel is a page
     with a way back (`build_page`) and the sheet covers the pane. A script's
     command has an Edit too (`build_command`), whose editor stands in the
     panel in the read's place: the window's field in the code face
@@ -217,8 +220,9 @@ The window, its state and the yard:
     through `src/setup.rs`.
   - `src/window/keys.rs`: the contexts the window's key bindings answer in,
     and the tables the cheatsheet names for each view.
-  - `src/window/line.rs`: the Line window: the depot and flow pickers,
-    the stage track in the flow map's words, warnings for beads stranded
+  - `src/window/line.rs`: the Line window: the depot and flow pickers, with
+    the flow's top line under them (`flow_source_line`: where its stage files
+    come from), the stage track in the flow map's words, warnings for beads stranded
     outside a flow, the stage detail with its
     Rule line, chain, Other rules and next stages, its stage file and
     prompts each behind Read (Edit on a prompt the read answers
@@ -353,12 +357,18 @@ The window, its state and the yard:
   - `src/window/stagefile.rs`: a stage file edited in place, which the
     Line window's stage detail, the context drawer's Stage tab and Build's
     sheet (`stage_file_sheet`, the same editor over a field that takes the
-    sheet's height) draw: where its text comes from (`model::line_stage_source`), the
-    yard's warning of a broken `## Ask` in warn, where the yard says a
-    store flow differs from the repository's a line saying so in the
-    accent text (`model::line_drift_words`), and the controls that follow
-    (Edit or Add stage file, Restore prior text…, or Copy flow into yard…
-    on a repository flow, which is not edited here). The one
+    sheet's height) draw, on every flow whose source `model::StageSource`
+    knows (`editable`): the yard's warning of a broken `## Ask` in warn,
+    where the yard says a store flow differs from the repository's a line
+    saying so in the accent text (`model::line_drift_words`), and the
+    controls that follow (Edit or Add stage file, Restore prior text…). Where
+    the flow's stage files come from is said once, on the flow's top line
+    (`flow_source_line`, over `model::line_source`), which the Line window
+    draws under its flow picker and Build in its head: a repository flow's
+    has Copy flows into yard… and its confirmation (`StageCopy`, through the
+    same gate), a flow this window copied says the depot's flows are the
+    yard's with the yard's command back, held from the `CopiedFlow` answers
+    (`FlowCopied`, `Footplate::flows_copied`, never written to disk). The one
     `StageEdit` on `Footplate` is the editor with its two steps: the text
     typed, and the review (`model::line_diff`, drawn by `change_box`, which
     the cards of Build's Save draw their change with too, at one line of
@@ -366,14 +376,20 @@ The window, its state and the yard:
     the weighty gate (`Footplate::unlock_then`, or the stage's name typed
     back where `unlock_available` is false) and only then calls
     `PutStageFile` over the digest the file was read at, with `weighed`.
-    Restore prior text… opens that review over the text the file stood as
-    before its last save. A file the line read again says moved holds the
-    save, and a refusal leaves the text typed. `StageCopy` is the
-    confirmation of `CopyRepoFlows`, through the same gate, which renames
-    the Line window's pick and the drawer's subject to the store flow each
-    flow became (matched by its bead type); `StageSaved` is the line a
-    save or copy leaves. No mail and no card: a crew member's proposal is
-    still a card, in Decide.
+    On a repository flow (`StageSource::copies_first`) the review says under
+    the change that the save copies the depot's flows first, with the copy's
+    weight beside the save's, and the one gate is for two writes
+    (`copy_then_put_in`): `CopyRepoFlows`, which the window follows
+    (`follow_copy`: the picks, the drawer, Build and the open editor move to
+    the store flow each flow became, matched by its bead type), then
+    `PutStageFile` on the copy of the editor's flow over the same digest, the
+    copy carrying the repository's text. A copy the yard refuses writes
+    nothing; a save refused after the copy leaves the editor open over the
+    copy with the text and the yard's words. Restore prior text… opens that
+    review over the text the file stood as before its last save. A file the
+    line read again says moved holds the save, and a refusal leaves the text
+    typed. `StageSaved` is the line a save leaves. No mail and no card: a
+    crew member's proposal is still a card, in Decide.
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left, what waits in the yards it follows, and
     what the switch and the settings are asking or doing.

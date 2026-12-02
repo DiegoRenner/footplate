@@ -1139,11 +1139,12 @@ impl Footplate {
     }
 
     /// The Stage tab: the stage file rendered as the window's Markdown,
-    /// with where its text comes from and what can be done with it under
-    /// its path — the Line window's section, drawn here — and the stage
-    /// file editor in place of the rendered text while one stands open over
-    /// the stage. A stage with no file says so, and a store flow's or a
-    /// pack's offers Add stage file.
+    /// with what can be done with it under its path — the Line window's
+    /// section, drawn here, over a head that names the depot and where the
+    /// flow is read from — and the stage file editor in place of the
+    /// rendered text while one stands open over the stage. A stage with no
+    /// file says so and offers Add stage file, on a repository's flow too,
+    /// whose first save copies the depot's flows.
     fn context_stage_tab(
         &self,
         open: &ContextOpen,

@@ -771,7 +771,12 @@ impl Footplate {
                             })),
                     );
                 }
-                body = body.child(flows.child(flow_row));
+                // Where the picked flow's stage files come from, said once
+                // here and not under each stage.
+                let top = flow.and_then(|flow| {
+                    self.flow_source_line(depot, flow, "line source", true, palette, cx)
+                });
+                body = body.child(flows.child(flow_row).children(top));
                 if let Some(flow) = flow {
                     body = body.child(self.line_track(flow, pane_width, rem, palette, cx));
                     for (index, warning) in flow.warnings.iter().enumerate() {
@@ -1178,11 +1183,11 @@ impl Footplate {
         detail
     }
 
-    /// A stage's file section: its head with Read, under it where its text
-    /// comes from and the controls that follow (Edit, or Add stage file
-    /// where none stands, Restore prior text…, or Copy flow into yard… on a
-    /// repository's flow), and the stage file editor under the text where
-    /// one stands open over the stage. Where the stage has no file the head
+    /// A stage's file section: its head with Read, under it the controls
+    /// (Edit, or Add stage file where none stands, Restore prior text…; a
+    /// repository's flow has them too, its first save copying the depot's
+    /// flows), and the stage file editor under the text where one stands open
+    /// over the stage. Where the stage has no file the head
     /// says so. The context drawer's Stage tab draws the same section over
     /// its own head.
     fn line_stage_file(
@@ -2242,13 +2247,15 @@ impl Footplate {
     /// file editor of the pack's flow, in the drawer standing on it, at the
     /// review of a change typed over its text (`line-stage-edit` is that
     /// drawer before any edit, with the file's words and controls);
-    /// `line-stage-copy` stands on the repository's flow, where its stage
-    /// file offers to be copied into the yard, and `line-stage-copying` has
-    /// that copy's confirmation open. The drift shots stand on a store flow
-    /// at the stage file's section: `line-stage-copied` as the copy left it,
-    /// `line-stage-drift` at the stage whose file was edited since, and
-    /// `line-stage-drift-flow` at the one whose file was not, which says the
-    /// flow differs. Once; a debug build's alone.
+    /// `line-stage-copy` stands on the repository's flow, whose top line says
+    /// it is shared from the repository and offers to copy the flows into the
+    /// yard, `line-stage-copying` has that copy's confirmation open under it,
+    /// and `line-stage-copy-review` has the stage file's editor at the review
+    /// of a change, where the first save copies the depot's flows. The drift
+    /// shots stand on a store flow: `line-stage-copied` as a copy this window
+    /// made leaves its top line, `line-stage-drift` at the stage whose file
+    /// was edited since, and `line-stage-drift-flow` at the one whose file
+    /// was not, which says the flow differs. Once; a debug build's alone.
     pub(crate) fn shot_line_window(&mut self, cx: &mut Context<Self>) {
         let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
         if !matches!(
@@ -2261,6 +2268,7 @@ impl Footplate {
                 | "line-stage-review"
                 | "line-stage-copy"
                 | "line-stage-copying"
+                | "line-stage-copy-review"
                 | "line-stage-copied"
                 | "line-stage-drift"
                 | "line-stage-drift-flow"
@@ -2284,6 +2292,7 @@ impl Footplate {
             || self.line_sent.is_some()
             || self.stage_edit.is_some()
             || self.stage_copy.is_some()
+            || !self.flows_copied.is_empty()
             || self.build_cmd.is_some()
             || self.build_prompt.is_some()
             || self.build_hot.is_some()
@@ -2404,10 +2413,12 @@ impl Footplate {
                 cx.notify();
                 return;
             }
-            "line-stage-copy" | "line-stage-copying" => {
-                // The window stands on the repository's flow at new, where
-                // the stage file says it is the repository's and offers
-                // Copy flow into yard…; the copying shot has pressed it.
+            "line-stage-copy" | "line-stage-copying" | "line-stage-copy-review" => {
+                // The window stands on the repository's flow at new, whose top
+                // line says it is shared from the repository and offers
+                // Copy flows into yard…; the copying shot has pressed it, and
+                // the review's has typed a change over the stage file and
+                // pressed Save…, where the review says the save copies first.
                 let found = self
                     .model
                     .as_ref()
@@ -2415,22 +2426,51 @@ impl Footplate {
                     .and_then(|line| line.flows.iter().find(|flow| flow.name == "repo"))
                     .map(|flow| {
                         (
+                            StageAt::of("yardr", flow, ""),
                             StageAt::of("yardr", flow, "new"),
+                            flow.stages
+                                .first()
+                                .and_then(|stage| stage.stage_file.clone()),
                             model::line_flow_key(flow),
                         )
                     });
-                if let Some((at, key)) = found {
+                if let Some((flow_at, at, file, key)) = found {
                     self.line_flow = key.clone();
                     self.line_stage = "new".to_string();
                     if shot == "line-stage-copying" {
-                        self.ask_copy_flow(at, key, true, window, cx);
+                        self.ask_copy_flow(flow_at, key, true, window, cx);
+                    }
+                    if let (Some(file), "line-stage-copy-review") = (file, shot) {
+                        self.edit_stage_file(at, Some(&file), false, window, cx);
+                        let typed = format!(
+                            "{}\nCheck that it names a depot and a goal before it moves on.\n",
+                            file.text.trim_end()
+                        );
+                        if let Some(edit) = self.stage_edit.as_ref() {
+                            edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+                        }
+                        self.review_stage_edit(window, cx);
+                        self.decision.scroll_to_bottom();
                     }
                 }
-                self.decision.scroll_to_bottom();
                 cx.notify();
                 return;
             }
-            "line-stage-copied" | "line-stage-drift" | "line-stage-drift-flow" => {
+            "line-stage-copied" => {
+                // The depot's one flow is the store flow a copy this window
+                // made left, and its top line says so, with the command the
+                // yard names for going back.
+                self.line_stage = "new".to_string();
+                self.flows_copied.push(super::stagefile::FlowCopied {
+                    depot: "yardr".into(),
+                    flow_type: String::new(),
+                    flow: "default".into(),
+                    back: "yardr depot source yardr flow depot".into(),
+                });
+                cx.notify();
+                return;
+            }
+            "line-stage-drift" | "line-stage-drift-flow" => {
                 // The depot's one flow is the window's pick: only its stage
                 // is chosen, and the section stands at the foot of the
                 // detail.

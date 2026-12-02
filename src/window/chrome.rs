@@ -999,6 +999,7 @@ impl Footplate {
         self.stage_edit = None;
         self.stage_copy = None;
         self.stage_saved = None;
+        self.flows_copied.clear();
         self.line_sent = None;
         self.line_filing = false;
         self.line_served_marks.clear();
@@ -3850,16 +3851,24 @@ impl Footplate {
                                     m.line_read(&depot, generation, line);
                                     Vec::new()
                                 });
+                                if session == this.session {
+                                    this.stage_line_read(&depot, cx);
+                                }
                                 // The editor's and the hand-off's shots
                                 // open once the line is read: a debug
                                 // build's alone.
                                 #[cfg(debug_assertions)]
                                 this.shot_line_window(cx);
                             }
-                            Err(err) => this.change_in(session, cx, |m| {
-                                m.line_failed(&depot, generation, &err);
-                                Vec::new()
-                            }),
+                            Err(err) => {
+                                this.change_in(session, cx, |m| {
+                                    m.line_failed(&depot, generation, &err);
+                                    Vec::new()
+                                });
+                                if session == this.session {
+                                    this.stage_line_failed(&depot, cx);
+                                }
+                            }
                         },
                     )
                 }
@@ -8135,6 +8144,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("line-stage-review")
         | Ok("line-stage-copy")
         | Ok("line-stage-copying")
+        | Ok("line-stage-copy-review")
         | Ok("line-stage-copied")
         | Ok("line-stage-drift")
         | Ok("line-stage-drift-flow")

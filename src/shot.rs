@@ -262,6 +262,7 @@ pub const STATES: &[&str] = &[
     "line-stage-review",
     "line-stage-copy",
     "line-stage-copying",
+    "line-stage-copy-review",
     "line-stage-copied",
     "line-stage-drift",
     "line-stage-drift-flow",
@@ -1762,6 +1763,7 @@ fn populate(yard: &Yard, state: &str) {
                 | "line-stage-review"
                 | "line-stage-copy"
                 | "line-stage-copying"
+                | "line-stage-copy-review"
                 | "lines-served"
         ) {
             // The stage files of the pack's flow and the repository's
@@ -1991,6 +1993,7 @@ fn populate(yard: &Yard, state: &str) {
         | "line-stage-review"
         | "line-stage-copy"
         | "line-stage-copying"
+        | "line-stage-copy-review"
         | "line-stage-copied"
         | "line-stage-drift"
         | "line-stage-drift-flow"
@@ -6996,9 +6999,18 @@ mod tests {
                     );
                     assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
-                "line-window" | "line-edit" | "line-sent" | "line-picker" | "line-refused"
-                | "line-pack" | "line-stage-edit" | "line-stage-review" | "line-stage-copy"
-                | "line-stage-copying" | "lines-served" => {
+                "line-window"
+                | "line-edit"
+                | "line-sent"
+                | "line-picker"
+                | "line-refused"
+                | "line-pack"
+                | "line-stage-edit"
+                | "line-stage-review"
+                | "line-stage-copy"
+                | "line-stage-copying"
+                | "line-stage-copy-review"
+                | "lines-served" => {
                     // The window's read of yardr's depot: its flows
                     // named by their source, an exec stage's cmd
                     // whole, a prompt's text and a labelled yard-wide
