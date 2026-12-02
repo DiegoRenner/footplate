@@ -343,6 +343,7 @@ pub const STATES: &[&str] = &[
     "providers-ledger",
     "providers-fresh",
     "providers-unstaged",
+    "providers-menu",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -454,12 +455,14 @@ fn providers_shot() -> String {
     .to_string()
 }
 
-/// What the yard answers `Providers` in the `providers-fresh` and
-/// `providers-unstaged` shots. Fresh: a yard that runs nothing, Claude Code
-/// installed and not signed in, Codex not installed with a file to fetch,
-/// and the kinds the yard cannot bring in. Unstaged: Claude Code in use by
-/// two groups and the yardmaster, every group routed, and Codex installed
-/// and signed in by its subscription with no group a route names.
+/// What the yard answers `Providers` in the `providers-fresh`,
+/// `providers-unstaged` and `providers-menu` shots. Fresh: a yard that runs
+/// nothing, Claude Code installed and not signed in, Codex not installed
+/// with a file to fetch, and the kinds the yard cannot bring in. Unstaged:
+/// Claude Code in use by two groups and the yardmaster, every group routed,
+/// and Codex installed and signed in by its subscription with no group a
+/// route names. Menu: the same Claude Code, and Codex signed in and run by
+/// two groups, which the status says are paused.
 fn providers_steps_shot(state: &str) -> String {
     let fresh = state == "providers-fresh";
     let idle = |kind: &str, label: &str, provider: &str| {
@@ -487,12 +490,19 @@ fn providers_steps_shot(state: &str) -> String {
             "crew": [used("yardmaster", "opus", "claude", false)],
             "models": ["fable", "opus", "sonnet"], "models_unknown": ""}),
     };
-    let codex = match fresh {
-        true => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
+    let codex = match (fresh, state == "providers-menu") {
+        (true, _) => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
             "in_use": false, "installed": false, "fetch": true,
             "ways": ["ChatGPT", "API key"], "signed_in": "", "groups": [], "crew": [],
             "models": [], "models_unknown": "not in use"}),
-        false => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
+        (false, true) => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
+            "in_use": true, "installed": true, "fetch": true,
+            "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT",
+            "groups": [
+                used("workers", "gpt-5.5", "codex", true),
+                used("codex-reviewers", "gpt-5.5", "codex", true)],
+            "crew": [], "models": ["gpt-5.5"], "models_unknown": ""}),
+        (false, false) => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
             "in_use": false, "installed": true, "fetch": true,
             "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT", "groups": [],
             "crew": [], "models": [], "models_unknown": "not in use"}),
@@ -512,16 +522,18 @@ fn providers_steps_shot(state: &str) -> String {
     .to_string()
 }
 
-/// What the yard answers `ProviderStatus` in the same two shots: nothing for
-/// a fresh yard, and Anthropic's plan and windows for the other. Nothing
-/// needs the person.
+/// What the yard answers `ProviderStatus` in the same shots: nothing for a
+/// fresh yard, and Anthropic's plan and windows for the others, with
+/// OpenAI's and both Codex groups paused in the menu's. Nothing needs the
+/// person.
 fn provider_status_steps_shot(state: &str) -> String {
     let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
     let window = |label: &str, used: u32, target: u32, resets: i64| {
         json!({"label": label, "used_percent": used, "target_percent": target,
             "resets_at": at(resets)})
     };
-    let limits = match state == "providers-fresh" {
+    let menu = state == "providers-menu";
+    let mut limits = match state == "providers-fresh" {
         true => json!([]),
         false => json!([
             {"source": "aiquokka", "provider": "claude", "login": "ambient",
@@ -529,12 +541,23 @@ fn provider_status_steps_shot(state: &str) -> String {
              "windows": [window("5h", 34, 40, 120), window("weekly", 12, 57, 60 * 52)],
              "unknown": ""}]),
     };
+    let mut paused = json!([]);
+    if menu {
+        limits.as_array_mut().unwrap().push(json!(
+            {"source": "aiquokka", "provider": "codex", "login": "ambient",
+             "at": at(-3), "plan": "Plus",
+             "windows": [window("5h", 0, 22, 140), window("weekly", 41, 57, 60 * 52)],
+             "unknown": ""}));
+        paused = json!([
+            {"group": "workers", "kind": "codex"},
+            {"group": "codex-reviewers", "kind": "codex"}]);
+    }
     json!({"result": {
         "limits": limits,
         "kinds": [
             {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
             {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""}],
-        "paused": [],
+        "paused": paused,
         "signed_out": []}})
     .to_string()
 }
@@ -823,6 +846,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "providers-ledger"
             | "providers-fresh"
             | "providers-unstaged"
+            | "providers-menu"
     ) {
         let _ = POSTHOG.set(Posthog::start());
     }
@@ -2113,6 +2137,7 @@ fn populate(yard: &Yard, state: &str) {
         | "providers-ledger"
         | "providers-fresh"
         | "providers-unstaged"
+        | "providers-menu"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -2205,7 +2230,10 @@ fn populate(yard: &Yard, state: &str) {
             if state == "providers-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());
                 yard.answer("ProviderStatus", &provider_status_ledger_shot());
-            } else if state == "providers-fresh" || state == "providers-unstaged" {
+            } else if matches!(
+                state,
+                "providers-fresh" | "providers-unstaged" | "providers-menu"
+            ) {
                 yard.answer("Providers", &providers_steps_shot(state));
                 yard.answer("ProviderStatus", &provider_status_steps_shot(state));
             } else if state.starts_with("providers") {
@@ -5666,7 +5694,8 @@ mod tests {
                 | "providers-needs"
                 | "providers-ledger"
                 | "providers-fresh"
-                | "providers-unstaged" => {
+                | "providers-unstaged"
+                | "providers-menu" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");

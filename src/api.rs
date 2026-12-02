@@ -5385,15 +5385,18 @@ impl Client {
         self.answer("ProviderStatus", json!({}))
     }
 
-    /// Asks the yard for the card of one step of a harness kind: `install`
-    /// or `sign_in`, never `use`, which made a group, and groups are made in
-    /// Build. The yard files the card on its providers journal, or answers
-    /// the one that stands for the step already (and, for `sign_in` while a
-    /// login of the kind is led, that login's own ask), and the card is the
-    /// person's to answer in Decide. `actor` is the operator, which the
-    /// socket takes and the listener reads from the device. Not a read: a
-    /// timeout may have filed it, and the next press is answered with the
-    /// same card.
+    /// Asks the yard for the card of one step of a harness kind: `install`,
+    /// `sign_in`, `off`, `on` or `remove`, never `use`, which made a group,
+    /// and groups are made in Build. The yard files the card on its
+    /// providers journal, or answers the one that stands for the step
+    /// already (and, for `sign_in` while a login of the kind is led, that
+    /// login's own ask), and the card is the person's to answer in Decide.
+    /// `off` pauses every group of the kind, `on` gives them their limit
+    /// back, and `remove` drops the key and signs the harness out; each is
+    /// refused in one line where it does not apply (`Codex is off already`).
+    /// `actor` is the operator, which the socket takes and the listener
+    /// reads from the device. Not a read: a timeout may have filed it, and
+    /// the next press is answered with the same card.
     pub fn provider_step(&self, kind: &str, step: &str, actor: &str) -> Result<ProviderCard> {
         self.answer(
             "ProviderStep",

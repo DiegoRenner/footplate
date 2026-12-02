@@ -28,7 +28,7 @@ use super::Footplate;
 use super::chrome::row_shell;
 use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
 use super::rail::RailTip;
-use super::ui::{link_word, shorten, small_button};
+use super::ui::{link_word, quiet_button, shorten, small_button};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
@@ -77,6 +77,20 @@ const NOT_IN_USE: &str = "Not in use";
 /// The height of a row's step button, in pixels: a ledger row's line and a
 /// little, not a card's.
 const STEP_BUTTON: f32 = 26.;
+
+/// The "…" that opens a row's menu, in pixels: the design's control height,
+/// as wide as it is high. In the table it stands at the right end of the
+/// harness's cell, and every row keeps the room for it, whether it has a step
+/// to offer or not, so that the cell wraps its words alike in each.
+const MENU_BUTTON: f32 = 32.;
+
+/// The height of an item of a row's menu, in pixels: the design's target, as
+/// the picture menu's item has it.
+const MENU_ITEM: f32 = 32.;
+
+/// The least width of a row's open menu, in rems: `Remove sign-in`, or
+/// `Remove Codex sign-in` where the kind is named, at the label size.
+const MENU_WIDTH: f32 = 11.;
 
 /// What the state cell of a paused group's row says: the person set its
 /// limit to 0, so it claims no bead.
@@ -259,6 +273,16 @@ impl<'a> Block<'a> {
     pub fn head(&self) -> &'a str {
         self.head
     }
+
+    /// What names the block among the others, which the head does not: two
+    /// words of one maker are two blocks under one head.
+    fn id(&self) -> String {
+        match self.key {
+            Key::Word(word) => format!("word {word}"),
+            Key::Maker(maker) => format!("maker {maker}"),
+            Key::Kind(kind) => format!("kind {kind}"),
+        }
+    }
 }
 
 /// The blocks a kind in use stands in, each with its head: one for each
@@ -350,7 +374,8 @@ pub(crate) fn ways_words(ways: &[String]) -> &'static str {
 }
 
 /// What a row says of a kind's way to being used: its three lamps, the next
-/// step it offers, and whether no stage uses it though it is signed in.
+/// step it offers, the steps its menu offers, and whether no stage uses it
+/// though it is signed in.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RowState {
     pub installed: bool,
@@ -358,6 +383,9 @@ pub(crate) struct RowState {
     pub in_use: bool,
     /// The one step the row offers, where it offers any.
     pub next: Option<Next>,
+    /// The steps of the row's menu, in the order they stand: what the kind
+    /// can take now, which is none until the yard has said what is paused.
+    pub menu: Vec<Next>,
     /// Signed in, and no group of it is named by a route: no stage's bead
     /// reaches it, which Build changes.
     pub unstaged: bool,
@@ -372,12 +400,18 @@ pub(crate) struct Next {
 }
 
 /// The state of a kind's row, from what the yard said of the kind, what needs
-/// the person, and the open cards that stand for a step. The next step is the
-/// first that applies: signing in again where the kind's sign-in was lost,
-/// installing where it is not installed and the yard has a file for it,
-/// signing in where it is installed, has a way and is not signed in, and none
-/// otherwise; a yard from before it said offers none.
-pub(crate) fn row_state(kind: &ProviderKind, needing: &[Need], cards: &[StepCard]) -> RowState {
+/// the person, the groups the status says are paused, and the open cards that
+/// stand for a step. The next step is the first that applies: signing in
+/// again where the kind's sign-in was lost, installing where it is not
+/// installed and the yard has a file for it, signing in where it is
+/// installed, has a way and is not signed in, and none otherwise; a yard from
+/// before it said offers none. The menu's steps are [`menu_steps`]'s.
+pub(crate) fn row_state(
+    kind: &ProviderKind,
+    needing: &[Need],
+    status: Option<&ProviderStatus>,
+    cards: &[StepCard],
+) -> RowState {
     let signed_out = needing
         .iter()
         .any(|need| matches!(need, Need::SignedOut { kind: out, .. } if *out == kind.kind));
@@ -396,13 +430,52 @@ pub(crate) fn row_state(kind: &ProviderKind, needing: &[Need], cards: &[StepCard
     } else {
         None
     };
+    // The same gate for the menu: a yard from before the fields serves none
+    // of these steps, and what is paused is the status's to say.
+    let menu = match (kind.installed, status) {
+        (Some(_), Some(status)) => menu_steps(kind, status),
+        _ => Vec::new(),
+    };
     RowState {
         installed,
         signed_in,
         in_use: kind.in_use,
         next: step.map(|step| next(&kind.kind, step, cards)),
+        menu: menu
+            .into_iter()
+            .map(|step| next(&kind.kind, step, cards))
+            .collect(),
         unstaged: signed_in && !kind.groups.iter().any(|group| group.routed),
     }
+}
+
+/// The steps a kind's menu offers, in the order they stand, from the groups
+/// of it the status says are paused: Turn off while a group of it works, Turn
+/// on once every one is paused, and with it Remove sign-in where the kind is
+/// signed in. A kind no group runs is off too, as the yard counts it, so it
+/// offers Remove sign-in alone; it has nothing to turn on or off. A crew
+/// member that runs the kind does not hold either back: the yard refuses
+/// Turn off and Remove sign-in in one line that says which member to move,
+/// and the row shows it.
+pub(crate) fn menu_steps(kind: &ProviderKind, status: &ProviderStatus) -> Vec<ProviderStep> {
+    let paused = |group: &ProviderUse| {
+        status
+            .paused
+            .iter()
+            .any(|paused| paused.group == group.name && paused.kind == kind.kind)
+    };
+    let off = kind.groups.iter().all(paused);
+    let mut steps = Vec::new();
+    if !kind.groups.is_empty() {
+        steps.push(match off {
+            true => ProviderStep::On,
+            false => ProviderStep::Off,
+        });
+    }
+    if off && !kind.signed_in.is_empty() {
+        steps.push(ProviderStep::Remove);
+    }
+    steps
 }
 
 /// A step of `kind` with the open card that stands for it, where one does.
@@ -414,6 +487,20 @@ pub(crate) fn next(kind: &str, step: ProviderStep, cards: &[StepCard]) -> Next {
             .find(|card| card.kind == kind && card.step == step.word())
             .map(|card| (card.bead.clone(), card.ask)),
     }
+}
+
+/// Whether the items of `kind`'s steps in the row of `block` name it. A step
+/// turns the whole kind off, wherever its groups burn, so a bare "Turn off"
+/// says which only where the row holds the kind alone and no other row holds
+/// it: a row of several kinds names each, and so does the row of a kind that
+/// stands in the rows of several providers, as opencode and pi do.
+pub(crate) fn names_kind(block: &Block<'_>, kind: &ProviderKind, blocks: &[Block<'_>]) -> bool {
+    block.kinds.len() > 1
+        || blocks
+            .iter()
+            .filter(|other| other.kinds.iter().any(|stands| stands.kind == kind.kind))
+            .count()
+            > 1
 }
 
 /// One group or crew member that runs a kind: a row of the assignments.
@@ -1262,6 +1349,50 @@ struct Ledger<'a> {
     /// What the row offers under its cause: a kind's "Sign in again", a
     /// kind no stage uses, and what the yard said to a step.
     extras: Vec<Extra>,
+    /// The steps its kinds can take now, behind the "…" at its right edge;
+    /// none where none can, and for a need that stands in no provider's row.
+    menu: Option<Menu>,
+}
+
+/// A row's menu: the key the window keeps it open by, and its items.
+struct Menu {
+    key: String,
+    items: Vec<MenuItem>,
+}
+
+/// One item of a row's menu: a step of one kind, and the words it stands
+/// under.
+struct MenuItem {
+    kind: String,
+    words: String,
+    next: Next,
+}
+
+impl MenuItem {
+    /// The item for `next`, a step of `kind`, which names the kind where it
+    /// is `named`: a step turns the kind off, and a row holds several kinds
+    /// or a kind stands in the rows of several providers, so a bare "Turn
+    /// off" would not say which it turns off.
+    fn of(kind: &ProviderKind, next: Next, named: bool) -> MenuItem {
+        let words = match (named, next.step) {
+            (false, step) => step.label().to_string(),
+            (true, ProviderStep::Remove) => format!("Remove {} sign-in", label(kind)),
+            (true, step) => format!("{} {}", step.label(), label(kind)),
+        };
+        MenuItem {
+            kind: kind.kind.clone(),
+            words,
+            next,
+        }
+    }
+}
+
+impl Menu {
+    /// The menu of a row from the items of the kinds it holds, or none where
+    /// no kind has a step to take.
+    fn of(key: String, items: Vec<MenuItem>) -> Option<Menu> {
+        (!items.is_empty()).then_some(Menu { key, items })
+    }
 }
 
 /// One thing a row of the providers offers or says under its name, for one
@@ -1427,6 +1558,148 @@ fn step_control(
         .into_any_element()
 }
 
+/// The "…" of a row, quiet, which opens its menu (or shuts it, `open`); none
+/// where the row has no menu. `tip` is what it says under the pointer.
+fn menu_button(
+    menu: Option<&Menu>,
+    open: bool,
+    tip: String,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Option<AnyElement> {
+    let menu = menu?;
+    let selector = format!("providers menu {}", menu.key);
+    let key = menu.key.clone();
+    quiet_button("\u{2026}".to_string(), palette)
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(MENU_BUTTON))
+        .px_0()
+        .text_size(rems(TYPE_LABEL))
+        // The chip beside it is shorter than the button: lift it, so that
+        // their centres meet.
+        .mt(px(-3.))
+        .when(open, |el| el.bg(palette.hover).text_color(palette.text))
+        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_providers_menu(&key, cx)))
+        .into_any_element()
+        .into()
+}
+
+/// A row's open menu, under its columns and at their right edge, in a box as
+/// the yard card's menu is: one item for each step its kinds can take now.
+fn menu_panel(menu: &Menu, out: bool, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+    let selector = format!("providers menu list {}", menu.key);
+    div().flex().justify_end().child(
+        div()
+            .debug_selector(move || selector.clone())
+            .min_w(rems(MENU_WIDTH))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.ground)
+            .children(
+                menu.items
+                    .iter()
+                    .map(|item| menu_item(item, out, palette, cx)),
+            ),
+    )
+}
+
+/// One item of a row's menu. A press shuts the menu and asks the yard for
+/// the step's card, as a button of the row does; where that card stands open
+/// already the item says `in Decide →` and a press opens it, with nothing
+/// asked. While a step is `out` the item is inert, since the yard is asked
+/// one at a time.
+fn menu_item(
+    item: &MenuItem,
+    out: bool,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Stateful<Div> {
+    let selector = format!(
+        "providers menu item {} {}",
+        item.kind,
+        item.next.step.word()
+    );
+    let row = div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .min_h(px(MENU_ITEM))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_2()
+        .rounded_md()
+        .text_size(rems(TYPE_LABEL))
+        .whitespace_nowrap()
+        .child(item.words.clone());
+    let kind = item.kind.clone();
+    let step = item.next.step;
+    match (item.next.card.clone(), out) {
+        (Some((bead, ask)), _) => row
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.hover))
+            .child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.link)
+                    .child(IN_DECIDE),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.providers_menu = None;
+                this.open_card(bead.clone(), ask, cx)
+            })),
+        (None, true) => row.text_color(palette.disabled).cursor_default(),
+        (None, false) => row
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.providers_menu = None;
+                this.change(cx, |m| m.provider_step(&kind, step));
+            })),
+    }
+}
+
+/// The harness's column of a row in the table, as wide as the head's: its
+/// cell, and at its right end the row's "…", which is the row's right edge,
+/// or the room of its width where the row has none, so that the cell wraps
+/// alike in every row. The button stands inside the column and not beside
+/// it, since the table holds the width the window's 1200 pixels leave it and
+/// has none to give.
+fn harness_column(cell: Div, menu: Option<AnyElement>) -> Div {
+    let room = || div().flex_none().size(px(MENU_BUTTON)).into_any_element();
+    div()
+        .flex_none()
+        .w(rems(LEDGER_HARNESS))
+        .flex()
+        .items_start()
+        .gap_1()
+        .child(cell.flex_1().min_w_0())
+        .child(menu.unwrap_or_else(room))
+}
+
+/// The first line of a row in the stack of a narrow pane: its provider cell,
+/// and the row's "…" at the end of it where it has one. A stack has no
+/// columns to keep, so a row with no menu keeps no room for one.
+fn first_line(cell: Div, menu: Option<AnyElement>) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap_2()
+        .child(cell.flex_1().min_w_0())
+        .children(menu)
+}
+
 /// The quiet line of a kind signed in that no stage uses, with the link
 /// that opens Build: `no stage uses it yet · Build →`.
 fn unstaged_line(
@@ -1506,6 +1779,9 @@ struct Offer<'a> {
     state: RowState,
     needs: Vec<&'a Need<'a>>,
     refused: Option<&'a str>,
+    /// What the kind can take now behind the row's "…": Remove sign-in where
+    /// it is signed in, since no group runs it.
+    menu: Option<Menu>,
 }
 
 /// An offer's provider cell: a hollow lamp (the accent's where its sign-in
@@ -1590,9 +1866,11 @@ where
 fn offer_steps(offer: &Offer<'_>, out: bool, palette: Palette, cx: &mut Context<Footplate>) -> Div {
     let kind = &offer.kind.kind;
     let state = &offer.state;
-    let next_lamp = state.next.as_ref().map(|next| match next.step {
-        ProviderStep::Install => 0,
-        ProviderStep::SignIn | ProviderStep::SignInAgain => 1,
+    let next_lamp = state.next.as_ref().and_then(|next| match next.step {
+        ProviderStep::Install => Some(0),
+        ProviderStep::SignIn | ProviderStep::SignInAgain => Some(1),
+        // The menu's steps are never the next one, and no lamp is theirs.
+        ProviderStep::Off | ProviderStep::On | ProviderStep::Remove => None,
     });
     let lamps = [
         ("installed", state.installed),
@@ -2020,6 +2298,16 @@ impl Footplate {
         cx.notify();
     }
 
+    /// The menu of the row `key` stands open under it, or shuts again: one
+    /// at a time, as the yard card's does.
+    pub(crate) fn toggle_providers_menu(&mut self, key: &str, cx: &mut Context<Self>) {
+        match self.providers_menu.as_deref() == Some(key) {
+            true => self.providers_menu = None,
+            false => self.providers_menu = Some(key.to_string()),
+        }
+        cx.notify();
+    }
+
     /// The rail's Providers, above Feedback or the gear, where the yard
     /// serves the call to an operator's window: its word alone, in the
     /// size of the labels under the other tiles, as Feedback's is, and
@@ -2104,6 +2392,8 @@ impl Footplate {
             row_shell(id, self.providers_entry == entry, palette)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.providers_entry = entry;
+                    // A menu stands under its row: it stays with the entry.
+                    this.providers_menu = None;
                     cx.notify();
                 }))
                 .child(
@@ -2276,7 +2566,15 @@ impl Footplate {
         // the rail's dot says so already.
         body = match (self.providers_entry, providers) {
             (ProvidersEntry::Providers, providers) => providers_available(
-                body, model, &needing, providers, status, narrow, palette, cx,
+                body,
+                model,
+                &needing,
+                providers,
+                status,
+                narrow,
+                self.providers_menu.as_deref(),
+                palette,
+                cx,
             ),
             (ProvidersEntry::Assignments, Some(providers)) => {
                 providers_assigned(body, providers, &paused, palette, cx)
@@ -2316,7 +2614,8 @@ impl Footplate {
 /// its three lamps and its next step; and the kinds it cannot on a line
 /// under the card. Before the read of `Providers`, the card holds those rows
 /// of their own alone, which the status says. Where the pane is `narrow` the
-/// card is a stack for each row instead of a table.
+/// card is a stack for each row instead of a table. `open` is the key of the
+/// row whose "…" menu stands open under it, if one does.
 #[allow(clippy::too_many_arguments)]
 fn providers_available(
     body: Stateful<Div>,
@@ -2325,6 +2624,7 @@ fn providers_available(
     providers: Option<&Providers>,
     status: Option<&ProviderStatus>,
     narrow: bool,
+    open: Option<&str>,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Stateful<Div> {
@@ -2336,16 +2636,25 @@ fn providers_available(
     let out = model.provider_step_out().is_some();
     let offers: Vec<Offer> = not_in_use(known)
         .into_iter()
-        .map(|kind| Offer {
-            kind,
-            state: row_state(kind, needing, &cards),
-            needs: needing
-                .iter()
-                .filter(
-                    |need| matches!(need, Need::SignedOut { kind: out, .. } if *out == kind.kind),
-                )
-                .collect(),
-            refused: model.provider_step_refused(&kind.kind),
+        .map(|kind| {
+            let state = row_state(kind, needing, status, &cards);
+            // No group runs a kind that has a row here, and it is the row's
+            // alone: its items need not name it.
+            let items = (state.menu.iter().cloned())
+                .map(|next| MenuItem::of(kind, next, false))
+                .collect();
+            Offer {
+                kind,
+                menu: Menu::of(format!("offer {}", kind.kind), items),
+                state,
+                needs: needing
+                    .iter()
+                    .filter(
+                        |need| matches!(need, Need::SignedOut { kind: out, .. } if *out == kind.kind),
+                    )
+                    .collect(),
+                refused: model.provider_step_refused(&kind.kind),
+            }
         })
         .collect();
     let (by_block, alone) = needs_by_block(&blocks, needing, known, status);
@@ -2378,17 +2687,27 @@ fn providers_available(
                 limits: Vec::new(),
                 unread: Vec::new(),
                 extras,
+                menu: None,
             }
         })
         .collect();
     for (block, needs) in blocks.iter().zip(by_block) {
         // What the row offers of its kinds: "Sign in again" for each whose
         // sign-in was lost, the line of each signed in that no stage uses,
-        // and what the yard said to a kind's last step.
+        // what the yard said to a kind's last step, and in its menu what
+        // each can take now.
         let several = block.kinds.len() > 1;
         let mut extras = Vec::new();
+        let mut items = Vec::new();
         for kind in &block.kinds {
-            let state = row_state(kind, needing, &cards);
+            let state = row_state(kind, needing, status, &cards);
+            let named = names_kind(block, kind, &blocks);
+            items.extend(
+                state
+                    .menu
+                    .into_iter()
+                    .map(|next| MenuItem::of(kind, next, named)),
+            );
             if let Some(next) = state
                 .next
                 .filter(|next| next.step == ProviderStep::SignInAgain)
@@ -2426,6 +2745,7 @@ fn providers_available(
                 .filter(|kind| status.is_some_and(|status| unread_by_sources(status, kind)))
                 .collect(),
             extras,
+            menu: Menu::of(format!("block {}", block.id()), items),
         });
     }
     let mut body = body;
@@ -2483,17 +2803,34 @@ fn providers_available(
             let shell = ledger_shell(row, n + 1 == count && offers.is_empty(), palette);
             let extras = extras_drawn(&row.extras, out, palette, cx);
             let cell = provider_cell(row, narrow, known, &now, extras, palette);
+            // The row's "…", and its menu under the columns where it is open.
+            let opened = (row.menu.as_ref()).filter(|menu| open == Some(menu.key.as_str()));
+            let button = menu_button(
+                row.menu.as_ref(),
+                opened.is_some(),
+                format!("Steps for {}", row.head),
+                palette,
+                cx,
+            );
+            let panel = opened.map(|menu| menu_panel(menu, out, palette, cx));
             table = table.child(match narrow {
                 false => shell
                     .flex()
-                    .items_start()
-                    .gap_4()
-                    .child(column(LEDGER_PROVIDER).child(cell))
-                    .child(usage_cell(row, true, &now, palette).flex_1())
-                    .child(column(LEDGER_HARNESS).child(harness_cell(row, palette))),
-                // The narrow pane: the name and the cause, then the windows
-                // with no reset, then each kind's chip with how many models
-                // it lists in place of the list, both under the name.
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_4()
+                            .child(column(LEDGER_PROVIDER).child(cell))
+                            .child(usage_cell(row, true, &now, palette).flex_1())
+                            .child(harness_column(harness_cell(row, palette), button)),
+                    )
+                    .children(panel.map(|panel| panel.mt_2())),
+                // The narrow pane: the name and the cause, with the "…" at
+                // the line's end, then the windows with no reset, then each
+                // kind's chip with how many models it lists in place of the
+                // list, both under the name.
                 true => {
                     let indent = px(ROW_LAMP + LAMP_GAP);
                     let usage = usage_cell(row, false, &now, palette);
@@ -2508,9 +2845,10 @@ fn providers_available(
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(cell)
+                        .child(first_line(cell, button))
                         .child(usage.ml(indent))
                         .children(kinds.map(|kinds| kinds.ml(indent)))
+                        .children(panel)
                 }
             });
         }
@@ -2558,23 +2896,39 @@ fn providers_available(
             let cell = offer_cell(offer, known, &now, palette);
             let steps = offer_steps(offer, out, palette, cx);
             let harness = offer_harness(offer, palette);
+            let opened = (offer.menu.as_ref()).filter(|menu| open == Some(menu.key.as_str()));
+            let button = menu_button(
+                offer.menu.as_ref(),
+                opened.is_some(),
+                format!("Steps for {}", label(offer.kind)),
+                palette,
+                cx,
+            );
+            let panel = opened.map(|menu| menu_panel(menu, out, palette, cx));
             table = table.child(match narrow {
                 false => shell
                     .flex()
-                    .items_center()
-                    .gap_4()
-                    .child(column(LEDGER_PROVIDER).child(cell))
-                    .child(steps.flex_1())
-                    .child(column(LEDGER_HARNESS).child(harness)),
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(column(LEDGER_PROVIDER).child(cell))
+                            .child(steps.flex_1())
+                            .child(harness_column(harness, button)),
+                    )
+                    .children(panel.map(|panel| panel.mt_2())),
                 true => {
                     let indent = px(ROW_LAMP + LAMP_GAP);
                     shell
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(cell)
+                        .child(first_line(cell, button))
                         .child(steps.ml(indent))
                         .child(harness.ml(indent))
+                        .children(panel)
                 }
             });
         }
@@ -2637,7 +2991,7 @@ fn providers_assigned(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{LimitsKind, ProviderName};
+    use crate::api::{LimitsKind, PausedGroup, ProviderName};
 
     fn kind(kind: &str, label: &str, provider: &str, in_use: bool) -> ProviderKind {
         ProviderKind {
@@ -2694,7 +3048,7 @@ mod tests {
     fn a_row_offers_the_first_step_that_applies_and_the_card_that_stands_for_it() {
         let none: [Need; 0] = [];
         // Not installed, with a file to fetch: Install.
-        let state = row_state(&bringable(false, true, ""), &none, &[]);
+        let state = row_state(&bringable(false, true, ""), &none, None, &[]);
         assert_eq!(
             (state.installed, state.signed_in, state.in_use),
             (false, false, false)
@@ -2709,11 +3063,11 @@ mod tests {
         assert!(!state.unstaged);
         // Not installed and nothing to fetch: no step.
         assert_eq!(
-            row_state(&bringable(false, false, ""), &none, &[]).next,
+            row_state(&bringable(false, false, ""), &none, None, &[]).next,
             None
         );
         // Installed and not signed in: Sign in.
-        let state = row_state(&bringable(true, true, ""), &none, &[]);
+        let state = row_state(&bringable(true, true, ""), &none, None, &[]);
         assert!(state.installed && !state.signed_in);
         assert_eq!(state.next.unwrap().step, ProviderStep::SignIn);
         // Installed with no way to sign in: no step.
@@ -2721,9 +3075,9 @@ mod tests {
             ways: Vec::new(),
             ..bringable(true, true, "")
         };
-        assert_eq!(row_state(&wayless, &none, &[]).next, None);
+        assert_eq!(row_state(&wayless, &none, None, &[]).next, None);
         // Signed in: no step.
-        let state = row_state(&bringable(true, true, "key"), &none, &[]);
+        let state = row_state(&bringable(true, true, "key"), &none, None, &[]);
         assert!(state.signed_in);
         assert_eq!(state.next, None);
         // A sign-in lost comes first, signed in or not, and asks `sign_in`.
@@ -2732,7 +3086,7 @@ mod tests {
             at: "",
             who: String::new(),
         }];
-        let state = row_state(&bringable(true, true, "key"), &lost, &[]);
+        let state = row_state(&bringable(true, true, "key"), &lost, None, &[]);
         assert_eq!(state.next.as_ref().unwrap().step, ProviderStep::SignInAgain);
         assert_eq!(ProviderStep::SignInAgain.word(), "sign_in");
         // Another kind's sign-in lost is not this one's.
@@ -2742,7 +3096,7 @@ mod tests {
             who: String::new(),
         }];
         assert_eq!(
-            row_state(&bringable(true, true, "key"), &others, &[]).next,
+            row_state(&bringable(true, true, "key"), &others, None, &[]).next,
             None
         );
         // A card open for the step stands for it, and one for another step
@@ -2752,7 +3106,7 @@ mod tests {
             card("claude", "install", 8),
             card("codex", "install", 9),
         ];
-        let state = row_state(&bringable(false, true, ""), &none, &cards);
+        let state = row_state(&bringable(false, true, ""), &none, None, &cards);
         assert_eq!(
             state.next,
             Some(Next {
@@ -2760,16 +3114,197 @@ mod tests {
                 card: Some(("yard-providers".into(), 9))
             })
         );
-        let state = row_state(&bringable(true, true, "key"), &lost, &cards[1..]);
+        let state = row_state(&bringable(true, true, "key"), &lost, None, &cards[1..]);
         assert_eq!(state.next.unwrap().card, None);
         // No step sends `use`.
         for step in [
             ProviderStep::Install,
             ProviderStep::SignIn,
             ProviderStep::SignInAgain,
+            ProviderStep::Off,
+            ProviderStep::On,
+            ProviderStep::Remove,
         ] {
             assert_ne!(step.word(), "use");
         }
+    }
+
+    /// A kind that groups run, as the yard says it: installed, with its ways,
+    /// signed in as `signed_in` says (nothing, where it is not), and run by
+    /// the groups named.
+    fn run_by(signed_in: &str, groups: &[&str]) -> ProviderKind {
+        ProviderKind {
+            in_use: !groups.is_empty(),
+            groups: groups.iter().map(|name| used(name, "", "codex")).collect(),
+            ..bringable(true, true, signed_in)
+        }
+    }
+
+    /// What the status says is paused: each group named, of the kind Codex.
+    fn status_pausing(groups: &[&str]) -> ProviderStatus {
+        ProviderStatus {
+            paused: groups
+                .iter()
+                .map(|group| PausedGroup {
+                    group: group.to_string(),
+                    kind: "codex".into(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// The steps a kind's menu offers, in the order they stand, while the
+    /// groups named are paused.
+    fn menu_of(kind: &ProviderKind, paused: &[&str]) -> Vec<ProviderStep> {
+        let status = status_pausing(paused);
+        let state = row_state(kind, &[], Some(&status), &[]);
+        state.menu.iter().map(|next| next.step).collect()
+    }
+
+    /// A row's menu offers what the kind can take now, from the groups the
+    /// status says are paused: Turn off while a group works, Turn on once
+    /// every one is paused, and with it Remove sign-in where the kind is
+    /// signed in. A kind no group runs is off already, as the yard counts it,
+    /// and can be signed out. No status read, or a yard from before the
+    /// fields, offers none. A card open for a step stands for its item.
+    #[test]
+    fn a_rows_menu_offers_turn_off_turn_on_and_remove_by_what_the_status_says() {
+        use ProviderStep::{Off, On, Remove};
+        let groups = ["a", "b"];
+        // A group works: Turn off, signed in or not, and while only some are
+        // paused.
+        assert_eq!(menu_of(&run_by("key", &groups), &[]), [Off]);
+        assert_eq!(menu_of(&run_by("", &groups), &[]), [Off]);
+        assert_eq!(menu_of(&run_by("key", &groups), &["a"]), [Off]);
+        // Every group paused: Turn on, and Remove sign-in where it is signed
+        // in.
+        assert_eq!(menu_of(&run_by("key", &groups), &groups), [On, Remove]);
+        assert_eq!(menu_of(&run_by("", &groups), &groups), [On]);
+        // The status names the groups of every kind: only a kind's own count.
+        assert_eq!(menu_of(&run_by("key", &["a"]), &["x", "y"]), [Off]);
+        let other_kind_paused = ProviderStatus {
+            paused: vec![PausedGroup {
+                group: "a".into(),
+                kind: "claude".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            row_state(&run_by("key", &["a"]), &[], Some(&other_kind_paused), &[])
+                .menu
+                .iter()
+                .map(|next| next.step)
+                .collect::<Vec<_>>(),
+            [Off]
+        );
+        // No group runs it: nothing to turn on or off, and a sign-in to remove
+        // where there is one.
+        assert_eq!(menu_of(&run_by("key", &[]), &[]), [Remove]);
+        assert!(menu_of(&run_by("", &[]), &[]).is_empty());
+        // A crew member that runs the kind is no group: its groups decide,
+        // and the yard says in a line which member to move.
+        let crewed = ProviderKind {
+            crew: vec![used("porter", "", "codex")],
+            ..run_by("key", &["a"])
+        };
+        assert_eq!(menu_of(&crewed, &[]), [Off]);
+        // Nothing is said of what is paused before the status is read, and a
+        // yard from before the fields serves none of the steps.
+        assert!(
+            row_state(&run_by("key", &["a"]), &[], None, &[])
+                .menu
+                .is_empty()
+        );
+        let old = ProviderKind {
+            installed: None,
+            ..run_by("key", &["a"])
+        };
+        let status = status_pausing(&["a"]);
+        assert!(row_state(&old, &[], Some(&status), &[]).menu.is_empty());
+        // The menu is the next step's no more than the next step is the
+        // menu's: a signed in kind has no next step.
+        let state = row_state(&run_by("key", &["a"]), &[], Some(&status), &[]);
+        assert_eq!(state.next, None);
+        assert_eq!(state.menu.len(), 2);
+        // A card open for a step of this kind stands for its item, and one
+        // for another kind or step does not.
+        let cards = [
+            card("codex", "remove", 4),
+            card("codex", "off", 5),
+            card("claude", "on", 6),
+        ];
+        let state = row_state(&run_by("key", &["a"]), &[], Some(&status), &cards);
+        assert_eq!(
+            state.menu,
+            [
+                Next {
+                    step: On,
+                    card: None
+                },
+                Next {
+                    step: Remove,
+                    card: Some(("yard-providers".into(), 4))
+                }
+            ]
+        );
+        // What each step asks the yard for, and what its item says.
+        assert_eq!(
+            [Off, On, Remove].map(ProviderStep::word),
+            ["off", "on", "remove"]
+        );
+        assert_eq!(
+            [Off, On, Remove].map(ProviderStep::label),
+            ["Turn off", "Turn on", "Remove sign-in"]
+        );
+    }
+
+    /// A step turns the whole kind off, so its item names the kind where a
+    /// bare one would not say which: in a row of several kinds, and in each
+    /// row of a kind that stands in several; alone in the one row it stands
+    /// in, it is bare.
+    #[test]
+    fn a_menu_names_the_kind_where_a_bare_step_would_not_say_which() {
+        let burning = |name: &str, harness: &str, word: &str| {
+            let mut run = kind(harness, harness, "", true);
+            run.groups = vec![used(name, "", word)];
+            run
+        };
+        let mut opencode = burning("a", "opencode", "claude");
+        opencode.groups.push(used("b", "", "codex"));
+        let mut pi = burning("c", "pi", "kimi");
+        pi.groups.push(used("d", "", "glm"));
+        let providers = Providers {
+            kinds: vec![
+                burning("e", "claude", "claude"),
+                burning("f", "codex", "codex"),
+                opencode,
+                pi,
+                burning("g", "grok", "grok"),
+            ],
+            ..Default::default()
+        };
+        let shown = blocks(&providers);
+        let named = |head: &str, kind: &str| {
+            let block = shown.iter().find(|block| block.head() == head).unwrap();
+            let kind = providers.kinds.iter().find(|k| k.kind == kind).unwrap();
+            names_kind(block, kind, &shown)
+        };
+        // Two kinds in one row: each named, claude and opencode alike.
+        assert!(named("claude", "claude") && named("claude", "opencode"));
+        assert!(named("codex", "codex") && named("codex", "opencode"));
+        // One kind in two rows: named in each.
+        assert!(named("kimi", "pi") && named("glm", "pi"));
+        // Alone in one row: bare.
+        assert!(!named("grok", "grok"));
+        // The words of an item, bare and named.
+        let codex = bringable(true, true, "key");
+        let item = |step, named| MenuItem::of(&codex, Next { step, card: None }, named).words;
+        assert_eq!(item(ProviderStep::Off, false), "Turn off");
+        assert_eq!(item(ProviderStep::Off, true), "Turn off Codex");
+        assert_eq!(item(ProviderStep::On, true), "Turn on Codex");
+        assert_eq!(item(ProviderStep::Remove, false), "Remove sign-in");
+        assert_eq!(item(ProviderStep::Remove, true), "Remove Codex sign-in");
     }
 
     /// A kind signed in that no route names a group of is unstaged: no group
@@ -2778,7 +3313,7 @@ mod tests {
     fn a_kind_signed_in_that_no_route_reaches_is_unstaged() {
         let none: [Need; 0] = [];
         let signed = bringable(true, true, "ChatGPT");
-        assert!(row_state(&signed, &none, &[]).unstaged);
+        assert!(row_state(&signed, &none, None, &[]).unstaged);
         let unrouted = ProviderKind {
             groups: vec![ProviderUse {
                 routed: false,
@@ -2787,7 +3322,7 @@ mod tests {
             in_use: true,
             ..signed.clone()
         };
-        let state = row_state(&unrouted, &none, &[]);
+        let state = row_state(&unrouted, &none, None, &[]);
         assert!(state.unstaged && state.in_use);
         let routed = ProviderKind {
             groups: vec![
@@ -2799,8 +3334,8 @@ mod tests {
             ],
             ..unrouted.clone()
         };
-        assert!(!row_state(&routed, &none, &[]).unstaged);
-        assert!(!row_state(&bringable(true, true, ""), &none, &[]).unstaged);
+        assert!(!row_state(&routed, &none, None, &[]).unstaged);
+        assert!(!row_state(&bringable(true, true, ""), &none, None, &[]).unstaged);
     }
 
     /// A yard from before the fields sends none of them: its kinds offer no
@@ -2816,9 +3351,12 @@ mod tests {
                 {"kind": "codex", "label": "Codex", "in_use": false}]}"#,
         )
         .unwrap();
+        // Nor does its menu, whatever the status says is paused.
+        let paused = status_pausing(&["builders"]);
         for kind in &old.kinds {
-            let state = row_state(kind, &[], &[]);
+            let state = row_state(kind, &[], Some(&paused), &[]);
             assert_eq!(state.next, None);
+            assert!(state.menu.is_empty());
             assert!(!state.unstaged);
             assert!(!offered(kind));
         }
@@ -2827,7 +3365,7 @@ mod tests {
             at: "",
             who: String::new(),
         }];
-        let state = row_state(&old.kinds[0], &lost, &[]);
+        let state = row_state(&old.kinds[0], &lost, None, &[]);
         assert_eq!(state.next, None);
         assert!(!state.unstaged);
         assert!(not_in_use(&old).is_empty());
@@ -3726,6 +4264,7 @@ mod tests {
             limits: Vec::new(),
             unread: vec![&agy],
             extras: Vec::new(),
+            menu: None,
         };
         assert_eq!(unread.told(&now), "");
         let mut told = row("claude", "ambient");
@@ -3737,6 +4276,7 @@ mod tests {
             limits: vec![&told],
             unread: Vec::new(),
             extras: Vec::new(),
+            menu: None,
         };
         assert_eq!(read.told(&now), as_of_line(&told.at, &now));
         assert!(!read.told(&now).is_empty());

@@ -395,6 +395,7 @@ impl Footplate {
                 | Ok("providers-ledger")
                 | Ok("providers-fresh")
                 | Ok("providers-unstaged")
+                | Ok("providers-menu")
         ) {
             this.means.feedback = crate::shot::feedback();
         }
@@ -1663,6 +1664,13 @@ impl Footplate {
                             "providers-pane" | "providers-windows" | "providers-needs"
                             | "providers-ledger" | "providers-fresh" | "providers-unstaged",
                         ) => self.providers_open = true,
+                        // OpenAI's row, whose groups are paused, with its
+                        // "…" menu open: Turn on and Remove sign-in. A shot
+                        // has no pointer to press it.
+                        Ok("providers-menu") => {
+                            self.providers_open = true;
+                            self.providers_menu = Some("block word codex".to_string());
+                        }
                         Ok("providers-assignments") => {
                             self.providers_open = true;
                             self.providers_entry = super::providers::ProvidersEntry::Assignments;
@@ -4306,6 +4314,7 @@ impl Footplate {
         // check below, since what stands under the view is not stepped.
         if self.providers_shown() {
             self.providers_entry = self.providers_entry.other();
+            self.providers_menu = None;
             cx.notify();
             return;
         }
@@ -4422,7 +4431,13 @@ impl Footplate {
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
         }
-        if self.yard_menu.is_some() || self.voice_menu || self.voice_input_menu {
+        // A Providers row's menu counts while the view stands: a mode that
+        // shut the view leaves its state behind, and an esc is not its.
+        if self.yard_menu.is_some()
+            || self.voice_menu
+            || self.voice_input_menu
+            || (self.providers_menu.is_some() && self.providers_shown())
+        {
             self.shut_menu();
             cx.notify();
             return;
@@ -5318,12 +5333,13 @@ impl Footplate {
         cx.notify();
     }
 
-    /// No menu of the settings stands open: no yard's ⋯ menu, and neither
-    /// list of the Voice section.
+    /// No menu stands open: no yard's ⋯ menu, neither list of the Voice
+    /// section, and no row's of the Providers view.
     pub(crate) fn shut_menu(&mut self) {
         self.yard_menu = None;
         self.voice_menu = false;
         self.voice_input_menu = false;
+        self.providers_menu = None;
     }
 
     /// The list of voices stands open under its field, or shuts again. One

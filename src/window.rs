@@ -661,6 +661,11 @@ pub struct Footplate {
     /// leaves it, so that the view opens again on the entry last shown in
     /// this run of the window; it is kept nowhere else.
     providers_entry: ProvidersEntry,
+    /// The row of the Providers view whose "…" menu stands open under it, by
+    /// the key the row gives it, if one does: one at a time, shut as the
+    /// yard card's is (esc, a second press, an item, the other entry, the
+    /// view), and kept nowhere.
+    providers_menu: Option<String>,
     /// A yard in the settings, to add, to sign in or to pair again: its
     /// name, its socket or its address, which of the account's yards at
     /// the edge, a pairing's code and a sign-in's email and password as
@@ -1169,6 +1174,7 @@ impl Footplate {
             settings_open: false,
             providers_open: false,
             providers_entry: ProvidersEntry::default(),
+            providers_menu: None,
             yard_name,
             socket,
             address,
@@ -22655,14 +22661,22 @@ yardr.dev
     /// in use" offers Install. A press asks the yard for the step's card,
     /// and once the queue holds the card it opens in Decide, current, and
     /// the view shuts. Back in the view, the row says the card is in Decide.
+    /// Claude Code's row, which a group works, has a "…" menu with Turn off,
+    /// which asks for its card the same way and says it is in Decide while
+    /// the card stands; once the status says every group is paused the menu
+    /// offers Turn on and Remove sign-in instead.
     #[gpui::test]
     fn a_rows_install_asks_the_yard_for_its_card_and_opens_it_in_decide(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &steps_answer(json!({"installed": false})));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), json!([]), json!([]), json!([])),
+        );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the providers read", |cx| {
-            providers_of(&view, cx).is_some()
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
         click_on(cx, "providers tile");
         wait(cx, "the row", |cx| drawn(cx, "providers step codex"));
@@ -22704,6 +22718,131 @@ yardr.dev
             })
         });
         assert_eq!(yard.asked("ProviderStep").len(), 1);
+
+        // Claude Code's row has a menu behind its "…", which draws no item
+        // until it is pressed, and shuts on a second press.
+        let menu = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.providers_menu.clone());
+        click_on(cx, "providers tile");
+        wait(cx, "the row's menu", |cx| {
+            drawn(cx, "providers menu block word claude")
+        });
+        assert!(!drawn(cx, "providers menu item claude off"));
+        assert_eq!(menu(cx), None);
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the item", |cx| {
+            drawn(cx, "providers menu item claude off")
+        });
+        assert_eq!(menu(cx).as_deref(), Some("block word claude"));
+        click_on(cx, "providers menu block word claude");
+        assert_eq!(menu(cx), None);
+        // Esc shuts an open menu, and not the view.
+        click_on(cx, "providers menu block word claude");
+        assert_eq!(menu(cx).as_deref(), Some("block word claude"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(menu(cx), None);
+        assert!(providers_open(&view, cx));
+        // Turn off asks the yard for its card as a button does: the card is
+        // ask 101 of the journal, which opens in Decide, and the menu is
+        // shut.
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the item", |cx| {
+            drawn(cx, "providers menu item claude off")
+        });
+        yard.file_step("claude", "yard-providers", 101);
+        yard.answer("UserAsks", &journal_asks(&[99, 100, 101]));
+        click_on(cx, "providers menu item claude off");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep").last()
+                == Some(&json!({"kind": "claude", "step": "off", "actor": "jo"}))
+        });
+        wait(cx, "the card open in Decide", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 101))
+            })
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
+            Some(Selected::Decision("yard-providers".into()))
+        );
+        assert!(!providers_open(&view, cx));
+        assert_eq!(menu(cx), None);
+        // The card stands open, so the item opens it again with no second
+        // step asked.
+        click_on(cx, "providers tile");
+        wait(cx, "the row's menu", |cx| {
+            drawn(cx, "providers menu block word claude")
+        });
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the item", |cx| {
+            drawn(cx, "providers menu item claude off")
+        });
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.select_ask("yard-providers", 99);
+                Vec::new()
+            })
+        });
+        click_on(cx, "providers menu item claude off");
+        wait(cx, "the card current again", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 101))
+            })
+        });
+        assert_eq!(yard.asked("ProviderStep").len(), 2);
+        // The groups are paused: the same row offers Turn on and Remove
+        // sign-in, and Remove asks for `remove`.
+        let paused = json!([{"group": "builders", "kind": "claude"}]);
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), json!([]), paused, json!([])),
+        );
+        yard.file_step("claude", "yard-providers", 102);
+        yard.answer("UserAsks", &journal_asks(&[99, 100, 101, 102]));
+        click_on(cx, "providers tile");
+        wait(cx, "the status read", |cx| {
+            status_of(&view, cx).is_some_and(|status| status.paused.len() == 1)
+        });
+        wait(cx, "the row's menu", |cx| {
+            drawn(cx, "providers menu block word claude")
+        });
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "turn on", |cx| {
+            drawn(cx, "providers menu item claude on")
+        });
+        assert!(drawn(cx, "providers menu item claude remove"));
+        click_on(cx, "providers menu item claude remove");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep").last()
+                == Some(&json!({"kind": "claude", "step": "remove", "actor": "jo"}))
+        });
+        wait(cx, "the card open in Decide", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().current_ask() == Some(("yard-providers".into(), 102))
+            })
+        });
+        // At the window's floor the card stacks each row: the "…" stands at
+        // the end of its first line, and the open menu under it, both inside
+        // the window where the table had them at its right edge.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        click_on(cx, "providers tile");
+        wait(cx, "the row's menu", |cx| {
+            drawn(cx, "providers menu block word claude")
+        });
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the menu", |cx| {
+            drawn(cx, "providers menu list block word claude")
+        });
+        let button = bounds_of(cx, "providers menu block word claude");
+        let list = bounds_of(cx, "providers menu list block word claude");
+        assert!(
+            button.size.height >= px(32.),
+            "the menu button is shorter than the control target: {button:?}"
+        );
+        assert!(
+            button.right() <= px(WINDOW_MIN) && list.right() <= px(WINDOW_MIN),
+            "the stack is wider than the window: {button:?} {list:?}"
+        );
+        assert!(button.bottom() <= list.top(), "{button:?} {list:?}");
     }
 
     /// A kind in use whose sign-in was lost carries "Sign in again" in its
@@ -22752,6 +22891,31 @@ yardr.dev
                 .map(str::to_string)),
             Some("Claude Code is being signed in already".to_string())
         );
+        assert!(providers_open(&view, cx));
+        // A step of the row's menu is refused in the yard's words too, which
+        // stand in the row's line in place of the last: a crew member runs
+        // the kind. The menu is shut by the press, and the view stays.
+        let crew = "Claude Code is run by crew yardmaster: move them to another harness first";
+        yard.answer_once_status(
+            "ProviderStep",
+            200,
+            &json!({"error": {"code": "error", "message": crew}}).to_string(),
+        );
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the item", |cx| {
+            drawn(cx, "providers menu item claude off")
+        });
+        click_on(cx, "providers menu item claude off");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep").last()
+                == Some(&json!({"kind": "claude", "step": "off", "actor": "jo"}))
+        });
+        wait(cx, "the refusal", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().provider_step_refused("claude") == Some(crew)
+            })
+        });
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
         assert!(providers_open(&view, cx));
     }
 

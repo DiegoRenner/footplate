@@ -1167,8 +1167,9 @@ on the entry last shown in this run of the window, "Providers" the first
 time; the choice is not written to the settings. The settings are across yards
 and this is one yard's, so it stands apart from them, and the two never stand
 together. It shuts as they do: `esc`, a press on the item or on the gear, a
-mode or a row opened, and a yard that goes away. It only reads, and both
-entries are drawn from what the yard last answered.
+mode or a row opened, and a yard that goes away. It changes nothing itself: its
+steps ask the yard for a card, which is answered in Decide, and both entries
+are drawn from what the yard last answered.
 
 The item carries one mark. Quiet, its word is in the faint colour, as the
 gear's is. Where something needs you it carries a small dot in the accent at
@@ -1284,6 +1285,42 @@ press opens that card again and asks nothing. While the yard is asked, every
 step button is inert. A refusal stands under the row's name in the yard's
 words, quietly, until the next press or the next read of the providers.
 
+A row that has a step to take has a quiet "…" at its right edge: at the end of
+the harness's cell, which keeps the room for it in every row, and at the end
+of the first line where the pane stacks the rows. Its tooltip says
+`Steps for Anthropic`. A press opens the row's menu under its columns, at the
+right, in a box as the yard card's ⋯ menu is in the settings, and a second
+press shuts it; one menu stands open at a time, and `esc`, an item, the other
+entry and the view shut it too. Its items are the steps the kind can take
+now, in the order they stand:
+
+- **Turn off**, where the kind is in use and not every group of it is paused:
+  the yard's card pauses each group of the kind.
+- **Turn on**, where every group of the kind is paused, as `ProviderStatus`
+  lists them: the card gives each its earlier limit back, or 1 where the yard
+  remembers none, and says so.
+- **Remove sign-in**, where the kind is signed in and off, which is to say
+  every group of it paused, or no group running it (a row under "Not in use"
+  has this item alone, once it is signed in): the card drops the yard's key of
+  the kind and signs the harness out. Turn on and Remove sign-in stand
+  together where both apply.
+
+A step turns the whole kind off, wherever its groups burn, so where a row
+holds several kinds, or a kind stands in the rows of several providers (as
+opencode and pi do), each item names its kind (`Turn off opencode`, `Remove
+Codex sign-in`); alone in the one row it stands in, an item is bare. A crew
+member that runs the kind hides neither Turn off nor Remove sign-in: the yard
+refuses both while one does, in a line that says which member to move first,
+and the row says it. Until the yard has said which groups are paused the row
+has no menu, and a yard from before these calls offers none.
+
+A press on an item shuts the menu and asks the yard for that step's card
+(`ProviderStep` with `off`, `on` or `remove`), which opens in Decide as a
+button's does. While the card stands open its item reads `in Decide →` and a
+press opens it again and asks nothing; while the yard is asked every item is
+inert; and a refusal stands under the row's name in the yard's words, as a
+button's does.
+
 A kind signed in that no stage uses (no group of it, or none a route names)
 says `no stage uses it yet · Build →`: under "Not in use" in place of a
 button, and in a row in use under its cause or age (with the kind's label
@@ -1354,10 +1391,11 @@ with no plans or windows and no cause but a kind that lists no models, and no
 event asks it again until the yard is read whole. A window that is not the
 operator's draws no item and asks nothing.
 
-It leaves out what comes after it: signing in again on a lost sign-in,
-connecting a provider or fixing a key, any card, any write, rows that open,
-usage windows in "Assignments", usage for a kind that no source of the yard
-reads, and sorting or filtering the tables.
+It leaves out what comes after it: choosing the limit a group has when its
+kind is turned on again (the yard's card gives back what it remembered),
+uninstalling a harness, rows that open, usage windows in "Assignments", usage
+for a kind that no source of the yard reads, and sorting or filtering the
+tables.
 
 ## Settings
 

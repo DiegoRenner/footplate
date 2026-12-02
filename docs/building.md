@@ -585,6 +585,9 @@ its Install, under "Not in use"; the kinds the yard cannot bring in on the
 line under the card), `providers-unstaged` (Anthropic in use, and Codex
 installed and signed in with no group a route names: `no stage uses it yet ·
 Build →`; `providers-needs` shows `Sign in again` in Anthropic's row),
+`providers-menu` (Anthropic in use, with its "…" shut, and OpenAI's Codex
+signed in with both its groups paused, its row's menu open: Turn on and
+Remove sign-in; `SHOT_SIZE=624x800` shoots it stacked),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one

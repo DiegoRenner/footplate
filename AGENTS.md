@@ -285,7 +285,8 @@ The window, its state and the yard:
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/providers.rs`: the rail's Providers item and the view it
-    opens, read only. The item is a word at the foot of the rail, above
+    opens, which changes nothing itself: its steps ask the yard for a card.
+    The item is a word at the foot of the rail, above
     Feedback where that is offered and above the gear where not, with one dot
     where `Model::providers_needing` names anything (`providers_tile`; dimmed,
     inert and with no dot while the yard is away). The view stands in the
@@ -357,7 +358,19 @@ The window, its state and the yard:
     A button calls `Model::provider_step` (`Effect::ProviderStep`), whose
     card `Footplate::step_card_in` opens in Decide (`open_card`) once the
     queue holds it; `Footplate::providers_build` opens Build on
-    `Model::providers_build`'s flow.
+    `Model::providers_build`'s flow. A row with a step to take has a quiet
+    "…" at the end of its harness cell (`menu_button`, `harness_column`; at
+    the end of the first line where the pane stacks, `first_line`) whose
+    menu stands inline under the row (`menu_panel`, `menu_item`, as the yard
+    card's ⋯ menu stands, `yards.rs`): `Footplate::providers_menu`, the
+    row's key (`Block::id`, or `offer <kind>`), one at a time and shut with
+    the other menus (`shut_menu`). Its items are `RowState::menu`, which
+    `row_state` makes from the status's paused groups by `menu_steps`: Turn
+    off, Turn on and Remove sign-in (`ProviderStep::{Off, On, Remove}`, the
+    yard's `off`, `on` and `remove`), each a `Next` that says "in Decide →"
+    where its card stands, and each naming its kind where `names_kind` says
+    a bare one would not say which. A refusal stands in the row's
+    `Extra::Refused` line, as a button's does.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
     pointer, the web view's probes, and what leaves the window: the calls
     that post a draft or a note (`post`, `post_note`).

@@ -1271,7 +1271,7 @@ pub enum Effect {
     /// `ProviderStep` of `kind`: the card of `step`, filed on the yard's
     /// providers journal or the one that stands for it; answered to
     /// [`Model::provider_step_read`]. Made by a press on a Providers row's
-    /// button alone, one at a time.
+    /// button or on an item of its menu alone, one at a time.
     ProviderStep { kind: String, step: ProviderStep },
     /// `SourceGrants`; answered to [`Model::grants`].
     Grants,
@@ -4701,8 +4701,9 @@ impl Model {
         self.provider_step_refused.get(kind).map(String::as_str)
     }
 
-    /// A press on a row's button: the yard is asked for the card of `step`
-    /// of `kind`, where no step is out and the window is the operator's.
+    /// A press on a row's button or on an item of its menu: the yard is
+    /// asked for the card of `step` of `kind`, where no step is out and the
+    /// window is the operator's.
     pub fn provider_step(&mut self, kind: &str, step: ProviderStep) -> Vec<Effect> {
         if self.provider_step_out.is_some() || !self.is_operator() {
             return Vec::new();
@@ -11039,8 +11040,8 @@ pub fn line_too_old(err: &api::Error) -> bool {
 pub const PROVIDERS_JOURNAL: &str = "yard-providers";
 
 /// A step of a harness kind that a row of the Providers view offers: its
-/// button, and the step it asks the yard's `ProviderStep` for. There is no
-/// `use`: a group is made in Build, not here.
+/// button or its item in the row's menu, and the step it asks the yard's
+/// `ProviderStep` for. There is no `use`: a group is made in Build, not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderStep {
     /// The harness is not on the yard's machine, and the yard has a file
@@ -11050,6 +11051,14 @@ pub enum ProviderStep {
     SignIn,
     /// Its sign-in was lost: a session of it stopped at its login screen.
     SignInAgain,
+    /// A group of the kind works: the card pauses every group of it.
+    Off,
+    /// Every group of the kind is paused: the card gives each its limit
+    /// back, or 1 where nothing is remembered.
+    On,
+    /// The kind is signed in and off: the card drops the yard's key of it
+    /// and signs the harness out.
+    Remove,
 }
 
 impl ProviderStep {
@@ -11058,15 +11067,21 @@ impl ProviderStep {
         match self {
             ProviderStep::Install => "install",
             ProviderStep::SignIn | ProviderStep::SignInAgain => "sign_in",
+            ProviderStep::Off => "off",
+            ProviderStep::On => "on",
+            ProviderStep::Remove => "remove",
         }
     }
 
-    /// The button's words.
+    /// The button's words, or the menu item's.
     pub fn label(self) -> &'static str {
         match self {
             ProviderStep::Install => "Install",
             ProviderStep::SignIn => "Sign in",
             ProviderStep::SignInAgain => "Sign in again",
+            ProviderStep::Off => "Turn off",
+            ProviderStep::On => "Turn on",
+            ProviderStep::Remove => "Remove sign-in",
         }
     }
 }
