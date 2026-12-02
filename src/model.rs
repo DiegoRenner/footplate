@@ -1091,6 +1091,10 @@ pub struct DecisionAsk {
     /// card with any passes the Mac's unlock before its approval goes, or
     /// takes the ask's number typed back where this window has no gate.
     pub weight: Vec<AskWeight>,
+    /// Whether this is a code card: it shows a sign-in code under its
+    /// question, which the window reads from [`Model::login_code`] as it
+    /// draws and never keeps here.
+    pub shows_code: bool,
     /// The candidate taken with a tap, by source name; empty where none
     /// is. A filled secret field types another instead.
     pub account: String,
@@ -1291,6 +1295,15 @@ pub enum Effect {
     /// `HookPayload` of each delivery `seqs` names, one after another;
     /// answered to [`Model::payloads_read`].
     HookPayloads { seqs: Vec<u64> },
+    /// `LoginCode` of the code card `ask` of `bead`, asked as the person the
+    /// card is to; answered to [`Model::login_code_read`]. `generation`
+    /// keeps an answer to an earlier opening of the card from standing for
+    /// this one.
+    LoginCode {
+        bead: String,
+        ask: u64,
+        generation: u64,
+    },
 }
 
 /// A read of the yard made again and again, whose answer replaces what
@@ -2108,6 +2121,14 @@ pub struct Model {
     /// The yard has no IdentityHeldPayloads call: one from before it. The
     /// cards show no message and none is asked for, and no notice is raised.
     held_unserved: bool,
+    /// The sign-in codes of the code cards the open row shows, by bead and
+    /// ask, as the yard said them. A code is drawn and held nowhere else:
+    /// it is let go of with its card ([`Model::codes_held`]), and nothing
+    /// that prints the model prints it ([`Code`]).
+    login_codes: HashMap<(String, u64), Code>,
+    /// How many `LoginCode` reads were made: what tells the answer to this
+    /// opening of a card from one to an earlier opening.
+    code_generation: u64,
     /// Hook deliveries read whole, by the delivery's seq: asked on a press
     /// alone, since one may be a megabyte, and kept for the model's life.
     payloads: HashMap<u64, Outside>,
@@ -2342,6 +2363,9 @@ impl Model {
     /// on with the yard; what went wrong last was said while it showed.
     pub fn leave(&mut self) {
         self.selected = None;
+        // A yard that is held is not on the screen, and its card with it:
+        // no sign-in code is kept for the window's return.
+        self.login_codes.clear();
         // A context drawer belongs to the yard on screen. Its late Line
         // read must not keep the old yard's drawer current while it is held.
         self.context = None;
@@ -2455,6 +2479,15 @@ impl Model {
         }
         m.providers_generation = self.providers_generation;
         m.provider_status_generation = self.provider_status_generation;
+        // A code card's code is not carried: the yard that was lost may hold
+        // another now. The count of reads carries on, so that the answer to
+        // a read of the model that is gone stands for none of this one's;
+        // the reads this one made as its row opened were counted from the
+        // start, so they are made again under the count.
+        m.code_generation = self.code_generation;
+        m.login_codes.clear();
+        effects.retain(|effect| !matches!(effect, Effect::LoginCode { .. }));
+        effects.extend(m.code_wanted());
         // The timetable's news and when it was last looked at carry
         // over, and what changed meanwhile is caught up with.
         m.timetable_news = self.timetable_news.clone();
@@ -5558,6 +5591,7 @@ impl Model {
                         setup: ask.setup.clone(),
                         identity: ask.identity.clone(),
                         weight: ask.weight.clone(),
+                        shows_code: ask.shows_code,
                         account: self.account_choice(bead, ask.ask),
                     }
                 })
@@ -6857,6 +6891,113 @@ impl Model {
         }
     }
 
+    /// The sign-in code of the code card `ask` of `bead`, as the window has
+    /// it of the yard: none where the card shows none, where its row is not
+    /// the open one and before it is asked for.
+    pub fn login_code(&self, bead: &str, ask: u64) -> Option<&Code> {
+        self.login_codes.get(&(bead.to_string(), ask))
+    }
+
+    /// The sign-in codes of the code cards the open row shows that the yard
+    /// was not asked for, as one [`Effect::LoginCode`] each: every open ask
+    /// of the row's bead that carries `shows_code`, once for each opening of
+    /// the row. The row is opened again by each read of the queue that
+    /// leaves it where it stood, and finds its cards held and asks for
+    /// nothing, so a code is read once and never polled: the yard takes the
+    /// ask back when the login moves on, and the queue says so. A card
+    /// whose read got no answer stands as it is until its row is opened
+    /// again. Whatever the window runs as: the yard says who may read the
+    /// code, in the line that stands where it would.
+    fn code_wanted(&mut self) -> Vec<Effect> {
+        let Some(Selected::Decision(bead)) = self.selected.clone() else {
+            return Vec::new();
+        };
+        let wanted: Vec<u64> = self
+            .open
+            .iter()
+            .filter(|a| a.bead == bead && a.shows_code)
+            .map(|a| a.ask)
+            .filter(|ask| !self.login_codes.contains_key(&(bead.clone(), *ask)))
+            .collect();
+        let mut effects = Vec::new();
+        for ask in wanted {
+            self.code_generation += 1;
+            let generation = self.code_generation;
+            self.login_codes
+                .insert((bead.clone(), ask), Code::Reading(generation));
+            effects.push(Effect::LoginCode {
+                bead: bead.clone(),
+                ask,
+                generation,
+            });
+        }
+        effects
+    }
+
+    /// What the yard said of a code card's code, which [`Effect::LoginCode`]
+    /// asked: the code, or in its place the line the yard gave where it
+    /// would not (the card answered or taken back, the code no longer held,
+    /// a reader the card is not to), which is shown as it said it, or the
+    /// window's own where no answer came. An answer to an earlier opening, or
+    /// to a card let go of since, is dropped, and is not put back.
+    pub fn login_code_read(
+        &mut self,
+        bead: &str,
+        ask: u64,
+        generation: u64,
+        answer: Result<String, api::Error>,
+    ) {
+        let Some(have) = self.login_codes.get_mut(&(bead.to_string(), ask)) else {
+            return;
+        };
+        if *have != Code::Reading(generation) {
+            return;
+        }
+        // A line of letters, as the yard's words reach any card; one that
+        // says nothing is no line.
+        let unread = || Code::Refused(CODE_UNREAD.to_string());
+        *have = match answer {
+            Ok(code) => match one_line(&code) {
+                code if code.is_empty() => unread(),
+                code => Code::Read(code),
+            },
+            Err(api::Error::Refused { message, .. }) => match one_line(&message) {
+                line if line.is_empty() => unread(),
+                line => Code::Refused(line),
+            },
+            Err(_) => unread(),
+        };
+    }
+
+    /// How many sign-in codes the window holds as read. The window compares
+    /// it across a change: a selection made over a code is a copy of it,
+    /// and goes with the code.
+    pub fn codes_read(&self) -> usize {
+        self.login_codes
+            .values()
+            .filter(|code| matches!(code, Code::Read(_)))
+            .count()
+    }
+
+    /// Lets go of every sign-in code but those of the open row's cards that
+    /// are open and carry `shows_code`: a code is held while its card is on
+    /// the screen, and goes when another row opens, when its ask is
+    /// answered, put aside, declined or taken back, and when the yard stops
+    /// saying the ask shows one.
+    fn codes_held(&mut self) {
+        let row = match &self.selected {
+            Some(Selected::Decision(bead)) => Some(bead.as_str()),
+            _ => None,
+        };
+        let open = &self.open;
+        self.login_codes.retain(|(bead, ask), _| {
+            Some(bead.as_str()) == row
+                && open
+                    .iter()
+                    .any(|a| a.bead == *bead && a.ask == *ask && a.shows_code)
+        });
+    }
+
     /// Whether the window offers to read a hook delivery whole: it runs as
     /// the yard's operator, and the yard has the call. A member's window
     /// is offered none and asks for none: the yard serves the call to the
@@ -7677,6 +7818,8 @@ impl Model {
     /// the one a travelling bead opened next comes back to.
     fn opened(&mut self) {
         self.see();
+        // A sign-in code is held for the row that shows it alone.
+        self.codes_held();
         if let Some(Selected::Conversation(sel)) = &self.selected {
             self.back = Some(sel.clone());
         }
@@ -7764,6 +7907,9 @@ impl Model {
                 // before a pick: with the row's opening, and again with
                 // each read of the queue that changes how many it holds.
                 effects.extend(self.held_wanted());
+                // A code card's sign-in code, which the person types on a
+                // page: once with the row's opening.
+                effects.extend(self.code_wanted());
                 effects
             }
             Some(Selected::Bead(bead)) => {
@@ -9664,6 +9810,9 @@ impl Model {
     /// what the Bead call returns, whether the yard serves the row still
     /// or not.
     fn reselect(&mut self) -> Vec<Effect> {
+        // The open asks changed, or may have: a code is held no longer for
+        // a card that is answered, put aside or taken back.
+        self.codes_held();
         // No row is open of a yard the window does not show.
         if self.aside {
             return Vec::new();
@@ -9762,6 +9911,47 @@ pub enum Outside {
     /// The yard would not say, in words that say why: shown as it said.
     Refused(String),
 }
+
+/// What the window holds of a code card's sign-in code, as the yard said it
+/// when the card opened. The code is a credential for minutes: it is drawn
+/// and kept nowhere else, so `Debug` leaves it out, and no `{:?}` of the
+/// model, an effect or a failed assertion prints it.
+#[derive(Clone, PartialEq)]
+pub enum Code {
+    /// Asked, and not answered yet: the read's generation.
+    Reading(u64),
+    /// The code the yard holds, to be typed on the sign-in page.
+    Read(String),
+    /// What stands in the code's place where there is none: the yard's own
+    /// line where it would not say, the window's where it did not answer.
+    Refused(String),
+}
+
+impl Code {
+    /// The code itself, where the yard gave it.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Code::Read(code) => Some(code),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Code::Reading(generation) => f.debug_tuple("Reading").field(generation).finish(),
+            Code::Read(_) => f.write_str("Read(..)"),
+            Code::Refused(line) => f.debug_tuple("Refused").field(line).finish(),
+        }
+    }
+}
+
+/// What stands in a code's place where the call for it got no answer, or
+/// one the window cannot read: the card is read again when it is opened
+/// again, and not before.
+pub const CODE_UNREAD: &str =
+    "The code could not be read. Open this card again to ask the yard again.";
 
 /// A delivery's body as the card shows it. A JSON object with a `text` that
 /// says something (a mail, a chat message) shows its sender, its recipients,
@@ -26441,6 +26631,7 @@ mod tests {
             setup: None,
             identity: None,
             weight: Vec::new(),
+            shows_code: false,
         }
     }
 
@@ -28187,6 +28378,231 @@ mod tests {
         // A break that stands exactly at the limit is cut there as well.
         let text = format!("{}\nrest", "y".repeat(FOLD_CHARS));
         assert_eq!(fold(&text), ("y".repeat(FOLD_CHARS).as_str(), 1));
+    }
+
+    /// A code card's sign-in code is read when its row opens, once for each
+    /// opening and by whatever the window runs as, and stands on the card
+    /// alone: it is let go of when another row opens, the card is answered
+    /// or leaves the queue or stops showing a code, and the yard is left.
+    /// An older yard's ask, which has no such field, asks for none, an answer
+    /// to an earlier opening stands for no later one, and nothing that prints
+    /// the model prints the code.
+    #[test]
+    fn a_code_card_s_code_is_read_once_when_its_row_opens_and_let_go_with_its_card() {
+        let code_card = |bead: &str, ask: u64| OpenAsk {
+            shows_code: true,
+            ..open_ask(
+                bead,
+                "Sign in to Codex",
+                "",
+                ask,
+                "Sign in to Codex and type the code this card shows",
+                "yard",
+                "2026-10-08T09:30:00Z",
+            )
+        };
+        let plain = |bead: &str, ask: u64| {
+            open_ask(
+                bead,
+                "A plain one",
+                "",
+                ask,
+                "Which tone?",
+                "yardmaster",
+                "2026-10-08T09:30:00Z",
+            )
+        };
+        let asked = |bead: &str, ask: u64, generation: u64| Effect::LoginCode {
+            bead: bead.into(),
+            ask,
+            generation,
+        };
+        let codes_of = |effects: Vec<Effect>| -> Vec<Effect> {
+            effects
+                .into_iter()
+                .filter(|e| matches!(e, Effect::LoginCode { .. }))
+                .collect()
+        };
+        let state = |operator: &str| {
+            let mut state = yard(&[]);
+            state.operator = operator.into();
+            state.asks.open = vec![
+                code_card("yd-hi", 7),
+                plain("yd-hi", 8),
+                code_card("yd-two", 9),
+            ];
+            state
+        };
+        let said = |m: &Model, bead: &str, ask: u64| -> Option<String> {
+            m.login_code(bead, ask)?.text().map(str::to_string)
+        };
+
+        // The window opens on the first decision, which asks for the code of
+        // its one code card, and once: opening it again, or the queue read
+        // as it was, asks nothing. Another window asks too: the yard says
+        // who may read it.
+        for operator in ["jo", "someone-else"] {
+            let (m, first) = Model::new(state(operator), Mode::Decisions, None);
+            assert_eq!(codes_of(first), [asked("yd-hi", 7, 1)], "{operator}");
+            assert_eq!(m.login_code("yd-hi", 7), Some(&Code::Reading(1)));
+            assert_eq!(m.login_code("yd-hi", 8), None);
+            assert_eq!(m.login_code("yd-two", 9), None);
+        }
+        let (mut m, first) = Model::new(state("jo"), Mode::Decisions, None);
+        assert_eq!(codes_of(first), [asked("yd-hi", 7, 1)]);
+        assert_eq!(codes_of(m.select(Selected::Decision("yd-hi".into()))), []);
+        let open = state("jo").asks.open;
+        assert_eq!(codes_of(m.open_asks(open.clone())), []);
+
+        // What the yard said stands on the card, as one line, and no
+        // print of the model or of the answer says it.
+        m.login_code_read("yd-hi", 7, 1, Ok("  ABCD-1234 \n".into()));
+        assert_eq!(said(&m, "yd-hi", 7).as_deref(), Some("ABCD-1234"));
+        assert_eq!(m.codes_read(), 1);
+        for printed in [format!("{m:?}"), format!("{:?}", m.login_code("yd-hi", 7))] {
+            assert!(!printed.contains("ABCD"), "{printed}");
+        }
+        // A second answer, to an opening that is not this one, stands for
+        // nothing: not for the card read, and not for one that is gone.
+        m.login_code_read("yd-hi", 7, 9, Ok("OTHER-0000".into()));
+        m.login_code_read("yd-two", 9, 2, Ok("OTHER-0000".into()));
+        assert_eq!(said(&m, "yd-hi", 7).as_deref(), Some("ABCD-1234"));
+        assert_eq!(m.login_code("yd-two", 9), None);
+
+        // Another row opens: the code goes, and the card there is asked
+        // for. Opening the first again asks again, and what the first
+        // opening's call says when it comes is dropped, not shown.
+        assert_eq!(
+            codes_of(m.select(Selected::Decision("yd-two".into()))),
+            [asked("yd-two", 9, 2)]
+        );
+        assert_eq!(m.login_code("yd-hi", 7), None);
+        assert_eq!(m.codes_read(), 0);
+        assert_eq!(
+            codes_of(m.select(Selected::Decision("yd-hi".into()))),
+            [asked("yd-hi", 7, 3)]
+        );
+        assert_eq!(m.login_code("yd-two", 9), None);
+        m.login_code_read("yd-hi", 7, 1, Ok("STALE-0001".into()));
+        assert_eq!(m.login_code("yd-hi", 7), Some(&Code::Reading(3)));
+
+        // The yard would not say: its line stands in the code's place, and
+        // the card is not asked again while it stays open.
+        let gone = "This code is gone:\nthe login it was for has ended.";
+        m.login_code_read("yd-hi", 7, 3, Err(refused_with("error", gone)));
+        assert_eq!(
+            m.login_code("yd-hi", 7),
+            Some(&Code::Refused(
+                "This code is gone: the login it was for has ended.".into()
+            ))
+        );
+        assert_eq!(codes_of(m.open_asks(open.clone())), []);
+        // A call that got no answer says so in the window's words, and a
+        // yard that answered with no code at all says the same.
+        // Each opening is a read of its own, with a generation of its own.
+        let reopen = |m: &mut Model| -> u64 {
+            m.select(Selected::Decision("yd-two".into()));
+            let again = codes_of(m.select(Selected::Decision("yd-hi".into())));
+            let [
+                Effect::LoginCode {
+                    bead,
+                    ask,
+                    generation,
+                },
+            ] = again.as_slice()
+            else {
+                panic!("{again:?}");
+            };
+            assert_eq!((bead.as_str(), *ask), ("yd-hi", 7));
+            *generation
+        };
+        for answer in [
+            Err(api::Error::Slow {
+                idempotent: true,
+                sent: true,
+            }),
+            Ok(" \n".to_string()),
+        ] {
+            let generation = reopen(&mut m);
+            m.login_code_read("yd-hi", 7, generation, answer);
+            assert_eq!(
+                m.login_code("yd-hi", 7),
+                Some(&Code::Refused(CODE_UNREAD.into()))
+            );
+        }
+
+        // The card is answered from this window, or leaves the queue, or the
+        // yard stops saying it shows a code: the code is let go of.
+        let generation = reopen(&mut m);
+        m.login_code_read("yd-hi", 7, generation, Ok("ABCD-1234".into()));
+        assert_eq!(said(&m, "yd-hi", 7).as_deref(), Some("ABCD-1234"));
+        m.picked("yd-hi", 7, 1, "");
+        assert_eq!(m.login_code("yd-hi", 7), None);
+        assert_eq!(m.codes_read(), 0);
+        let mut m = Model::new(state("jo"), Mode::Decisions, None).0;
+        m.login_code_read("yd-hi", 7, 1, Ok("ABCD-1234".into()));
+        m.open_asks(vec![plain("yd-hi", 8), code_card("yd-two", 9)]);
+        assert_eq!(m.login_code("yd-hi", 7), None);
+        let mut m = Model::new(state("jo"), Mode::Decisions, None).0;
+        m.login_code_read("yd-hi", 7, 1, Ok("ABCD-1234".into()));
+        m.open_asks(vec![plain("yd-hi", 7), plain("yd-two", 9)]);
+        assert_eq!(m.login_code("yd-hi", 7), None);
+        // Declined, put aside and the yard left take it as well.
+        for end in 0..3 {
+            let mut m = Model::new(state("jo"), Mode::Decisions, None).0;
+            m.login_code_read("yd-hi", 7, 1, Ok("ABCD-1234".into()));
+            match end {
+                0 => drop(m.declined("yd-hi", 7, "no")),
+                1 => drop(m.deferred("yd-hi", 7)),
+                _ => m.leave(),
+            };
+            assert_eq!(m.login_code("yd-hi", 7), None, "{end}");
+            assert_eq!(m.codes_read(), 0, "{end}");
+        }
+        // A yard left and shown again on its card was not kept its code: it
+        // asks again, as the row opens.
+        let mut m = Model::new(state("jo"), Mode::Decisions, None).0;
+        m.login_code_read("yd-hi", 7, 1, Ok("ABCD-1234".into()));
+        m.leave();
+        let back = m.back_to(
+            Mode::Decisions,
+            Some(Selected::Decision("yd-hi".into())),
+            false,
+            false,
+            false,
+            FlowView::default(),
+        );
+        assert_eq!(codes_of(back), [asked("yd-hi", 7, 2)]);
+        assert_eq!(m.login_code("yd-hi", 7), Some(&Code::Reading(2)));
+        // A yard lost and found asks again too, for a model of its own that
+        // carries no code, and the answer to the call of the model that is
+        // gone, which fails or comes late, stands for none of its reads.
+        let (old, _) = Model::new(state("jo"), Mode::Decisions, None);
+        let (mut found, effects) = old.resumed(state("jo"), Mode::Decisions);
+        assert_eq!(codes_of(effects), [asked("yd-hi", 7, 2)]);
+        found.login_code_read(
+            "yd-hi",
+            7,
+            1,
+            Err(api::Error::Slow {
+                idempotent: true,
+                sent: true,
+            }),
+        );
+        assert_eq!(found.login_code("yd-hi", 7), Some(&Code::Reading(2)));
+        found.login_code_read("yd-hi", 7, 2, Ok("ABCD-1234".into()));
+        assert_eq!(said(&found, "yd-hi", 7).as_deref(), Some("ABCD-1234"));
+
+        // An older yard sends no field, and its ask asks for nothing.
+        let mut older = yard(&[]);
+        older.asks.open = vec![plain("yd-hi", 8)];
+        let (m, first) = Model::new(older, Mode::Decisions, None);
+        assert_eq!(codes_of(first), []);
+        assert_eq!(m.login_code("yd-hi", 8), None);
+        let ask: api::OpenAsk =
+            serde_json::from_str(r#"{"bead": "yd-hi", "ask": 8, "question": "Which tone?"}"#)
+                .unwrap();
+        assert!(!ask.shows_code);
     }
 
     /// The operator's window reads the held messages of a mapping card when

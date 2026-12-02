@@ -2133,6 +2133,13 @@ pub struct OpenAsk {
     /// on a yard from before cards were weighed.
     #[serde(default, deserialize_with = "or_default")]
     pub weight: Vec<AskWeight>,
+    /// Whether this is a code card: an ask the yard asked that shows a
+    /// sign-in code, which the yard holds in memory while the login waits
+    /// and [`Client::login_code`] reads. The code is in no field of the
+    /// ask. Absent on any other ask and on a yard from before the field,
+    /// where no code is asked for.
+    #[serde(default)]
+    pub shows_code: bool,
 }
 
 /// One that is open no more: answered, put aside or declined by the user,
@@ -5343,6 +5350,32 @@ impl Client {
         self.answer("ProviderStatus", json!({}))
     }
 
+    /// The sign-in code of a code card (an open ask with `shows_code`): the
+    /// code a harness's device sign-in printed for the person to type on its
+    /// page, which the yard holds in memory while the login waits. `actor`
+    /// is the user the card is to. The operator's to read, on the socket and
+    /// for a device of theirs, sealed or plain. The yard refuses, in the one
+    /// line `This code is gone: the login it was for has ended.`, a card
+    /// answered, declined or taken back, a code it no longer holds, an ask
+    /// that shows none and a user the card is not to; the card shows the
+    /// line in the code's place. Changes nothing. The answer is drawn and
+    /// kept nowhere, so no error of this call repeats it: an answer with no
+    /// string for a code is said without being quoted, where `answer` would
+    /// have let serde name the value it found.
+    pub fn login_code(&self, bead: &str, ask: u64, actor: &str) -> Result<String> {
+        let result = self.call(
+            "LoginCode",
+            json!({ "bead": bead, "ask": ask, "actor": actor }),
+        )?;
+        result
+            .as_ref()
+            .and_then(|result| result.get("code"))
+            .and_then(Value::as_str)
+            .filter(|code| !code.trim().is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| Error::Protocol("LoginCode: the answer holds no code".into()))
+    }
+
     /// Files the removal of a teammate: the run ask `user uninvite
     /// <user>` on a new bead, addressed to the yard's operator, and
     /// answers the bead and the ask's seq on it. It files the ask and
@@ -6281,6 +6314,7 @@ const READS: &[&str] = &[
     "DeliveryFiles",
     "IdentityHeldPayloads",
     "HookPayload",
+    "LoginCode",
     "UserAsks",
     "UserOpenAsks",
     "Waiting",
@@ -12646,6 +12680,69 @@ mod tests {
             assert_eq!(client.delivery_files(140).unwrap(), vec![], "{way}");
             yard.answer("DeliveryFiles", r#"{"result": []}"#);
             assert_eq!(client.delivery_files(140).unwrap(), vec![], "{way}");
+        }
+    }
+
+    /// A code card's sign-in code is asked by the socket and at an address
+    /// alike, by the card and the person it is to, and is the one string of
+    /// the answer. A yard from before the call says no such method, and one
+    /// that has no code to give refuses in the line the card shows in its
+    /// place. The call is a read, so a timeout on it says the yard did
+    /// nothing. An answer with no string for a code is said as that and
+    /// never quoted: what the yard sent in its place may be the code.
+    #[test]
+    fn a_code_card_s_sign_in_code_is_asked_by_the_socket_and_at_an_address() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let err = client.login_code("yd-crm", 35, "jo").unwrap_err();
+            assert_eq!(err.to_string(), "no such method LoginCode", "{way}");
+            assert!(reads("LoginCode"));
+
+            yard.code(35, "K7QM-2XPD");
+            assert_eq!(
+                client.login_code("yd-crm", 35, "jo").unwrap(),
+                "K7QM-2XPD",
+                "{way}"
+            );
+            assert_eq!(
+                yard.asked("LoginCode").last(),
+                Some(&json!({"bead": "yd-crm", "ask": 35, "actor": "jo"})),
+                "{way}"
+            );
+            let under = if client.is_remote() { "/user" } else { "" };
+            assert!(
+                yard.last_request()
+                    .starts_with(&format!("POST {under}/call/LoginCode HTTP/1.1\r\n")),
+                "{way}: {}",
+                yard.last_request()
+            );
+
+            // A card answered, a code let go of: the yard's own line.
+            yard.lose_code(35);
+            let err = client.login_code("yd-crm", 35, "jo").unwrap_err();
+            assert!(matches!(err, Error::Refused { .. }), "{way}: {err:?}");
+            assert_eq!(err.to_string(), crate::fake::CODE_GONE, "{way}");
+
+            // No string for a code, in whatever shape, is no code, and the
+            // error says so without the value that stood there.
+            for sent in [
+                r#"{"result": null}"#,
+                r#"{"result": {}}"#,
+                r#"{"result": {"code": ""}}"#,
+                r#"{"result": {"code": " "}}"#,
+                r#"{"result": {"code": 60442}}"#,
+                r#"{"result": "SECRET-60442"}"#,
+            ] {
+                yard.answer_for("LoginCode", "ask", "35", sent);
+                let err = client.login_code("yd-crm", 35, "jo").unwrap_err();
+                assert_eq!(
+                    err.to_string(),
+                    "the yard answered what footplate cannot read: LoginCode: the answer holds no code",
+                    "{way}: {sent}"
+                );
+                assert!(!err.to_string().contains("60442"), "{way}: {sent}");
+            }
         }
     }
 

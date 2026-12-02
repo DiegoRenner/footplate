@@ -490,6 +490,22 @@ impl Yard {
         self.answer_for("IdentityHeldPayloads", "actor", actor, &result);
     }
 
+    /// The sign-in code of the code card `ask`, as `LoginCode` serves it. A
+    /// test's own, made up for it: a fake yard holds what it is told, and
+    /// the real code of a real login is in none of this tree.
+    pub fn code(&self, ask: u64, code: &str) {
+        let result = serde_json::json!({ "result": { "code": code } }).to_string();
+        self.answer_for("LoginCode", "ask", &ask.to_string(), &result);
+    }
+
+    /// The yard holds the code of the card `ask` no longer: it refuses the
+    /// read in the one line it says for a card answered, declined or taken
+    /// back and for a code let go of.
+    pub fn lose_code(&self, ask: u64) {
+        let gone = serde_json::json!({"error": {"code": "error", "message": CODE_GONE}});
+        self.answer_for("LoginCode", "ask", &ask.to_string(), &gone.to_string());
+    }
+
     /// What the yard stored of the hook event `seq`, as `HookPayload` serves
     /// it: the bytes as one base64 string, as Go writes a `[]byte`. A seq
     /// nothing was stored for is unscripted, and says no such method.
@@ -1601,6 +1617,10 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
 pub fn digest(text: &str) -> String {
     crate::fetch::sha256(text.as_bytes())
 }
+
+/// The line the yard refuses `LoginCode` with where it has no code to give
+/// (docs/api.md): the card shows it in the code's place.
+pub const CODE_GONE: &str = "This code is gone: the login it was for has ended.";
 
 /// The refusal the yard says to a call that is weighty and was not made
 /// by a person who passed the gate.

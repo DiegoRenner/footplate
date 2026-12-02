@@ -13,17 +13,18 @@ use gpui::{
 use super::Expanded;
 use super::Footplate;
 use super::ask::{
-    ANSWER_WORDS, APPROVE_ELSEWHERE, Approval, DECLINE_IS_NO_PICK, OutsideKind, PLAN_CHANGES,
-    PLAN_DIFFERS, PLAN_MATCHES, PLAN_ROWS_SHOWN, PlanRow, RECOMMENDED, RUN_PROPOSED, RunText,
-    SEND_WORDS, SETUP_PROPOSED, SETUP_TAKE, TEAMMATE_CORRECTION, Teammate, answer_label, approval,
-    approve_button, approve_move_label, ask_line, asked_age, asks_on_you, candidate_choice_line,
-    card_head, carried_texts, decided_keys, decision_head, description_line, fenced, fold_head,
-    fold_label, give_label, give_unlock_label, is_device_pair_run, lever_plate, lever_words,
-    move_button, pair_door, plan_mark, plan_matches_count, plan_more_label, plan_rows,
-    plan_summary, read_label, recommended_line, run_keys, run_runs, run_texts, secret_goes,
-    secret_keys, section_head, send_button, setup_keys, setup_runs, show_button, take_back_label,
-    teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user, texts_label,
-    typeback_line, typeback_mismatch, words_send,
+    ANSWER_WORDS, APPROVE_ELSEWHERE, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
+    DECLINE_IS_NO_PICK, OutsideKind, PLAN_CHANGES, PLAN_DIFFERS, PLAN_MATCHES, PLAN_ROWS_SHOWN,
+    PlanRow, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, SETUP_PROPOSED, SETUP_TAKE,
+    TEAMMATE_CORRECTION, Teammate, answer_label, approval, approve_button, approve_move_label,
+    ask_line, asked_age, asks_on_you, candidate_choice_line, card_head, carried_texts,
+    decided_keys, decision_head, description_line, fenced, fold_head, fold_label, give_label,
+    give_unlock_label, is_device_pair_run, lever_plate, lever_words, move_button, pair_door,
+    plan_mark, plan_matches_count, plan_more_label, plan_rows, plan_summary, read_label,
+    recommended_line, run_keys, run_runs, run_texts, secret_goes, secret_keys, section_head,
+    send_button, setup_keys, setup_runs, show_button, take_back_label, teammate_email,
+    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
+    typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -4146,6 +4147,11 @@ impl Footplate {
         if ask.identity.is_some() {
             card = card.children(self.held_lines(&bead_id, ask_seq, palette, cx));
         }
+        // A code card's sign-in code, under its question and the page it
+        // names, over its one option: what the person types there.
+        if ask.shows_code {
+            card = card.child(self.code_lines(&bead_id, ask_seq, palette, cx));
+        }
         // The options numbered, each with its consequence, `you decide`
         // last as the yard lists it. A secret ask has none and wants no
         // words: what it asks for is said in the yard's line, as it is.
@@ -4957,6 +4963,95 @@ impl Footplate {
             ),
             None => Vec::new(),
         }
+    }
+
+    /// A code card's sign-in code, as the model holds it while the card is
+    /// open: what to do with it, then the code large in the mono face,
+    /// selectable, with `Copy` beside it. Where the yard has none to give
+    /// (the login ended, the card answered since) the yard's own line stands
+    /// in the code's place, quiet, and so does the window's where no answer
+    /// came; while the read is on its way a quiet line says so. The code is
+    /// read from the model as it is drawn and kept nowhere else, not even
+    /// by the control that copies it, which reads it again when it is
+    /// pressed.
+    pub(crate) fn code_lines(
+        &self,
+        bead: &str,
+        ask: u64,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let quiet = |words: String, what: &str| {
+            div()
+                .debug_selector(|| format!("code {bead} {ask} {what}"))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(words)
+        };
+        let place = match self.model.as_ref().and_then(|m| m.login_code(bead, ask)) {
+            Some(model::Code::Read(code)) => {
+                let mut said = div()
+                    .debug_selector(|| format!("code {bead} {ask} code"))
+                    .text_size(rems(TYPE_QUESTION))
+                    .child(select::verbatim(
+                        select::key((bead, ask, "sign-in code", code.as_str())),
+                        code.clone(),
+                        &self.selection,
+                    ));
+                if let Some(mono) = select::mono(cx) {
+                    said = said.font_family(mono);
+                }
+                let at = bead.to_string();
+                // Centred on the code's line: the text element has no
+                // baseline of its own for the row to align the control to.
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(said)
+                    .child(
+                        link_word(
+                            format!("code copy {bead} {ask}"),
+                            CODE_COPY.to_string(),
+                            palette,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&at, ask, cx))),
+                    )
+                    .into_any_element()
+            }
+            Some(model::Code::Refused(line)) => quiet(line.clone(), "gone").into_any_element(),
+            Some(model::Code::Reading(_)) | None => {
+                quiet(CODE_READING.to_string(), "reading").into_any_element()
+            }
+        };
+        div()
+            .debug_selector(|| format!("code {bead} {ask}"))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .debug_selector(|| format!("code {bead} {ask} head"))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(CODE_HEAD),
+            )
+            .child(place)
+    }
+
+    /// A press on a code card's `Copy`: the code the model holds now goes
+    /// to the clipboard, for the person to paste where the sign-in page asks.
+    pub(crate) fn copy_code(&mut self, bead: &str, ask: u64, cx: &mut Context<Self>) {
+        let Some(code) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.login_code(bead, ask))
+            .and_then(model::Code::text)
+        else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
     }
 
     /// The deliveries a mapping pick released, which the operator reads

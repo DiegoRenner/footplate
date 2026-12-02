@@ -87,6 +87,12 @@ The window, its state and the yard:
     verbatim and never as Markdown, headed as outside text, folded past 12
     lines; the operator's window alone asks for either, and `outside_lines`
     says what stands where a read is on its way, is gone or was refused.
+    A code card (an open ask with `shows_code`, a harness's device sign-in)
+    draws `code_lines` between its context and its options: what to do with
+    the code, then the code in the mono face at the question's size, drawn
+    from `Model::login_code` as the frame is built and kept nowhere else
+    (`Copy` reads it again when pressed), or the yard's one line, quiet,
+    where it has none.
   - `src/window/bead.rs`: one bead's views: the bead whole (in the reading
     pane it ends with `waiting.rs`'s moves where the bead is parked), the
     conversation thread with its mail, and the pictures and attachments of
@@ -460,7 +466,18 @@ The window, its state and the yard:
   delivery is asked for when (`Model::held_wanted`, once for each `held`
   count of a card the open row shows, and `Model::toggle_payloads`, on a
   press alone), each for the operator's window alone and both stopped for
-  good by a yard's `no such method`. So is the Providers read
+  good by a yard's `no such method`. A code card's sign-in code is kept in
+  the model while its card is on screen and no longer (`Model::login_code`,
+  `Code`, whose `Debug` never prints it): `Model::code_wanted` asks for it
+  with the row's opening, one `Effect::LoginCode` for each open ask that
+  carries `shows_code`, once for each opening and whatever the window runs
+  as, `login_code_read` stands the yard's answer or its refusal's line on
+  the card, and `codes_held` lets go of every code but the open row's open
+  cards' (when another row opens, in `reselect` with each change of the
+  open asks, and with the yard left); `Model::resumed` carries none over a
+  yard lost and found, which asks again under the count of reads
+  (`code_generation`) that stands for no answer of the model that is gone.
+  So is the Providers read
   (`Effect::Providers`, `Model::providers`, `providers_offered`,
   `providers_needing`): the yard runs its agents to answer, for up to 20
   seconds, so `Model::ask_providers` is asked by nothing but the window's
@@ -489,7 +506,10 @@ The window, its state and the yard:
   UserOpenAsks`, nothing kept of the yard being old.
   `Client::identity_held_payloads` and `Client::hook_payload` are the
   operator's two reads of what a stranger sent (`HookPayload` is a base64
-  string of the body's bytes). `Client::providers` is the operator's read of
+  string of the body's bytes). `Client::login_code` is the read of a code
+  card's sign-in code (`OpenAsk::shows_code`), which the yard holds in
+  memory: nothing of its answer is quoted in an error. `Client::providers`
+  is the operator's read of
   the yard's harness kinds, with who runs each, the provider each of those
   burns, the maker of each provider word and the models its agent lists
   (`Providers`). `Client::provider_status` is the operator's read of what
@@ -686,7 +706,9 @@ Setup, release and tests:
   `PutStageFile` or `CopyRepoFlows` is scripted the yard writes to them
   (`weighed`, the digest it was read at and a repository flow refused, the
   prior text shifted, a warning of an empty `## Ask`), so that the next
-  read shows what was written. `Yard::hold` scripts a mapping card's held
+  read shows what was written. `Yard::code` scripts a code card's sign-in
+  code, and `Yard::lose_code` the yard's refusal where it holds none;
+  `Yard::hold` scripts a mapping card's held
   messages for the person it asks alone, and `Yard::deliver` and
   `Yard::prune` a hook event's stored body, base64 as Go writes bytes, or
   its being gone; a call nothing was scripted for says `no such method`, as

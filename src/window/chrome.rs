@@ -954,6 +954,12 @@ impl Footplate {
                 self.down = None;
             }
         }
+        // A selection over a sign-in code goes with the code, which is not
+        // kept for the yard's return.
+        if self.model.as_ref().is_some_and(|m| m.codes_read() > 0) {
+            self.selection
+                .update(cx, |selection, cx| selection.clear(cx));
+        }
         let mut was = Held {
             session: self.session,
             entry: self.entry.take(),
@@ -1935,7 +1941,14 @@ impl Footplate {
         let before_span = model.span();
         let before_notices = model.notices().len() + model.yard_mail().len();
         let before_files = model.delivered_count();
+        let before_codes = model.codes_read();
         let effects = f(model);
+        // What was selected over a sign-in code is a copy of it, and goes
+        // with the code: it is let go of with its card.
+        if model.codes_read() < before_codes {
+            self.selection
+                .update(cx, |selection, cx| selection.clear(cx));
+        }
         let after_sel = model.selected().cloned();
         let after_row = Self::line_row(model);
         if let (Some(Selected::Conversation(name)), Some(Selected::Decision(_))) =
@@ -4039,6 +4052,27 @@ impl Footplate {
                     move |this, answered, cx| {
                         this.change_in(session, cx, |m| {
                             m.held_read(&bead, ask, held, answered);
+                            Vec::new()
+                        })
+                    },
+                ),
+                // A code card's sign-in code, asked as the person the card
+                // is to. Drawn from the model as it stands and kept nowhere
+                // else: nothing of the answer is logged or said.
+                Effect::LoginCode {
+                    bead,
+                    ask,
+                    generation,
+                } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let bead = bead.clone();
+                        move |client, me| client.login_code(&bead, ask, me)
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            m.login_code_read(&bead, ask, generation, answered);
                             Vec::new()
                         })
                     },
@@ -7987,8 +8021,8 @@ fn shot_section() -> Option<Section> {
 /// The row a screenshot state opens on instead of the yard's own: the
 /// refused mail's conversation for the undelivered shot, the open card
 /// for the plain, plain-select, page, run, run-pack, run-pack-differs, frame, teammates,
-/// weighty-mapping, secret, secret-harness, secret-harness-empty, setup-host
-/// and pair-ask shots (the refused shot's with its refusal), the decided
+/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card,
+/// setup-host and pair-ask shots (the refused shot's with its refusal), the decided
 /// pairing card for the pair-qr and pair-ended shots, the board for the arrivals
 /// and departures shots, one arrival's bead for the arrival shot, yardr's line
 /// for the flow shot, the first parked bead's card for the waiting shots,
@@ -8053,6 +8087,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("secret-refused")
         | Ok("secret-harness")
         | Ok("secret-harness-empty")
+        | Ok("code-card")
         | Ok("setup-host")
         | Ok("pair-ask") => {
             return Some(Selected::Decision("bead-s".into()));

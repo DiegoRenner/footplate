@@ -1980,6 +1980,7 @@ mod tests {
             setup: None,
             identity: None,
             weight: Vec::new(),
+            shows_code: false,
             account: String::new(),
         }
     }
@@ -41553,6 +41554,185 @@ yardr.dev
         wait(cx, "put aside", |_| {
             yard.asked("DeferAsk") == [json!({"bead": "bead-s", "ask": 9, "actor": "jo"})]
         });
+    }
+
+    /// The sign-in code a test's fake login gives: made up for the test, and
+    /// searched for in everything the window keeps.
+    const SIGN_IN_CODE: &str = "ABCD-1234";
+
+    /// The code card `ask` on bead-s as the queue lists it: the yard asks the
+    /// person to sign in, and its words name the page and never the code.
+    fn queued_code(ask: u64) -> Value {
+        json!({
+            "bead": "bead-s", "bead_title": "Sign in to Codex", "topic": "", "ask": ask,
+            "question": "Sign in to Codex and type the code this card shows",
+            "asker": "yard", "since": "2026-10-10T10:00:00Z", "shows_code": true,
+        })
+    }
+
+    /// The bead of the code cards `asks`: each names the page to sign in on
+    /// in its context and has the one option, Done.
+    fn bead_code(asks: &[u64]) -> String {
+        let ask = |ask: u64| {
+            json!({
+                "ask": ask, "to": "jo", "asker": "yard", "since": "2026-10-10T10:00:00Z",
+                "question": "Sign in to Codex and type the code this card shows",
+                "context": ["Sign in on this page: https://auth.example.net/device"],
+                "options": [{"label": "Done", "consequence": "the yard goes on with the sign-in"}],
+                "state": "open",
+            })
+        };
+        json!({"result": {"id": "bead-s", "title": "Sign in to Codex",
+            "body": "The body.", "stage": "new", "labels": [], "notes": [],
+            "asks": asks.iter().map(|n| ask(*n)).collect::<Vec<_>>()}})
+        .to_string()
+    }
+
+    /// What the window holds of a code card's code.
+    fn code_of(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+        ask: u64,
+    ) -> Option<model::Code> {
+        view.read_with(cx, |v, _| {
+            v.model
+                .as_ref()
+                .and_then(|m| m.login_code("bead-s", ask).cloned())
+        })
+    }
+
+    /// A code card draws the sign-in code the yard holds for it, large, in
+    /// the mono face and selectable, under its question and the page its
+    /// context names and over its one option, with a Copy that copies it;
+    /// one the yard no longer holds draws the yard's line in the code's
+    /// place. Each card is asked once, as the person it is to. The code is in
+    /// no file, setting, draft or field the window keeps, and when the card
+    /// is answered it is gone from the window, and so is a selection over
+    /// it.
+    #[gpui::test]
+    fn a_code_card_draws_its_code_under_its_question_and_keeps_it_nowhere(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [queued_code(7), queued_code(8)], "decided": []}})
+                .to_string(),
+        );
+        yard.answer("Bead", &bead_code(&[7, 8]));
+        yard.answer("AnswerAsk", "{}");
+        yard.code(7, SIGN_IN_CODE);
+        yard.lose_code(8);
+        let at = env_on(&yard, &file);
+        let (view, cx) = opened_on_the_ask(at, &file, cx);
+        wait(cx, "the code", |cx| drawn(cx, "code bead-s 7 code"));
+        wait(cx, "the yard's line on the card with none", |cx| {
+            drawn(cx, "code bead-s 8 gone")
+        });
+        let nowhere = |view: &Entity<Footplate>, cx: &mut VisualTestContext, when: &str| {
+            let kept = kept_outside_the_field(view, cx, dir.path());
+            assert!(!kept.contains(SIGN_IN_CODE), "{when}: {kept}");
+        };
+        nowhere(&view, cx, "drawn");
+
+        // Each card was asked once, as the person it is to.
+        let mut asked = yard.asked("LoginCode");
+        asked.sort_by_key(|call| call["ask"].as_u64());
+        assert_eq!(
+            asked,
+            [
+                json!({"bead": "bead-s", "ask": 7, "actor": "jo"}),
+                json!({"bead": "bead-s", "ask": 8, "actor": "jo"}),
+            ]
+        );
+        // What stands on each: the code the yard gave, and the line it
+        // refused with.
+        assert_eq!(
+            code_of(&view, cx, 7).and_then(|code| code.text().map(str::to_string)),
+            Some(SIGN_IN_CODE.to_string())
+        );
+        assert_eq!(
+            code_of(&view, cx, 8),
+            Some(model::Code::Refused(crate::fake::CODE_GONE.to_string()))
+        );
+
+        // The words over the code and the control that copies it, under the
+        // question and the context's line, over the option; the code larger
+        // than the line that names the page.
+        for part in ["head", "code"] {
+            assert!(drawn(cx, &format!("code bead-s 7 {part}")), "{part}");
+        }
+        assert!(drawn(cx, "code copy bead-s 7"));
+        let question = bounds_of(cx, "question bead-s 7");
+        let context = bounds_of(cx, "context bead-s 7 0");
+        let block = bounds_of(cx, "code bead-s 7");
+        let pick = bounds_of(cx, "pick bead-s 7 1");
+        assert!(
+            question.bottom() <= context.top()
+                && context.bottom() <= block.top()
+                && block.bottom() <= pick.top(),
+            "{question:?} {context:?} {block:?} {pick:?}"
+        );
+        let said = bounds_of(cx, "code bead-s 7 code");
+        assert!(
+            said.size.height > context.size.height,
+            "{said:?} {context:?}"
+        );
+        // The card the yard has no code for says why, in the yard's words and
+        // quietly, where the code and its Copy would stand.
+        assert!(drawn(cx, "code bead-s 8 head"));
+        assert!(!drawn(cx, "code bead-s 8 code"));
+        assert!(!drawn(cx, "code copy bead-s 8"));
+
+        // Copy puts the code on the clipboard, and nothing else does.
+        cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        assert_eq!(clipboard(cx).as_deref(), Some("before"));
+        click_on(cx, "code copy bead-s 7");
+        assert_eq!(clipboard(cx).as_deref(), Some(SIGN_IN_CODE));
+        nowhere(&view, cx, "copied");
+
+        // The code is selected with the mouse, as any text of a card is.
+        let y = said.center().y;
+        drag(
+            cx,
+            gpui::point(said.left() + px(1.), y),
+            gpui::point(said.right() - px(1.), y),
+        );
+        let selection = selected(&view, cx).unwrap_or_default();
+        assert!(
+            !selection.is_empty() && SIGN_IN_CODE.contains(&selection),
+            "{selection:?}"
+        );
+
+        // The card is answered, and the yard's queue has it decided: the
+        // code is let go of with its card, and with it what was selected
+        // of it. Nothing asked the yard again, and nothing was written.
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [queued_code(8)], "decided": [{
+                "bead": "bead-s", "bead_title": "Sign in to Codex", "ask": 7,
+                "question": "Sign in to Codex and type the code this card shows",
+                "asker": "yard", "since": "2026-10-10T10:00:00Z",
+                "state": "answered", "option": 1, "option_label": "Done",
+            }]}})
+            .to_string(),
+        );
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("1");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the answer", |_| {
+            yard.asked("AnswerAsk")
+                == [json!({"bead": "bead-s", "ask": 7, "option": 1, "actor": "jo"})]
+        });
+        wait(cx, "the code let go of", |cx| {
+            code_of(&view, cx, 7).is_none()
+        });
+        assert_eq!(selected(&view, cx), None);
+        assert!(code_of(&view, cx, 8).is_some());
+        cx.run_until_parked();
+        assert_eq!(yard.asked("LoginCode").len(), 2);
+        nowhere(&view, cx, "answered");
     }
 
     /// What the Cloudflare worker posts of a mail, as the yard stores it.

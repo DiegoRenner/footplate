@@ -141,6 +141,15 @@ pub(crate) const PAYLOAD_GONE: &str = "body pruned or unavailable";
 pub(crate) const HELD_READING: &str = "Reading the held message.";
 pub(crate) const PAYLOAD_READING: &str = "Reading the message.";
 
+/// What a code card says over its sign-in code: what to do with it. The page
+/// is the card's own context line, a link as any is drawn.
+pub(crate) const CODE_HEAD: &str = "Type this code on the sign-in page";
+
+/// What stands in the code's place while the yard is asked, and what the
+/// control that copies it says.
+pub(crate) const CODE_READING: &str = "Reading the code.";
+pub(crate) const CODE_COPY: &str = "Copy";
+
 /// Which outside text a block shows, for the words around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutsideKind {
