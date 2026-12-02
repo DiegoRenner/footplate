@@ -4737,14 +4737,17 @@ impl Client {
     /// not the yard's, or the yard speaks no channel — is a refusal
     /// in words, and no plain call is sent after it, ever: what is
     /// sealed stays sealed. A yard that pins no device of this key
-    /// has let the device go: its session is discarded with it.
-    fn sealed_session(&self) -> Result<Arc<e2e::Session>> {
+    /// refuses the handshake bare: it has let the device go, and that
+    /// alone is [`Error::NotLetIn`] of a sealed yard. The flag says
+    /// whether the session was founded by this ask, and not held from
+    /// before.
+    fn sealed_session(&self) -> Result<(Arc<e2e::Session>, bool)> {
         let channel = self
             .channel()
             .ok_or_else(|| Error::Protocol("a sealed call of a yard with no channel".into()))?;
         let mut held = channel.session.lock().expect("the channel's session");
         if let Some(session) = &*held {
-            return Ok(session.clone());
+            return Ok((session.clone(), false));
         }
         let (first, opening) = e2e::start_channel(&channel.device, &channel.yard)
             .map_err(|why| sealed_refusal(&why))?;
@@ -4753,9 +4756,8 @@ impl Client {
         if status != 200 {
             let bytes = read_bounded(&mut body, PAIR_ANSWER_LIMIT).unwrap_or_default();
             let refusal = body.refusal.clone();
-            // A gone session is discarded under this same lock.
             drop(held);
-            return Err(self.sealed_outer_error(status, refuser, &bytes, refusal.as_deref()));
+            return Err(self.sealed_outer_error(true, status, refuser, &bytes, refusal.as_deref()));
         }
         let bytes = match read_bounded(&mut body, SEALED_HANDSHAKE_ANSWER_LIMIT) {
             Ok(bytes) => bytes,
@@ -4770,20 +4772,45 @@ impl Client {
             .open_answer(&bytes)
             .map_err(|why| sealed_refusal(&why))?;
         *held = Some(session.clone());
-        Ok(session)
+        Ok((session, true))
+    }
+
+    /// Whether an outer answer is the yard's bare refusal of a sealed
+    /// call: the session the call rode is one the yard does not hold
+    /// (it restarted, it dropped the session unused, or the device's
+    /// removal took it). The session is discarded, where it is still
+    /// the one held, so that the next ask makes a new handshake; the
+    /// handshake, and not this answer, says whether the device is let
+    /// in. Nothing of the call was served: the yard refuses it before.
+    fn session_gone(&self, status: u16, refuser: Refuser, session: &Arc<e2e::Session>) -> bool {
+        if status != 401 || refuser != Refuser::Other {
+            return false;
+        }
+        if let Some(channel) = self.channel() {
+            let mut held = channel.session.lock().expect("the channel's session");
+            if held.as_ref().is_some_and(|now| Arc::ptr_eq(now, session)) {
+                *held = None;
+            }
+        }
+        say("sealed session gone at the yard");
+        true
     }
 
     /// What an outer answer that is no sealed answer says, told by
     /// whose refusal it is: the edge's own session (sign in again),
     /// a yard that answers as a plain listener does (it speaks no
-    /// channel yet), the yard's bare refusal of a sealed call (the
-    /// session it names is gone: discard it, and the device is no
-    /// longer let in), the edge's word for no ready yard or a link
+    /// channel yet), the yard's bare refusal (of a handshake, no
+    /// device pins the key: the device is no longer let in; of a call
+    /// it is [`Client::session_gone`]'s, read before this, and what
+    /// comes here of one is a session founded for that very call,
+    /// refused all the same, which is tried again later as a
+    /// gateway's 401 is), the edge's word for no ready yard or a link
     /// that could not carry the call, and a handshake the yard would
     /// not open (the refusal a broken handshake ends in). Nothing
     /// here falls back to a plain call.
     fn sealed_outer_error(
         &self,
+        handshake: bool,
         status: u16,
         refuser: Refuser,
         bytes: &[u8],
@@ -4796,15 +4823,8 @@ impl Client {
                     "sealed",
                     "This yard does not speak sealed calls yet: update yardr on the yard, and pair this device again.",
                 ),
-                Refuser::Other => {
-                    // The yard reports the session gone: no device
-                    // record pins this key, or the session it founded
-                    // is dropped. Discard it for a fresh pairing.
-                    if let Some(channel) = self.channel() {
-                        *channel.session.lock().expect("the channel's session") = None;
-                    }
-                    Error::NotLetIn
-                }
+                Refuser::Other if handshake => Error::NotLetIn,
+                Refuser::Other => Error::Gateway,
             },
             400 => sealed_refusal("the yard refused the handshake"),
             _ => match no_yard(status, bytes).or_else(|| edge_call_refusal(status, refusal, bytes))
@@ -4903,7 +4923,9 @@ impl Client {
     /// answer opened against that call — its inner status and body,
     /// with the edge's id for the outer request. `marked` marks the
     /// events stream alone. A failed try leaves its line ([`Sent`])
-    /// under the inner call's name, as a plain call's does.
+    /// under the inner call's name, as a plain call's does. A session
+    /// the yard no longer holds is founded again once, at once, and a
+    /// call that only reads sent again on it ([`Client::session_gone`]).
     fn sealed_exchange(
         &self,
         verb: &str,
@@ -4922,29 +4944,47 @@ impl Client {
             request: None,
             status: None,
         };
-        let session = self.sealed_session().map_err(|err| sent.failed(err))?;
-        let call = e2e::random16().map_err(|why| sent.failed(sealed_refusal(&why)))?;
-        let binding = match marked {
-            true => e2e::FirstBinding::marked("long-lived"),
-            false => e2e::FirstBinding::plain(),
+        // One new handshake for a session the yard forgot, and no more;
+        // and the call sent again on it only where it reads. The outer
+        // 401 is not sealed: the edge could say it of a write the yard
+        // served, and a write sent twice is the replay the channel
+        // refuses. A write's session is still discarded, so the next
+        // call founds a new one, and the write fails as a gateway's 401.
+        let reads_only = verb == "GET" || inner_path.strip_prefix("/user/call/").is_some_and(reads);
+        let mut again = reads_only;
+        let (session, call, binding, status, refuser, mut body) = loop {
+            let (session, fresh) = self.sealed_session().map_err(|err| sent.failed(err))?;
+            let call = e2e::random16().map_err(|why| sent.failed(sealed_refusal(&why)))?;
+            let binding = match marked {
+                true => e2e::FirstBinding::marked("long-lived"),
+                false => e2e::FirstBinding::plain(),
+            };
+            let mut header = serde_json::Map::new();
+            for (name, value) in inner_headers {
+                header.insert(
+                    name.to_string(),
+                    Value::Array(vec![Value::String(value.to_string())]),
+                );
+            }
+            let head = json!({ "method": verb, "path": inner_path, "header": header }).to_string();
+            let run = session
+                .seal_whole(&call, &binding, &join_head(head.as_bytes(), inner_body))
+                .map_err(|why| sent.failed(Error::Protocol(format!("the sealed call: {why}"))))?;
+            let (status, refuser, body) = self.outer_post(
+                &run,
+                Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
+                marked,
+                Some(timeout),
+            )?;
+            // A session founded for this very call and refused all the
+            // same is not founded again here: it is the caller's to try
+            // later, as a gateway's 401.
+            if self.session_gone(status, refuser, &session) && again && !fresh {
+                again = false;
+                continue;
+            }
+            break (session, call, binding, status, refuser, body);
         };
-        let mut header = serde_json::Map::new();
-        for (name, value) in inner_headers {
-            header.insert(
-                name.to_string(),
-                Value::Array(vec![Value::String(value.to_string())]),
-            );
-        }
-        let head = json!({ "method": verb, "path": inner_path, "header": header }).to_string();
-        let run = session
-            .seal_whole(&call, &binding, &join_head(head.as_bytes(), inner_body))
-            .map_err(|why| sent.failed(Error::Protocol(format!("the sealed call: {why}"))))?;
-        let (status, refuser, mut body) = self.outer_post(
-            &run,
-            Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
-            marked,
-            Some(timeout),
-        )?;
         let request = body.request.clone();
         let sent = Sent {
             request: request.as_deref(),
@@ -4954,6 +4994,7 @@ impl Client {
         if status != 200 {
             let bytes = read_bounded(&mut body, PAIR_ANSWER_LIMIT).unwrap_or_default();
             return Err(sent.failed(self.sealed_outer_error(
+                false,
                 status,
                 refuser,
                 &bytes,
@@ -5789,29 +5830,46 @@ impl Client {
     /// are.
     fn sealed_events(&self, after: u64, quiet: Duration) -> Result<Events> {
         let path = format!("/events?after={after}");
-        let session = self.sealed_session()?;
-        let call = e2e::random16().map_err(|why| sealed_refusal(&why))?;
-        let binding = e2e::FirstBinding::marked("long-lived");
-        let head = json!({
-            "method": "GET",
-            "path": format!("/user{path}"),
-            "header": { "Accept": ["application/x-ndjson"] },
-        })
-        .to_string();
-        let run = session
-            .seal_whole(&call, &binding, &join_head(head.as_bytes(), &[]))
-            .map_err(|why| Error::Protocol(format!("the sealed stream: {why}")))?;
-        let (status, refuser, body) = self.outer_post(
-            &run,
-            Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
-            true,
-            Some(quiet),
-        )?;
+        // A session the yard forgot is founded again once, at once, and
+        // the stream opened on it after the same seq, as a call is sent
+        // again ([`Client::sealed_exchange`]).
+        let mut again = true;
+        let (session, call, binding, status, refuser, body) = loop {
+            let (session, fresh) = self.sealed_session()?;
+            let call = e2e::random16().map_err(|why| sealed_refusal(&why))?;
+            let binding = e2e::FirstBinding::marked("long-lived");
+            let head = json!({
+                "method": "GET",
+                "path": format!("/user{path}"),
+                "header": { "Accept": ["application/x-ndjson"] },
+            })
+            .to_string();
+            let run = session
+                .seal_whole(&call, &binding, &join_head(head.as_bytes(), &[]))
+                .map_err(|why| Error::Protocol(format!("the sealed stream: {why}")))?;
+            let (status, refuser, body) = self.outer_post(
+                &run,
+                Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
+                true,
+                Some(quiet),
+            )?;
+            if self.session_gone(status, refuser, &session) && again && !fresh {
+                again = false;
+                continue;
+            }
+            break (session, call, binding, status, refuser, body);
+        };
         if status != 200 {
             let refusal = body.refusal.clone();
             let mut body = body;
             let bytes = read_bounded(&mut body, PAIR_ANSWER_LIMIT).unwrap_or_default();
-            return Err(self.sealed_outer_error(status, refuser, &bytes, refusal.as_deref()));
+            return Err(self.sealed_outer_error(
+                false,
+                status,
+                refuser,
+                &bytes,
+                refusal.as_deref(),
+            ));
         }
         let stop = body.conn.get_ref().event_stop()?;
         let lines = SealedRead::open(body, session, &call, &binding)?;
@@ -9521,7 +9579,9 @@ mod tests {
     /// A device the yard removes is let go sealed too: its next call
     /// is refused as one no longer let in, its session discarded, and
     /// the pairing's fresh code is wanted — the same end as a plain
-    /// device's, by the yard's bare refusal.
+    /// device's, by the yard's bare refusal of the new handshake. A
+    /// session the yard forgot (it restarted) is no such thing: the
+    /// call is answered on one new handshake.
     #[test]
     fn a_removed_sealed_device_is_no_longer_let_in() {
         let yard = Yard::start_tcp();
@@ -9542,6 +9602,30 @@ mod tests {
         let client = edge.client_sealed(&paired.token, SESSION, device.private, yard_key);
         yard.answer("Head", r#"{"result": 12}"#);
         assert_eq!(client.head().unwrap(), 12);
+        assert_eq!(yard.handshakes(), 1);
+
+        yard.forget_sessions();
+        assert_eq!(client.head().unwrap(), 12);
+        assert_eq!(yard.handshakes(), 2);
+        assert_eq!(
+            yard.asked("Head").len(),
+            2,
+            "the refused call was not served"
+        );
+
+        // A write is not sent again on the new session: the bare 401
+        // is not sealed, and the edge could say it of a write the yard
+        // served. It fails as a gateway's 401, and the next call founds
+        // a new session.
+        yard.answer("Mail", r#"{"result": null}"#);
+        yard.forget_sessions();
+        assert!(matches!(
+            client.mail("jo", "hello", "mckean", &[]),
+            Err(Error::Gateway)
+        ));
+        assert!(yard.asked("Mail").is_empty(), "the write was sent once");
+        assert_eq!(client.head().unwrap(), 12);
+        assert_eq!(yard.handshakes(), 3);
 
         yard.remove_device(&paired.token);
         assert!(matches!(client.head(), Err(Error::NotLetIn)));

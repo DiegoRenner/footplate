@@ -201,6 +201,11 @@ struct State {
     /// The live channel sessions, by their tag: the session and the
     /// token of the device whose handshake founded it.
     sessions: HashMap<Vec<u8>, (Arc<e2e::Session>, String)>,
+    /// How many channel handshakes the yard has answered with a session.
+    handshakes: usize,
+    /// The yard founds sessions and holds none: every sealed call is
+    /// refused bare, as by a yard that forgets each session at once.
+    forgetful: bool,
     /// The one live PAKE run of a typed code's redemption: a new start
     /// replaces it, and a finish, a failed confirmation or the pairing's
     /// end spends it.
@@ -394,6 +399,26 @@ impl Yard {
         state.sessions.retain(|_, (_, of)| of != token);
         drop(state);
         self.shared.changed.notify_all();
+    }
+
+    /// The yard forgets every channel session it holds, as its server
+    /// does when it restarts, and cuts the sealed streams that ride
+    /// them: the devices stay paired, and a new handshake is let in.
+    pub fn forget_sessions(&self) {
+        self.shared.state.lock().unwrap().sessions.clear();
+        self.shared.changed.notify_all();
+    }
+
+    /// From now on (`true`) the yard holds no session it founds: each
+    /// handshake is let in, and every sealed call refused bare.
+    pub fn forget_every_session(&self, forgetful: bool) {
+        self.shared.state.lock().unwrap().forgetful = forgetful;
+        self.forget_sessions();
+    }
+
+    /// How many channel handshakes the yard has let in.
+    pub fn handshakes(&self) -> usize {
+        self.shared.state.lock().unwrap().handshakes
     }
 
     /// The yard's channel public key, as a pairing QR's fourth field
@@ -1044,12 +1069,12 @@ fn e2e_call(
             Ok(answer) => answer,
             Err(_) => return plain(conn, "400 Bad Request", "text/plain", "Bad Request\n"),
         };
-        shared
-            .state
-            .lock()
-            .unwrap()
-            .sessions
-            .insert(tag.to_vec(), (session, token));
+        let mut state = shared.state.lock().unwrap();
+        state.handshakes += 1;
+        if !state.forgetful {
+            state.sessions.insert(tag.to_vec(), (session, token));
+        }
+        drop(state);
         write!(
             conn,
             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
@@ -1247,7 +1272,12 @@ fn sealed_stream(
             }
         }
         let removed = !state.devices.contains(&token.to_string());
-        if state.stopped || removed || opened < state.ended {
+        // A session the yard forgot takes the stream it carried with it.
+        let forgotten = !state
+            .sessions
+            .values()
+            .any(|(held, _)| Arc::ptr_eq(held, session));
+        if state.stopped || removed || forgotten || opened < state.ended {
             return Ok(());
         }
         state = shared.changed.wait_timeout(state, LOOK).unwrap().0;

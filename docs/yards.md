@@ -662,10 +662,27 @@ Two ends are said in words, and neither retries in the clear. A
 handshake that does not open — the key pinned is not the yard's, or
 the yard does not speak the channel yet — says "The yard could not
 be reached sealed; update or pair again.", and no plain call is sent
-after it. A yard that no longer pins this device's key, or has
-dropped its session, refuses bare: the session is discarded and the
-device reads as no longer let in, as a removed plain device does,
-and pairing again is the way back. A yard paired plainly, and every
+after it. A handshake the yard refuses bare is a yard that no longer
+pins this device's key: the device reads as no longer let in, as a
+removed plain device does, and pairing again is the way back.
+
+A call the yard refuses bare names a session it no longer holds: the
+yard keeps its sessions in memory alone, so every restart of its
+server forgets them, and it drops one that sat unused for a day. The
+call says nothing of the device, and the yard served none of it, so
+footplate discards the session, makes one new handshake at once and
+sends the call again on it where the call only reads; the stream is
+opened again after the last event read. The person is told nothing.
+A call that writes is not sent again: the outer 401 is not sealed,
+and the edge could say it of a write the yard served, which sent
+twice is the replay the channel refuses. It fails as a gateway's 401
+does, and the next call makes the new handshake. Only the new handshake says
+whether the device is let in: refused bare, the device is out, as
+above; failed for another reason (the edge or the yard's link down),
+it is tried again later, as any yard away is. A call refused bare
+again on the session just founded for it gets no second handshake at
+once: it is tried again later, as a gateway's 401 is, and never reads
+as the device out by itself. A yard paired plainly, and every
 yard reached direct or by its socket, is called as before: the yard
 takes sealed calls down its link alone.
 
