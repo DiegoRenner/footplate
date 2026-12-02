@@ -25722,6 +25722,8 @@ yardr.dev
                 flow("yardr.design", "design", "store"),
                 flow("type/release", "release", "repo@abc1234"),
                 flow("contributors.issue", "issue", "pack contributors"),
+                flow("default", "", "store"),
+                flow("default", "task", "store"),
             ], "elsewhere": []}], "unassigned": []}})
         .to_string();
         let read = |name: &str, flow_type: &str, source: &str| {
@@ -25737,6 +25739,8 @@ yardr.dev
             read("yardr.design", "design", "store"),
             read("type/release", "release", "repo@abc1234"),
             read("contributors.issue", "issue", "pack contributors"),
+            read("default", "", "store"),
+            read("default", "task", "store"),
         ], "crew": []}})
         .to_string();
         let yard = Yard::start();
@@ -25931,6 +25935,66 @@ yardr.dev
         assert!(
             parts[3].contains("route add --stage check --group checkers for depot yardr"),
             "{ready}"
+        );
+
+        // A store flow the line reads twice, as the depot's own and as the
+        // flow of a type, is one flow: a stage added through each reading
+        // stands in the one change, both tracks show both, and Save files
+        // one flow card that names them both.
+        let shown = |view: &Entity<Footplate>, cx: &mut VisualTestContext, ty: &str| {
+            view.read_with(cx, |v, _| {
+                let model = v.model.as_ref().unwrap();
+                let flow = model
+                    .line_read_for("yardr")
+                    .unwrap()
+                    .flows
+                    .iter()
+                    .find(|flow| flow.name == "default" && flow.flow_type == ty)
+                    .unwrap();
+                model::line_flow_names(&model.build_flow("yardr", flow).stages)
+            })
+        };
+        open(&view, cx, "default", "");
+        click_on(cx, "build plus 0");
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        click_on(cx, "build plus type ai");
+        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        cx.simulate_input("lint");
+        click_on(cx, "build naming add");
+        wait(cx, "the own reading's stage", |cx| counts(&view, cx).0 == 1);
+        assert_eq!(shown(&view, cx, "task"), "new\nlint\ndone");
+        open(&view, cx, "default", "task");
+        click_on(cx, "build plus 0");
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        click_on(cx, "build plus type ai");
+        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        cx.simulate_input("check");
+        click_on(cx, "build naming add");
+        wait(cx, "the twin reading's stage", |cx| {
+            shown(&view, cx, "task") == "new\ncheck\nlint\ndone"
+        });
+        assert_eq!(counts(&view, cx).0, 1);
+        assert_eq!(shown(&view, cx, ""), "new\ncheck\nlint\ndone");
+        click_on(cx, "build save");
+        wait(cx, "the card", |cx| {
+            view.read_with(cx, |v, _| v.build_cards.is_some())
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let line = model.line_read_for("yardr").unwrap();
+            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].command, "yardr flow set default");
+        });
+        click_on(cx, "build cards mail");
+        wait(cx, "the twin flow's mail", |_| {
+            yard.asked("Mail").len() == 4
+        });
+        let twin = yard.asked("Mail")[3]["text"].as_str().unwrap().to_string();
+        assert_eq!(twin.matches("flow set default").count(), 1, "{twin}");
+        assert!(
+            twin.contains("\"stages\":[\"new\",\"check\",\"lint\",\"done\"]"),
+            "{twin}"
         );
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }

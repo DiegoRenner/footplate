@@ -8171,9 +8171,10 @@ impl Model {
     /// came with it: its stage file, its route and the new group the route
     /// sends it to (where no other stage's route does). A change mailed
     /// stays; the flow's change goes where it then adds nothing. The flow is
-    /// named as the yard names it, whatever bead type it governs: of the
-    /// changes to it (a store flow that serves several types is read as one
-    /// flow for each), the one that adds the stage is the one.
+    /// named as the yard names it, whatever bead type it governs (a store
+    /// flow that serves several types is read once for each, and they share
+    /// the one change): of the changes to it, the one that adds the stage is
+    /// the one.
     pub fn build_remove_stage(&mut self, depot: &str, flow: &str, stage: &str) {
         let proposed = |change: &Change| change.depot == depot && change.now == ChangeNow::Proposed;
         if let Some(change) = self.changes.iter_mut().find(|change| {
@@ -11193,14 +11194,13 @@ pub enum ChangeKey {
         path: String,
         digest: String,
     },
-    /// A flow's stages, by its name, type and source (the source says how it
-    /// is filed): the stages added to it stand as one change, since the card
-    /// carries the whole flow.
-    Flow {
-        flow: String,
-        flow_type: String,
-        source: String,
-    },
+    /// A flow's stages, by its name and source (the source says how it is
+    /// filed): the stages added to it stand as one change, since the card
+    /// carries the whole flow. Not by the bead type it governs: the line
+    /// reads a store flow once as the depot's own and again for each type
+    /// that points at it, and every reading is the one flow, whose card the
+    /// second change would set without the first's stages.
+    Flow { flow: String, source: String },
     /// The stage file of a stage a ready stage added to the flow `flow` (by
     /// its name, whatever bead type it governs): the text proposed whole,
     /// over none.
@@ -11224,7 +11224,6 @@ impl ChangeKey {
     pub fn of_flow(flow: &LineFlow) -> Self {
         ChangeKey::Flow {
             flow: flow.name.clone(),
-            flow_type: flow.flow_type.clone(),
             source: flow.source.clone(),
         }
     }
@@ -23676,9 +23675,11 @@ mod tests {
             line_flow_names(&m.build_flow("yardr", &issue).stages),
             "review\nlint\nmerged"
         );
-        // A store flow that serves two types is read once for each, as one
-        // flow by its name: the stage added through either is taken back
-        // by the change that adds it, not by the first of the name.
+        // A store flow that serves two types is read once for each, and is
+        // one flow by its name: the stages added through either reading
+        // stand in one change, which both readings' tracks show and one
+        // card files, so that no card sets the flow without the other's
+        // stage; a removal takes back its stage alone.
         let twin = LineFlow {
             flow_type: "task".into(),
             ..line_of("store").flows[0].clone()
@@ -23689,6 +23690,30 @@ mod tests {
         let own = m.line_read_for("yardr").unwrap().flows[0].clone();
         assert!(m.build_add_stage("yardr", &own, "review", "lint"));
         assert!(m.build_add_stage("yardr", &twin, "review", "check"));
+        let both: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
+        assert_eq!(both, [ChangeKey::of_flow(&own)]);
+        assert_eq!(ChangeKey::of_flow(&own), ChangeKey::of_flow(&twin));
+        assert_eq!(
+            m.changes("yardr").next().unwrap().proposed,
+            "review\ncheck\nlint\nmerged"
+        );
+        for reading in [&own, &twin] {
+            assert_eq!(
+                line_flow_names(&m.build_flow("yardr", reading).stages),
+                "review\ncheck\nlint\nmerged",
+                "{}",
+                reading.flow_type
+            );
+        }
+        let line = m.line_read_for("yardr").unwrap().clone();
+        let to_file = m.build_to_file("yardr");
+        assert_eq!(to_file.len(), 1);
+        let mail = build_save_mail("yardr", &to_file, &line);
+        assert_eq!(mail.matches("flow set default").count(), 1, "{mail}");
+        assert!(
+            mail.contains("\"stages\":[\"review\",\"check\",\"lint\",\"merged\"]"),
+            "{mail}"
+        );
         m.build_remove_stage("yardr", "default", "check");
         let left: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
         assert_eq!(left, [ChangeKey::of_flow(&own)]);
