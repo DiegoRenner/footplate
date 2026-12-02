@@ -254,6 +254,19 @@ fn no_blob_part(err: &Error) -> bool {
         if code == "error" && message == "no such method PutBlobPart")
 }
 
+/// Whether the yard refused `Mail` for its `on` argument: a yardr from
+/// before the line a window says of itself. The yard names the first of
+/// the arguments it does not have, by name (`files` comes before `on`), so
+/// a mail that carries a file to a yard that has neither is refused for the
+/// file, as it always was, and is no case of this. Read as [`no_open_asks`]
+/// reads its call's refusal, for the same reason: it is one call's
+/// fallback, and when the words change the refusal shows as any refusal
+/// does.
+fn no_mail_on(err: &Error) -> bool {
+    matches!(err, Error::Refused { code, message }
+        if code == "error" && message.starts_with("argument \"on\": Mail has none of that name"))
+}
+
 /// How many bytes of a file the yard holds, where it refused a part for
 /// starting past them. The yard says so in its words (docs/api.md, "with
 /// the number of bytes held in the words"): `this part starts at offset
@@ -5889,13 +5902,34 @@ impl Client {
 
     /// Sends mail to a crew member or a user of this yard, with the files
     /// `files` names by the hash `PutBlob` answered, each with its base
-    /// name. With one, the text may be empty.
-    pub fn mail(&self, to: &str, text: &str, actor: &str, files: &[BlobFile]) -> Result<()> {
+    /// name. With one, the text may be empty. `on` is the one line the
+    /// window says of what it showed as the mail was written
+    /// (`model::on_line`), which the yard shows behind the sender; left
+    /// empty, the call is the one it always was. A yard from before `on`
+    /// refuses the argument before it runs anything, in its words: the mail
+    /// is then sent once more without it, since the line is a courtesy and
+    /// the mail is not.
+    pub fn mail(
+        &self,
+        to: &str,
+        text: &str,
+        actor: &str,
+        files: &[BlobFile],
+        on: &str,
+    ) -> Result<()> {
         let mut args = json!({ "to": to, "text": text, "actor": actor });
         if !files.is_empty() {
             args["files"] = json!(files);
         }
-        self.call("Mail", args).map(drop)
+        if on.is_empty() {
+            return self.call("Mail", args).map(drop);
+        }
+        let plain = args.clone();
+        args["on"] = json!(on);
+        match self.call("Mail", args) {
+            Err(err) if no_mail_on(&err) => self.call("Mail", plain).map(drop),
+            sent => sent.map(drop),
+        }
     }
 
     /// Gives the yard a file: any bytes under the cap, for mail or a note
@@ -8652,7 +8686,7 @@ mod tests {
                 "Mail",
                 r#"{"error": {"code": "error", "message": "mail is 1 to 4096 bytes"}}"#,
             );
-            let err = client.mail("yardmaster", "", "jo", &[]).unwrap_err();
+            let err = client.mail("yardmaster", "", "jo", &[], "").unwrap_err();
             assert_eq!(err.to_string(), "mail is 1 to 4096 bytes", "{way}");
             // What is no reply.
             yard.answer_status("Head", 500, "{}");
@@ -9958,7 +9992,7 @@ mod tests {
         yard.answer("Mail", r#"{"result": null}"#);
         yard.forget_sessions();
         assert!(matches!(
-            client.mail("jo", "hello", "mckean", &[]),
+            client.mail("jo", "hello", "mckean", &[], ""),
             Err(Error::Gateway)
         ));
         assert!(yard.asked("Mail").is_empty(), "the write was sent once");
@@ -12908,12 +12942,18 @@ mod tests {
         );
     }
 
+    /// Mail goes as it is asked, and what the yard refuses of it is its
+    /// answer. The line a window says of what it showed goes with it as
+    /// `on`, in the same call as the files, and a yard from before `on` is
+    /// sent the mail once more without it: the mail goes either way. Only
+    /// that refusal is read so: another's, or the second call's own, is the
+    /// answer, with no third call.
     #[test]
     fn mail_and_what_the_yard_refuses() {
         let yard = Yard::start();
         yard.answer("Mail", "{}");
         yard.client()
-            .mail("yardmaster", "Thanks. Land it.", "jo", &[])
+            .mail("yardmaster", "Thanks. Land it.", "jo", &[], "")
             .unwrap();
         assert_eq!(
             yard.asked("Mail"),
@@ -12924,12 +12964,85 @@ mod tests {
             "Mail",
             r#"{"error": {"code": "error", "message": "mail is 1 to 4096 bytes"}}"#,
         );
-        let err = yard.client().mail("yardmaster", "", "jo", &[]).unwrap_err();
+        let err = yard
+            .client()
+            .mail("yardmaster", "", "jo", &[], "")
+            .unwrap_err();
         assert!(
             matches!(&err, Error::Refused { code, .. } if code == "error"),
             "{err:?}"
         );
         assert!(!err.not_found());
+
+        let client = yard.client();
+        let on = "Line · yardr · default · review";
+        let refuse =
+            |message: &str| json!({"error": {"code": "error", "message": message}}).to_string();
+        let no_on =
+            refuse("argument \"on\": Mail has none of that name (it takes to, text, actor, files)");
+        let file = || {
+            vec![BlobFile {
+                hash: HASH.into(),
+                name: "fence.png".into(),
+            }]
+        };
+        let plain = json!({"to": "yardmaster", "text": "Thanks.", "actor": "jo"});
+        let with_on = json!({"to": "yardmaster", "text": "Thanks.", "actor": "jo", "on": on});
+        let with_file = json!({"to": "yardmaster", "text": "Thanks.", "actor": "jo",
+            "files": [{"hash": HASH, "name": "fence.png"}]});
+        let mut with_both = with_file.clone();
+        with_both["on"] = json!(on);
+
+        // A yard that has `on` takes it, with the files, in one call.
+        yard.answer("Mail", "{}");
+        let before = yard.asked("Mail").len();
+        client.mail("yardmaster", "Thanks.", "jo", &[], on).unwrap();
+        client
+            .mail("yardmaster", "Thanks.", "jo", &file(), on)
+            .unwrap();
+        assert_eq!(
+            yard.asked("Mail")[before..],
+            [with_on.clone(), with_both.clone()]
+        );
+
+        // One from before it refuses the argument, in its words, and is
+        // sent the same call again without it, files kept.
+        let before = yard.asked("Mail").len();
+        yard.answer_once_status("Mail", 200, &no_on);
+        client.mail("yardmaster", "Thanks.", "jo", &[], on).unwrap();
+        yard.answer_once_status("Mail", 200, &no_on);
+        client
+            .mail("yardmaster", "Thanks.", "jo", &file(), on)
+            .unwrap();
+        assert_eq!(
+            yard.asked("Mail")[before..],
+            [with_on.clone(), plain, with_both.clone(), with_file]
+        );
+
+        // The other refusals are the call's: a word about the mail, a
+        // refusal of another argument (a yard older still has no `files`,
+        // and is told of that first), and the second call's own.
+        let cases = [
+            (vec![], "mail is 1 to 4096 bytes", 1),
+            (
+                vec![],
+                "argument \"files\": Mail has none of that name (it takes to, text, actor)",
+                1,
+            ),
+            (vec![&no_on], "mail is 1 to 4096 bytes", 2),
+        ];
+        for (first, message, calls) in cases {
+            let before = yard.asked("Mail").len();
+            for refusal in first {
+                yard.answer_once_status("Mail", 200, refusal);
+            }
+            yard.answer("Mail", &refuse(message));
+            let err = client
+                .mail("yardmaster", "Thanks.", "jo", &file(), on)
+                .unwrap_err();
+            assert_eq!(err.to_string(), message);
+            assert_eq!(yard.asked("Mail").len() - before, calls, "{message}");
+        }
     }
 
     #[test]
@@ -13064,6 +13177,7 @@ mod tests {
                     hash: blob.hash,
                     name: "fence.png".into(),
                 }],
+                "",
             )
             .unwrap();
         assert_eq!(
@@ -13787,7 +13901,7 @@ mod tests {
         assert!(socket.exists());
         assert!(matches!(client.head(), Err(Error::Down(_))));
         assert!(matches!(
-            client.mail("yardmaster", "hello", "jo", &[]),
+            client.mail("yardmaster", "hello", "jo", &[], ""),
             Err(Error::Down(_))
         ));
     }

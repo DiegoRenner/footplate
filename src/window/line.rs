@@ -34,7 +34,7 @@ use super::metrics::{
 use super::panel::{buffer_stop, panel_track_line};
 use super::stagefile::StageAt;
 use super::ui::{field, fold_chevron, shorten, small_button};
-use crate::api::{Event, LineFlow, LinePrompt, LineStage};
+use crate::api::{Event, Line, LineFlow, LinePrompt, LineStage};
 use crate::input;
 use crate::model::{self, Model, PromptOwner, Selected};
 use crate::select;
@@ -207,6 +207,42 @@ impl Footplate {
         }
     }
 
+    /// The flow and the stage the Line window has open in `line`: the ones
+    /// picked, else the first of each, as it draws them. One place says
+    /// which, so that what a mail says it was written from is what the
+    /// window drew.
+    fn line_shown<'a>(&self, line: &'a Line) -> (Option<&'a LineFlow>, Option<&'a LineStage>) {
+        let flow = line
+            .flows
+            .iter()
+            .find(|flow| model::line_flow_key(flow) == self.line_flow)
+            .or_else(|| line.flows.first());
+        let stage = flow.and_then(|flow| {
+            flow.stages
+                .iter()
+                .find(|stage| stage.stage == self.line_stage)
+                .or_else(|| flow.stages.first())
+        });
+        (flow, stage)
+    }
+
+    /// What the Line window shows of `depot`, as the line its mails say
+    /// they were written from: the depot, the flow and the stage it has
+    /// open. Where the line is not read yet, the depot alone.
+    pub(crate) fn line_on(&self, depot: &str) -> String {
+        let (flow, stage) = self
+            .model
+            .as_ref()
+            .and_then(|m| m.line_read_for(depot))
+            .map_or((None, None), |line| self.line_shown(line));
+        model::on_line(&[
+            "Line",
+            depot,
+            flow.map_or("", |flow| flow.name.as_str()),
+            stage.map_or("", |stage| stage.stage.as_str()),
+        ])
+    }
+
     /// Mails the yardmaster one stage or server filing, once: held
     /// while a filing is on its way and while the yard is
     /// reconnecting, so a mail sent as the connection broke cannot go
@@ -218,7 +254,9 @@ impl Footplate {
     /// pick made while one was on its way, keep the mark for another
     /// try. Where the mail files Build's changes, `changes` are them: they
     /// stand mailed, and marked until the line says what became of them,
-    /// only once the mail has gone.
+    /// only once the mail has gone. `on` is the line of the window the
+    /// filing was made in (`line_on`, `build_on`, `context_on`), which goes
+    /// with the mail and is nothing of the filing's.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn file_line_mail(
         &mut self,
@@ -228,6 +266,7 @@ impl Footplate {
         words: String,
         served: Option<LineServedSending>,
         changes: Vec<model::Change>,
+        on: String,
         cx: &mut Context<Self>,
     ) {
         if self.reconnecting() || self.line_filing {
@@ -247,7 +286,7 @@ impl Footplate {
         let session = self.session;
         self.ask_through(
             cx,
-            move |client, me| client.mail(model::YARDMASTER, &mail, me, &[]),
+            move |client, me| client.mail(model::YARDMASTER, &mail, me, &[], &on),
             move |this, sent, cx| {
                 if this.session != session {
                     // The mail still belongs to its yard, which is held
@@ -349,6 +388,9 @@ impl Footplate {
             key,
             group: group.to_string(),
         };
+        // The picker is the Line window's and the context drawer's, which
+        // never stand together: a drawer standing is the one that sent.
+        let on = self.context_on().unwrap_or_else(|| self.line_on(depot));
         self.file_line_mail(
             depot.to_string(),
             stage.to_string(),
@@ -356,6 +398,7 @@ impl Footplate {
             words,
             Some(sending),
             Vec::new(),
+            on,
             cx,
         );
     }
@@ -386,6 +429,7 @@ impl Footplate {
                     "Mailed the yardmaster to file the flow card for flow {}. The card will stand in Decide; this window approves nothing.",
                     flow.name
                 );
+                let on = self.line_on(depot);
                 self.file_line_mail(
                     depot.to_string(),
                     String::new(),
@@ -393,6 +437,7 @@ impl Footplate {
                     words,
                     None,
                     Vec::new(),
+                    on,
                     cx,
                 );
             }
@@ -419,6 +464,7 @@ impl Footplate {
                     "Mailed the yardmaster to file a bead in depot {depot} for flow {}. It travels the depot's own flow and lands through its review; this window approves nothing.",
                     flow.name
                 );
+                let on = self.line_on(depot);
                 self.file_line_mail(
                     depot.to_string(),
                     String::new(),
@@ -426,6 +472,7 @@ impl Footplate {
                     words,
                     None,
                     Vec::new(),
+                    on,
                     cx,
                 );
             }
@@ -550,11 +597,7 @@ impl Footplate {
                 );
             }
             Some(line) => {
-                let flow = line
-                    .flows
-                    .iter()
-                    .find(|flow| model::line_flow_key(flow) == self.line_flow)
-                    .or_else(|| line.flows.first());
+                let (flow, stage) = self.line_shown(line);
                 // The flow picker: each flow named by its source.
                 let flows = div().flex().flex_col().gap_1().child(
                     div()
@@ -626,11 +669,6 @@ impl Footplate {
                                 .child(warning.clone()),
                         );
                     }
-                    let stage = flow
-                        .stages
-                        .iter()
-                        .find(|stage| stage.stage == self.line_stage)
-                        .or_else(|| flow.stages.first());
                     if let Some(stage) = stage {
                         body = body.child(
                             self.line_detail(depot, flow, stage, pane_width, rem, palette, cx),
@@ -1349,6 +1387,7 @@ impl Footplate {
                                 let words = format!(
                                     "Mailed the yardmaster to file the group card for {name}. The card will stand in Decide; this window approves nothing."
                                 );
+                                let on = this.line_on(&depot);
                                 this.file_line_mail(
                                     depot.clone(),
                                     stage.clone(),
@@ -1356,6 +1395,7 @@ impl Footplate {
                                     words,
                                     None,
                                     Vec::new(),
+                                    on,
                                     cx,
                                 );
                             })),

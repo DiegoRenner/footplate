@@ -2411,7 +2411,15 @@ mod tests {
             "PutBlob",
             &json!({"result": {"hash": HASH, "type": "image/png", "bytes": 70}}).to_string(),
         );
-        let blobs = post(&yard.client(), "jo", &clerk(), "Like this.", &[pasted(1)]).unwrap();
+        let blobs = post(
+            &yard.client(),
+            "jo",
+            &clerk(),
+            "Like this.",
+            &[pasted(1)],
+            "",
+        )
+        .unwrap();
         assert_eq!(blobs[0].hash, HASH);
         assert_eq!(yard.calls(), ["Settings", "PutBlob", "MailPeer"]);
         assert_eq!(
@@ -2463,6 +2471,7 @@ mod tests {
             &to,
             "Like this.",
             std::slice::from_ref(&shot),
+            "",
         )
         .unwrap();
         assert_eq!(blobs[0].hash, hash);
@@ -2507,7 +2516,8 @@ mod tests {
                 "jo",
                 &to,
                 "Like this.",
-                std::slice::from_ref(&shot)
+                std::slice::from_ref(&shot),
+                ""
             ),
             Err((Some(1), reason.to_string()))
         );
@@ -2541,7 +2551,14 @@ mod tests {
         // The reason is the yard's, and no attachment is the one it is
         // about: the link is.
         assert_eq!(
-            post(&yard.client(), "jo", &clerk(), "Like this.", &[pasted(1)]),
+            post(
+                &yard.client(),
+                "jo",
+                &clerk(),
+                "Like this.",
+                &[pasted(1)],
+                ""
+            ),
             Err((None, NO_FILES.to_string()))
         );
         // The mail was asked for once and nothing else went: none to the
@@ -2647,7 +2664,7 @@ mod tests {
         wait(cx, "the mail with the images", |_| {
             yard.asked("Mail")
                 == [
-                    json!({"to": "yardmaster", "text": "Paint the fence like this.", "actor": "jo",
+                    json!({"to": "yardmaster", "text": "Paint the fence like this.", "actor": "jo", "on": "Crew",
                         "files": [{"hash": HASH, "name": "what was pasted"}, {"hash": HASH, "name": "what was pasted"}]}),
                 ]
         });
@@ -2677,8 +2694,10 @@ mod tests {
         cx.simulate_keystrokes("secondary-v enter");
         wait(cx, "the mail that is an image only", |_| {
             yard.asked("Mail").last()
-                == Some(&json!({"to": "yardmaster", "text": "", "actor": "jo",
-                    "files": [{"hash": HASH, "name": "what was pasted"}]}))
+                == Some(
+                    &json!({"to": "yardmaster", "text": "", "actor": "jo", "on": "Crew",
+                    "files": [{"hash": HASH, "name": "what was pasted"}]}),
+                )
         });
         wait(cx, "the draft empty again", |cx| {
             attached(&view, cx).is_empty()
@@ -2910,7 +2929,9 @@ mod tests {
         cx.simulate_keystrokes("enter");
         wait(cx, "the mail sent", |_| {
             yard.asked("Mail")
-                == [json!({"to": "yardmaster", "text": "Thanks. Land it.", "actor": "jo"})]
+                == [
+                    json!({"to": "yardmaster", "text": "Thanks. Land it.", "actor": "jo", "on": "Crew"}),
+                ]
         });
         view.read_with(cx, |v, cx| assert_eq!(v.line.read(cx).text(), ""));
         // An empty line sends nothing.
@@ -3158,7 +3179,8 @@ mod tests {
         cx.simulate_input("A note.");
         cx.simulate_keystrokes("enter");
         wait(cx, "the note sent", |_| {
-            yard.asked("Mail") == [json!({"to": "jo", "text": "A note.", "actor": "jo"})]
+            yard.asked("Mail")
+                == [json!({"to": "jo", "text": "A note.", "actor": "jo", "on": "Crew"})]
         });
         yard.emit(r#"{"seq": 28, "kind": "mail", "actor": "jo", "data": {"to": "jo", "to_user": true, "text": "A note."}, "at": "2026-10-08T09:40:00Z"}"#);
         wait(cx, "the note shown", |cx| {
@@ -3186,7 +3208,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         wait(cx, "the answer sent", |_| {
             yard.asked("Mail").last()
-                == Some(&json!({"to": "ada", "text": "Hello ada.", "actor": "jo"}))
+                == Some(&json!({"to": "ada", "text": "Hello ada.", "actor": "jo", "on": "Crew"}))
         });
     }
 
@@ -3276,7 +3298,8 @@ mod tests {
         cx.simulate_input("Good.");
         cx.simulate_keystrokes("enter");
         wait(cx, "the answer to the user here", |_| {
-            yard.asked("Mail") == [json!({"to": "mckean", "text": "Good.", "actor": "jo"})]
+            yard.asked("Mail")
+                == [json!({"to": "mckean", "text": "Good.", "actor": "jo", "on": "Crew"})]
         });
         assert_eq!(yard.asked("MailPeer").len(), 1);
 
@@ -5826,7 +5849,8 @@ mod tests {
 
         cx.simulate_keystrokes("enter");
         wait(cx, "the mail of four lines", |_| {
-            yard.asked("Mail") == [json!({"to": "yardmaster", "text": text, "actor": "jo"})]
+            yard.asked("Mail")
+                == [json!({"to": "yardmaster", "text": text, "actor": "jo", "on": "Crew"})]
         });
         assert_eq!(typed(&view, cx), "");
 
@@ -5867,7 +5891,8 @@ mod tests {
         cx.simulate_keystrokes("enter");
         // One call with the whole text: splitting it is the yard's.
         wait(cx, "the long text sent", |_| {
-            yard.asked("Mail") == [json!({"to": "yardmaster", "text": long, "actor": "jo"})]
+            yard.asked("Mail")
+                == [json!({"to": "yardmaster", "text": long, "actor": "jo", "on": "Crew"})]
         });
         wait(cx, "the line empty", |cx| typed(&view, cx).is_empty());
         assert_eq!(notice(&view, cx), "");
@@ -5911,7 +5936,7 @@ mod tests {
         assert_eq!(attached(&view, cx), []);
         assert_eq!(
             yard.asked("Mail").last(),
-            Some(&json!({"to": "yardmaster", "text": huge, "actor": "jo"}))
+            Some(&json!({"to": "yardmaster", "text": huge, "actor": "jo", "on": "Crew"}))
         );
         assert_eq!(yard.asked("Mail").len(), 2);
         assert_eq!(texts(&view, cx).len(), 4);
@@ -8420,7 +8445,7 @@ yardr.dev
         wait(cx, "the mail with the file", |_| {
             yard.asked("Mail").last()
                 == Some(
-                    &json!({"to": "yardmaster", "text": "the figures", "actor": "jo",
+                    &json!({"to": "yardmaster", "text": "the figures", "actor": "jo", "on": "Crew",
                     "files": [{"hash": HASH, "name": "notes.pdf"}]}),
                 )
         });
@@ -8486,7 +8511,9 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         wait(cx, "the mail with the files", |_| {
             yard.asked("Mail").last()
-                == Some(&json!({"to": "yardmaster", "text": "", "actor": "jo", "files": sent}))
+                == Some(
+                    &json!({"to": "yardmaster", "text": "", "actor": "jo", "on": "Crew", "files": sent}),
+                )
         });
         assert_eq!(yard.asked("PutBlob").len(), 30);
         assert_eq!(attached(&view, cx), []);
@@ -14162,6 +14189,8 @@ yardr.dev
             caption_of(&view, cx) == "What's blocking the release? And who owns it?"
         });
         let first = live.delegate(0);
+        // Spoken, not written from a view: the mail names none (no `on`),
+        // where the same words typed would.
         wait(cx, "the mail sent", |_| {
             yard.asked("Mail")
                 == [
@@ -14387,7 +14416,7 @@ yardr.dev
         wait(cx, "the typed mail sent", |_| {
             yard.asked("Mail")
                 == [
-                    json!({"to": "yardmaster", "text": "What is left before voice?", "actor": "jo"}),
+                    json!({"to": "yardmaster", "text": "What is left before voice?", "actor": "jo", "on": "Crew"}),
                 ]
         });
         let live = talk_to(&view, &voicing, cx);
@@ -14553,7 +14582,8 @@ yardr.dev
         let (view, cx) = opened_kept(&yard, &file, cx);
         let voicing = Voicing::new();
         voicing.stand_in(&view, cx);
-        let mail = |text: &str| json!({"to": "yardmaster", "text": text, "actor": "jo"});
+        let mail =
+            |text: &str| json!({"to": "yardmaster", "text": text, "actor": "jo", "on": "Crew"});
 
         // No session, an empty box: Voice. Spaces are as empty as nothing,
         // as Enter counts them.
@@ -14632,7 +14662,7 @@ yardr.dev
         wait(cx, "the note sent", |_| yard.asked("Mail").len() == 4);
         assert_eq!(
             yard.asked("Mail").last(),
-            Some(&json!({"to": "jo", "text": "A note to myself.", "actor": "jo"}))
+            Some(&json!({"to": "jo", "text": "A note to myself.", "actor": "jo", "on": "Crew"}))
         );
     }
 
@@ -20456,7 +20486,7 @@ yardr.dev
         wait(cx, "the route mail", |_| yard.asked("Mail").len() == 1);
         assert_eq!(
             yard.asked("Mail")[0],
-            json!({"to": "yardmaster", "actor": "jo", "text":
+            json!({"to": "yardmaster", "actor": "jo", "on": "Context · yardr · default · new", "text":
                 "depot: yardr\nstage: new\nrule: r-1\nscope: this depot's own\nfilters: type any · labels none · priority any · for the operator\ngroup: reviewers\n\nFile the route card route set r-1 --group reviewers for this depot's own rule. The card will stand in Decide; nothing changes until it is approved there."})
         );
         wait(cx, "the filing", |cx| drawn(cx, "line filed"));
@@ -20487,7 +20517,7 @@ yardr.dev
         wait(cx, "the new rule's mail", |_| yard.asked("Mail").len() == 2);
         assert_eq!(
             yard.asked("Mail")[1],
-            json!({"to": "yardmaster", "actor": "jo", "text":
+            json!({"to": "yardmaster", "actor": "jo", "on": "Context · yardr · default · review", "text":
                 "depot: yardr\nstage: review\ngroup: reviewers\n\nFile the route card route add --stage review --group reviewers for depot yardr, where no rule serves the stage. The card will stand in Decide; nothing changes until it is approved there."})
         );
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
@@ -20595,7 +20625,7 @@ yardr.dev
         wait(cx, "the route mail", |_| yard.asked("Mail").len() == 1);
         assert_eq!(
             yard.asked("Mail")[0],
-            json!({"to": "yardmaster", "actor": "jo", "text":
+            json!({"to": "yardmaster", "actor": "jo", "on": "Line · yardr · default · new", "text":
                 "depot: yardr\nstage: new\nrule: r-1\nscope: this depot's own\nfilters: type any · labels none · priority any · for the operator\ngroup: assembly\n\nFile the route card route set r-1 --group assembly for this depot's own rule. The card will stand in Decide; nothing changes until it is approved there."})
         );
         wait(cx, "the hand-off", |cx| drawn(cx, "line filed"));
@@ -20634,7 +20664,7 @@ yardr.dev
         wait(cx, "the group mail", |_| yard.asked("Mail").len() == 3);
         assert_eq!(
             yard.asked("Mail")[2],
-            json!({"to": "yardmaster", "actor": "jo", "text":
+            json!({"to": "yardmaster", "actor": "jo", "on": "Line · yardr · default · new", "text":
                 "depot: yardr\ngroup: checkers\nrunner: exec\n\nFile the group card group add checkers --runner exec. The card will stand in Decide; nothing changes until it is approved there, and the group does nothing until a route sends it work."})
         );
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
@@ -20863,6 +20893,10 @@ yardr.dev
         click_on(cx, "line stages review remove");
         wait(cx, "the removal mail", |_| yard.asked("Mail").len() == 1);
         let removal = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
+        assert_eq!(
+            yard.asked("Mail")[0]["on"],
+            "Line · yardr · default · review"
+        );
         assert!(
             removal.starts_with("depot: yardr\nflow: default\n"),
             "{removal}"
@@ -20879,6 +20913,7 @@ yardr.dev
         click_on(cx, "line stages new down");
         wait(cx, "the reorder mail", |_| yard.asked("Mail").len() == 2);
         let reorder = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
+        assert_eq!(yard.asked("Mail")[1]["on"], "Line · yardr · default · new");
         assert!(
             reorder.contains("\"stages\":[\"review\",\"new\",\"merged\"]"),
             "{reorder}"
@@ -26013,7 +26048,10 @@ yardr.dev
         assert_eq!(typed(&view, cx), words);
         cx.simulate_keystrokes("enter");
         wait(cx, "the mail to the yardmaster", |_| {
-            yard.asked("Mail") == [json!({"to": "yardmaster", "text": words, "actor": "jo"})]
+            yard.asked("Mail")
+                == [
+                    json!({"to": "yardmaster", "text": words, "actor": "jo", "on": "Build · yardr · default"}),
+                ]
         });
         assert_eq!(typed(&view, cx), "");
         // The yardmaster's answer comes into the column, and is marked read
@@ -26028,6 +26066,27 @@ yardr.dev
         });
         view.read_with(cx, |v, _| {
             assert_eq!(v.model.as_ref().unwrap().unread("yardmaster"), 0)
+        });
+        // A stage picked in Build is the one the next mail names, and the
+        // mail after the pick is let go names the flow alone again.
+        click_on(cx, "build stage review");
+        click_on(cx, "composer");
+        cx.simulate_input("Review is where it fails.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the mail from the picked stage", |_| {
+            yard.asked("Mail").last().is_some_and(|mail| {
+                mail["text"] == "Review is where it fails."
+                    && mail["on"] == "Build · yardr · default · review"
+            })
+        });
+        click_on(cx, "build stage review");
+        click_on(cx, "composer");
+        cx.simulate_input("Thanks.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the mail with the stage let go", |_| {
+            yard.asked("Mail").last().is_some_and(|mail| {
+                mail["text"] == "Thanks." && mail["on"] == "Build · yardr · default"
+            })
         });
         let reads = yard.asked("Conversation").len();
         // Tab steps the rows of a list, and none is drawn: Build stays.
@@ -26761,8 +26820,10 @@ yardr.dev
         assert!(!carded(&view, cx));
         assert_eq!(
             yard.asked("Mail"),
-            vec![json!({"to": "yardmaster", "actor": "jo", "text":
-                "depot: yardr\ngroup: assembly\ncmd as read: scripts/assemble\ncmd proposed: scripts/land\n\nFile the group set card group set assembly cmd=scripts/land, which changes the command of the group assembly from scripts/assemble to scripts/land. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."})]
+            vec![
+                json!({"to": "yardmaster", "actor": "jo", "on": "Build · yardr · default · merged", "text":
+                "depot: yardr\ngroup: assembly\ncmd as read: scripts/assemble\ncmd proposed: scripts/land\n\nFile the group set card group set assembly cmd=scripts/land, which changes the command of the group assembly from scripts/assemble to scripts/land. The card will stand in Decide; nothing changes until it is approved there, and every session of the group then runs the new command."})
+            ]
         );
         wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
         assert!(drawn(cx, "build filed read") && drawn(cx, "build filed clear"));
@@ -36097,7 +36158,9 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         wait(cx, "the draft to be sent", |_| {
             yard.asked("Mail")
-                == [json!({"to": "yardmaster", "text": "Land it when green.", "actor": "jo"})]
+                == [
+                    json!({"to": "yardmaster", "text": "Land it when green.", "actor": "jo", "on": "Crew"}),
+                ]
         });
         assert_eq!(typed(&view, cx), "");
     }

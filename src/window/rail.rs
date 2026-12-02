@@ -210,15 +210,18 @@ fn put_refused(err: &api::Error, bytes: usize) -> String {
 /// and the count are asked for first, so that a file over the cap is
 /// refused in footplate's words and none travels, and more than the letter
 /// carries is refused whole. Whether the link carries a file is the yard's
-/// to say: it refuses the mail when not, in its words. Answers the files
-/// as the yard has them, or the attachment that kept the mail, if it was
-/// one, and why.
+/// to say: it refuses the mail when not, in its words. `on` is the line of
+/// what the window showed as the mail was written (`Footplate::rail_on`),
+/// which `Mail` carries and `MailPeer` does not; empty where no window
+/// wrote it, as a spoken request. Answers the files as the yard has them,
+/// or the attachment that kept the mail, if it was one, and why.
 pub(crate) fn post(
     client: &Client,
     me: &str,
     target: &Target,
     text: &str,
     files: &[Attachment],
+    on: &str,
 ) -> Result<Vec<BlobRef>, (Option<u64>, String)> {
     let said = |err: api::Error| (None, err.to_string());
     let mut blobs = Vec::with_capacity(files.len());
@@ -250,7 +253,7 @@ pub(crate) fn post(
         })
         .collect();
     match target {
-        Target::Crew(name) => client.mail(name, text, me, &carried).map_err(said)?,
+        Target::Crew(name) => client.mail(name, text, me, &carried, on).map_err(said)?,
         Target::Peer { name, peer } => {
             client
                 .mail_peer(name, peer, text, me, &carried)

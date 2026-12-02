@@ -629,6 +629,18 @@ impl Footplate {
             .on_click(cx.listener(move |this, _, _, cx| this.open_crew_context(member.clone(), cx)))
     }
 
+    /// What the context drawer stands on, as the line its mails say they
+    /// were written from: the depot, flow and stage of a stage's drawer. A
+    /// crew member's drawer files nothing, and none stands where it is shut.
+    pub(crate) fn context_on(&self) -> Option<String> {
+        match &self.context.as_ref()?.subject {
+            ContextSubject::Stage {
+                depot, flow, stage, ..
+            } => Some(model::on_line(&["Context", depot, flow, stage])),
+            ContextSubject::Crew { .. } => None,
+        }
+    }
+
     /// Shuts the context drawer: a Line answer for its depot says
     /// nothing after this.
     pub(crate) fn shut_context(&mut self, cx: &mut Context<Self>) {

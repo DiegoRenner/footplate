@@ -187,6 +187,17 @@ impl Footplate {
         self.run_probe(cx);
     }
 
+    /// What the open conversation's composer stands in, as the line its
+    /// mail says it was written from: Build's, where the conversation is
+    /// the yardmaster's column beside Build, else the Crew view, whose
+    /// conversation it is.
+    pub(crate) fn rail_on(&self) -> String {
+        match self.model.as_ref() {
+            Some(model) if model.beside() => self.build_on(),
+            _ => model::on_line(&["Crew"]),
+        }
+    }
+
     /// Sends the draft of the open conversation as one mail: what is typed,
     /// and what is attached. A draft with a marked attachment is not sent.
     /// On a card Enter sends the pick with the line's words, or the words
@@ -244,9 +255,12 @@ impl Footplate {
             .as_ref()
             .filter(|talk| talk.with == to)
             .map(|talk| talk.id);
+        // What the window shows as the mail is written, said now: the call
+        // goes off the window's thread.
+        let on = self.rail_on();
         self.ask_through(
             cx,
-            move |client, me| match post(client, me, &target, &text, &files) {
+            move |client, me| match post(client, me, &target, &text, &files, &on) {
                 Ok(blobs) => Ok(files.iter().map(|a| a.id).zip(blobs).collect::<Vec<_>>()),
                 Err((at, why)) => Err(Unsent {
                     text,
@@ -539,10 +553,12 @@ impl Footplate {
             return self.voice_refused(id, YARD_AWAY, shown, cx);
         }
         let session = self.session;
+        // A request is spoken, not written from what the window shows: no
+        // line goes with it.
         self.ask_through(
             cx,
             move |client, me| {
-                post(client, me, &target, &text, &[])
+                post(client, me, &target, &text, &[], "")
                     .map(|_| ())
                     .map_err(|(_, why)| why)
             },

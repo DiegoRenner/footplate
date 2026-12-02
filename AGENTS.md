@@ -260,7 +260,12 @@ The window, its state and the yard:
     stream (`Model::line_last_change`). No approval is drawn here:
     every approval is Decide's. `file_line_mail` is that door for any
     filing, and Build's Mail the yardmaster goes through it too, with the
-    changes the mail files (`build.rs`). `file_flow_change` takes the door
+    changes the mail files (`build.rs`). Each filing carries the `on` line of
+    the window it was made in: `line_on` here (the depot, and the flow and
+    stage `line_shown` says the window has open, the same the pane draws),
+    `build_on` in `build.rs` and `context_on` in `context.rs`, which
+    `file_served_pick` takes first, since its picker is the drawer's too
+    and the two never stand together. `file_flow_change` takes the door
     from `model::line_flow_door`, which Build's "+" asks too. The shot posing
     of Build's changes is `shot_build_changes`.
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
@@ -371,7 +376,10 @@ The window, its state and the yard:
     `Extra::Refused` line, as a button's does.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
     pointer, the web view's probes, and what leaves the window: the calls
-    that post a draft or a note (`post`, `post_note`).
+    that post a draft or a note (`post`, `post_note`). `post` carries the
+    `on` line of the composer it was written in (`Footplate::rail_on`, in
+    `bead.rs`: `Crew`, or Build's `build_on` where the conversation is the
+    column beside Build), and the voice's spoken request carries none.
   - `src/window/screen.rs`: one session's screen over the window, drawn like
     the terminal (monospace, dark, the styling as printed) from the
     `SessionScreen` answer, which `src/ansi.rs` parses. Each answer, the open
@@ -611,7 +619,12 @@ The window, its state and the yard:
   yard says `no such method PutBlobPart`. The edge's 413 for a call past 1
   MiB reads as a refusal with the code `too_large` (`Error::too_large`,
   `edge_too_large`), which `src/window/rail.rs` puts in the words of
-  `model::over_edge` for the attachment it marks.
+  `model::over_edge` for the attachment it marks. `Client::mail` takes the
+  `on` line a window says of what it showed (`model::on_line` joins its
+  parts: the view's name, then depot, flow, stage and bead, empty ones left
+  out) and sends it as `Mail`'s `on`; a yard from before the argument
+  refuses it by name (`no_mail_on`) and is sent the same call once more
+  without it, so the mail goes either way. `mail_peer` and notes carry none.
 - `src/session.rs`: follows one yard on a thread: login, initial state
   (the queue open alone), stream, retry.
 - `src/e2e.rs`: the channel between a paired device and its yard, as bytes

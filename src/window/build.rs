@@ -299,6 +299,23 @@ impl Footplate {
         }
     }
 
+    /// What Build shows, as the line its mails say they were written from,
+    /// and the yardmaster's column beside it too: the flow it stands on in
+    /// its depot, and the stage picked on that flow, if one is.
+    pub(crate) fn build_on(&self) -> String {
+        let Some(Selected::Flow(depot, flow, flow_type)) =
+            self.model.as_ref().and_then(Model::selected)
+        else {
+            return model::on_line(&["Build"]);
+        };
+        let stage = self
+            .build_pick
+            .as_ref()
+            .filter(|pick| (&pick.depot, &pick.flow, &pick.flow_type) == (depot, flow, flow_type))
+            .map_or("", |pick| pick.stage.as_str());
+        model::on_line(&["Build", depot, flow, stage])
+    }
+
     /// Mail the yardmaster, from the view of the cards: mails once with
     /// every change of the depot that is not mailed yet, and asks for no
     /// more than that: each becomes its own card in Decide (or, for a
@@ -318,6 +335,7 @@ impl Footplate {
         }
         let mail = model::build_save_mail(depot, &changes, line);
         let words = model::build_filed_words(depot, &changes);
+        let on = self.build_on();
         self.file_line_mail(
             depot.to_string(),
             String::new(),
@@ -325,6 +343,7 @@ impl Footplate {
             words,
             None,
             changes,
+            on,
             cx,
         );
     }

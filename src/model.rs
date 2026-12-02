@@ -12828,6 +12828,21 @@ pub fn line_group_words(group: &crate::api::LineGroup) -> String {
 /// operator's own mail.
 pub const YARDMASTER: &str = "yardmaster";
 
+/// The line a window says of what it showed as a mail was written, which
+/// `Mail` takes as `on`: the view's name (Line, Build, Context, Crew), then
+/// the depot, flow, stage and bead it stood on, each as the yard knows it,
+/// joined by ` · ` with the parts it has none of left out. The yard shows it
+/// behind the sender and decides nothing by it, so a window builds it from
+/// what it has open and asks nobody.
+pub fn on_line(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .copied()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// What a context drawer stands open on: one stage of a depot's
 /// flow, from a pressed station, or one crew member, from the Context
 /// button of its conversation. Either reads the depot's line for it, as
@@ -22427,6 +22442,29 @@ mod tests {
             ),
             "store · 1 stage, 2 runs folded"
         );
+    }
+
+    /// The line a window says of what it showed as a mail was written:
+    /// the view's name, then the depot, flow, stage and bead it stood on,
+    /// in that order, with the parts it had none of left out and the rest
+    /// closed up.
+    #[test]
+    fn the_line_a_window_says_of_itself_leaves_out_what_it_had_not() {
+        assert_eq!(
+            on_line(&["Line", "footplate", "default", "review"]),
+            "Line · footplate · default · review"
+        );
+        assert_eq!(
+            on_line(&["Build", "yardr", "default", ""]),
+            "Build · yardr · default"
+        );
+        assert_eq!(
+            on_line(&["Line", "yardr", "", "review", "yd-a"]),
+            "Line · yardr · review · yd-a"
+        );
+        assert_eq!(on_line(&["Crew"]), "Crew");
+        assert_eq!(on_line(&["Line", "", ""]), "Line");
+        assert_eq!(on_line(&[]), "");
     }
 
     /// The Line window is the operator's alone, read only when it
