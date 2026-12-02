@@ -83,7 +83,7 @@ fn voice_label(text: &'static str) -> Div {
 /// drawn apart from selection, so exactly one row ever reads open), and the
 /// pointer's cursor. `id` is its element id and its debug selector. What the
 /// row says and what a press does are the caller's: the crew's and the yard's
-/// rows through [`Footplate::row`], the Providers view's entries by theirs.
+/// rows through [`Footplate::row`], the Agents view's entries by theirs.
 pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<Div> {
     div()
         .id(SharedString::from(id.clone()))
@@ -767,7 +767,7 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
-        self.providers_open = false;
+        self.agents_open = false;
         self.refresh_switch(cx);
     }
 
@@ -786,7 +786,7 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
-        self.providers_open = false;
+        self.agents_open = false;
         self.refresh_switch(cx);
     }
 
@@ -1178,7 +1178,7 @@ impl Footplate {
                 // answer takes up to 20 seconds, so it cannot ride in the
                 // state, and the rail's mark is there when the yard is
                 // shown. A window that is not the operator's asks nothing.
-                effects.extend(model.ask_providers());
+                effects.extend(model.ask_agents());
                 let notices: Vec<String> = [
                     parked_notice,
                     arrivals_notice,
@@ -1320,7 +1320,7 @@ impl Footplate {
                 // from the start shows it once it is in.
                 effects.extend(model.seed());
                 // And the providers, as of a held yard.
-                effects.extend(model.ask_providers());
+                effects.extend(model.ask_agents());
                 model.fold_waiting(kept.waiting_folded);
                 model.fold_stages(&kept.folded_stages);
                 // The folded shot is the flow's list with its backlog
@@ -1649,27 +1649,31 @@ impl Footplate {
                         });
                         effects.extend(model.open_crew_context("footplate", "yardmaster"));
                     }
-                    // The Providers view's shots open it over the
-                    // yardmaster's conversation, as a press on the rail's
-                    // item does, on the entry the state names: the yard was
-                    // asked as it was read, and the view shows the answer
-                    // when it comes. A debug build's alone, as above.
+                    // The Agents view's shots open it over the yardmaster's
+                    // conversation, as a press on the rail's item does, on
+                    // the entry the state names: the yard was asked as it was
+                    // read, and the view shows the answer when it comes. A
+                    // debug build's alone, as above.
                     #[cfg(debug_assertions)]
                     match std::env::var("FOOTPLATE_SHOT").as_deref() {
                         Ok(
-                            "providers-pane" | "providers-windows" | "providers-needs"
-                            | "providers-ledger" | "providers-fresh" | "providers-unstaged",
-                        ) => self.providers_open = true,
+                            "agents-pane" | "agents-providers" | "agents-windows" | "agents-needs"
+                            | "agents-ledger" | "agents-fresh" | "agents-unstaged",
+                        ) => self.agents_open = true,
                         // OpenAI's row, whose groups are paused, with its
                         // "…" menu open: Turn on and Remove sign-in. A shot
                         // has no pointer to press it.
-                        Ok("providers-menu") => {
-                            self.providers_open = true;
+                        Ok("agents-menu") => {
+                            self.agents_open = true;
                             self.providers_menu = Some("block word codex".to_string());
                         }
-                        Ok("providers-assignments") => {
-                            self.providers_open = true;
-                            self.providers_entry = super::providers::ProvidersEntry::Assignments;
+                        Ok("agents-groups") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                        }
+                        Ok("agents-routing") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Routing;
                         }
                         _ => {}
                     }
@@ -1909,10 +1913,10 @@ impl Footplate {
                 return;
             }
         }
-        // The Providers pane is for a yard that answers: where the yard is
+        // The Agents view is for a yard that answers: where the yard is
         // away it is shut, and stands no more when the yard is back.
         if self.down.is_some() {
-            self.providers_open = false;
+            self.agents_open = false;
         }
         // The follower asks a yard that is away every few seconds: the
         // switch is read where that changed what answers, and not again
@@ -3324,7 +3328,7 @@ impl Footplate {
         if session != self.session {
             return;
         }
-        let shown = self.providers_shown();
+        let shown = self.agents_shown();
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -3979,7 +3983,7 @@ impl Footplate {
                     },
                 ),
                 // Made when the window becomes the operator's, when the yard
-                // is read whole and when the Providers pane opens, and never
+                // is read whole and when the Agents view opens, and never
                 // on an event, by the clock or to refresh: the yard runs its
                 // agents to answer, which takes up to 20 seconds. An answer
                 // of an older ask than the newest is dropped by its
@@ -4013,6 +4017,36 @@ impl Footplate {
                             .change_in(session, cx, |m| m.provider_status_read(generation, status)),
                         Err(err) => this
                             .change_in(session, cx, |m| m.provider_status_failed(generation, &err)),
+                    },
+                ),
+                // Made wherever `Providers` is, and again on the events that
+                // change a group or a route: the yard answers from its store,
+                // so they are cheap. What an answer asks for is the one more
+                // read that events made while it was out are owed.
+                Effect::Groups { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.groups(),
+                    move |this, answered, cx| match answered {
+                        Ok(groups) => {
+                            this.change_in(session, cx, |m| m.groups_read(generation, groups))
+                        }
+                        Err(err) => {
+                            this.change_in(session, cx, |m| m.groups_failed(generation, &err))
+                        }
+                    },
+                ),
+                Effect::Routes { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.routes(),
+                    move |this, answered, cx| match answered {
+                        Ok(routes) => {
+                            this.change_in(session, cx, |m| m.routes_read(generation, routes))
+                        }
+                        Err(err) => {
+                            this.change_in(session, cx, |m| m.routes_failed(generation, &err))
+                        }
                     },
                 ),
                 // A press on a Providers row's button. The card it names is
@@ -4329,12 +4363,15 @@ impl Footplate {
         if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
             return;
         }
-        // The Providers view has a list of its own, two entries, which a step
+        // The Agents view has a list of its own, three entries, which a step
         // moves between as it moves between a mode's rows: it goes to the
-        // other, around the ends, and the view stays open. Ahead of Build's
+        // next or the previous, around the ends, and the view stays open. Ahead of Build's
         // check below, since what stands under the view is not stepped.
-        if self.providers_shown() {
-            self.providers_entry = self.providers_entry.other();
+        if self.agents_shown() {
+            self.agents_entry = match by < 0 {
+                true => self.agents_entry.previous(),
+                false => self.agents_entry.next(),
+            };
             self.providers_menu = None;
             cx.notify();
             return;
@@ -4457,7 +4494,7 @@ impl Footplate {
         if self.yard_menu.is_some()
             || self.voice_menu
             || self.voice_input_menu
-            || (self.providers_menu.is_some() && self.providers_shown())
+            || (self.providers_menu.is_some() && self.agents_shown())
         {
             self.shut_menu();
             cx.notify();
@@ -4466,8 +4503,8 @@ impl Footplate {
         if self.settings_open {
             return self.toggle_settings(window, cx);
         }
-        if self.providers_shown() {
-            return self.toggle_providers(window, cx);
+        if self.agents_shown() {
+            return self.toggle_agents(window, cx);
         }
         if let Some(first_run) = self.first_run.clone() {
             return first_run.update(cx, |first_run, cx| first_run.leave(cx));
@@ -4583,7 +4620,7 @@ impl Footplate {
     }
 
     /// What a sheet that stands where the conversation is, the settings or
-    /// the Providers pane, does to the window as it opens or shuts.
+    /// the Agents view, does to the window as it opens or shuts.
     pub(crate) fn sheet_changed(&mut self, cx: &mut Context<Self>) {
         // The sheet takes the whole window: no letter is drawn under it, and
         // a pointer that leaves one is told of no leave. The mark goes with
@@ -4603,18 +4640,18 @@ impl Footplate {
     }
 
     /// Whether a sheet stands where the conversation is: the settings, or
-    /// the Providers pane. The keys are the window's while one does, and
+    /// the Agents view. The keys are the window's while one does, and
     /// nothing of the row it covers is laid out, scrolled, answered or
     /// told of as seen.
     pub(crate) fn sheet_open(&self) -> bool {
-        self.settings_open || self.providers_shown()
+        self.settings_open || self.agents_shown()
     }
 
     /// Shuts the sheet that stands where the conversation is, whichever:
     /// what opens a row or a mode shows it.
     pub(crate) fn shut_sheets(&mut self) {
         self.settings_open = false;
-        self.providers_open = false;
+        self.agents_open = false;
     }
 
     /// Shows the settings where the conversation is, or what was open
@@ -4624,7 +4661,7 @@ impl Footplate {
         self.shut_menu();
         self.settings_open = !self.settings_open;
         // One sheet stands at a time.
-        self.providers_open = false;
+        self.agents_open = false;
         self.sheet_changed(cx);
         // "Agents and you" reads once the settings show.
         self.read_agents(cx);
@@ -5008,8 +5045,8 @@ impl Footplate {
         if self.settings_open {
             return KeysView::Settings;
         }
-        if self.providers_shown() {
-            return KeysView::Providers;
+        if self.agents_shown() {
+            return KeysView::Agents;
         }
         if self.image_open.is_some()
             || self.screen_open.is_some()
@@ -5348,7 +5385,7 @@ impl Footplate {
     }
 
     /// No menu stands open: no yard's ⋯ menu, neither list of the Voice
-    /// section, and no row's of the Providers view.
+    /// section, and no row's of the Agents view's Providers entry.
     pub(crate) fn shut_menu(&mut self) {
         self.yard_menu = None;
         self.voice_menu = false;
@@ -7407,8 +7444,7 @@ impl Footplate {
             .as_ref()
             .filter(|model| model.providers_offered())
             .map(|model| model.providers_needing(&chrono::Utc::now()).len());
-        let rail =
-            rail.children(providers.map(|needing| self.providers_tile(needing, palette, cx)));
+        let rail = rail.children(providers.map(|needing| self.agents_tile(needing, palette, cx)));
         rail.children(
             self.means
                 .feedback

@@ -37,6 +37,65 @@ The window, its state and the yard:
   picks what the window shows (the list with the open conversation, the
   settings, the first run, the away screen) and stacks the layers over it.
   The rest is in `src/window/`:
+  - `src/window/agents.rs`: the rail's Agents item and the view it opens,
+    which changes nothing itself: configuration, like the settings, and no
+    mode of work. The item is a word at the foot of the rail, above Feedback
+    where that is offered and above the gear where not, with one dot where
+    `Model::providers_needing` names anything (`agents_tile`, selector "agents
+    tile"; dimmed, inert and with no dot while the yard is away). The view
+    stands in the settings' place (`agents_open`, `agents_shown`,
+    `toggle_agents`; the settings' own "Agents and you" section, `agents_*` in
+    `yards.rs`, is another thing; `sheet_open` is either sheet, which the
+    keys, the open card, the scrolls and the notifications' "in view" treat
+    alike, where `settings_open` alone is what the settings' own sections
+    ask), built as the modes are: a list column (`agents_list` in
+    `Footplate::column`, its three entries on `chrome.rs`'s `row_shell`, the
+    shell of a list row, each with a count line under its name from what the
+    yard answered (`providers_count`, `groups_count`, `routes_count`), standing
+    in a scroll of their own and not in `list_body`, whose handle keeps where
+    the modes' lists stood and would be clamped to the top by a list of three)
+    and the chosen entry's pane beside it to the window's right edge, drawn as
+    Decide's Grants is (`talk_agents`, root `agents content`: a head with the
+    entry's name and its counts as pills (`pill`); no band of its own, the
+    column has the one; no button and no foot). `AgentsEntry { Providers,
+    Groups, Routing }`, kept in `Footplate::agents_entry` for the run of the
+    window and not written to disk, names the entries ("Providers", "Agent
+    groups", "Routing"); Tab moves between them (`next`, `previous`), in
+    `step`, ahead of Build's check, since Build may stand under the view.
+    Every page draws its pieces as bands: `piece_band` over `band_shell` and a
+    `Tone` (plain; the accent's tint and left bar where it needs the person;
+    quiet where it is paused; dashed where it is a kind not in use), a
+    full-width raised ground in a hairline holding a `Piece`: its name with
+    its lamp and a line under it, its fields each a label over a value in the
+    `COLUMNS` every band shares (a field a band has none of is an empty cell
+    where another follows, so that the next stands where it does in every
+    band; a manual group's `Members` stand over the model's and the prompt's
+    columns), and a right end, which a band that only reads leaves empty (a
+    later bead's edit). A band's fields wrap to lines of their own where the
+    pane has no room for one. "Providers" is `providers.rs`'s page, in the same
+    bands. "Agent groups" (`groups_page`) is a band for each group
+    `Model::groups` holds (`Client::groups`, the yard's `Groups`), in the
+    store's order (`group_fields`: `harness_words`, the kind's label for a
+    herdr group and the runner for the rest; the model and `prompt_words` of
+    its config, "harness default" for none; the limit as "at once"; the
+    `login_for` or "the yard's login", a herdr group's alone; a manual group's
+    members; `group_paused`: a limit of 0 with a `paused_limit`, or
+    `ProviderStatus::paused` naming it), then a "Crew" section, one band
+    each from `providers::crew`. "Routing" (`routing_page`) is the yard
+    defaults among `Model::routes` (the routes with no depot, from the yard's
+    `Routes`) by stage (`by_stage`, the stages in the order `Flows` serves
+    them, `stage_order`, then the ones no flow has by name), each a
+    `route_band`: its `filters_words` in the yard's own words, and its
+    `ladder` (the first group, each of the others, and one row that waits,
+    which the yard's `wait` link is), each link's `link_state` drawn by `rung`
+    (`LinkState::Paused`, or `UsedUp` where a window of the group's provider is
+    used up that counts for every model or for the group's own, from
+    `Model::providers_needing`). One line says how a route is read, and one
+    under them that a line's own routes are set in its Line window. The
+    words, the counts, the fields, the ladder and the link states are plain
+    functions of the reads, tested with no screen, as are the tip, `marked`
+    and `asking` of the sheet. What an entry reads that failed or is too old
+    for is said by `read_lines`, quiet and in no red.
   - `src/window/arrivals.rs`: the timetable's views: the arrivals pane with
     its panel of tracks and departures board, the lines' flows (their head's
     List, Board and Build segmented, and the first two views; the List's
@@ -284,96 +343,72 @@ The window, its state and the yard:
     leaves with neither the list nor the column beside it. The window's
     floor is `WINDOW_MIN` wide and `WINDOW_MIN_H` high: the 360 the rail's
     foot held Feedback and the gear in under a Mac's title bar, and the
-    `RAIL_WORD_TILE` of the Providers tile above them.
+    `RAIL_WORD_TILE` of the Agents tile above them.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
-  - `src/window/providers.rs`: the rail's Providers item and the view it
-    opens, which changes nothing itself: its steps ask the yard for a card.
-    The item is a word at the foot of the rail, above
-    Feedback where that is offered and above the gear where not, with one dot
-    where `Model::providers_needing` names anything (`providers_tile`; dimmed,
-    inert and with no dot while the yard is away). The view stands in the
-    settings' place (`providers_open`, `providers_shown`, `toggle_providers`;
-    `sheet_open` is either sheet, which the keys, the open card, the scrolls
-    and the notifications' "in view" treat alike, where `settings_open` alone
-    is what the settings' own sections ask), built as the modes are: a list
-    column (`providers_list` in `Footplate::column`, its two entries on
-    `chrome.rs`'s `row_shell`, the shell of a list row, standing in a scroll
-    of their own and not in `list_body`, whose handle keeps where the modes'
-    lists stood and would be clamped to the top by a list of two) and the
-    chosen entry's pane beside it to the window's right edge, drawn as
-    Decide's Grants is (`talk_providers`, root `providers content`: a head
-    with the entry's name and its counts as pills (`pill`); no band of its
-    own, the column has the one; no button and no foot), drawn as the
-    design's "ledger". `ProvidersEntry`,
-    kept in `Footplate::providers_entry` for the run of the window and not
-    written to disk, is "Providers" (what is available, `providers_available`:
-    one `card` holding a table, a `Ledger` row for each provider that a group
-    or crew member burns, drawn by `ledger_shell` (the accent's tint and left
-    bar where the row needs the person), `provider_cell` (lamp, name, plan,
-    and the cause or "as of" under them), `usage_cell` (a `window_line` per
-    usage window: label, bar with its target tick, percent and reset, each a
+  - `src/window/providers.rs`: the Providers page of the Agents view
+    (`agents.rs`), which changes nothing itself: its steps ask the yard for a
+    card. The page is "Providers" (what is available, `providers_available`:
+    a `Ledger` row for each provider that a group or crew member burns, each
+    drawn as a band (`agents.rs`'s `band_shell`, by `ledger_shell`: the
+    accent's tint and left bar where the row needs the person) under the names
+    of its three columns, with `provider_cell` (lamp, name, plan, and the
+    cause or "as of" under them), `usage_cell` (a `window_line` per usage
+    window: label, bar with its target tick, percent and reset, each a
     `WINDOW_*` width shared by every row so they stand in columns) and
-    `harness_cell` (a `kind_chip` per kind with its counts, the models
-    under it), a row of its own above them for a need no provider's row
-    shows, and the kinds not in use on one line under the card; where the
-    pane is narrower than `metrics::LEDGER_LEAST` (`ledger_fits`), as at the
-    window's floor, each provider is a stack instead) or "Assignments" (what
-    is assigned, `providers_assigned`: a card of the groups, then one of the
-    crew members, that run a harness kind (`assigned_part`), each row with
-    its lamp, the provider it burns, its harness, its model and, for a group
-    in `ProviderStatus::paused`, a hollow lamp, quiet words and
-    `paused · limit 0` at its end; the name on one line, shortened, whole in
-    its tooltip). Paused groups are a state and not a need: both heads count
-    them in a quiet pill read from the status. Tab moves between the
-    two, in `step`, ahead of Build's check, since Build may stand under the
-    view. The provider is the use's own, since a harness may reach several:
+    `harness_cell` (a `kind_chip` per kind with its counts, the models under
+    it), a band of its own above them for a need no provider's band shows,
+    and the kinds not in use on one line under the bands; where the pane is
+    narrower than `metrics::LEDGER_LEAST` (`ledger_fits`), as at the window's
+    floor, each provider is a stack instead), drawn as the design's "ledger".
+    The provider is the use's own, since a harness may reach several:
     `blocks` stands a kind in the block of each provider its uses burn, and
     `provider_label` is the one place a provider word is shown, by the maker
     the yard's table names for it. The rows, words and dot are plain
-    functions of the read (`blocks`, `assignments`, `provider_label`,
-    `models_line`, `idle_line`, `tip`, `marked`, `asking`), tested with no
-    screen. The windows and the causes that need the person are the same:
-    `block_limits` (which rows of the yard's `ProviderStatus` a block shows:
-    a provider word's block those of the word, a maker's or a harness's
-    those of the words its kinds map to through the status's own table, each
-    once), `window_row` (a window's line: its label, percent, target, whether
-    it is used up or `over` its target, and its reset or `until 14:30`),
-    `as_of_line` (`as of 5m ago`: `at` is when
-    the answer last changed, not when it was read), `no_usage_line` and
+    functions of the read (`blocks`, `crew`, `provider_label`, `models_line`,
+    `idle_line`), tested with no screen; the crew are the Agent groups entry's
+    Crew section. The windows and the causes that need the person are the
+    same: `block_limits` (which rows of the yard's `ProviderStatus` a block
+    shows: a provider word's block those of the word, a maker's or a
+    harness's those of the words its kinds map to through the status's own
+    table, each once), `window_row` (a window's line: its label, percent,
+    target, whether it is used up or `over` its target, and its reset or
+    `until 14:30`), `as_of_line` (`as of 5m ago`: `at` is when the answer
+    last changed, not when it was read), `no_usage_line` and
     `unread_by_sources` (a kind no source reads), `needs_by_block` (which
-    needs stand in which provider's row and which in none), `need_words` and
-    `cause_line` (a row's causes, by a middle dot), `need_head` (the name of
-    a need's own row), `uses_line` (`6 groups, 3 crew`) and `models_count`.
-    Times are `model::clock_time` for today and after
-    `model::decided_day` (Decide's day words, `4 Dec`) for another day, ages
-    `model::waits`. What needs the person stands from the status alone, in
-    rows of its own, before `Providers` has answered.
-    Opening the view asks `Providers` again, and with it the status; the
-    other asks are the model's. Under a "Not in use" divider the card has a
-    row for each kind the yard can bring in (`offered`, `not_in_use`; the
-    rest stay in `idle_line`), whose three lamps and next step are
-    `row_state` (`RowState`, `Next`: Sign in again, Install or Sign in, or
-    "in Decide →" where `Model::step_cards` knows the step's open card),
-    drawn by `offer_cell`, `offer_steps` and `offer_harness`; a row in use
-    carries its kinds' `Extra`s under its cause (`extras_drawn`: Sign in
-    again, `unstaged_line`'s "no stage uses it yet · Build →", a refusal).
-    A button calls `Model::provider_step` (`Effect::ProviderStep`), whose
-    card `Footplate::step_card_in` opens in Decide (`open_card`) once the
-    queue holds it; `Footplate::providers_build` opens Build on
-    `Model::providers_build`'s flow. A row with a step to take has a quiet
-    "…" at the end of its harness cell (`menu_button`, `harness_column`; at
-    the end of the first line where the pane stacks, `first_line`) whose
-    menu stands inline under the row (`menu_panel`, `menu_item`, as the yard
-    card's ⋯ menu stands, `yards.rs`): `Footplate::providers_menu`, the
-    row's key (`Block::id`, or `offer <kind>`), one at a time and shut with
-    the other menus (`shut_menu`). Its items are `RowState::menu`, which
-    `row_state` makes from the status's paused groups by `menu_steps`: Turn
-    off, Turn on and Remove sign-in (`ProviderStep::{Off, On, Remove}`, the
-    yard's `off`, `on` and `remove`), each a `Next` that says "in Decide →"
-    where its card stands, and each naming its kind where `names_kind` says
-    a bare one would not say which. A refusal stands in the row's
-    `Extra::Refused` line, as a button's does.
+    needs stand in which provider's band and which in none), `need_words` and
+    `cause_line` (a band's causes, by a middle dot), `need_head` (the name of
+    a need's own band), `uses_line` (`6 groups, 3 crew`) and `models_count`.
+    Times are `model::clock_time` for today and after `model::decided_day`
+    (Decide's day words, `4 Dec`) for another day (`when`, which the
+    Routing page's "used up until" uses too), ages `model::waits`. What
+    needs the person stands from the status alone, in bands of their own,
+    before `Providers` has answered. Opening the view asks `Providers` again,
+    and with it the status; the other asks are the model's. Under a "Not in
+    use" heading the page has a dashed band for each kind the yard can bring
+    in (`offered`, `not_in_use`; the rest stay in `idle_line`), whose three
+    lamps and next step are `row_state` (`RowState`, `Next`: Sign in again,
+    Install or Sign in, or "in Decide →" where `Model::step_cards` knows the
+    step's open card), drawn by `offer_cell`, `offer_steps` and
+    `offer_harness`; a band in use carries its kinds' `Extra`s under its
+    cause (`extras_drawn`: Sign in again, `unstaged_line`'s "no stage uses it
+    yet · Build →", a refusal). A button calls `Model::provider_step`
+    (`Effect::ProviderStep`), whose card `Footplate::step_card_in` opens in
+    Decide (`open_card`) once the queue holds it; `Footplate::providers_build`
+    opens Build on `Model::providers_build`'s flow. A band with a step to take
+    has a quiet "…" at the end of its harness cell (`menu_button`,
+    `harness_column`; at the end of the first line where the pane stacks,
+    `first_line`) whose menu stands inline under the band (`menu_panel`,
+    `menu_item`, as the yard card's ⋯ menu stands, `yards.rs`):
+    `Footplate::providers_menu`, the band's key (`Block::id`, or
+    `offer <kind>`), one at a time and shut with the other menus
+    (`shut_menu`). Its items are `RowState::menu`, which `row_state` makes
+    from the status's paused groups by `menu_steps`: Turn off, Turn on and
+    Remove sign-in (`ProviderStep::{Off, On, Remove}`, the yard's `off`, `on`
+    and `remove`), each a `Next` that says "in Decide →" where its card
+    stands, and each naming its kind where `names_kind` says a bare one would
+    not say which. A refusal stands in the band's `Extra::Refused` line, as a
+    button's does.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
     pointer, the web view's probes, and what leaves the window: the calls
     that post a draft or a note (`post`, `post_note`). `post` carries the
@@ -572,7 +607,16 @@ The window, its state and the yard:
   `providers_needing`): the yard runs its agents to answer, for up to 20
   seconds, so `Model::ask_providers` is asked by nothing but the window's
   becoming the operator's, the yard's being read whole (both `Update::Up`
-  arms of `src/window/chrome.rs`, beside `seed`) and the view's opening;
+  arms of `src/window/chrome.rs`, beside `seed`) and the view's opening, all
+  through `Model::ask_agents`, which asks the Agents view's other two reads
+  with it: `Groups` and `Routes` (`Effect::Groups`, `Effect::Routes`,
+  `Model::groups`, `routes`, each with its notice, unserved flag and
+  generation in one `Listed` holder), which the yard answers from its store,
+  so they are read again on the events that change them
+  (`Model::groups_changed`: `group_set`, `group_removed`, `group_renamed`,
+  `route_added`, `route_set`, `route_removed`; one read at once, one more
+  when it is back if events came meanwhile) and `Model::resumed` carries them
+  over a yard lost and found as it does the providers;
   an answer of an older ask than the newest is dropped by its generation,
   and `Model::resumed` carries the last read over a yard lost and found.
   `ask_providers` asks the status with it (`Effect::ProviderStatus`,
@@ -606,7 +650,13 @@ The window, its state and the yard:
   the yard's store holds of them, which runs nothing and is cheap: each
   provider's plan and usage windows with when the daemon told them, which
   source reads each kind's limits, the groups paused and the kinds signed
-  out (`ProviderStatus`). `Client::provider_step` asks the yard for the card of a harness kind's
+  out (`ProviderStatus`). `Client::groups` and `Client::routes` are the operator's reads of every
+  group of the yard (its runner, the config keys the Agents view reads, its
+  limit, a manual group's members: `Group`) and of every route (`Route`: its
+  filters, its first group and the others after it, `RouteLink`, where the
+  name `WAIT` ends the chain; `Route::links` yields the chain, and a route
+  with no depot is a yard default), both of the store and cheap.
+  `Client::provider_step` asks the yard for the card of a harness kind's
   step (`install` or `sign_in`, never `use`) and answers its bead and ask
   (`ProviderCard`). `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with

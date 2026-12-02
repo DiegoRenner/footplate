@@ -34,10 +34,10 @@ pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
 pub(crate) enum KeysView {
     Switcher,
     Settings,
-    /// The Providers view, a list column of two entries with the chosen
+    /// The Agents view, a list column of three entries with the chosen
     /// one's content beside it: read-only, so its keys are the one that
-    /// goes to the other entry and the one that goes back.
-    Providers,
+    /// goes to the next entry and the one that goes back.
+    Agents,
     Conversation,
     Card,
     Waiting,
@@ -61,7 +61,7 @@ impl KeysView {
         match self {
             KeysView::Switcher => "the switcher",
             KeysView::Settings => "the settings",
-            KeysView::Providers => "Providers",
+            KeysView::Agents => "Agents",
             KeysView::Conversation => "this conversation",
             KeysView::Card => "this card",
             KeysView::Waiting => "this bead to move",
@@ -91,8 +91,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("?".into(), "this list".into()),
         ],
         KeysView::Settings => vec![("esc".into(), "back to what was open".into())],
-        KeysView::Providers => vec![
-            ("tab · shift+tab".into(), "the other entry".into()),
+        KeysView::Agents => vec![
+            ("tab · shift+tab".into(), "the next, the previous entry".into()),
             ("esc".into(), "back to what was open".into()),
         ],
         KeysView::Conversation => vec![
@@ -286,7 +286,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             // beside its details.
             KeysView::Switcher
             | KeysView::Settings
-            | KeysView::Providers
+            | KeysView::Agents
             | KeysView::Away
             | KeysView::Moves => {}
         }

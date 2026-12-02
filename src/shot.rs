@@ -339,15 +339,17 @@ pub const STATES: &[&str] = &[
     "about",
     "about-missing",
     "feedback",
-    "providers",
-    "providers-pane",
-    "providers-assignments",
-    "providers-windows",
-    "providers-needs",
-    "providers-ledger",
-    "providers-fresh",
-    "providers-unstaged",
-    "providers-menu",
+    "agents",
+    "agents-pane",
+    "agents-providers",
+    "agents-groups",
+    "agents-routing",
+    "agents-windows",
+    "agents-needs",
+    "agents-ledger",
+    "agents-fresh",
+    "agents-unstaged",
+    "agents-menu",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -478,7 +480,7 @@ fn providers_shot() -> String {
 /// route names. Menu: the same Claude Code, and Codex signed in and run by
 /// two groups, which the status says are paused.
 fn providers_steps_shot(state: &str) -> String {
-    let fresh = state == "providers-fresh";
+    let fresh = state == "agents-fresh";
     let idle = |kind: &str, label: &str, provider: &str| {
         json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
             "installed": false, "fetch": false, "ways": [], "signed_in": "",
@@ -504,7 +506,7 @@ fn providers_steps_shot(state: &str) -> String {
             "crew": [used("yardmaster", "opus", "claude", false)],
             "models": ["fable", "opus", "sonnet"], "models_unknown": ""}),
     };
-    let codex = match (fresh, state == "providers-menu") {
+    let codex = match (fresh, state == "agents-menu") {
         (true, _) => json!({"kind": "codex", "label": "Codex", "provider": "OpenAI",
             "in_use": false, "installed": false, "fetch": true,
             "ways": ["ChatGPT", "API key"], "signed_in": "", "groups": [], "crew": [],
@@ -546,8 +548,8 @@ fn provider_status_steps_shot(state: &str) -> String {
         json!({"label": label, "used_percent": used, "target_percent": target,
             "resets_at": at(resets)})
     };
-    let menu = state == "providers-menu";
-    let mut limits = match state == "providers-fresh" {
+    let menu = state == "agents-menu";
+    let mut limits = match state == "agents-fresh" {
         true => json!([]),
         false => json!([
             {"source": "aiquokka", "provider": "claude", "login": "ambient",
@@ -671,7 +673,7 @@ fn provider_status_ledger_shot() -> String {
 /// session and Codex's 5h window used up.
 fn provider_status_shot(state: &str) -> String {
     let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
-    let needs = state != "providers-windows";
+    let needs = state != "agents-windows";
     let none = "no source of this yard says the limits of the kind (a source with a limits key whose kinds list it: yardr source --help)";
     let unmapped =
         |kind: &str| json!({"kind": kind, "source": "", "provider": "", "unknown": none});
@@ -729,6 +731,81 @@ fn provider_status_shot(state: &str) -> String {
         } else {
             json!([])
         }}})
+    .to_string()
+}
+
+/// What the yard answers `Groups` in the Agents shots, as the groups of
+/// [`providers_shot`] stand in the store (by name): herdr groups on each kind
+/// with their model, prompt and limit, the five of the status paused from the
+/// limit they had, one on sam's login, a manual group with a member and a
+/// script.
+fn groups_shot() -> String {
+    let herdr = |name: &str, kind: &str, model: &str, prompt: &str, limit: u32| {
+        let mut config = json!({"kind": kind, "prompt": format!("roles/{prompt}")});
+        if !model.is_empty() {
+            config["model"] = json!(model);
+        }
+        json!({"name": name, "runner": "herdr", "config": config, "limit": limit})
+    };
+    let paused = |name: &str, kind: &str, model: &str, prompt: &str, was: u32| {
+        let mut group = herdr(name, kind, model, prompt, 0);
+        group["paused_limit"] = json!(was);
+        group
+    };
+    let mut sam = herdr("sam-builders", "claude", "opus", "builder.md", 1);
+    sam["config"]["login_for"] = json!("sam");
+    json!({"result": [
+        herdr("builders", "claude", "opus", "builder.md", 3),
+        paused("codex-builders", "codex", "gpt-5.5", "builder.md", 2),
+        herdr("copilot-reviewers", "copilot", "claude-sonnet", "reviewer.md", 1),
+        herdr("copilot-workers", "copilot", "gpt-5.5", "worker.md", 1),
+        {"name": "elders", "runner": "manual", "config": {}, "limit": 5,
+         "members": ["mckean"]},
+        herdr("keepers", "claude", "", "keeper.md", 1),
+        paused("kimi-builders", "kimi", "", "builder.md", 1),
+        paused("kimi-security", "kimi", "kimi-k2.5", "review-security.md", 1),
+        paused("muse-builders", "muse", "", "builder.md", 2),
+        paused("muse-security", "muse", "muse-spark", "review-security.md", 1),
+        herdr("neon-reviewers", "codex", "gpt-5.5", "reviewer.md", 2),
+        herdr("reviewers", "claude", "sonnet", "reviewer.md", 2),
+        sam,
+        herdr("shapers", "claude", "fable", "shaper.md", 1),
+        herdr("workers", "claude", "", "worker.md", 2),
+        {"name": "yard-assembly", "runner": "exec", "config": {}, "limit": 1},
+        herdr("yardr-design-visual-designers", "claude", "opus", "designer.md", 1)]})
+    .to_string()
+}
+
+/// What the yard answers `Routes` in the Agents shots: the yard defaults of
+/// four stages, each in the order the yard tries them, with chains that pass
+/// over a paused group (`codex-builders`, `muse-builders`, `kimi-security`)
+/// and one whose provider has its 5h window used up (`neon-reviewers`, on
+/// Codex), two that end in the yard's own `wait`, a route with a note and
+/// filters of every kind, and the route of the depot `web`'s own, which the
+/// view leaves out.
+fn routes_shot() -> String {
+    json!({"result": [
+        {"id": "r-900", "stage": "new", "depot": "web", "group": "builders"},
+        {"id": "r-101", "stage": "new", "bead_priority": 0, "group": "builders",
+         "note": "P0 reserve"},
+        {"id": "r-112", "stage": "new", "label": "difficulty:3", "group": "codex-builders",
+         "when": "machine.load<80",
+         "else": [{"name": "builders", "when": "Weekly<target+10"},
+                  {"name": "muse-builders", "when": "machine.load<80"},
+                  {"name": "wait"}]},
+        {"id": "r-102", "stage": "new", "group": "builders", "when": "Weekly<target+10",
+         "else": [{"name": "copilot-workers"}]},
+        {"id": "r-120", "stage": "review", "group": "neon-reviewers", "when": "5h<90",
+         "else": [{"name": "reviewers"}, {"name": "copilot-reviewers"}]},
+        {"id": "r-130", "stage": "review-security", "bead_priority": 0,
+         "group": "kimi-security", "else": [{"name": "reviewers"}]},
+        {"id": "r-131", "stage": "review-security", "group": "reviewers", "when": "Weekly<90",
+         "else": [{"name": "wait"}]},
+        {"id": "r-140", "stage": "draft", "type": "task",
+         "group": "yardr-design-visual-designers"},
+        {"id": "r-141", "stage": "draft", "label": "docs", "and_labels": ["eyes"],
+         "originator": "sam", "group": "sam-builders",
+         "note": "sam's docs beads, on sam's login"}]})
     .to_string()
 }
 
@@ -852,15 +929,17 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
     if matches!(
         state.as_str(),
         "feedback"
-            | "providers"
-            | "providers-pane"
-            | "providers-assignments"
-            | "providers-windows"
-            | "providers-needs"
-            | "providers-ledger"
-            | "providers-fresh"
-            | "providers-unstaged"
-            | "providers-menu"
+            | "agents"
+            | "agents-pane"
+            | "agents-providers"
+            | "agents-groups"
+            | "agents-routing"
+            | "agents-windows"
+            | "agents-needs"
+            | "agents-ledger"
+            | "agents-fresh"
+            | "agents-unstaged"
+            | "agents-menu"
     ) {
         let _ = POSTHOG.set(Posthog::start());
     }
@@ -2183,15 +2262,17 @@ fn populate(yard: &Yard, state: &str) {
         | "about"
         | "about-missing"
         | "feedback"
-        | "providers"
-        | "providers-pane"
-        | "providers-assignments"
-        | "providers-windows"
-        | "providers-needs"
-        | "providers-ledger"
-        | "providers-fresh"
-        | "providers-unstaged"
-        | "providers-menu"
+        | "agents"
+        | "agents-pane"
+        | "agents-providers"
+        | "agents-groups"
+        | "agents-routing"
+        | "agents-windows"
+        | "agents-needs"
+        | "agents-ledger"
+        | "agents-fresh"
+        | "agents-unstaged"
+        | "agents-menu"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -2274,27 +2355,37 @@ fn populate(yard: &Yard, state: &str) {
                     &json!({"error": {"code": "error", "message": SCREEN_REFUSAL}}).to_string(),
                 );
             }
-            // What the yard says of its providers in the Providers shots: the
-            // kinds it runs, and in every state but `providers-pane`, which
+            // What the yard says of its providers in the Agents shots: the
+            // kinds it runs, and in every state but `agents-pane`, which
             // shows the pane before the status is read, the status of their
             // providers: a lost sign-in and a used-up window, which put the
             // dot on the rail's item and the view's first entry, and the five
-            // groups paused (`providers-windows` has neither of the first two,
-            // so that nothing needs the person).
-            if state == "providers-ledger" {
+            // groups paused (`agents-windows` has neither of the first two,
+            // so that nothing needs the person). The three entries' own shots
+            // read the yard's groups and routes as well, and the fresh yard
+            // has none of either.
+            if state == "agents-ledger" {
                 yard.answer("Providers", &providers_ledger_shot());
                 yard.answer("ProviderStatus", &provider_status_ledger_shot());
-            } else if matches!(
-                state,
-                "providers-fresh" | "providers-unstaged" | "providers-menu"
-            ) {
+            } else if matches!(state, "agents-fresh" | "agents-unstaged" | "agents-menu") {
                 yard.answer("Providers", &providers_steps_shot(state));
                 yard.answer("ProviderStatus", &provider_status_steps_shot(state));
-            } else if state.starts_with("providers") {
+            } else if state.starts_with("agents") {
                 yard.answer("Providers", &providers_shot());
-                if state != "providers-pane" {
+                if state != "agents-pane" {
                     yard.answer("ProviderStatus", &provider_status_shot(state));
                 }
+            }
+            match state {
+                "agents-providers" | "agents-groups" | "agents-routing" => {
+                    yard.answer("Groups", &groups_shot());
+                    yard.answer("Routes", &routes_shot());
+                }
+                "agents-fresh" => {
+                    yard.answer("Groups", r#"{"result": []}"#);
+                    yard.answer("Routes", r#"{"result": []}"#);
+                }
+                _ => {}
             }
             // The switch the telemetry shots open on: on with the
             // install id and the next payload, off with the consent
@@ -5748,15 +5839,17 @@ mod tests {
                 | "about"
                 | "about-missing"
                 | "feedback"
-                | "providers"
-                | "providers-pane"
-                | "providers-assignments"
-                | "providers-windows"
-                | "providers-needs"
-                | "providers-ledger"
-                | "providers-fresh"
-                | "providers-unstaged"
-                | "providers-menu" => {
+                | "agents"
+                | "agents-pane"
+                | "agents-providers"
+                | "agents-groups"
+                | "agents-routing"
+                | "agents-windows"
+                | "agents-needs"
+                | "agents-ledger"
+                | "agents-fresh"
+                | "agents-unstaged"
+                | "agents-menu" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");

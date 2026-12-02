@@ -1400,6 +1400,135 @@ pub struct SignedOutKind {
     pub group: String,
 }
 
+/// One group of the yard as `Groups` answers it: who works a stage, how, and
+/// how many sessions at once. The operator's to read, as `Providers` is, and
+/// cheap, since it comes from the yard's store with nothing run: the window
+/// asks it where it asks `Providers`, and again on the events that change a
+/// group.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Group {
+    pub name: String,
+    /// How the group works: `herdr` (agents in panes), `exec` (a script),
+    /// `manual` (people) or `peer` (another yard).
+    #[serde(default)]
+    pub runner: String,
+    /// The runner's settings, the keys a client reads of them; the rest of
+    /// the answer's config is the runner's own and stays unread.
+    #[serde(default, deserialize_with = "or_default")]
+    pub config: GroupConfig,
+    /// How many sessions of the group may run at once; 0 pauses it. A
+    /// number the yard may send as it keeps it, so that one odd group does
+    /// not fail the whole list.
+    #[serde(default)]
+    pub limit: i64,
+    /// A manual group's members, who may move a bead out of its stages;
+    /// none where anyone may.
+    #[serde(default, deserialize_with = "or_default")]
+    pub members: Vec<String>,
+    /// The limit `yardr provider off` paused the group from, which `on`
+    /// gives back; none where nothing is remembered.
+    #[serde(default)]
+    pub paused_limit: Option<i64>,
+}
+
+/// The keys of a group's config that the Agents view reads: each empty where
+/// the group names none.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct GroupConfig {
+    /// A herdr group's harness kind; empty where the yard's default kind
+    /// applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub kind: String,
+    /// A herdr group's model; empty where the harness's own default applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub model: String,
+    /// The file a herdr group's role prompt is read from, as the config
+    /// names it.
+    #[serde(default, deserialize_with = "or_default")]
+    pub prompt: String,
+    /// The user whose login the group's sessions run on; empty where it
+    /// names none, which is the operator's.
+    #[serde(default, deserialize_with = "or_default")]
+    pub login_for: String,
+}
+
+/// One route of the yard as `Routes` answers it: which group takes the beads
+/// of a stage, and what a bead must be for the route to take it. A route with
+/// no depot is a yard default, which serves every depot that has none of its
+/// own with the same filters. Asked as `Groups` is.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Route {
+    pub id: String,
+    /// The stage whose beads the route takes.
+    #[serde(default)]
+    pub stage: String,
+    /// The bead type it takes; none takes any.
+    #[serde(default, rename = "type")]
+    pub bead_type: Option<String>,
+    /// The depot whose own route it is; none for a yard default.
+    #[serde(default)]
+    pub depot: Option<String>,
+    /// A label a bead must have; none asks for none.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The labels a bead must have besides `label`.
+    #[serde(default, deserialize_with = "or_default")]
+    pub and_labels: Vec<String>,
+    /// It takes beads of this priority or more urgent (`1` is P0 and P1);
+    /// none takes any.
+    #[serde(default)]
+    pub bead_priority: Option<i64>,
+    /// The user whose beads it takes, or `any` for every user's; none takes
+    /// the operator's alone.
+    #[serde(default)]
+    pub originator: Option<String>,
+    /// The first group of the route's chain.
+    #[serde(default)]
+    pub group: String,
+    /// The condition the first group is taken under, as `yardr route add`
+    /// takes it after `@`; empty where it always holds.
+    #[serde(default, deserialize_with = "or_default")]
+    pub when: String,
+    /// The groups tried after the first, in order (the yard's `else`).
+    #[serde(default, rename = "else", deserialize_with = "or_default")]
+    pub otherwise: Vec<RouteLink>,
+    /// Why the route is there, in words; it takes no part in matching.
+    #[serde(default, deserialize_with = "or_default")]
+    pub note: String,
+}
+
+/// One group of a route's chain after the first, under its condition.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct RouteLink {
+    /// The group, or [`WAIT`], which ends the chain.
+    pub name: String,
+    /// The condition the group is taken under, as typed; empty where it
+    /// always holds.
+    #[serde(default, deserialize_with = "or_default")]
+    pub when: String,
+}
+
+/// The name that ends a route's chain where a group's would stand: the bead
+/// waits.
+pub const WAIT: &str = "wait";
+
+impl Route {
+    /// Whether the route is a yard default: it names no depot.
+    pub fn is_default(&self) -> bool {
+        self.depot.as_deref().is_none_or(str::is_empty)
+    }
+
+    /// The route's chain in the order the yard tries it: the first group and
+    /// each of the others, each with its condition as typed.
+    pub fn links(&self) -> impl Iterator<Item = (&str, &str)> {
+        std::iter::once((self.group.as_str(), self.when.as_str())).chain(
+            self.otherwise
+                .iter()
+                .map(|link| (link.name.as_str(), link.when.as_str())),
+        )
+    }
+}
+
 /// What `UninviteTeammate` filed: the run ask's new bead and the ask's
 /// seq on it. Approval, the edge-first removal and the retry are the
 /// card's built path.
@@ -5529,7 +5658,7 @@ impl Client {
     /// agent of each kind in use to list its models, under a 20-second
     /// bound, so an answer can take that long and the window asks only
     /// when it becomes the operator's, when the yard is read whole and
-    /// when its Providers pane opens.
+    /// when the Agents view opens.
     pub fn providers(&self) -> Result<Providers> {
         self.answer("Providers", json!({}))
     }
@@ -5544,6 +5673,25 @@ impl Client {
     /// a method the yard does not have.
     pub fn provider_status(&self) -> Result<ProviderStatus> {
         self.answer("ProviderStatus", json!({}))
+    }
+
+    /// Every group of the yard in the store's order, with its runner, its
+    /// config (the model, the prompt and the login it names), its limit and,
+    /// for a manual group, its members: what the Agents view's Agent groups
+    /// entry draws. Answered from the store with nothing run, so it is
+    /// cheap. The operator's to read: on the socket as any read, over the
+    /// listener a device of the operator's; to any other caller it is a
+    /// method the yard does not have. No answer at all reads as none.
+    pub fn groups(&self) -> Result<Vec<Group>> {
+        self.list("Groups", json!({}))
+    }
+
+    /// Every route of the yard by stage, each in the order the yard tries
+    /// them, those of a depot's own among the yard defaults: what the Agents
+    /// view's Routing entry draws of the defaults. Asked as
+    /// [`Client::groups`] is.
+    pub fn routes(&self) -> Result<Vec<Route>> {
+        self.list("Routes", json!({}))
     }
 
     /// Asks the yard for the card of one step of a harness kind: `install`,
@@ -6639,6 +6787,8 @@ const READS: &[&str] = &[
     "Prime",
     "Providers",
     "ProviderStatus",
+    "Groups",
+    "Routes",
     "DevicePairState",
     "Bead",
     "Conversation",
@@ -11473,6 +11623,126 @@ mod tests {
         assert!(matches!(
             old.client().provider_status(),
             Err(Error::Refused { message, .. }) if message == "no such method ProviderStatus"
+        ));
+    }
+
+    /// What the yard documents for `Groups` and `Routes` (docs/api.md), as
+    /// its examples have them: no arguments, every group with the runner's
+    /// config whole of which a client reads four keys, and every route with
+    /// its filters, its first group and the groups tried after it; a key the
+    /// yard leaves out reads as none, and a route with no depot is a yard
+    /// default.
+    #[test]
+    fn groups_and_routes_come_as_the_store_holds_them() {
+        let yard = Yard::start();
+        yard.answer(
+            "Groups",
+            r#"{"result": [
+                {"name": "builders", "runner": "herdr", "limit": 5,
+                 "config": {"kind": "claude", "model": "opus", "args": ["--fast"], "retries": 3}},
+                {"name": "elders", "runner": "manual", "config": {}, "limit": 5,
+                 "members": ["jo"], "subscriptions": [{"source": "yardr", "scope": "all"}]},
+                {"name": "grok-workers", "runner": "herdr", "config": {"kind": "grok"},
+                 "limit": 0, "paused_limit": 3},
+                {"name": "sam-workers", "runner": "herdr", "limit": 1,
+                 "config": {"kind": "claude", "login_for": "sam", "prompt": "roles/worker.md"}},
+                {"name": "line-script", "runner": "exec", "config": null, "limit": 1}]}"#,
+        );
+        let groups = yard.client().groups().unwrap();
+        assert_eq!(yard.asked("Groups"), vec![json!({})]);
+        // In the store's order, with the config's four keys and nothing of
+        // the runner's own.
+        assert_eq!(
+            groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            [
+                "builders",
+                "elders",
+                "grok-workers",
+                "sam-workers",
+                "line-script"
+            ]
+        );
+        let builders = &groups[0];
+        assert_eq!(builders.runner, "herdr");
+        assert_eq!(
+            (
+                builders.config.kind.as_str(),
+                builders.config.model.as_str()
+            ),
+            ("claude", "opus")
+        );
+        assert_eq!(builders.limit, 5);
+        assert_eq!(builders.paused_limit, None);
+        assert!(builders.config.prompt.is_empty() && builders.config.login_for.is_empty());
+        // A manual group's members, and what it has none of.
+        assert_eq!(groups[1].members, ["jo"]);
+        assert_eq!(groups[1].config, GroupConfig::default());
+        assert!(builders.members.is_empty());
+        // A paused group remembers the limit it was paused from.
+        assert_eq!((groups[2].limit, groups[2].paused_limit), (0, Some(3)));
+        assert_eq!(groups[3].config.login_for, "sam");
+        assert_eq!(groups[3].config.prompt, "roles/worker.md");
+        // A config the yard sends as null is empty.
+        assert_eq!(groups[4].config, GroupConfig::default());
+        yard.answer("Groups", r#"{"result": null}"#);
+        assert!(yard.client().groups().unwrap().is_empty());
+
+        yard.answer(
+            "Routes",
+            r#"{"result": [
+                {"id": "r-2", "stage": "draft", "type": "task", "depot": "linegit",
+                 "label": "eyes", "bead_priority": 1, "originator": "any",
+                 "group": "line-builder"},
+                {"id": "r-3", "stage": "draft", "group": "line-builder", "when": "Weekly<80",
+                 "else": [{"name": "line-missing", "when": "5h<90"}, {"name": "wait"}]},
+                {"id": "r-6", "stage": "new", "label": "docs", "and_labels": ["eyes"],
+                 "originator": "sam", "group": "sam-workers", "note": "sam's docs beads",
+                 "depot": ""}]}"#,
+        );
+        let routes = yard.client().routes().unwrap();
+        assert_eq!(yard.asked("Routes"), vec![json!({})]);
+        assert_eq!(routes.len(), 3);
+        // A route with a depot is that depot's own: the yard's defaults have
+        // none, or an empty one.
+        assert!(!routes[0].is_default() && routes[1].is_default() && routes[2].is_default());
+        let own = &routes[0];
+        assert_eq!(
+            (
+                own.bead_type.as_deref(),
+                own.label.as_deref(),
+                own.bead_priority
+            ),
+            (Some("task"), Some("eyes"), Some(1))
+        );
+        assert_eq!(own.originator.as_deref(), Some("any"));
+        assert_eq!(own.links().collect::<Vec<_>>(), [("line-builder", "")]);
+        // The chain is the first group then the others, each under its
+        // condition as typed; `wait` is a link like the rest and ends it.
+        assert_eq!(
+            routes[1].links().collect::<Vec<_>>(),
+            [
+                ("line-builder", "Weekly<80"),
+                ("line-missing", "5h<90"),
+                (WAIT, "")
+            ]
+        );
+        assert_eq!(routes[1].bead_type, None);
+        assert_eq!(routes[2].and_labels, ["eyes"]);
+        assert_eq!(routes[2].note, "sam's docs beads");
+        yard.answer("Routes", r#"{"result": null}"#);
+        assert!(yard.client().routes().unwrap().is_empty());
+
+        // A yard from before the calls, or a caller that is not the
+        // operator's, is told it has no such method, which the window takes
+        // as a yard too old to say its groups.
+        let old = Yard::start();
+        assert!(matches!(
+            old.client().groups(),
+            Err(Error::Refused { message, .. }) if message == "no such method Groups"
+        ));
+        assert!(matches!(
+            old.client().routes(),
+            Err(Error::Refused { message, .. }) if message == "no such method Routes"
         ));
     }
 

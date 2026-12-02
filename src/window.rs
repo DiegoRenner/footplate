@@ -28,6 +28,7 @@ use crate::theme::Palette;
 use crate::titlebar;
 use crate::yard::Env;
 
+mod agents;
 mod arrivals;
 mod ask;
 mod asks;
@@ -51,12 +52,12 @@ mod waiting;
 mod words;
 mod yards;
 
+use agents::AgentsEntry;
 use context::ContextOpen;
 use feedback::Feedback;
 use firstrun::{FirstRun, Means};
 use keys::{APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT};
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
-use providers::ProvidersEntry;
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{WINDOW_MIN, WINDOW_MIN_H};
 use rail::{ImageOpen, Picture, PictureMenu, ViewUp};
@@ -642,18 +643,19 @@ pub struct Footplate {
     unkept: Option<String>,
     /// The settings are shown where the conversation is.
     settings_open: bool,
-    /// The Providers view is shown where the conversation is, with its list
+    /// The Agents view is shown where the conversation is, with its list
     /// column beside it: one yard's, asked for when it opens, so it stands
-    /// for a live yard of the operator's alone (`providers_shown`) and never
-    /// with the settings.
-    providers_open: bool,
-    /// Which of the Providers view's two entries it shows. Shutting the view
+    /// for a live yard of the operator's alone (`agents_shown`) and never
+    /// with the settings. It is the rail's Agents item, and not the
+    /// settings' "Agents and you" section.
+    agents_open: bool,
+    /// Which of the Agents view's three entries it shows. Shutting the view
     /// leaves it, so that the view opens again on the entry last shown in
     /// this run of the window; it is kept nowhere else.
-    providers_entry: ProvidersEntry,
-    /// The row of the Providers view whose "…" menu stands open under it, by
+    agents_entry: AgentsEntry,
+    /// The row of the Providers entry whose "…" menu stands open under it, by
     /// the key the row gives it, if one does: one at a time, shut as the
-    /// yard card's is (esc, a second press, an item, the other entry, the
+    /// yard card's is (esc, a second press, an item, another entry, the
     /// view), and kept nowhere.
     providers_menu: Option<String>,
     /// A yard in the settings, to add, to sign in or to pair again: its
@@ -1159,8 +1161,8 @@ impl Footplate {
             kept: None,
             unkept: None,
             settings_open: false,
-            providers_open: false,
-            providers_entry: ProvidersEntry::default(),
+            agents_open: false,
+            agents_entry: AgentsEntry::default(),
             providers_menu: None,
             yard_name,
             socket,
@@ -1305,7 +1307,7 @@ impl Render for Footplate {
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // The settings and the Providers pane stand where the card or
+            // The settings and the Agents view stand where the card or
             // the notices do: the keys that pick and mark read are not for
             // what is not in view.
             _ if self.sheet_open() => CONTEXT,
@@ -1512,13 +1514,13 @@ impl Render for Footplate {
             (None, Some(_)) if self.settings_open => {
                 root.child(self.talk_settings(palette, top, cx))
             }
-            // The Providers view stands where the list and the conversation
+            // The Agents view stands where the list and the conversation
             // do, for a yard that answers: its own list column, with the
-            // two entries, and the chosen entry's pane beside it.
-            (None, Some(model)) if self.providers_shown() => {
-                let entries = self.providers_list(model, palette, cx);
+            // three entries, and the chosen entry's pane beside it.
+            (None, Some(model)) if self.agents_shown() => {
+                let entries = self.agents_list(model, palette, cx);
                 root.child(self.column(entries, palette, top, window, cx))
-                    .child(self.talk_providers(
+                    .child(self.talk_agents(
                         model,
                         metrics::pane_width(
                             window.viewport_size().width,
@@ -17420,6 +17422,8 @@ yardr.dev
                     | "TelemetryShow"
                     | "Providers"
                     | "ProviderStatus"
+                    | "Groups"
+                    | "Routes"
                     | "Line"
             )),
             "{:?}",
@@ -17716,6 +17720,8 @@ yardr.dev
                     | "TelemetryShow"
                     | "Providers"
                     | "ProviderStatus"
+                    | "Groups"
+                    | "Routes"
                     | "Line"
                     | "PutPrompt"
             )),
@@ -22630,7 +22636,7 @@ yardr.dev
         for view in [
             KeysView::Switcher,
             KeysView::Settings,
-            KeysView::Providers,
+            KeysView::Agents,
             KeysView::Conversation,
             KeysView::Card,
             KeysView::Waiting,
@@ -22677,7 +22683,7 @@ yardr.dev
         // The Providers view's tab moves between its two entries, which the
         // settings' sheet has none of.
         let tab = "tab · shift+tab".to_string();
-        assert!(rows(KeysView::Providers).contains(&tab));
+        assert!(rows(KeysView::Agents).contains(&tab));
         assert!(!rows(KeysView::Settings).contains(&tab));
     }
 
@@ -23290,7 +23296,7 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the row", |cx| drawn(cx, "providers step codex"));
         assert!(drawn(cx, "providers not in use"));
         assert!(drawn(cx, "providers installs codex"));
@@ -23312,10 +23318,10 @@ yardr.dev
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
             Some(Selected::Decision("yard-providers".into()))
         );
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
         // Back in the view, the row stands for the open card, and a press
         // opens it again with no second step asked.
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "in Decide", |cx| drawn(cx, "providers in decide codex"));
         view.update(cx, |v, cx| {
             v.change(cx, |m| {
@@ -23334,7 +23340,7 @@ yardr.dev
         // Claude Code's row has a menu behind its "…", which draws no item
         // until it is pressed, and shuts on a second press.
         let menu = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.providers_menu.clone());
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the row's menu", |cx| {
             drawn(cx, "providers menu block word claude")
         });
@@ -23352,7 +23358,7 @@ yardr.dev
         assert_eq!(menu(cx).as_deref(), Some("block word claude"));
         cx.simulate_keystrokes("escape");
         assert_eq!(menu(cx), None);
-        assert!(providers_open(&view, cx));
+        assert!(agents_open(&view, cx));
         // Turn off asks the yard for its card as a button does: the card is
         // ask 101 of the journal, which opens in Decide, and the menu is
         // shut.
@@ -23376,11 +23382,11 @@ yardr.dev
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
             Some(Selected::Decision("yard-providers".into()))
         );
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
         assert_eq!(menu(cx), None);
         // The card stands open, so the item opens it again with no second
         // step asked.
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the row's menu", |cx| {
             drawn(cx, "providers menu block word claude")
         });
@@ -23410,7 +23416,7 @@ yardr.dev
         );
         yard.file_step("claude", "yard-providers", 102);
         yard.answer("UserAsks", &journal_asks(&[99, 100, 101, 102]));
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the status read", |cx| {
             status_of(&view, cx).is_some_and(|status| status.paused.len() == 1)
         });
@@ -23436,7 +23442,7 @@ yardr.dev
         // the end of its first line, and the open menu under it, both inside
         // the window where the table had them at its right edge.
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the row's menu", |cx| {
             drawn(cx, "providers menu block word claude")
         });
@@ -23479,7 +23485,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the button", |cx| drawn(cx, "providers step claude"));
         assert!(drawn(cx, "providers cause Anthropic"));
         yard.answer(
@@ -23503,7 +23509,7 @@ yardr.dev
                 .map(str::to_string)),
             Some("Claude Code is being signed in already".to_string())
         );
-        assert!(providers_open(&view, cx));
+        assert!(agents_open(&view, cx));
         // A step of the row's menu is refused in the yard's words too, which
         // stand in the row's line in place of the last: a crew member runs
         // the kind. The menu is shut by the press, and the view stays.
@@ -23528,7 +23534,7 @@ yardr.dev
             })
         });
         assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
-        assert!(providers_open(&view, cx));
+        assert!(agents_open(&view, cx));
     }
 
     /// Codex signed in with no group a route names says no stage uses it,
@@ -23546,7 +23552,7 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
         });
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the line", |cx| drawn(cx, "providers unstaged codex"));
         assert!(!drawn(cx, "providers step codex"));
         click_on(cx, "providers build codex");
@@ -23561,7 +23567,7 @@ yardr.dev
                 String::new()
             ))
         );
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
         assert!(yard.asked("ProviderStep").is_empty());
     }
 
@@ -23616,13 +23622,74 @@ yardr.dev
         })
     }
 
-    fn providers_open(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
-        view.read_with(cx, |v, _| v.providers_open)
+    /// What the yard answers `Groups` in the tests of the Agent groups entry:
+    /// the groups `providers_answer` runs, in the store's order (by name),
+    /// each with its config. `workers` is paused from a limit of 2, `elders`
+    /// is a manual group, `line-script` a script, and `gpt-reviewers` runs on
+    /// sam's login.
+    fn groups_answer() -> String {
+        json!({"result": [
+            {"name": "builders", "runner": "herdr", "limit": 3,
+             "config": {"kind": "claude", "model": "opus", "prompt": "roles/builder.md"}},
+            {"name": "elders", "runner": "manual", "config": {}, "limit": 5,
+             "members": ["jo"]},
+            {"name": "gpt-reviewers", "runner": "herdr", "limit": 1,
+             "config": {"kind": "opencode", "model": "openai/gpt-5.5", "login_for": "sam"}},
+            {"name": "line-script", "runner": "exec", "config": {}, "limit": 1},
+            {"name": "sonnet-reviewers", "runner": "herdr", "limit": 2,
+             "config": {"kind": "opencode", "model": "anthropic/sonnet",
+                        "prompt": "roles/reviewer.md"}},
+            {"name": "workers", "runner": "herdr", "limit": 0, "paused_limit": 2,
+             "config": {"kind": "codex", "prompt": "roles/worker.md"}},
+            {"name": "yardr-design-visual-designers-of-the-west-yard", "runner": "herdr",
+             "limit": 1, "config": {"kind": "codex"}}]})
+        .to_string()
+    }
+
+    /// What the yard answers `Routes` in the tests of the Routing entry: a
+    /// route of the depot `web`'s own among the yard's defaults, which are
+    /// three at `new` (the third with a note), one at `review` and one at a
+    /// stage no flow of `flows_board` has.
+    fn routes_answer() -> String {
+        json!({"result": [
+            {"id": "r-own", "stage": "new", "depot": "web", "group": "line-script"},
+            {"id": "r-1", "stage": "new", "bead_priority": 0, "group": "builders"},
+            {"id": "r-2", "stage": "new", "label": "difficulty:3", "group": "workers",
+             "when": "machine.load<80",
+             "else": [{"name": "builders", "when": "Weekly<target+10"},
+                      {"name": "sonnet-reviewers"}, {"name": "wait"}]},
+            {"id": "r-3", "stage": "new", "group": "builders", "when": "Weekly<target",
+             "else": [{"name": "sonnet-reviewers"}], "note": "everything else"},
+            {"id": "r-4", "stage": "review", "originator": "any", "group": "elders"},
+            {"id": "r-5", "stage": "alpha", "group": "builders"}]})
+        .to_string()
+    }
+
+    /// The groups the window last read of the open yard.
+    fn groups_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<Vec<api::Group>> {
+        view.read_with(cx, |v, _| {
+            v.model
+                .as_ref()
+                .and_then(|m| m.groups().map(<[api::Group]>::to_vec))
+        })
+    }
+
+    /// The routes the window last read of the open yard.
+    fn routes_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<Vec<api::Route>> {
+        view.read_with(cx, |v, _| {
+            v.model
+                .as_ref()
+                .and_then(|m| m.routes().map(<[api::Route]>::to_vec))
+        })
+    }
+
+    fn agents_open(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        view.read_with(cx, |v, _| v.agents_open)
     }
 
     /// Which of the Providers view's two entries it is on.
-    fn providers_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> ProvidersEntry {
-        view.read_with(cx, |v, _| v.providers_entry)
+    fn agents_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> AgentsEntry {
+        view.read_with(cx, |v, _| v.agents_entry)
     }
 
     /// What the yard answers `ProviderStatus` in the tests of the usage
@@ -23687,13 +23754,13 @@ yardr.dev
     }
 
     /// With the yard serving `Providers`, the foot of the rail holds the
-    /// item above the gear, and Feedback, where it is offered, between
+    /// Agents item above the gear, and Feedback, where it is offered, between
     /// them: each a label and no glyph, and all inside the narrowest window
     /// the application opens under the traffic lights of a Mac. The least
     /// height was raised by what the item takes, no less, so the foot is
     /// no tighter than it was with Feedback alone.
     #[gpui::test]
-    fn the_rail_s_foot_holds_providers_and_feedback_above_the_gear_and_fits_the_narrowest_window(
+    fn the_rail_s_foot_holds_agents_and_feedback_above_the_gear_and_fits_the_narrowest_window(
         cx: &mut TestAppContext,
     ) {
         let posthog = Posthog::start();
@@ -23712,7 +23779,7 @@ yardr.dev
         assert!(!drawn(cx, "feedback tile"));
         let (timetable, providers, gear_alone) = (
             bounds_of(cx, "rail timetable"),
-            bounds_of(cx, "providers tile"),
+            bounds_of(cx, "agents tile"),
             bounds_of(cx, "settings"),
         );
         assert!(
@@ -23733,7 +23800,7 @@ yardr.dev
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
         let (timetable, providers, tile, label, gear) = (
             bounds_of(cx, "rail timetable"),
-            bounds_of(cx, "providers tile"),
+            bounds_of(cx, "agents tile"),
             bounds_of(cx, "feedback tile"),
             bounds_of(cx, "feedback tile label"),
             bounds_of(cx, "settings"),
@@ -23785,9 +23852,7 @@ yardr.dev
     /// cannot list its models, and no dot where every kind in use can: it
     /// is read again each time the pane opens, so it follows the yard.
     #[gpui::test]
-    fn the_providers_item_carries_a_dot_where_a_kind_in_use_lists_no_models(
-        cx: &mut TestAppContext,
-    ) {
+    fn the_agents_item_carries_a_dot_where_a_kind_in_use_lists_no_models(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         // Every kind in use lists its models: the item is there, quiet.
@@ -23796,8 +23861,8 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
         });
-        assert!(drawn(cx, "providers tile"));
-        assert!(!drawn(cx, "providers tile dot"));
+        assert!(drawn(cx, "agents tile"));
+        assert!(!drawn(cx, "agents tile dot"));
         assert_eq!(
             view.read_with(cx, |v, _| v
                 .model
@@ -23823,7 +23888,7 @@ yardr.dev
         // The next read says Codex's agent lists none. Opening the pane asks
         // again, and the dot comes up at the tile's top right.
         yard.answer("Providers", &providers_answer("codex: not signed in"));
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the pane's read", |cx| {
             view.read_with(cx, |v, _| {
                 v.model
@@ -23832,10 +23897,10 @@ yardr.dev
             })
         });
         assert_eq!(yard.asked("Providers"), vec![json!({}), json!({})]);
-        assert!(drawn(cx, "providers tile dot"));
+        assert!(drawn(cx, "agents tile dot"));
         let (tile, dot) = (
-            bounds_of(cx, "providers tile"),
-            bounds_of(cx, "providers tile dot"),
+            bounds_of(cx, "agents tile"),
+            bounds_of(cx, "agents tile dot"),
         );
         assert!(
             tile.left() <= dot.left()
@@ -23855,21 +23920,21 @@ yardr.dev
     }
 
     /// The view stands in place of the list and the conversation, as the
-    /// modes do: a list column of two entries, "Providers" chosen, and its
+    /// modes do: a list column of three entries, "Providers" chosen, and its
     /// pane beside it to the window's right edge, as Decide's Grants stands,
     /// with a head of its name and counts and no way back or foot of its
-    /// own. The pane is one card of the providers, for what the yard last
-    /// read: a row for each provider that a kind in use reaches, in the order
+    /// own. The pane is a band for each provider, for what the yard last
+    /// read: one for each provider that a kind in use reaches, in the order
     /// its first kind comes, named by the provider's maker, with the cause in
-    /// the row that needs the person, and each kind that reaches it as a
+    /// the band that needs the person, and each kind that reaches it as a
     /// chip with the models its agent lists or why it lists none, a kind that
     /// reaches two providers in both; the kinds not in use on one line below;
-    /// and not who runs the kinds, which is the other entry's. The first
+    /// and not who runs the kinds, which is the other entries'. The first
     /// entry carries the rail item's dot where a kind needs the person, and
-    /// the second never does. At the window's floor the card stacks each
+    /// the others never do. At the window's floor each band stacks its
     /// provider.
     #[gpui::test]
-    fn the_providers_pane_is_a_card_of_each_provider_with_what_needs_the_person_in_its_row(
+    fn the_agents_view_opens_on_a_band_of_each_provider_with_what_needs_the_person_in_its_row(
         cx: &mut TestAppContext,
     ) {
         let yard = Yard::start();
@@ -23879,11 +23944,11 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
         });
-        assert!(!providers_open(&view, cx));
-        assert!(!drawn(cx, "providers content"));
-        assert!(!drawn(cx, "providers rows"));
+        assert!(!agents_open(&view, cx));
+        assert!(!drawn(cx, "agents content"));
+        assert!(!drawn(cx, "agents rows"));
 
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the pane's read", |_| {
             yard.asked("Providers").len() == 2
         });
@@ -23892,9 +23957,9 @@ yardr.dev
                 v.model.as_ref().is_some_and(|m| !m.providers_asking())
             })
         });
-        assert!(providers_open(&view, cx));
-        assert!(drawn(cx, "providers content"));
-        assert!(drawn(cx, "providers head"));
+        assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "agents content"));
+        assert!(drawn(cx, "agents head"));
         // A mode's pane: its head is only the entry's name, with no way back
         // beside it, and no foot or other control of its own.
         assert!(!drawn(cx, "providers back"));
@@ -23905,19 +23970,20 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         assert!(!drawn(cx, "providers notice"));
 
-        // The list column, with its two entries, and the first one chosen.
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
-        assert!(drawn(cx, "providers rows"));
-        assert!(drawn(cx, "providers entry providers"));
-        assert!(drawn(cx, "providers entry assignments"));
-        let (rail, entries, providers_entry_row, assignments_entry_row, sheet, head, pane) = (
+        // The list column, with its three entries, and the first one chosen.
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert!(drawn(cx, "agents rows"));
+        for entry in ["providers", "groups", "routing"] {
+            assert!(drawn(cx, &format!("agents entry {entry}")), "{entry}");
+        }
+        let (rail, entries, providers_entry_row, groups_entry_row, sheet, head, pane) = (
             bounds_of(cx, "rail"),
-            bounds_of(cx, "providers rows"),
-            bounds_of(cx, "providers entry providers"),
-            bounds_of(cx, "providers entry assignments"),
-            bounds_of(cx, "providers content"),
-            bounds_of(cx, "providers head"),
-            bounds_of(cx, "providers pane"),
+            bounds_of(cx, "agents rows"),
+            bounds_of(cx, "agents entry providers"),
+            bounds_of(cx, "agents entry groups"),
+            bounds_of(cx, "agents content"),
+            bounds_of(cx, "agents head"),
+            bounds_of(cx, "agents pane"),
         );
         assert!(
             rail.right() <= entries.left() + px(1.) && entries.right() <= sheet.left() + px(1.),
@@ -23940,17 +24006,19 @@ yardr.dev
                 && head.bottom() <= pane.top() + px(1.),
             "the body is not the pane's width under its head: {pane:?} {head:?} {sheet:?}"
         );
+        let routing_entry_row = bounds_of(cx, "agents entry routing");
         assert!(
             entries.left() <= providers_entry_row.left()
-                && providers_entry_row.bottom() <= assignments_entry_row.top()
-                && assignments_entry_row.right() <= entries.right(),
-            "the entries are not in the column in turn: {entries:?} {providers_entry_row:?} {assignments_entry_row:?}"
+                && providers_entry_row.bottom() <= groups_entry_row.top()
+                && groups_entry_row.bottom() <= routing_entry_row.top()
+                && routing_entry_row.right() <= entries.right(),
+            "the entries are not in the column in turn: {entries:?} {providers_entry_row:?} {groups_entry_row:?} {routing_entry_row:?}"
         );
         // The dot is the rail item's: on the first entry, at its right end,
         // where Codex's agent said it lists no models, and on the second
         // never.
-        assert!(drawn(cx, "providers entry dot"));
-        let dot = bounds_of(cx, "providers entry dot");
+        assert!(drawn(cx, "agents entry dot"));
+        let dot = bounds_of(cx, "agents entry dot");
         assert!(
             providers_entry_row.left() <= dot.left()
                 && dot.right() <= providers_entry_row.right()
@@ -23968,7 +24036,7 @@ yardr.dev
         assert!(drawn(cx, "providers pill needs"));
         assert!(!drawn(cx, "providers pill paused"));
         let (title, in_use, needs) = (
-            bounds_of(cx, "providers head"),
+            bounds_of(cx, "agents head"),
             bounds_of(cx, "providers pill in use"),
             bounds_of(cx, "providers pill needs"),
         );
@@ -24003,13 +24071,11 @@ yardr.dev
         assert!(!drawn(cx, "providers models opencode"));
         // The kinds not in use, on one line.
         assert!(drawn(cx, "providers idle"));
-        // Who runs a kind is the other entry's: no row of it is drawn here,
-        // in a window that never drew that entry.
-        assert!(!drawn(cx, "providers assignments groups"));
-        assert!(!drawn(cx, "providers assignment claude builders"));
-        assert!(!drawn(cx, "providers assignment claude yardmaster"));
-        let (card, columns, anthropic, openai, idle) = (
-            bounds_of(cx, "providers card"),
+        // Who runs a kind is the other entries': no band of a group or a
+        // crew member is drawn here, in a window that never drew them.
+        assert!(!drawn(cx, "agents group builders"));
+        assert!(!drawn(cx, "agents crew yardmaster"));
+        let (columns, anthropic, openai, idle) = (
             bounds_of(cx, "providers columns"),
             bounds_of(cx, "providers block Anthropic"),
             bounds_of(cx, "providers block OpenAI"),
@@ -24018,9 +24084,8 @@ yardr.dev
         assert!(
             columns.bottom() <= anthropic.top() + px(1.)
                 && anthropic.bottom() <= openai.top() + px(1.)
-                && openai.bottom() <= card.bottom() + px(1.)
-                && card.bottom() <= idle.top(),
-            "the pane is out of order: {columns:?} {anthropic:?} {openai:?} {card:?} {idle:?}"
+                && openai.bottom() <= idle.top(),
+            "the pane is out of order: {columns:?} {anthropic:?} {openai:?} {idle:?}"
         );
         // A row is the table's three columns: the name at the left, the
         // harness at the right with its chip and its counts beside it, and
@@ -24092,13 +24157,13 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
         });
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block OpenAI"));
-        assert!(drawn(cx, "providers entry providers"));
+        assert!(drawn(cx, "agents entry providers"));
         assert!(drawn(cx, "providers pill in use"));
         assert!(!drawn(cx, "providers pill needs"));
         assert!(!drawn(cx, "providers cause OpenAI"));
-        assert!(!drawn(cx, "providers entry dot"));
+        assert!(!drawn(cx, "agents entry dot"));
     }
 
     /// The "Providers" entry shows what the yard's status says of each
@@ -24149,8 +24214,8 @@ yardr.dev
         // Nothing needs the person: a provider that gave no answer is not a
         // thing that does, the sign-in being the yard's to say.
         assert_eq!(needing_of(&view, cx), 0);
-        assert!(!drawn(cx, "providers tile dot"));
-        click_on(cx, "providers tile");
+        assert!(!drawn(cx, "agents tile dot"));
+        click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         assert!(!drawn(cx, "providers cause Anthropic"));
         assert!(!drawn(cx, "providers status notice"));
@@ -24266,7 +24331,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         assert!(drawn(cx, "providers usage opencode"));
         assert!(!drawn(cx, "providers as of Anthropic"));
@@ -24352,12 +24417,12 @@ yardr.dev
             });
             // The rail's dot, with the view shut.
             assert_eq!(needing_of(&view, cx), 1, "{row}");
-            assert!(drawn(cx, "providers tile dot"), "{row}");
-            assert!(!drawn(cx, "providers rows"), "{row}");
+            assert!(drawn(cx, "agents tile dot"), "{row}");
+            assert!(!drawn(cx, "agents rows"), "{row}");
             // The entry's dot, the count and the row, once it is open.
-            click_on(cx, "providers tile");
+            click_on(cx, "agents tile");
             wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
-            assert!(drawn(cx, "providers entry dot"), "{row}");
+            assert!(drawn(cx, "agents entry dot"), "{row}");
             assert!(drawn(cx, "providers pill needs"), "{row}");
             assert!(drawn(cx, row), "{row}");
             // A row of its own stands first in the card, above the
@@ -24373,7 +24438,8 @@ yardr.dev
 
         // Nothing needs the person where the windows are not used up and no
         // sign-in was lost, though a group is paused: no dot and no count of
-        // needs, and the paused group counted quietly in the head.
+        // needs, and the paused group not counted here: that is the Agent
+        // groups entry's head.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
@@ -24391,25 +24457,22 @@ yardr.dev
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
         assert_eq!(needing_of(&view, cx), 0);
-        assert!(!drawn(cx, "providers tile dot"));
-        click_on(cx, "providers tile");
+        assert!(!drawn(cx, "agents tile dot"));
+        click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
-        assert!(!drawn(cx, "providers entry dot"));
+        assert!(!drawn(cx, "agents entry dot"));
         assert!(!drawn(cx, "providers pill needs"));
         assert!(!drawn(cx, "providers cause OpenAI"));
-        assert!(drawn(cx, "providers pill paused"));
-        assert!(
-            bounds_of(cx, "providers pill in use").right()
-                <= bounds_of(cx, "providers pill paused").left()
-        );
+        assert!(!drawn(cx, "providers pill paused"));
+        assert!(drawn(cx, "providers pill in use"));
     }
 
     /// The yard's events that change what the status says make the window
     /// ask it again, and the dots follow: a window used up raises them, and
     /// they clear when the next answer has none; a group set so that it is
-    /// paused does not raise them, the person having paused it, and stands
-    /// in the head's count of paused groups. Only the status is asked on an event: the
-    /// list of providers, which runs the yard's agents, is not.
+    /// paused does not raise them, the person having paused it. Only the
+    /// status is asked on an event: the list of providers, which runs the
+    /// yard's agents, is not.
     #[gpui::test]
     fn an_event_that_changes_the_status_asks_for_it_again_and_the_dots_follow(
         cx: &mut TestAppContext,
@@ -24430,13 +24493,13 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         // The 5h window is used up: both dots, and the cause in Anthropic's
         // row, over its line.
         assert_eq!(needing_of(&view, cx), 1);
-        assert!(drawn(cx, "providers tile dot"));
-        assert!(drawn(cx, "providers entry dot"));
+        assert!(drawn(cx, "agents tile dot"));
+        assert!(drawn(cx, "agents entry dot"));
         assert!(drawn(cx, "providers cause Anthropic"));
         assert!(drawn(cx, "providers window claude 0 0"));
         assert!(drawn(cx, "providers window claude 0 0 tick"));
@@ -24463,8 +24526,8 @@ yardr.dev
             yard.asked("ProviderStatus").len() > asked
         });
         wait(cx, "the answer", |cx| needing_of(&view, cx) == 0);
-        // A group set to a limit of 0 pauses: the status is asked again, and
-        // the head counts it, with nothing to need the person.
+        // A group set to a limit of 0 pauses: the status is asked again, with
+        // nothing to need the person.
         yard.answer(
             "ProviderStatus",
             &status_answer(
@@ -24483,7 +24546,6 @@ yardr.dev
             status_of(&view, cx).is_some_and(|status| !status.paused.is_empty())
         });
         assert_eq!(needing_of(&view, cx), 0);
-        assert!(drawn(cx, "providers pill paused"));
         // A session that stopped at its login screen: the sign-in is lost.
         yard.answer(
             "ProviderStatus",
@@ -24500,7 +24562,7 @@ yardr.dev
             yard.asked("ProviderStatus").len() > asked
         });
         wait(cx, "the answer", |cx| needing_of(&view, cx) == 1);
-        assert!(drawn(cx, "providers tile dot"));
+        assert!(drawn(cx, "agents tile dot"));
         assert!(drawn(cx, "providers cause OpenAI"));
         // Only the status was asked: the list of providers runs the yard's
         // agents, and is asked as it was, when the yard was read whole and
@@ -24508,16 +24570,18 @@ yardr.dev
         assert_eq!(yard.asked("Providers").len(), 2);
     }
 
-    /// The other entry is what is assigned: the groups, then the crew
-    /// members, that run a harness kind, each part a card with its head
-    /// ("Groups", "Crew") and the columns' names, a row each with its name
-    /// (on one line, however long), the provider it burns by its maker, its
-    /// harness and its model, and a group the person paused saying so at the
-    /// row's end; the head counts the groups working and those paused; the
-    /// entry chosen stays chosen where the view is shut and opened again;
-    /// and a yard that runs no kind has the one quiet line.
+    /// The second entry is the agent groups: a band for each group the yard
+    /// answers, in the store's order, with its harness, model, prompt, how
+    /// many it runs at once and whose login it runs on, a manual group's
+    /// members in place of a model and a prompt, and a script's runner alone;
+    /// a group the person paused says so, quiet; the crew members the
+    /// providers list stand under a heading of their own, each a band with
+    /// its harness and model; the head counts the groups working and those
+    /// paused; the entry chosen stays chosen where the view is shut and
+    /// opened again; a yard that has no group has the one quiet line, and a
+    /// yard from before the call says it is too old.
     #[gpui::test]
-    fn the_providers_assignments_list_each_group_and_crew_member_with_its_provider_harness_and_model(
+    fn the_agent_groups_entry_draws_a_band_for_each_group_and_each_crew_member(
         cx: &mut TestAppContext,
     ) {
         let yard = Yard::start();
@@ -24532,158 +24596,277 @@ yardr.dev
                 json!([]),
             ),
         );
+        yard.answer("Groups", &groups_answer());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        wait(cx, "the providers read", |cx| {
+        wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some()
+                && status_of(&view, cx).is_some()
+                && groups_of(&view, cx).is_some()
         });
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         wait(cx, "the answer", |cx| {
             view.read_with(cx, |v, _| {
-                v.model.as_ref().is_some_and(|m| !m.providers_asking())
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| !m.providers_asking() && !m.groups_asking())
             }) && status_of(&view, cx).is_some()
         });
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
-        assert!(!drawn(cx, "providers assignments groups"));
-        assert!(!drawn(cx, "providers pill working"));
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        // What each entry holds is counted under its name, whichever shows;
+        // and none of the other entry's bands is drawn yet.
+        assert!(drawn(cx, "agents entry groups count"));
+        assert!(!drawn(cx, "agents group builders"));
+        assert!(!drawn(cx, "agents pill on"));
 
-        // A press on the second entry chooses it and shows its table.
-        click_on(cx, "providers entry assignments");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
-        assert!(providers_open(&view, cx));
-        assert!(drawn(cx, "providers assignments groups"));
-        assert!(drawn(cx, "providers assignments crew"));
-        assert!(drawn(cx, "providers assignments head groups"));
-        assert!(drawn(cx, "providers assignments head crew"));
+        // A press on the second entry chooses it and shows its bands.
+        click_on(cx, "agents entry groups");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "agents head"));
         let long = "yardr-design-visual-designers-of-the-west-yard";
-        let groups = [
-            ("claude", "builders"),
-            ("codex", "workers"),
-            ("codex", long),
-            ("opencode", "sonnet-reviewers"),
-            ("opencode", "gpt-reviewers"),
+        let names = [
+            "builders",
+            "elders",
+            "gpt-reviewers",
+            "line-script",
+            "sonnet-reviewers",
+            "workers",
+            long,
         ];
-        let crew = [("claude", "yardmaster")];
-        let rows: Vec<(&str, &str)> = groups.iter().chain(&crew).copied().collect();
-        for &(kind, name) in &rows {
-            assert!(drawn(cx, &format!("providers assignment {kind} {name}")));
-            assert!(drawn(
-                cx,
-                &format!("providers assignment {kind} {name} model")
-            ));
+        for name in names {
+            assert!(drawn(cx, &format!("agents group {name}")), "{name}");
         }
-        // The head counts the four groups working and the one paused, and
-        // the paused one says so at its row's end; no other row does.
-        assert!(drawn(cx, "providers pill working"));
-        assert!(drawn(cx, "providers pill paused"));
-        assert!(drawn(cx, "providers assignment codex workers state"));
-        assert!(!drawn(cx, "providers assignment claude builders state"));
-        assert!(!drawn(cx, "providers assignment claude yardmaster state"));
-        let (workers, state, workers_model) = (
-            bounds_of(cx, "providers assignment codex workers"),
-            bounds_of(cx, "providers assignment codex workers state"),
-            bounds_of(cx, "providers assignment codex workers model"),
-        );
-        assert!(
-            workers_model.right() <= state.left() + px(1.)
-                && state.right() <= workers.right() + px(1.),
-            "the state is not at the row's end: {state:?} {workers:?}"
-        );
-        // Every group, the kinds in the yard's order, in a row of its own
-        // under the Groups head, then every crew member under Crew's.
-        let (groups_part, crew_part) = (
-            bounds_of(cx, "providers assignments groups"),
-            bounds_of(cx, "providers assignments crew"),
-        );
-        assert!(groups_part.bottom() <= crew_part.top() + px(1.));
-        for (head, part) in [
-            ("providers assignments head groups", &groups[..]),
-            ("providers assignments head crew", &crew[..]),
-        ] {
-            let mut last = bounds_of(cx, head).bottom();
-            for &(kind, name) in part {
-                let row = bounds_of(cx, &format!("providers assignment {kind} {name}"));
-                assert!(
-                    last <= row.top() + px(1.),
-                    "{kind} {name} is out of order: {row:?} under {last:?}"
-                );
-                last = row.bottom();
-            }
-        }
-        // A name never wraps: the longest is one line, as high as a short
-        // one's row, and its cell keeps its width.
-        let (short_row, long_row, short_name, long_name) = (
-            bounds_of(cx, "providers assignment codex workers"),
-            bounds_of(cx, &format!("providers assignment codex {long}")),
-            bounds_of(cx, "providers assignment codex workers name"),
-            bounds_of(cx, &format!("providers assignment codex {long} name")),
-        );
-        assert_eq!(long_row.size.height, short_row.size.height);
-        assert_eq!(long_name.size.width, short_name.size.width);
-        // No column stands between the name and the provider, harness and
-        // model: the model starts where those three columns and their gaps
-        // end, in the rems the name's cell is measured in.
-        let rem = short_name.size.width / providers::NAME_WIDTH;
-        let model = bounds_of(cx, "providers assignment codex workers model");
-        let expected = short_name.left()
-            + rem
-                * (providers::NAME_WIDTH
-                    + providers::PROVIDER_WIDTH
-                    + providers::HARNESS_WIDTH
-                    + 3. * 0.5);
-        assert!(
-            (model.left() - expected).abs() < px(1.),
-            "a column stands before the model: {model:?}, not at {expected:?}"
-        );
-        // Its model stands in its row, and the models line up in a column
-        // down the rows.
-        let (builders, builders_model) = (
-            bounds_of(cx, "providers assignment claude builders"),
-            bounds_of(cx, "providers assignment claude builders model"),
-        );
-        assert!(builders.left() <= builders_model.left());
-        assert!(builders_model.right() <= builders.right() + px(1.));
-        for &(kind, name) in &rows {
-            let model = bounds_of(cx, &format!("providers assignment {kind} {name} model"));
-            assert_eq!(
-                model.left(),
-                builders_model.left(),
-                "{kind} {name}'s model is not in the column"
+        // A herdr group reads its harness, model, prompt, how many it runs
+        // at once and its login.
+        for field in ["harness", "model", "prompt", "at once", "login"] {
+            assert!(
+                drawn(cx, &format!("agents group builders {field}")),
+                "{field}"
             );
         }
+        // A manual group has its members in place of a model and a prompt,
+        // and no login, which is a herdr group's; a script has its runner
+        // and its limit alone.
+        for field in ["harness", "members", "at once"] {
+            assert!(
+                drawn(cx, &format!("agents group elders {field}")),
+                "{field}"
+            );
+        }
+        assert!(!drawn(cx, "agents group elders model"));
+        assert!(!drawn(cx, "agents group elders prompt"));
+        assert!(!drawn(cx, "agents group elders login"));
+        assert!(drawn(cx, "agents group line-script at once"));
+        assert!(!drawn(cx, "agents group line-script model"));
+        assert!(!drawn(cx, "agents group line-script members"));
+        // The paused group says so under its name; no other does.
+        assert!(drawn(cx, "agents group workers under"));
+        assert!(!drawn(cx, "agents group builders under"));
+        assert!(!drawn(cx, "agents group sonnet-reviewers under"));
+        // The head counts the six groups working and the one paused.
+        assert!(drawn(cx, "agents pill on"));
+        assert!(drawn(cx, "agents pill paused"));
+        // Each band is as wide as the pane's body, one under another in the
+        // store's order, and a name never wraps: the longest is one line, as
+        // high as a short one's band.
+        let pane = bounds_of(cx, "agents pane");
+        let mut last = bounds_of(cx, "agents head").bottom();
+        for name in names {
+            let band = bounds_of(cx, &format!("agents group {name}"));
+            assert!(
+                last <= band.top() + px(1.),
+                "{name} is out of order: {band:?} under {last:?}"
+            );
+            assert!(
+                pane.left() <= band.left() && band.right() <= pane.right() + px(1.),
+                "{name} is not in the pane: {band:?} in {pane:?}"
+            );
+            last = band.bottom();
+        }
+        assert_eq!(
+            bounds_of(cx, &format!("agents group {long}")).size.height,
+            bounds_of(cx, "agents group builders").size.height
+        );
+        // Its fields stand in columns down the bands: the model begins at
+        // one place in every herdr group's band.
+        let model = bounds_of(cx, "agents group builders model").left();
+        for name in ["gpt-reviewers", "sonnet-reviewers", "workers"] {
+            assert_eq!(
+                bounds_of(cx, &format!("agents group {name} model")).left(),
+                model,
+                "{name}'s model is not in the column"
+            );
+        }
+        // The crew members under their heading, after the last group, each
+        // with its harness and model.
+        assert!(drawn(cx, "agents crew"));
+        assert!(drawn(cx, "agents crew yardmaster"));
+        for field in ["harness", "model"] {
+            assert!(
+                drawn(cx, &format!("agents crew yardmaster {field}")),
+                "{field}"
+            );
+        }
+        let (heading, member) = (
+            bounds_of(cx, "agents crew"),
+            bounds_of(cx, "agents crew yardmaster"),
+        );
+        assert!(last <= heading.top() + px(1.) && heading.bottom() <= member.top() + px(1.));
         // Shut and opened again by the rail's item, the view is on the
         // entry last shown.
         cx.simulate_keystrokes("escape");
-        assert!(!providers_open(&view, cx));
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
-        click_on(cx, "providers tile");
-        assert!(providers_open(&view, cx));
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
-        assert!(drawn(cx, "providers assignment claude builders"));
+        assert!(!agents_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert!(drawn(cx, "agents group builders"));
         // And back to the first by a press.
-        click_on(cx, "providers entry providers");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        click_on(cx, "agents entry providers");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
 
-        // A yard that runs no harness kind has no row: one quiet line, in a
-        // window that never drew the table.
+        // A yard that has no group has the one quiet line, in a window that
+        // never drew a band.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer("Groups", r#"{"result": []}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the groups read", |cx| groups_of(&view, cx).is_some());
+        click_on(cx, "agents tile");
+        click_on(cx, "agents entry groups");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert!(drawn(cx, "agents groups none"));
+        assert!(!drawn(cx, "agents group builders"));
+        assert!(!drawn(cx, "agents too old"));
+
+        // A yard from before the call has no band and no line of none: it
+        // says it is too old, in plain words.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the groups refused", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().is_some_and(|m| m.groups_unserved())
+            })
+        });
+        click_on(cx, "agents tile");
+        click_on(cx, "agents entry groups");
+        assert!(drawn(cx, "agents too old"));
+        assert!(!drawn(cx, "agents groups none"));
+        assert!(!drawn(cx, "agents group builders"));
+    }
+
+    /// The third entry is the yard's own routes, those with no depot, by
+    /// stage in the order the flows serve their stages and then the stages no
+    /// flow has: each stage under a heading, each route a band that says what
+    /// it takes and holds its links top to bottom, the first group and each
+    /// of the others, and last the row that says the bead waits, which a
+    /// route's own `wait` is. A route of a depot's own is not drawn, and a
+    /// line says where a line's are set.
+    #[gpui::test]
+    fn the_routing_entry_draws_each_default_route_with_its_links_in_order_and_then_waits(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &flows_board());
+        yard.answer("Providers", &providers_answer(""));
         yard.answer(
-            "Providers",
-            r#"{"result": {"kinds": [
-                {"kind": "claude", "label": "Claude Code", "provider": "Anthropic",
-                 "in_use": false, "groups": [], "crew": [], "models": [],
-                 "models_unknown": "not in use"}]}}"#,
+            "ProviderStatus",
+            &status_answer(
+                json!([]),
+                status_kinds(),
+                json!([{"group": "workers", "kind": "codex"}]),
+                json!([]),
+            ),
+        );
+        yard.answer("Groups", &groups_answer());
+        yard.answer("Routes", &routes_answer());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
+        click_on(cx, "agents entry routing");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Routing);
+        wait(cx, "the bands", |cx| drawn(cx, "agents route r-1"));
+        assert!(drawn(cx, "agents pill routes"));
+        assert!(drawn(cx, "agents entry routing count"));
+        // The stages in the flows' order, `new` then `review`, then the one
+        // no flow has; each routes in the order the yard tries them.
+        let order = [
+            ("new", vec!["r-1", "r-2", "r-3"]),
+            ("review", vec!["r-4"]),
+            ("alpha", vec!["r-5"]),
+        ];
+        let mut last = bounds_of(cx, "agents head").bottom();
+        for (stage, routes) in &order {
+            let heading = bounds_of(cx, &format!("agents stage {stage}"));
+            assert!(
+                last <= heading.top() + px(1.),
+                "{stage} is out of order: {heading:?} under {last:?}"
+            );
+            last = heading.bottom();
+            for id in routes {
+                let band = bounds_of(cx, &format!("agents route {id}"));
+                assert!(
+                    last <= band.top() + px(1.),
+                    "{id} is out of order: {band:?} under {last:?}"
+                );
+                last = band.bottom();
+            }
+        }
+        // A depot's own route is not drawn, in a window that never drew it.
+        assert!(!drawn(cx, "agents route r-own"));
+        // A route of one group: it, then the row that waits.
+        assert!(drawn(cx, "agents route r-1 link 0"));
+        assert!(drawn(cx, "agents route r-1 end"));
+        assert!(!drawn(cx, "agents route r-1 link 1"));
+        // A chain of the first group and two others, its own `wait` last:
+        // three links in order, and the one row that waits, as the end.
+        let links: Vec<_> = (0..3)
+            .map(|at| bounds_of(cx, &format!("agents route r-2 link {at}")))
+            .collect();
+        let end = bounds_of(cx, "agents route r-2 end");
+        let band = bounds_of(cx, "agents route r-2");
+        assert!(
+            links
+                .windows(2)
+                .all(|pair| pair[0].bottom() <= pair[1].top())
+                && links[2].bottom() <= end.top()
+                && band.top() <= links[0].top()
+                && end.bottom() <= band.bottom() + px(1.),
+            "the links are out of order: {links:?} {end:?} in {band:?}"
+        );
+        // A `wait` is no link of its own, and is the end where there is none.
+        assert!(!drawn(cx, "agents route r-2 link 3"));
+        assert!(drawn(cx, "agents route r-3 end"));
+        assert!(drawn(cx, "agents route r-4 end"));
+        assert!(drawn(cx, "agents routes read"));
+        // One line says where a line's routes are set, under the last band.
+        let lines = bounds_of(cx, "agents routes lines");
+        assert!(bounds_of(cx, "agents route r-5").bottom() <= lines.top() + px(1.));
+
+        // A yard with no default route says so in one line, and still says
+        // where a line's are set.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer(
+            "Routes",
+            r#"{"result": [{"id": "r-own", "stage": "new", "depot": "web", "group": "builders"}]}"#,
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        wait(cx, "the providers read", |cx| {
-            providers_of(&view, cx).is_some()
-        });
-        click_on(cx, "providers tile");
-        click_on(cx, "providers entry assignments");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
-        assert!(drawn(cx, "providers assignments none"));
-        assert!(!drawn(cx, "providers assignments groups"));
-        assert!(!drawn(cx, "providers assignments crew"));
+        wait(cx, "the routes read", |cx| routes_of(&view, cx).is_some());
+        click_on(cx, "agents tile");
+        wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
+        click_on(cx, "agents entry routing");
+        assert!(drawn(cx, "agents routes none"));
+        assert!(drawn(cx, "agents routes lines"));
+        assert!(!drawn(cx, "agents route r-own"));
     }
 
     /// While the yard is asked, the pane shows the last read with one
@@ -24704,7 +24887,7 @@ yardr.dev
         // quiet line over it. A turn of the executor would run the held
         // call where it stands, so the pane is drawn without one.
         yard.hold_calls("Providers");
-        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
+        view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
         assert!(drawn_untick(cx, "providers asking"));
         assert!(drawn_untick(cx, "providers block Anthropic"));
         assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().providers_asking()));
@@ -24737,8 +24920,8 @@ yardr.dev
         // again: the notice goes with the read that follows it.
         yard.answer("Providers", &providers_answer("codex: not signed in"));
         cx.simulate_keystrokes("escape");
-        assert!(!providers_open(&view, cx));
-        click_on(cx, "providers tile");
+        assert!(!agents_open(&view, cx));
+        click_on(cx, "agents tile");
         wait(cx, "the read again", |_| yard.asked("Providers").len() == 3);
         wait(cx, "the notice gone", |cx| {
             view.read_with(cx, |v, _| {
@@ -24788,14 +24971,14 @@ yardr.dev
         // A window used up is one thing, and the dot; the group paused is
         // none.
         assert_eq!(needing_of(&view, cx), 1);
-        assert!(drawn(cx, "providers tile dot"));
-        click_on(cx, "providers tile");
+        assert!(drawn(cx, "agents tile dot"));
+        click_on(cx, "agents tile");
         wait(cx, "the pane", |cx| {
             drawn(cx, "providers need used up claude 5h")
         });
-        assert!(drawn(cx, "providers entry dot"));
+        assert!(drawn(cx, "agents entry dot"));
         assert!(drawn(cx, "providers pill needs"));
-        assert!(drawn(cx, "providers pill paused"));
+        assert!(!drawn(cx, "providers pill paused"));
         assert!(!drawn(cx, "providers pill in use"));
         assert!(drawn(cx, "providers notice"));
         // No provider's row, since none of the providers' kinds is known.
@@ -24809,7 +24992,7 @@ yardr.dev
     /// the rail's item go back, and one sheet stands at a time. A mode opened, or a row, shuts it, and a yard
     /// that goes away does too, and does not bring it back.
     #[gpui::test]
-    fn the_providers_pane_holds_the_keys_and_shuts_as_the_settings_do(cx: &mut TestAppContext) {
+    fn the_agents_view_holds_the_keys_and_shuts_as_the_settings_do(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer("codex: not signed in"));
@@ -24823,8 +25006,8 @@ yardr.dev
         assert_eq!(typed(&view, cx), "ha");
         // The pane holds the keys: nothing typed goes to a line that is
         // not in view. Esc goes back, and the line has them again.
-        click_on(cx, "providers tile");
-        assert!(providers_open(&view, cx));
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
         cx.simulate_input("xx");
         assert_eq!(typed(&view, cx), "ha");
         // The conversation is still the selected row underneath the sheet,
@@ -24849,25 +25032,29 @@ yardr.dev
         assert_eq!(typed(&view, cx), "ha");
         assert_eq!(
             view.read_with(cx, |v, _| v.keys_view()),
-            keys::KeysView::Providers
+            keys::KeysView::Agents
         );
-        // Tab and shift+tab move between the view's two entries, around the
-        // ends, and the view stays open: they step no row of the mode under
-        // it, and shut nothing.
+        // Tab and shift+tab move between the view's three entries, in the
+        // list's order and around the ends, and the view stays open: they
+        // step no row of the mode under it, and shut nothing.
         let row = view.read_with(cx, |v, _| {
             v.model.as_ref().and_then(|m| m.selected().cloned())
         });
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
         cx.simulate_keystrokes("tab");
-        assert!(providers_open(&view, cx));
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        assert!(agents_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
         cx.simulate_keystrokes("tab");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Routing);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
         cx.simulate_keystrokes("shift-tab");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Routing);
         cx.simulate_keystrokes("shift-tab");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
-        assert!(providers_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert!(agents_open(&view, cx));
         assert_eq!(
             view.read_with(cx, |v, _| v
                 .model
@@ -24876,51 +25063,51 @@ yardr.dev
             row
         );
         cx.simulate_keystrokes("escape");
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
         cx.simulate_input("lt");
         assert_eq!(typed(&view, cx), "halt");
 
         // The item shuts what it opened, as the gear does.
-        click_on(cx, "providers tile");
-        assert!(providers_open(&view, cx));
-        click_on(cx, "providers tile");
-        assert!(!providers_open(&view, cx));
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
+        click_on(cx, "agents tile");
+        assert!(!agents_open(&view, cx));
+        click_on(cx, "agents tile");
         cx.simulate_keystrokes("escape");
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
 
         // One sheet stands at a time, whichever opens last.
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         click_on(cx, "settings");
-        assert!(settings_open(&view, cx) && !providers_open(&view, cx));
-        click_on(cx, "providers tile");
-        assert!(providers_open(&view, cx) && !settings_open(&view, cx));
+        assert!(settings_open(&view, cx) && !agents_open(&view, cx));
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx) && !settings_open(&view, cx));
         cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx) && !providers_open(&view, cx));
+        assert!(settings_open(&view, cx) && !agents_open(&view, cx));
         cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
 
         // A mode opened shuts it, and the rail's chip does not.
-        click_on(cx, "providers tile");
+        click_on(cx, "agents tile");
         click_on(cx, "rail decisions");
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
 
         // A yard that goes away shuts it: the item stands dimmed and
         // inert, with no dot, and the pane is not back when the yard is.
-        click_on(cx, "providers tile");
-        assert!(providers_open(&view, cx));
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
         view.update(cx, |v, cx| {
             v.told(
                 session::Update::Down("the yard went away".into(), "away"),
                 cx,
             )
         });
-        assert!(!providers_open(&view, cx));
-        assert!(!view.read_with(cx, |v, _| v.providers_shown() || v.sheet_open()));
-        click_on(cx, "providers tile");
-        assert!(!providers_open(&view, cx));
-        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
+        assert!(!view.read_with(cx, |v, _| v.agents_shown() || v.sheet_open()));
+        click_on(cx, "agents tile");
+        assert!(!agents_open(&view, cx));
+        view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
+        assert!(!agents_open(&view, cx));
     }
 
     /// The item is the operator's, on a yard that serves the call: a
@@ -24928,7 +25115,7 @@ yardr.dev
     /// a yard from before the call, which says it has no such method, is
     /// asked once and then has none, in no notice.
     #[gpui::test]
-    fn no_providers_item_stands_for_a_window_that_is_not_the_operator_s_or_an_old_yard(
+    fn no_agents_item_stands_for_a_window_that_is_not_the_operator_s_or_an_old_yard(
         cx: &mut TestAppContext,
     ) {
         // Not the operator's, though the yard would answer.
@@ -24938,11 +25125,11 @@ yardr.dev
         yard.answer("Providers", &providers_answer("codex: not signed in"));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         assert!(drawn(cx, "settings"));
-        assert!(!drawn(cx, "providers tile"));
+        assert!(!drawn(cx, "agents tile"));
         assert!(providers_of(&view, cx).is_none());
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
-        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
-        assert!(!providers_open(&view, cx));
+        view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
+        assert!(!agents_open(&view, cx));
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
 
         // The operator's, on a yard from before the call: asked once, and
@@ -24960,8 +25147,8 @@ yardr.dev
         });
         assert_eq!(old.asked("Providers"), vec![json!({})]);
         assert_eq!(notice(&view, cx), "");
-        view.update_in(cx, |v, window, cx| v.toggle_providers(window, cx));
-        assert!(!providers_open(&view, cx));
+        view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
+        assert!(!agents_open(&view, cx));
         assert_eq!(old.asked("Providers"), vec![json!({})]);
     }
 
@@ -26364,12 +26551,12 @@ yardr.dev
         });
     }
 
-    /// The Providers view opened over Build's line steps its entries by tab,
+    /// The Agents view opened over Build's line steps its entries by tab,
     /// as it does over any mode: Build draws no list, so a step of the mode
     /// under the view is none, and the view's own list is the one that is
     /// there. Esc goes back to Build as it was.
     #[gpui::test]
-    fn tab_moves_between_the_providers_entries_over_build_too(cx: &mut TestAppContext) {
+    fn tab_moves_between_the_agents_entries_over_build_too(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
@@ -26388,19 +26575,16 @@ yardr.dev
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().building())
         };
         assert!(building(&view, cx));
-        click_on(cx, "providers tile");
-        assert!(providers_open(&view, cx));
-        assert_eq!(
-            view.read_with(cx, |v, _| v.keys_view()),
-            KeysView::Providers
-        );
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
+        assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Agents);
         cx.simulate_keystrokes("tab");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Assignments);
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
         cx.simulate_keystrokes("shift-tab");
-        assert_eq!(providers_entry(&view, cx), ProvidersEntry::Providers);
-        assert!(providers_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert!(agents_open(&view, cx));
         cx.simulate_keystrokes("escape");
-        assert!(!providers_open(&view, cx));
+        assert!(!agents_open(&view, cx));
         assert!(building(&view, cx));
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Build);
     }

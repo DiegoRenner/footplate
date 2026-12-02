@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
     CrewMember, DecidedAsk, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows, GrantGiven,
-    Identity, Letter, Line, LineFilters, LineFlow, LineOutcome, LinePrompt, LineStage, Me,
+    Group, Identity, Letter, Line, LineFilters, LineFlow, LineOutcome, LinePrompt, LineStage, Me,
     Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, ProviderStatus,
     Providers, Ran, Reaction, ReadyStage, Run, Secret, Setup, SourceGrant, Teammate,
     TelemetryPreview, Uninvited, User,
@@ -1258,7 +1258,7 @@ pub enum Effect {
     /// [`Model::providers_failed`]. The yard runs its agents to answer,
     /// which takes up to 20 seconds, so this is made only when the window
     /// becomes the operator's, when the yard is read whole and when the
-    /// Providers pane opens. `generation` keeps an older answer from
+    /// Agents view opens. `generation` keeps an older answer from
     /// replacing the one most recently asked for.
     Providers { generation: u64 },
     /// `ProviderStatus`; answered to [`Model::provider_status_read`] or
@@ -1268,6 +1268,15 @@ pub enum Effect {
     /// `generation` keeps an older answer from replacing the one most
     /// recently asked for.
     ProviderStatus { generation: u64 },
+    /// `Groups`; answered to [`Model::groups_read`] or
+    /// [`Model::groups_failed`]. The yard answers from its store, so this is
+    /// cheap: it is made wherever `Providers` is, and again on the events
+    /// that change a group. `generation` keeps an older answer from
+    /// replacing the one most recently asked for.
+    Groups { generation: u64 },
+    /// `Routes`; answered to [`Model::routes_read`] or
+    /// [`Model::routes_failed`], asked as `Groups` is.
+    Routes { generation: u64 },
     /// `ProviderStep` of `kind`: the card of `step`, filed on the yard's
     /// providers journal or the one that stands for it; answered to
     /// [`Model::provider_step_read`]. Made by a press on a Providers row's
@@ -1788,6 +1797,140 @@ impl Hour {
     }
 }
 
+/// A list of the yard's that is read whole and cheaply, and which the window
+/// holds as it holds `Providers`: the rows as last read, why the last read
+/// failed, whether the yard has no such call, and which read is the newest,
+/// so that an answer of an older one says nothing. `Groups` and `Routes`
+/// are two of them.
+#[derive(Debug, Clone)]
+struct Listed<T> {
+    /// None where the list was not asked yet, where the yard has no such
+    /// call, and where the window is not the operator's.
+    rows: Option<Vec<T>>,
+    /// Why the last read failed, in the window's words; none where it was
+    /// read, or the yard has no such call.
+    notice: Option<String>,
+    /// The yard has no such call: one from before it. Events ask nothing
+    /// more until the yard is read whole or the view opens.
+    unserved: bool,
+    /// A newer read supersedes every answer from an earlier one.
+    generation: u64,
+    /// The newest read is out and its answer has not come.
+    asking: bool,
+    /// An event that changes the list came while a read was out: one more is
+    /// made when that read is back.
+    wanted: bool,
+}
+
+impl<T> Default for Listed<T> {
+    fn default() -> Self {
+        Listed {
+            rows: None,
+            notice: None,
+            unserved: false,
+            generation: 0,
+            asking: false,
+            wanted: false,
+        }
+    }
+}
+
+impl<T: Clone> Listed<T> {
+    /// A read newer than any out: its generation, the only one whose answer
+    /// is taken.
+    fn ask(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.asking = true;
+        self.wanted = false;
+        self.generation
+    }
+
+    /// An event changed what the list says: a read now, or, while one is
+    /// out, one more when it is back, so that a burst costs two reads and
+    /// not one for each event. None where the yard has no such call.
+    fn changed(&mut self) -> Option<u64> {
+        match (self.unserved, self.asking) {
+            (true, _) => None,
+            (false, true) => {
+                self.wanted = true;
+                None
+            }
+            (false, false) => Some(self.ask()),
+        }
+    }
+
+    /// The one more read that events which came while a read was out ask
+    /// for, made when that read is back.
+    fn again(&mut self) -> Option<u64> {
+        std::mem::take(&mut self.wanted).then(|| self.ask())
+    }
+
+    /// The rows as read. An answer to an older read than the newest says
+    /// nothing: it is not the yard as it is now. What an event asked for
+    /// while this read was out is asked once more.
+    fn read(&mut self, generation: u64, rows: Vec<T>) -> Option<u64> {
+        if self.generation != generation {
+            return None;
+        }
+        self.rows = Some(rows);
+        self.notice = None;
+        self.unserved = false;
+        self.asking = false;
+        self.again()
+    }
+
+    /// The read failed. A yard without the call has none to show and says
+    /// so as unserved, in no notice; anything else is said over what was
+    /// read before, which stands, since a read that did not come says
+    /// nothing of the yard. `what` names the list in the notice.
+    fn failed(&mut self, generation: u64, what: &str, err: &api::Error) -> Option<u64> {
+        if self.generation != generation {
+            return None;
+        }
+        self.asking = false;
+        match line_too_old(err) {
+            true => {
+                self.rows = None;
+                self.notice = None;
+                self.unserved = true;
+                self.wanted = false;
+                None
+            }
+            false => {
+                self.notice = Some(format!("the {what} could not be read: {err}"));
+                self.again()
+            }
+        }
+    }
+
+    /// What a former operator's window held is let go, and a read of theirs
+    /// that is out is answered to nobody. What the yard said of the call
+    /// stays: a yard that serves it to no such window is not asked on a
+    /// change of operator either, and one read whole asks again.
+    fn forget(&mut self) {
+        self.rows = None;
+        self.notice = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.asking = false;
+        self.wanted = false;
+    }
+
+    /// The list a model of the same yard carries on with when the yard is
+    /// found again: what was read stands while it is asked for again, and
+    /// the generations go on, so that the answer to a read of the model that
+    /// is gone is still known as older.
+    fn carried(&self, operator: bool) -> Listed<T> {
+        Listed {
+            rows: self.rows.clone().filter(|_| operator),
+            notice: self.notice.clone().filter(|_| operator),
+            unserved: self.unserved && operator,
+            generation: self.generation,
+            asking: false,
+            wanted: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     me: String,
@@ -1890,6 +2033,12 @@ pub struct Model {
     /// An event that changes the answer came while a read was out: one more
     /// is made when that read is back.
     provider_status_wanted: bool,
+    /// The yard's groups as `Groups` last answered, for the Agents view's
+    /// Agent groups entry and the groups' words on its Routing entry.
+    groups: Listed<Group>,
+    /// The yard's routes as `Routes` last answered, of which the Routing
+    /// entry draws the yard defaults.
+    routes: Listed<api::Route>,
     /// The cards `ProviderStep` answered in this run, by the kind and the
     /// step's word: an open ask carries no context, so which card stands
     /// for which step is known from these and from the asks of a bead read
@@ -2495,6 +2644,8 @@ impl Model {
             m.provider_status_notice = self.provider_status_notice.clone();
             m.provider_status_unserved = self.provider_status_unserved;
         }
+        m.groups = self.groups.carried(m.is_operator());
+        m.routes = self.routes.carried(m.is_operator());
         m.providers_generation = self.providers_generation;
         m.provider_status_generation = self.provider_status_generation;
         // A code card's code is not carried: the yard that was lost may hold
@@ -4419,7 +4570,7 @@ impl Model {
         }
     }
 
-    /// Whether the Providers item and pane are offered: the window runs as
+    /// Whether the Agents item and view are offered: the window runs as
     /// the yard's operator, and the yard has not said it has no such call.
     /// A read that failed is offered still: the pane says so, and opening
     /// it tries again.
@@ -4445,7 +4596,7 @@ impl Model {
         self.providers_asking
     }
 
-    /// What needs the person in the Providers view, one [`Need`] for each
+    /// What needs the person in the Agents view, one [`Need`] for each
     /// cause and in the order the causes stand: a sign-in lost, a window
     /// used up, then a kind in use whose agent could not list its models.
     /// The rail's count and dot, the "Providers" entry's dot and the pane's
@@ -4588,7 +4739,7 @@ impl Model {
 
     /// An event of the yard changed what the status says: a window's answer
     /// told (`limits_read`), a group set or removed (a limit of 0 pauses one),
-    /// a login led, or a harness stopped at its login screen. The event
+    /// a group renamed, a login led, or a harness stopped at its login screen. The event
     /// carries less than what changed, so the status is read again, where
     /// the window is the operator's and the yard serves the call. A burst
     /// of these asks once, as the whole-yard reads' gate does: one read
@@ -4654,6 +4805,137 @@ impl Model {
             true => self.ask_provider_status(),
             false => Vec::new(),
         }
+    }
+
+    /// The yard's groups as last read: none before the first answer, where
+    /// the yard has no such call and where the window is not the operator's.
+    pub fn groups(&self) -> Option<&[Group]> {
+        self.groups.rows.as_deref()
+    }
+
+    /// Why the last read of the groups failed, in the window's words; none
+    /// where it was read, or the yard has no such call.
+    pub fn groups_notice(&self) -> Option<&str> {
+        self.groups.notice.as_deref()
+    }
+
+    /// Whether the yard has no `Groups` call: one from before it. The
+    /// Agent groups entry says so in plain words.
+    pub fn groups_unserved(&self) -> bool {
+        self.groups.unserved
+    }
+
+    /// Whether the newest read of the groups is out and its answer has not
+    /// come.
+    pub fn groups_asking(&self) -> bool {
+        self.groups.asking
+    }
+
+    /// The yard's routes as last read, of every depot and of the yard's own
+    /// defaults; asked and said as the groups are.
+    pub fn routes(&self) -> Option<&[api::Route]> {
+        self.routes.rows.as_deref()
+    }
+
+    /// Why the last read of the routes failed, in the window's words.
+    pub fn routes_notice(&self) -> Option<&str> {
+        self.routes.notice.as_deref()
+    }
+
+    /// Whether the yard has no `Routes` call.
+    pub fn routes_unserved(&self) -> bool {
+        self.routes.unserved
+    }
+
+    /// Whether the newest read of the routes is out and its answer has not
+    /// come.
+    pub fn routes_asking(&self) -> bool {
+        self.routes.asking
+    }
+
+    /// The calls for everything the Agents view draws, where the window is
+    /// the operator's: the providers and their status ([`Model::ask_providers`])
+    /// and the groups and routes, which the yard answers from its store and
+    /// so are asked wherever the providers are: when the window becomes the
+    /// operator's, when the yard is read whole and each time the view opens.
+    /// A yard that said it has no such call is asked again here, since it
+    /// may have been upgraded since; an event does not ask it
+    /// ([`Model::groups_changed`]).
+    pub fn ask_agents(&mut self) -> Vec<Effect> {
+        let mut effects = self.ask_providers();
+        if self.is_operator() {
+            effects.push(Effect::Groups {
+                generation: self.groups.ask(),
+            });
+            effects.push(Effect::Routes {
+                generation: self.routes.ask(),
+            });
+        }
+        effects
+    }
+
+    /// An event of the yard changed groups or routes: a group set, removed
+    /// or renamed, which also changes the routes that name it, or a route
+    /// added, set or removed. The event carries less than what changed, so
+    /// the list is read again, where the window is the operator's and the
+    /// yard serves the call; a burst reads once and once more
+    /// ([`Listed::changed`]).
+    fn groups_changed(&mut self, kind: &str) -> Vec<Effect> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        let (groups, routes) = match kind {
+            "group_set" => (true, false),
+            "group_removed" | "group_renamed" => (true, true),
+            "route_added" | "route_set" | "route_removed" => (false, true),
+            _ => (false, false),
+        };
+        let mut effects = Vec::new();
+        if groups && let Some(generation) = self.groups.changed() {
+            effects.push(Effect::Groups { generation });
+        }
+        if routes && let Some(generation) = self.routes.changed() {
+            effects.push(Effect::Routes { generation });
+        }
+        effects
+    }
+
+    /// The groups as read; what an event asked for while the read was out is
+    /// asked once more.
+    pub fn groups_read(&mut self, generation: u64, groups: Vec<Group>) -> Vec<Effect> {
+        let again = self.groups.read(generation, groups);
+        again
+            .map(|generation| Effect::Groups { generation })
+            .into_iter()
+            .collect()
+    }
+
+    /// The groups could not be read: said in the entry over what was read
+    /// before, or, from a yard that has no such call, as a yard too old.
+    pub fn groups_failed(&mut self, generation: u64, err: &api::Error) -> Vec<Effect> {
+        let again = self.groups.failed(generation, "groups", err);
+        again
+            .map(|generation| Effect::Groups { generation })
+            .into_iter()
+            .collect()
+    }
+
+    /// The routes as read, as the groups are.
+    pub fn routes_read(&mut self, generation: u64, routes: Vec<api::Route>) -> Vec<Effect> {
+        let again = self.routes.read(generation, routes);
+        again
+            .map(|generation| Effect::Routes { generation })
+            .into_iter()
+            .collect()
+    }
+
+    /// The routes could not be read, as the groups could not.
+    pub fn routes_failed(&mut self, generation: u64, err: &api::Error) -> Vec<Effect> {
+        let again = self.routes.failed(generation, "routes", err);
+        again
+            .map(|generation| Effect::Routes { generation })
+            .into_iter()
+            .collect()
     }
 
     /// The cards that stand open for a step of a harness kind: each open
@@ -9286,6 +9568,8 @@ impl Model {
                 self.provider_status_generation = self.provider_status_generation.wrapping_add(1);
                 self.provider_status_asking = false;
                 self.provider_status_wanted = false;
+                self.groups.forget();
+                self.routes.forget();
                 self.provider_cards.clear();
                 self.provider_step_out = None;
                 self.provider_step_refused.clear();
@@ -9297,7 +9581,7 @@ impl Model {
                         effects.push(Effect::Pairing);
                     }
                     effects.extend(self.read_telemetry());
-                    effects.extend(self.ask_providers());
+                    effects.extend(self.ask_agents());
                     effects
                 } else if self.selected == Some(Selected::Grants)
                     || self.selected == Some(Selected::Teammates)
@@ -9330,10 +9614,15 @@ impl Model {
             // where the window is the operator's. A harness stopped at its
             // login screen is `session_harness_error` of the reason
             // `not_logged_in`; its other reasons change nothing here.
-            "limits_read" | "group_set" | "group_removed" | "login_led" => self.status_changed(),
+            "limits_read" | "group_set" | "group_removed" | "group_renamed" | "login_led" => {
+                self.status_changed()
+            }
             "session_harness_error" if e.text("reason") == "not_logged_in" => self.status_changed(),
             _ => Vec::new(),
         });
+        // The groups and routes the Agents view draws move with the events
+        // that set, remove or rename a group and add, set or remove a route.
+        effects.extend(self.groups_changed(e.kind.as_str()));
         // A bead shown is read again on every event whose bead it is: the
         // card's options, recommendation and state may have changed.
         if !e.bead.is_empty() && self.beads.contains_key(&e.bead) {
@@ -11019,7 +11308,7 @@ pub const PUT_PROMPT_TOO_OLD: &str =
 /// The bead the yard files a harness kind's step cards on.
 pub const PROVIDERS_JOURNAL: &str = "yard-providers";
 
-/// A step of a harness kind that a row of the Providers view offers: its
+/// A step of a harness kind that a band of the Agents view's Providers entry offers: its
 /// button or its item in the row's menu, and the step it asks the yard's
 /// `ProviderStep` for. There is no `use`: a group is made in Build, not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11087,7 +11376,7 @@ pub fn step_marker(line: &str) -> Option<(String, String)> {
     Some((kind.to_string(), step.to_string()))
 }
 
-/// One thing in the Providers view that needs the person, by its cause: what
+/// One thing in the Agents view that needs the person, by its cause: what
 /// [`Model::providers_needing`] lists, in the order the causes are given
 /// here.
 #[derive(Debug, Clone, PartialEq)]
@@ -11160,6 +11449,16 @@ pub fn prime_too_old(err: &api::Error) -> bool {
 /// and never in red.
 pub const PRIME_TOO_OLD: &str =
     "this yard's yardr is older than the Prime read (it needs yardr from 24 Nov 2026 or later)";
+
+/// What the Agent groups entry says of a yard from before the `Groups` call,
+/// in place of the groups it would list: plain words, never the wire's method
+/// name, and never in red.
+pub const GROUPS_TOO_OLD: &str = "this yard's yardr is older than the Agent groups read (it needs yardr from 2 Dec 2026 or later)";
+
+/// What the Routing entry says of a yard from before the `Routes` call, as
+/// [`GROUPS_TOO_OLD`] says it of the groups.
+pub const ROUTES_TOO_OLD: &str =
+    "this yard's yardr is older than the Routing read (it needs yardr from 2 Dec 2026 or later)";
 
 /// What the Prime tab says of a yard at an address, in place of the prime
 /// it would list: one line of plain words, never in red, since nothing is
@@ -25296,7 +25595,7 @@ mod tests {
         assert!(!m.telemetry_offered());
     }
 
-    /// The Providers item is the operator's alone, and asks the yard only
+    /// The Agents item is the operator's alone, and asks the yard only
     /// when the window becomes the operator's, when the yard is read whole
     /// and when its pane opens: an answer of an older ask says nothing, a
     /// refusal that says the yard has no such call hides the item, in no
@@ -25484,7 +25783,7 @@ mod tests {
         );
     }
 
-    /// What needs the person in the Providers view is one thing for each
+    /// What needs the person in the Agents view is one thing for each
     /// cause, in the order the causes stand: a sign-in lost, a window used up,
     /// then a kind in use whose agent lists no models. A group the person
     /// paused is not one: it is a state, which the view shows apart. A kind
@@ -25701,8 +26000,8 @@ mod tests {
 
     /// The status of the providers is the operator's, asked with the list
     /// and again on the events that change what it says: a limits answer
-    /// told, a group set or removed, a login led, a harness stopped at its
-    /// login screen. A burst of those asks once while a read is out and once
+    /// told, a group set, removed or renamed, a login led, a harness stopped
+    /// at its login screen. A burst asks once while a read is out and once
     /// more after it. An answer of an older ask says nothing, a yard that
     /// has no such call is not asked on an event and shows the view as it
     /// was before the call, and any other failure is said and leaves what
@@ -25760,9 +26059,15 @@ mod tests {
 
         // A burst while a read is out asks nothing, and its answer asks the
         // one more read the events were owed, and not another.
-        for (n, kind) in ["limits_read", "group_set", "group_removed", "login_led"]
-            .into_iter()
-            .enumerate()
+        for (n, kind) in [
+            "limits_read",
+            "group_set",
+            "group_removed",
+            "group_renamed",
+            "login_led",
+        ]
+        .into_iter()
+        .enumerate()
         {
             assert!(
                 on(&mut m, 30 + n as u64, kind, json!({})).is_empty(),
@@ -25783,6 +26088,7 @@ mod tests {
             ("limits_read", json!({"provider": "claude"})),
             ("group_set", json!({"group": "builders"})),
             ("group_removed", json!({"group": "builders"})),
+            ("group_renamed", json!({"from": "builders", "to": "crew"})),
             ("login_led", json!({"step": "logged_in"})),
             ("session_harness_error", reason),
         ];
@@ -25905,6 +26211,234 @@ mod tests {
         assert_eq!(asked.len(), 1);
         m.provider_status_read(asked[0], status("new"));
         assert_eq!(paused(&m).as_deref(), Some("new"));
+    }
+
+    /// The groups and the routes are the operator's, asked wherever the
+    /// providers are (the window becoming the operator's, the yard read
+    /// whole, the view opening) and again on the events that change them: a
+    /// group set asks the groups, a group removed or renamed both since it
+    /// changes the routes that name it, a route added, set or removed the
+    /// routes. A burst asks once while a read is out and once more after it;
+    /// an answer of an older ask says nothing; a yard that has no such call
+    /// is not asked on an event and says so, in no notice; any other failure
+    /// is said over what was read.
+    #[test]
+    fn the_groups_and_routes_are_read_with_the_providers_and_again_on_the_events_that_change_them()
+    {
+        let refused = |message: &str| api::Error::Refused {
+            code: "error".into(),
+            message: message.into(),
+        };
+        let group = |name: &str| Group {
+            name: name.into(),
+            runner: "herdr".into(),
+            limit: 1,
+            ..Default::default()
+        };
+        let route = |id: &str| api::Route {
+            id: id.into(),
+            stage: "new".into(),
+            group: "builders".into(),
+            ..Default::default()
+        };
+        // The generations of the group reads and of the route reads that a
+        // list of effects asks for.
+        fn asks(effects: &[Effect]) -> (Vec<u64>, Vec<u64>) {
+            let mut groups = Vec::new();
+            let mut routes = Vec::new();
+            for effect in effects {
+                match effect {
+                    Effect::Groups { generation } => groups.push(*generation),
+                    Effect::Routes { generation } => routes.push(*generation),
+                    _ => {}
+                }
+            }
+            (groups, routes)
+        }
+        let on = |m: &mut Model, seq: u64, kind: &str| {
+            asks(&m.event(&event(seq, kind, "yard", json!({}))))
+        };
+        let names = |m: &Model| {
+            m.groups().map(|groups| {
+                groups
+                    .iter()
+                    .map(|group| group.name.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+
+        // Not the operator's: asked of nothing, and no event asks.
+        let (mut other, _) = Model::new(yard(&[]), Mode::Chat, None);
+        assert_eq!(asks(&other.ask_agents()), (vec![], vec![]));
+        for kind in ["group_set", "group_removed", "route_added"] {
+            assert_eq!(on(&mut other, 21, kind), (vec![], vec![]), "{kind}");
+        }
+        assert!(other.groups().is_none() && other.routes().is_none());
+
+        // The operator's: asked with the providers, after them, each once.
+        let (mut m, _) = Model::new(state.clone(), Mode::Chat, None);
+        let asked = m.ask_agents();
+        assert_eq!(
+            asked,
+            vec![
+                Effect::Providers { generation: 1 },
+                Effect::ProviderStatus { generation: 1 },
+                Effect::Groups { generation: 1 },
+                Effect::Routes { generation: 1 },
+            ]
+        );
+        assert!(m.groups_asking() && m.routes_asking());
+        assert!(m.groups().is_none() && m.routes().is_none());
+        assert!(m.groups_read(1, vec![group("builders")]).is_empty());
+        assert!(m.routes_read(1, vec![route("r-1")]).is_empty());
+        assert!(!m.groups_asking() && !m.routes_asking());
+        assert_eq!(names(&m), Some(vec!["builders".to_string()]));
+        assert_eq!(m.routes().map(<[api::Route]>::len), Some(1));
+
+        // Each event asks what it changes and nothing else.
+        assert_eq!(on(&mut m, 30, "group_set"), (vec![2], vec![]));
+        assert!(
+            m.groups_read(2, vec![group("builders"), group("elders")])
+                .is_empty()
+        );
+        assert_eq!(on(&mut m, 31, "group_removed"), (vec![3], vec![2]));
+        assert!(m.groups_read(3, vec![group("elders")]).is_empty());
+        assert!(m.routes_read(2, vec![]).is_empty());
+        assert_eq!(on(&mut m, 32, "group_renamed"), (vec![4], vec![3]));
+        assert!(m.groups_read(4, vec![]).is_empty());
+        assert!(m.routes_read(3, vec![route("r-2")]).is_empty());
+        for (n, kind) in ["route_added", "route_set", "route_removed"]
+            .into_iter()
+            .enumerate()
+        {
+            let (groups, routes) = on(&mut m, 40 + n as u64, kind);
+            assert!(groups.is_empty() && routes.len() == 1, "{kind}");
+            assert!(m.routes_read(routes[0], vec![route("r-3")]).is_empty());
+        }
+        // The yard's other events change neither.
+        for kind in ["limits_read", "login_led", "noted", "setting_changed"] {
+            assert_eq!(on(&mut m, 50, kind), (vec![], vec![]), "{kind}");
+        }
+
+        // A burst while a read is out asks nothing, and its answer asks the
+        // one more read the events were owed, and not another.
+        let (groups, _) = on(&mut m, 60, "group_set");
+        assert_eq!(groups.len(), 1);
+        for seq in 61..65 {
+            assert_eq!(on(&mut m, seq, "group_set"), (vec![], vec![]));
+        }
+        let again = m.groups_read(groups[0], vec![group("burst")]);
+        assert_eq!(asks(&again).0.len(), 1);
+        assert_eq!(names(&m), Some(vec!["burst".to_string()]));
+        assert!(
+            m.groups_read(asks(&again).0[0], vec![group("settled")])
+                .is_empty()
+        );
+        assert_eq!(names(&m), Some(vec!["settled".to_string()]));
+
+        // An answer of an older ask than the newest says nothing, and the
+        // newest is still out until its own comes.
+        let older = asks(&m.ask_agents()).0[0];
+        let newer = asks(&m.ask_agents()).0[0];
+        assert!(m.groups_read(older, vec![group("older")]).is_empty());
+        assert_eq!(names(&m), Some(vec!["settled".to_string()]));
+        assert!(m.groups_asking());
+        assert!(
+            m.groups_failed(older, &refused("no such method Groups"))
+                .is_empty()
+        );
+        assert!(!m.groups_unserved() && m.groups_asking());
+
+        // Any other failure is said over what was read, which stands, in the
+        // window's words and no notice of the model's; the next read clears
+        // it.
+        assert!(
+            m.groups_failed(newer, &refused("the store is busy"))
+                .is_empty()
+        );
+        assert_eq!(
+            m.groups_notice(),
+            Some("the groups could not be read: the store is busy")
+        );
+        assert_eq!(names(&m), Some(vec!["settled".to_string()]));
+        assert!(!m.groups_asking() && !m.groups_unserved());
+        assert!(m.notice.is_empty(), "{}", m.notice);
+        let next = asks(&m.ask_agents()).0[0];
+        assert!(m.groups_read(next, vec![group("back")]).is_empty());
+        assert_eq!(m.groups_notice(), None);
+
+        // The yard found again keeps what was read while it asks again, and
+        // the generation goes on, so that the answer of an ask the lost model
+        // made is still the older. Another operator's window has none.
+        let before = asks(&m.ask_agents()).0[0];
+        let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
+        assert_eq!(names(&found), Some(vec!["back".to_string()]));
+        assert_eq!(found.routes().map(<[api::Route]>::len), Some(1));
+        assert_eq!(asks(&found.ask_agents()).0, [before + 1]);
+        assert!(found.groups_read(before, vec![group("lost")]).is_empty());
+        assert_eq!(names(&found), Some(vec!["back".to_string()]));
+        let mut ada = state.clone();
+        ada.operator = "ada".into();
+        let (gone, _) = m.resumed(ada, Mode::Chat);
+        assert!(gone.groups().is_none() && gone.routes().is_none());
+
+        // A yard that says it has no such call: the entry says it is too old,
+        // in no notice, and no event asks it again; it is asked where the
+        // view opens or the yard is read whole, since it may have been
+        // upgraded since, and an answer serves it again.
+        let (mut m, _) = Model::new(state.clone(), Mode::Chat, None);
+        let (groups, routes) = asks(&m.ask_agents());
+        assert!(
+            m.groups_failed(groups[0], &refused("no such method Groups"))
+                .is_empty()
+        );
+        assert!(
+            m.routes_failed(routes[0], &refused("no such method Routes"))
+                .is_empty()
+        );
+        assert!(m.groups_unserved() && m.routes_unserved());
+        assert!(m.groups().is_none() && m.groups_notice().is_none());
+        assert!(m.notice.is_empty(), "{}", m.notice);
+        for kind in ["group_set", "group_removed", "route_added"] {
+            assert_eq!(on(&mut m, 70, kind), (vec![], vec![]), "{kind}");
+        }
+        let (mut found, _) = m.resumed(state.clone(), Mode::Chat);
+        assert!(found.groups_unserved() && found.routes_unserved());
+        let (groups, _) = asks(&found.ask_agents());
+        assert!(
+            found
+                .groups_read(groups[0], vec![group("served")])
+                .is_empty()
+        );
+        assert!(!found.groups_unserved());
+        assert_eq!(on(&mut found, 71, "group_set").0.len(), 1);
+
+        // A change of operator drops what a former operator's window had and
+        // answers its read that is out to nobody, and asks where the window
+        // is the operator's still.
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        let (out, _) = asks(&m.ask_agents());
+        let changed = event(
+            80,
+            "setting_changed",
+            "",
+            json!({"key": "operator", "value": "ada"}),
+        );
+        assert_eq!(asks(&m.event(&changed)), (vec![], vec![]));
+        assert!(m.groups_read(out[0], vec![group("former")]).is_empty());
+        assert!(m.groups().is_none() && !m.groups_asking());
+        let changed = event(
+            81,
+            "setting_changed",
+            "",
+            json!({"key": "operator", "value": "jo"}),
+        );
+        let (groups, routes) = asks(&m.event(&changed));
+        assert_eq!((groups.len(), routes.len()), (1, 1));
+        m.groups_read(groups[0], vec![group("new")]);
+        assert_eq!(names(&m), Some(vec!["new".to_string()]));
     }
 
     /// A refused change of the switch is read-only here, refused down the

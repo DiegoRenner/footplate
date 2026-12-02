@@ -124,7 +124,7 @@ pub(crate) fn pane_width(window: Pixels, rem: f32) -> f32 {
     f32::from(window) - RAIL - list
 }
 
-/// The least pane the Providers view's table of providers stands in, in
+/// The least pane the Providers entry's table of providers stands in, in
 /// rems: the pane's sides (24 pixels each), the card's (16 and its border),
 /// the two gaps between the columns (16 each), the provider's and the
 /// harness's columns, and a usage line at its least: the label, the bar's
@@ -203,7 +203,7 @@ pub(crate) const WINDOW_MIN: f32 = 560. + RAIL;
 
 /// The window's shortest height in pixels, which main.rs sets as its
 /// minimum beside [`WINDOW_MIN`]: the 360 the rail's foot held Feedback and
-/// the gear in under a Mac's title bar, and what the Providers tile takes
+/// the gear in under a Mac's title bar, and what the Agents tile takes
 /// above them ([`RAIL_WORD_TILE`]). The tests of the narrowest window read
 /// this number too.
 pub(crate) const WINDOW_MIN_H: f32 = 360. + RAIL_WORD_TILE;
@@ -213,7 +213,7 @@ pub(crate) const WINDOW_MIN_H: f32 = 360. + RAIL_WORD_TILE;
 pub(crate) const RAIL_TILE: f32 = 52.;
 
 /// What a rail tile of a word alone takes of the foot's height in pixels,
-/// as Feedback's and Providers' are: its label's line (the 10 pixels of
+/// as Feedback's and Agents' are: its label's line (the 10 pixels of
 /// [`RAIL_LABEL`] at gpui's line height of 1.618, 16.2), 4 of padding
 /// above and below it, and the 4 of margin that parts it from the tile
 /// above, rounded up. The foot of the rail holds one such tile more than

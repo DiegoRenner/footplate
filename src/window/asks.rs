@@ -530,7 +530,7 @@ impl Footplate {
     /// The open card's ask: the current one of a decision, or the dealt
     /// with itself.
     pub(crate) fn card(&self) -> Option<(String, u64)> {
-        // The settings and the Providers pane stand where the card does,
+        // The settings and the Agents view stand where the card does,
         // and the Feedback form over it: its keys are not for a card that
         // is not in view, and the arrows in the form's rows are the form's.
         if self.sheet_open() || self.feedback.is_some() {

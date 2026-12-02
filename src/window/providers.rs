@@ -1,54 +1,46 @@
-//! The rail's Providers item and the view it opens: the open yard's harness
-//! kinds as the yard's `Providers` call answers them, and what its store says
-//! of its providers as `ProviderStatus` does, read only. The item is a word at
-//! the rail's foot with one mark, a dot where something needs the person. The
-//! view is built as the modes are: a list column of two entries and the chosen
-//! entry's pane beside it, to the window's right edge, as Decide's panes
-//! stand beside its list. "Providers" is what is
-//! available: what needs the person first (a sign-in lost, a usage window used
-//! up, a group paused, a kind whose agent lists no models), then one block for
-//! each provider that a group or crew member burns, with its plan and usage
-//! windows under its head and each kind that reaches it with the models its
-//! agent lists, and one line for the kinds not in use. "Assignments" is what
-//! is assigned: a table of the groups, then one of the crew members, that run
-//! a harness kind, with the provider each burns, the harness and the model. The
-//! rows are plain functions of the reads, tested with no screen; the model
-//! decides what needs the person ([`Model::providers_needing`]) and when the
-//! yard is asked.
+//! The Providers page of the Agents view: the open yard's harness kinds as
+//! the yard's `Providers` call answers them, and what its store says of its
+//! providers as `ProviderStatus` does, read, with a row's steps asked of the
+//! yard. "Providers" is what is available: what needs the person first (a
+//! sign-in lost, a usage window used up, a kind whose agent lists no models),
+//! then one band for each provider that a group or crew member burns, with
+//! its plan and usage windows under its head and each kind that reaches it
+//! with the models its agent lists, then the kinds not in use as dashed bands
+//! of their own, and one line for the kinds the yard cannot bring in. The
+//! rail's item, the list column and the other two pages are
+//! [`super::agents`]'s. The rows are plain functions of the reads, tested
+//! with no screen; the model decides what needs the person
+//! ([`Model::providers_needing`]) and when the yard is asked.
 
 use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Stateful, Window, div,
-    prelude::*, px, relative, rems,
+    AnyElement, Context, Div, FontWeight, Rgba, SharedString, Stateful, Window, div, prelude::*,
+    px, relative, rems,
 };
 
 use super::Footplate;
-use super::chrome::row_shell;
-use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
+use super::agents::{Tone, band_shell};
+use super::metrics::ROW_LAMP;
 use super::rail::RailTip;
 use super::ui::{link_word, quiet_button, shorten, small_button};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
 use crate::model::{self, FlowView, Model, Need, ProviderStep, StepCard};
-use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
+use crate::theme::{Palette, TYPE_LABEL, TYPE_META, mix};
 
 /// What a group's or a crew member's model says where it names none: the
 /// harness's own default applies.
-const DEFAULT_MODEL: &str = "harness default";
+pub(crate) const DEFAULT_MODEL: &str = "harness default";
 
 /// The one quiet line while the yard is asked, over what was read or alone.
-const ASKING: &str = "asking the yard";
+pub(crate) const ASKING: &str = "asking the yard";
 
 /// What a provider's block says where the source could not read its usage:
 /// the source's own words stand behind the pointer.
 const USAGE_NOT_READ: &str = "usage not read";
-
-/// What the Provider column says of a use that names no provider.
-const NO_PROVIDER: &str = "\u{2014}";
 
 /// What a provider's usage says where the yard has its answers and none
 /// tells of a window: the source read it, and the provider knows of no limit.
@@ -92,31 +84,6 @@ const MENU_ITEM: f32 = 32.;
 /// `Remove Codex sign-in` where the kind is named, at the label size.
 const MENU_WIDTH: f32 = 11.;
 
-/// What the state cell of a paused group's row says: the person set its
-/// limit to 0, so it claims no bead.
-const PAUSED_STATE: &str = "paused \u{b7} limit 0";
-
-/// The assignments' columns, in rems: fixed, so that the cells of every row
-/// stand under the head's. The model takes what is left of the table, which
-/// is [`TABLE_MIN`] at the least: in a pane narrower than that, as the
-/// window's floor leaves beside the list, the table scrolls sideways and no
-/// column is crushed. The name's holds a group's name of [`NAME_CHARS`] at
-/// the body size (`yardr-design-visual-designers`, 29), at about 7.5 pixels
-/// a char as DejaVu Sans draws them, the widest face the window meets.
-/// The name's cell holds the row's lamp before the name, too. The state's
-/// is the last, where a paused group says so (`paused · limit 0` at the
-/// meta size).
-pub(crate) const NAME_WIDTH: f32 = 15.;
-pub(crate) const PROVIDER_WIDTH: f32 = 5.;
-pub(crate) const HARNESS_WIDTH: f32 = 5.5;
-const STATE_WIDTH: f32 = 6.5;
-const TABLE_MIN: f32 = 42.5;
-
-/// How many chars of a name its cell shows before an ellipsis
-/// (`ui::shorten`): the cell never wraps, and the whole name is in its
-/// tooltip.
-const NAME_CHARS: usize = 29;
-
 /// The providers table's two fixed columns, in rems: the provider's (its
 /// name and plan, and the cause under them, which wraps) and the harness's
 /// (a chip with its counts, and the models under it, which wrap). The usage
@@ -153,75 +120,14 @@ const WINDOW_LABEL_NARROW_CHARS: usize = 12;
 const WINDOW_BAR_HEIGHT: f32 = 4.;
 
 /// The pane's head, in pixels: as high as the list column's head beside it.
-const PANE_HEAD: f32 = 44.;
+pub(crate) const PANE_HEAD: f32 = 44.;
 
 /// The head's pills and a harness's chip, in pixels.
 const PILL_HEIGHT: f32 = 22.;
 const CHIP_HEIGHT: f32 = 20.;
 
 /// The gap between a row's lamp and its text, in pixels.
-const LAMP_GAP: f32 = 9.;
-
-/// The view's two entries: what is available and what is assigned. Which one
-/// shows is the window's, kept while it runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ProvidersEntry {
-    /// What is available: what needs the person, each provider a group or
-    /// crew member burns with the kinds that reach it, and the kinds not in
-    /// use.
-    #[default]
-    Providers,
-    /// What is assigned: the groups and crew members that run a harness
-    /// kind, each with its provider, harness and model.
-    Assignments,
-}
-
-impl ProvidersEntry {
-    /// The entries in the order the list has them.
-    pub const ALL: [ProvidersEntry; 2] = [ProvidersEntry::Providers, ProvidersEntry::Assignments];
-
-    /// The entry's name, as its row and its pane's head say it.
-    pub fn name(self) -> &'static str {
-        match self {
-            ProvidersEntry::Providers => "Providers",
-            ProvidersEntry::Assignments => "Assignments",
-        }
-    }
-
-    /// The entry a step goes to: with two, the other, whichever way it goes
-    /// round the ends.
-    pub fn other(self) -> ProvidersEntry {
-        match self {
-            ProvidersEntry::Providers => ProvidersEntry::Assignments,
-            ProvidersEntry::Assignments => ProvidersEntry::Providers,
-        }
-    }
-}
-
-/// What the item says under the pointer: its name, and how many kinds need
-/// the person where any do; where the yard is away, that, as the modes'
-/// tiles say it.
-pub(crate) fn tip(live: bool, needing: usize) -> String {
-    match (live, needing) {
-        (false, _) => "the yard is away".to_string(),
-        (true, 0) => "Providers".to_string(),
-        (true, 1) => "Providers: 1 needs you".to_string(),
-        (true, n) => format!("Providers: {n} need you"),
-    }
-}
-
-/// Whether the pane's quiet line says the yard is asked: while a read is
-/// out, and before any read where no notice says why there are no rows.
-pub(crate) fn asking(out: bool, read: bool, notice: bool) -> bool {
-    out || (!read && !notice)
-}
-
-/// Whether the item carries its dot: a kind needs the person and the yard
-/// can be asked. What was read of a yard that is away says nothing of it.
-/// The view's "Providers" entry carries the same dot, for the same reason.
-pub(crate) fn marked(live: bool, needing: usize) -> bool {
-    live && needing > 0
-}
+pub(crate) const LAMP_GAP: f32 = 9.;
 
 /// A kind's name for people: the harness's label, its kind where the yard
 /// sent none.
@@ -503,58 +409,39 @@ pub(crate) fn names_kind(block: &Block<'_>, kind: &ProviderKind, blocks: &[Block
             > 1
 }
 
-/// One group or crew member that runs a kind: a row of the assignments.
+/// One crew member that runs a kind: a band of the Agent groups entry's Crew
+/// section.
 pub(crate) struct Use<'a> {
     pub kind: &'a ProviderKind,
     pub name: &'a str,
-    /// The provider it burns, as the yard names it (`claude`): the use's
-    /// own, not the kind's, since a harness may reach several. Empty where
-    /// the yard names none.
-    pub provider: &'a str,
     /// Empty where the harness's own default applies.
     pub model: &'a str,
 }
 
-impl<'a> Use<'a> {
-    fn of(kind: &'a ProviderKind, used: &'a ProviderUse) -> Use<'a> {
-        Use {
-            kind,
-            name: &used.name,
-            provider: &used.provider,
-            model: &used.model,
-        }
-    }
-
-    /// The model as the row says it.
+impl Use<'_> {
+    /// The model as the band says it.
     pub fn model_words(&self) -> &str {
         match self.model.is_empty() {
             true => DEFAULT_MODEL,
             false => self.model,
         }
     }
-
-    /// The provider as the row says it: by its maker where the yard's table
-    /// has one for the word, and none where the use names none. Never the
-    /// kind's maker, which is who provides the harness, not what a use of
-    /// it burns.
-    pub fn provider_words(&self, providers: &'a Providers) -> Option<&'a str> {
-        (!self.provider.is_empty()).then(|| provider_label(providers, self.provider))
-    }
 }
 
-/// The assignments of one read, in two parts: every group, the kinds in the
-/// yard's order and each kind's groups in theirs, then every crew member the
-/// same way.
-pub(crate) fn assignments(providers: &Providers) -> (Vec<Use<'_>>, Vec<Use<'_>>) {
-    let groups = providers
+/// Every crew member that runs a harness kind, the kinds in the yard's order
+/// and each kind's members in theirs.
+pub(crate) fn crew(providers: &Providers) -> Vec<Use<'_>> {
+    providers
         .kinds
         .iter()
-        .flat_map(|kind| kind.groups.iter().map(|used| Use::of(kind, used)));
-    let crew = providers
-        .kinds
-        .iter()
-        .flat_map(|kind| kind.crew.iter().map(|used| Use::of(kind, used)));
-    (groups.collect(), crew.collect())
+        .flat_map(|kind| {
+            kind.crew.iter().map(move |used| Use {
+                kind,
+                name: &used.name,
+                model: &used.model,
+            })
+        })
+        .collect()
 }
 
 /// The models a kind's agent lists, joined by a middle dot, which stand
@@ -809,7 +696,7 @@ pub(crate) fn unread_by_sources(status: &ProviderStatus, kind: &ProviderKind) ->
 /// where it is today's, and after the day where it is not, in the words
 /// Decide's history heads a day with (`Yesterday 09:30`, `4 Dec 01:27`).
 /// Nothing for a time that cannot be read.
-fn when<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+pub(crate) fn when<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
 where
     Tz::Offset: Display,
 {
@@ -1016,7 +903,7 @@ fn need_key(need: &Need) -> String {
 
 /// A line of small words in the faint colour, as the quiet lines of the
 /// pane and the words under a provider's name are.
-fn meta_line(words: String, palette: Palette) -> Div {
+pub(crate) fn meta_line(words: String, palette: Palette) -> Div {
     div()
         .text_size(rems(TYPE_META))
         .text_color(palette.faint)
@@ -1025,7 +912,7 @@ fn meta_line(words: String, palette: Palette) -> Div {
 
 /// A quiet line, as the view says what it has no rows for: small and in the
 /// faint colour, with no red.
-fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
+pub(crate) fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
     meta_line(words, palette).debug_selector(move || selector.to_string())
 }
 
@@ -1033,21 +920,21 @@ fn quiet(selector: &'static str, words: String, palette: Palette) -> Div {
 /// card's raised ground, as Build's picked stage mixes the accent over the
 /// window's. The palette has no token for it, and a mix needs no value of
 /// its own in either look.
-fn tint(palette: Palette) -> Rgba {
+pub(crate) fn tint(palette: Palette) -> Rgba {
     mix(palette.accent, 0.10, palette.raised)
 }
 
 /// The edge of what is drawn in the accent's outline (the "need you" pill, a
 /// chip of a kind that needs the person): the accent short of its full
 /// strength over the raised ground, so that it is an edge and not a fill.
-fn tint_edge(palette: Palette) -> Rgba {
+pub(crate) fn tint_edge(palette: Palette) -> Rgba {
     mix(palette.accent, 0.45, palette.raised)
 }
 
 /// A row's state lamp: green where nothing on the row needs the person, the
 /// accent where something does, and hollow where it is paused, the person's
 /// own doing.
-fn lamp(state: Lamp, palette: Palette) -> Div {
+pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
     let dot = div().flex_none().size(px(ROW_LAMP)).rounded_full();
     match state {
         Lamp::Ok => dot.bg(palette.ok),
@@ -1060,7 +947,7 @@ fn lamp(state: Lamp, palette: Palette) -> Div {
 /// What a row's lamp says. A step's lamp is green where the step is done,
 /// in the accent's outline where it is the row's next, and hollow otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Lamp {
+pub(crate) enum Lamp {
     Ok,
     Needs,
     Paused,
@@ -1071,7 +958,13 @@ enum Lamp {
 /// A pill of the pane's head: a count in a rounded outline, quiet; with the
 /// green lamp before it for what is in use, or in the accent for what needs
 /// the person.
-fn pill(selector: &'static str, words: String, green: bool, needs: bool, palette: Palette) -> Div {
+pub(crate) fn pill(
+    selector: &'static str,
+    words: String,
+    green: bool,
+    needs: bool,
+    palette: Palette,
+) -> Div {
     div()
         .debug_selector(move || selector.to_string())
         .flex_none()
@@ -1100,7 +993,7 @@ fn pill(selector: &'static str, words: String, green: bool, needs: bool, palette
 }
 
 /// A count of things as a pill says it: `1 group`, `2 groups`.
-fn counted(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
     match n {
         1 => format!("1 {one}"),
         n => format!("{n} {many}"),
@@ -1131,59 +1024,6 @@ fn chip(selector: String, words: String, needs: bool, palette: Palette) -> Div {
         })
         .whitespace_nowrap()
         .child(words)
-}
-
-/// A card of the pane: the raised ground in a hairline, its head a bold
-/// name and a quiet subtitle after a middle dot, with what stands at the
-/// head's right; the rows under it.
-fn card(
-    selector: String,
-    name: &'static str,
-    subtitle: &'static str,
-    right: Option<Div>,
-    palette: Palette,
-) -> Div {
-    let head = div()
-        .debug_selector({
-            let selector = format!("{selector} head");
-            move || selector.clone()
-        })
-        .flex()
-        .items_baseline()
-        .gap(px(6.))
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(palette.line)
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .child(
-            div()
-                .flex_none()
-                .text_size(rems(TYPE_LABEL))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(name),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_size(rems(TYPE_BODY))
-                .text_color(palette.faint)
-                .child(format!("\u{b7} {subtitle}")),
-        )
-        .children(right.map(|right| div().flex_1().flex().justify_end().child(right)));
-    div()
-        .debug_selector(move || selector.clone())
-        .flex_none()
-        .flex()
-        .flex_col()
-        .bg(palette.raised)
-        .border_1()
-        .border_color(palette.line)
-        .rounded(px(RADIUS_CARD))
-        .overflow_hidden()
-        .child(head)
 }
 
 /// One usage window as a line of the usage column: its label, a bar of how
@@ -2091,213 +1931,24 @@ fn harness_cell(row: &Ledger<'_>, palette: Palette) -> Div {
     column
 }
 
-/// A row of the providers card, tinted with the accent's bar at its left
-/// edge where it needs the person, and parted from the next by a hairline.
-fn ledger_shell(row: &Ledger<'_>, last: bool, palette: Palette) -> Div {
+/// A provider's band: the raised ground in a hairline, tinted with the
+/// accent's bar at its left edge where it needs the person.
+fn ledger_shell(row: &Ledger<'_>, palette: Palette) -> Div {
     let selector = match (row.block, row.needs.first()) {
         (None, Some(need)) => format!("providers need {}", need_key(need)),
         _ => format!("providers block {}", row.head),
     };
-    let needs = !row.needs.is_empty();
-    div()
-        .debug_selector(move || selector.clone())
-        .relative()
-        .px_4()
-        .py(px(11.))
-        .when(!last, |el| el.border_b_1().border_color(palette.line))
-        .when(needs, |el| {
-            el.bg(tint(palette)).child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(px(2.))
-                    .bg(palette.accent),
-            )
-        })
-}
-
-/// One part of the assignments: a card with its head and subtitle, then a
-/// table of its rows under the columns' names, each with its lamp and, at
-/// its end, its state where it is paused. The table keeps [`TABLE_MIN`] and
-/// scrolls sideways in a pane narrower than that.
-fn assigned_part(
-    part: (&'static str, &'static str, &'static str),
-    rows: Vec<Use<'_>>,
-    providers: &Providers,
-    paused: &[&str],
-    mono: Option<&SharedString>,
-    palette: Palette,
-) -> Div {
-    let (words, key, subtitle) = part;
-    // A cell of a fixed width, so that the columns line up down the rows
-    // and under the head's words.
-    let cell = |width: f32| div().flex_none().w(rems(width));
-    let head = div()
-        .debug_selector(move || format!("providers assignments head {key}"))
-        .flex()
-        .items_baseline()
-        .gap_2()
-        .px_4()
-        .py_2()
-        .border_b_1()
-        .border_color(palette.line)
-        .text_size(rems(TYPE_META))
-        .text_color(palette.faint)
-        .child(cell(NAME_WIDTH).child("Name"))
-        .child(cell(PROVIDER_WIDTH).child("Provider"))
-        .child(cell(HARNESS_WIDTH).child("Harness"))
-        .child(div().flex_1().min_w_0().child("Model"))
-        .child(cell(STATE_WIDTH));
-    let mut table = div().flex().flex_col().child(head);
-    let count = rows.len();
-    for (n, used) in rows.into_iter().enumerate() {
-        let selector = format!("providers assignment {} {}", used.kind.kind, used.name);
-        let model_selector = format!("{selector} model");
-        let name_selector = format!("{selector} name");
-        let state_selector = format!("{selector} state");
-        // A crew member is never paused: the status lists groups.
-        let stopped = key == "groups" && paused.contains(&used.name);
-        let ink = match stopped {
-            true => palette.faint,
-            false => palette.text,
-        };
-        let default = used.model.is_empty();
-        let mut model_words = div()
-            .debug_selector(move || model_selector.clone())
-            .child(used.model_words().to_string());
-        // A model is typed as the yard's config has it: the code role, in
-        // the ink. The harness's default is words, in the meta, quiet.
-        model_words = match (default, mono) {
-            (true, _) => model_words
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint),
-            (false, Some(mono)) => model_words
-                .text_size(rems(TYPE_CODE))
-                .text_color(ink)
-                .font_family(mono.clone()),
-            (false, None) => model_words.text_size(rems(TYPE_CODE)).text_color(ink),
-        };
-        // The provider as its maker, quiet, or a dash where the use names
-        // none.
-        let provider = cell(PROVIDER_WIDTH)
-            .text_size(rems(TYPE_BODY))
-            .text_color(palette.faint)
-            .child(
-                used.provider_words(providers)
-                    .unwrap_or(NO_PROVIDER)
-                    .to_string(),
-            );
-        // The name never wraps: past what the cell holds it ends in an
-        // ellipsis, and the whole name is under the pointer.
-        let whole = used.name.to_string();
-        let state = match stopped {
-            true => Lamp::Paused,
-            false => Lamp::Ok,
-        };
-        let name = cell(NAME_WIDTH)
-            .id(SharedString::from(name_selector.clone()))
-            .debug_selector(move || name_selector.clone())
-            .flex()
-            .items_center()
-            .gap(px(LAMP_GAP))
-            .text_size(rems(TYPE_BODY))
-            .text_color(ink)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .child(lamp(state, palette))
-            .child(div().min_w_0().child(shorten(used.name, NAME_CHARS)))
-            .tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into());
-        table = table.child(
-            div()
-                .debug_selector(move || selector.clone())
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_4()
-                .py(px(6.))
-                .when(n + 1 < count, |el| {
-                    el.border_b_1().border_color(palette.line)
-                })
-                .child(name)
-                .child(provider)
-                .child(
-                    cell(HARNESS_WIDTH)
-                        .text_size(rems(TYPE_BODY))
-                        .text_color(ink)
-                        .child(label(used.kind).to_string()),
-                )
-                .child(model_words.flex_1().min_w_0())
-                .child(
-                    cell(STATE_WIDTH)
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .whitespace_nowrap()
-                        .when(stopped, |el| {
-                            el.debug_selector(move || state_selector.clone())
-                                .child(PAUSED_STATE)
-                        }),
-                ),
-        );
-    }
-    card(
-        format!("providers assignments {key}"),
-        words,
-        subtitle,
-        None,
+    band_shell(
+        selector,
+        match row.needs.is_empty() {
+            true => Tone::Plain,
+            false => Tone::Needs,
+        },
         palette,
-    )
-    .child(
-        div()
-            .id(SharedString::from(format!("providers table {key}")))
-            .flex()
-            .flex_none()
-            .overflow_x_scroll()
-            .child(table.flex_1().min_w(rems(TABLE_MIN))),
     )
 }
 
 impl Footplate {
-    /// Whether the Providers view stands where the conversation is: it was
-    /// opened, and the yard answers and offers it. It is one live yard's: a
-    /// yard that is away shows none (and it is shut when another is shown),
-    /// and neither does a window that is not the operator's.
-    pub(crate) fn providers_shown(&self) -> bool {
-        self.providers_open
-            && self.down.is_none()
-            && self.model.as_ref().is_some_and(Model::providers_offered)
-    }
-
-    /// Shows the Providers view where the conversation is, or what was open
-    /// again, as a press on its item does. Opening it asks the yard, which
-    /// shows what it last read meanwhile; one sheet stands at a time, so the
-    /// settings shut. While it shows the window holds the keys, and esc
-    /// goes back.
-    pub(crate) fn toggle_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.shut_menu();
-        let opening = !self.providers_shown();
-        if opening
-            && (self.down.is_some() || !self.model.as_ref().is_some_and(Model::providers_offered))
-        {
-            return;
-        }
-        self.providers_open = opening;
-        // One sheet stands at a time.
-        self.settings_open = false;
-        self.sheet_changed(cx);
-        if opening {
-            self.change(cx, Model::ask_providers);
-        }
-        let conversation = self.model.as_ref().and_then(|m| m.selected_conversation());
-        let focus = match conversation {
-            Some(_) if !self.sheet_open() => self.line.focus_handle(cx),
-            _ => self.focus.clone(),
-        };
-        window.focus(&focus);
-        cx.notify();
-    }
-
     /// The menu of the row `key` stands open under it, or shuts again: one
     /// at a time, as the yard card's does.
     pub(crate) fn toggle_providers_menu(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -2306,291 +1957,6 @@ impl Footplate {
             false => self.providers_menu = Some(key.to_string()),
         }
         cx.notify();
-    }
-
-    /// The rail's Providers, above Feedback or the gear, where the yard
-    /// serves the call to an operator's window: its word alone, in the
-    /// size of the labels under the other tiles, as Feedback's is, and
-    /// for the same reason: a tile with a glyph would not leave the foot
-    /// room at the window's least height. Its one mark is a small dot in
-    /// the accent at the tile's top right, where a kind needs the person;
-    /// else the word is as quiet as the gear's. It stands dimmed and inert
-    /// while the yard is away, as the modes do, and with no dot: what it
-    /// last read says nothing of a yard that cannot be asked.
-    pub(crate) fn providers_tile(
-        &self,
-        needing: usize,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let live = self.down.is_none();
-        let words = tip(live, needing);
-        let color = match live {
-            true => palette.faint,
-            false => palette.disabled,
-        };
-        div()
-            .id("providers")
-            .debug_selector(|| "providers tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .when(self.providers_shown(), |el| el.bg(palette.open))
-            .when(live, |el| {
-                el.cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_providers(window, cx)))
-            })
-            .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
-            .child(
-                div()
-                    .debug_selector(|| "providers tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(color)
-                    .child("Providers"),
-            )
-            // The mark: the mode badges' accent, with no count. It stands
-            // clear of the word's last letter, in the tile's corner.
-            .children(marked(live, needing).then(|| {
-                div()
-                    .debug_selector(|| "providers tile dot".to_string())
-                    .absolute()
-                    .top(px(2.))
-                    .right(px(2.))
-                    .size(px(RAIL_DOT))
-                    .rounded_full()
-                    .bg(palette.accent)
-            }))
-    }
-
-    /// The view's list: its two entries in the list column's rows, the
-    /// chosen one filled as the open row of a mode's list is, a press on
-    /// one showing it. "Providers" carries the rail item's dot at its right
-    /// end where a kind needs the person; "Assignments" has none.
-    ///
-    /// The rows stand in a scroll of their own and not in the modes' list
-    /// body: that one tracks the handle which keeps where the modes' lists
-    /// stood, and a list of two rows would take that to the top, so the
-    /// list of the mode under the view would stand there when it is shut.
-    pub(crate) fn providers_list(
-        &self,
-        model: &Model,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let live = self.down.is_none();
-        let now = chrono::Utc::now();
-        let dot = marked(live, model.providers_needing(&now).len());
-        let entries = ProvidersEntry::ALL.map(|entry| {
-            let id = format!("providers entry {}", entry.name().to_lowercase());
-            row_shell(id, self.providers_entry == entry, palette)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.providers_entry = entry;
-                    // A menu stands under its row: it stays with the entry.
-                    this.providers_menu = None;
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(rems(TYPE_LABEL))
-                        .child(entry.name()),
-                )
-                .when(entry == ProvidersEntry::Providers && dot, |el| {
-                    el.child(
-                        div()
-                            .debug_selector(|| "providers entry dot".to_string())
-                            .flex_none()
-                            .size(px(RAIL_DOT))
-                            .rounded_full()
-                            .bg(palette.accent),
-                    )
-                })
-        });
-        div()
-            .id("providers rows")
-            .debug_selector(|| "providers rows".to_string())
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .py_1()
-            .children(entries)
-    }
-
-    /// The chosen entry's pane, beside the list column and to the window's
-    /// right edge, as a mode's pane stands beside its list (Decide's
-    /// Grants): a head with the entry's name and its counts as pills at the
-    /// right, then what the yard last read of its providers as the entry
-    /// shows it, as one column that scrolls. It starts at the window's top
-    /// as a mode's pane does, its head in the title bar's strip: the column
-    /// beside it has the band that keeps the traffic lights clear. It has no
-    /// way back of its own: esc, the rail's item, the gear, a mode or a row
-    /// shut the view; and no foot. `pane` is its width in pixels and `rem`
-    /// the window's rem, which choose the providers' table or, where the
-    /// table has no room, as at the window's floor, a stack for each.
-    pub(crate) fn talk_providers(
-        &self,
-        model: &Model,
-        pane: f32,
-        rem: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let now = chrono::Local::now();
-        let needing = model.providers_needing(&now.with_timezone(&Utc));
-        let providers = model.providers();
-        let status = model.provider_status();
-        let paused: Vec<&str> = status
-            .iter()
-            .flat_map(|status| &status.paused)
-            .map(|paused| paused.group.as_str())
-            .collect();
-        // The head's counts: on "Providers" those in use, those that need the
-        // person and the groups paused; on "Assignments" the groups working
-        // and those paused. A count of nothing is not drawn, but for the
-        // first, which says what the pane is of.
-        let narrow = !ledger_fits(pane, rem);
-        let mut pills = Vec::new();
-        match self.providers_entry {
-            ProvidersEntry::Providers => {
-                if let Some(providers) = providers {
-                    pills.push(pill(
-                        "providers pill in use",
-                        format!("{} in use", blocks(providers).len()),
-                        true,
-                        false,
-                        palette,
-                    ));
-                }
-                if !needing.is_empty() {
-                    pills.push(pill(
-                        "providers pill needs",
-                        format!("{} need you", needing.len()),
-                        false,
-                        true,
-                        palette,
-                    ));
-                }
-            }
-            ProvidersEntry::Assignments => {
-                if let Some(providers) = providers {
-                    let (groups, _) = assignments(providers);
-                    let working = groups
-                        .iter()
-                        .filter(|used| !paused.contains(&used.name))
-                        .count();
-                    // The narrow pane's head has room for the count alone.
-                    let words = match narrow {
-                        true => format!("{working} working"),
-                        false => format!("{} working", counted(working, "group", "groups")),
-                    };
-                    pills.push(pill("providers pill working", words, true, false, palette));
-                }
-            }
-        }
-        // The narrow pane's head has no room for a third pill on
-        // "Providers", and the paused groups are the other entry's to show.
-        let crowded = narrow && self.providers_entry == ProvidersEntry::Providers;
-        if !paused.is_empty() && !crowded {
-            pills.push(pill(
-                "providers pill paused",
-                format!("{} paused", paused.len()),
-                false,
-                false,
-                palette,
-            ));
-        }
-        let head = div()
-            .h(px(PANE_HEAD))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .when(narrow, |el| el.px(px(14.)))
-            .when(!narrow, |el| el.px_6())
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .debug_selector(|| "providers head".to_string())
-                    .flex_none()
-                    .text_size(rems(TYPE_TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.providers_entry.name()),
-            )
-            .child(div().flex_1())
-            .children(pills);
-        // Each entry's body has an id of its own, so that a scroll in one is
-        // not carried to the other.
-        let mut body = div()
-            .id(("providers pane", self.providers_entry as usize))
-            .debug_selector(|| "providers pane".to_string())
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .overflow_y_scroll()
-            .when(narrow, |el| el.px(px(14.)).py_4())
-            .when(!narrow, |el| el.px_6().py_5())
-            .flex()
-            .flex_col()
-            .gap_4();
-        // The quiet line, over what was read or alone before any read; and
-        // a read that failed says so over what it left, in the Line
-        // window's way: plain words, no red.
-        if asking(
-            model.providers_asking(),
-            providers.is_some(),
-            model.providers_notice().is_some(),
-        ) {
-            body = body.child(quiet("providers asking", ASKING.to_string(), palette));
-        }
-        if let Some(notice) = model.providers_notice() {
-            body = body.child(quiet("providers notice", notice.to_string(), palette));
-        }
-        if let Some(notice) = model.provider_status_notice() {
-            body = body.child(quiet(
-                "providers status notice",
-                notice.to_string(),
-                palette,
-            ));
-        }
-        // What the status says needs the person stands before the yard has
-        // answered `Providers`, which runs its agents and takes its time:
-        // the rail's dot says so already.
-        body = match (self.providers_entry, providers) {
-            (ProvidersEntry::Providers, providers) => providers_available(
-                body,
-                model,
-                &needing,
-                providers,
-                status,
-                narrow,
-                self.providers_menu.as_deref(),
-                palette,
-                cx,
-            ),
-            (ProvidersEntry::Assignments, Some(providers)) => {
-                providers_assigned(body, providers, &paused, palette, cx)
-            }
-            (ProvidersEntry::Assignments, None) => body,
-        };
-        div()
-            .debug_selector(|| "providers content".to_string())
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .children(self.reconnect_strip(palette))
-            .child(head)
-            .child(body)
     }
 
     /// A row's "Build →": Build opens on the flow a bead was last opened
@@ -2617,7 +1983,7 @@ impl Footplate {
 /// card is a stack for each row instead of a table. `open` is the key of the
 /// row whose "…" menu stands open under it, if one does.
 #[allow(clippy::too_many_arguments)]
-fn providers_available(
+pub(crate) fn providers_available(
     body: Stateful<Div>,
     model: &Model,
     needing: &[Need<'_>],
@@ -2750,57 +2116,50 @@ fn providers_available(
     }
     let mut body = body;
     if !narrow && providers.is_some() {
-        body = body.child(quiet("providers explain", EXPLAIN.to_string(), palette));
+        // What the pane is, and how to read a window's bar, which stands at
+        // the line's end where a row in use has a bar to read.
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .child(quiet("providers explain", EXPLAIN.to_string(), palette).min_w_0())
+                .children((!rows.is_empty()).then(|| bar_key(palette))),
+        );
     }
-    if !rows.is_empty() || !offers.is_empty() {
-        let count = rows.len();
-        let mut table = match narrow {
-            true => card(
-                "providers card".to_string(),
-                "Providers",
-                "what the yard burns",
-                None,
-                palette,
-            ),
-            false => card(
-                "providers card".to_string(),
-                "Providers",
-                "where the models and the bill live",
-                // The key reads the bars of the rows in use: with none, no
-                // bar stands to read.
-                (!rows.is_empty()).then(|| bar_key(palette)),
-                palette,
-            ),
+    // A cell of the bands' fixed columns: the provider's and the harness's,
+    // with the usage between them taking the rest.
+    let column = |width: f32| div().flex_none().w(rems(width));
+    // The names of the columns stand over the first bands, which begin a
+    // band's edge and padding in: the middle column holds the usage windows
+    // of the bands in use, and the steps of the bands under "Not in use".
+    let columns_head = || {
+        let middle = match (rows.is_empty(), offers.is_empty()) {
+            (false, true) => "Usage windows",
+            (false, false) => "Usage windows \u{b7} or steps to in use",
+            (true, _) => "Steps to in use",
         };
-        // A cell of the table's fixed columns: the provider's and the
-        // harness's, with the usage between them taking the rest.
-        let column = |width: f32| div().flex_none().w(rems(width));
+        div()
+            .debug_selector(|| "providers columns".to_string())
+            .flex()
+            .gap_4()
+            .px(px(13.))
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(column(LEDGER_PROVIDER).child("Provider"))
+            .child(div().flex_1().min_w_0().child(middle))
+            .child(column(LEDGER_HARNESS).child("Harness \u{b7} models it lists"))
+    };
+    if !rows.is_empty() {
+        // What stands inside a band's edge, over the whole of its width.
+        let face = || div().px_3().py(px(11.)).flex().flex_col();
+        let mut table = div().flex_none().flex().flex_col().gap(px(6.));
         if !narrow {
-            // The middle column holds the usage windows of the rows in use,
-            // and the steps of the rows under "Not in use".
-            let middle = match (rows.is_empty(), offers.is_empty()) {
-                (false, true) => "Usage windows",
-                (false, false) => "Usage windows \u{b7} or steps to in use",
-                (true, _) => "Steps to in use",
-            };
-            table = table.child(
-                div()
-                    .debug_selector(|| "providers columns".to_string())
-                    .flex()
-                    .gap_4()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(palette.line)
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .child(column(LEDGER_PROVIDER).child("Provider"))
-                    .child(div().flex_1().min_w_0().child(middle))
-                    .child(column(LEDGER_HARNESS).child("Harness \u{b7} models it lists")),
-            );
+            table = table.child(columns_head());
         }
-        for (n, row) in rows.iter().enumerate() {
-            let shell = ledger_shell(row, n + 1 == count && offers.is_empty(), palette);
+        for row in &rows {
+            let shell = ledger_shell(row, palette);
             let extras = extras_drawn(&row.extras, out, palette, cx);
             let cell = provider_cell(row, narrow, known, &now, extras, palette);
             // The row's "…", and its menu under the columns where it is open.
@@ -2814,19 +2173,19 @@ fn providers_available(
             );
             let panel = opened.map(|menu| menu_panel(menu, out, palette, cx));
             table = table.child(match narrow {
-                false => shell
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap_4()
-                            .child(column(LEDGER_PROVIDER).child(cell))
-                            .child(usage_cell(row, true, &now, palette).flex_1())
-                            .child(harness_column(harness_cell(row, palette), button)),
-                    )
-                    .children(panel.map(|panel| panel.mt_2())),
+                false => shell.child(
+                    face()
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap_4()
+                                .child(column(LEDGER_PROVIDER).child(cell))
+                                .child(usage_cell(row, true, &now, palette).flex_1())
+                                .child(harness_column(harness_cell(row, palette), button)),
+                        )
+                        .children(panel.map(|panel| panel.mt_2())),
+                ),
                 // The narrow pane: the name and the cause, with the "…" at
                 // the line's end, then the windows with no reset, then each
                 // kind's chip with how many models it lists in place of the
@@ -2841,58 +2200,48 @@ fn providers_available(
                             }),
                         )
                     });
-                    shell
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(first_line(cell, button))
-                        .child(usage.ml(indent))
-                        .children(kinds.map(|kinds| kinds.ml(indent)))
-                        .children(panel)
+                    shell.child(
+                        face()
+                            .gap_2()
+                            .child(first_line(cell, button))
+                            .child(usage.ml(indent))
+                            .children(kinds.map(|kinds| kinds.ml(indent)))
+                            .children(panel),
+                    )
                 }
             });
         }
-        if !offers.is_empty() {
-            // The divider: where the rows in use end and the kinds the yard
-            // can bring in start, on the window's ground.
-            table = table.child(
-                div()
-                    .debug_selector(|| "providers not in use".to_string())
-                    .px_4()
-                    .py(px(6.))
-                    .bg(palette.ground)
-                    .when(count > 0, |el| el.border_t_1())
-                    .border_b_1()
-                    .border_color(palette.line)
-                    .text_size(rems(TYPE_META))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.faint)
-                    .child(NOT_IN_USE),
-            );
+        body = body.child(table);
+    }
+    if !offers.is_empty() {
+        // The divider: where the bands in use end and the kinds the yard can
+        // bring in start, as a heading over bands of their own.
+        body = body.child(
+            div()
+                .debug_selector(|| "providers not in use".to_string())
+                .px(px(2.))
+                .text_size(rems(TYPE_META))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.faint)
+                .child(NOT_IN_USE),
+        );
+        let face = || div().px_3().py(px(9.)).flex().flex_col();
+        let mut table = div().flex_none().flex().flex_col().gap(px(6.));
+        // Where no band is in use the names stand over these.
+        if rows.is_empty() && !narrow {
+            table = table.child(columns_head());
         }
-        let offered = offers.len();
-        for (n, offer) in offers.iter().enumerate() {
+        for offer in &offers {
             let word = offer.kind.kind.clone();
             let needs = !offer.needs.is_empty();
-            let shell = div()
-                .debug_selector(move || format!("providers offer {word}"))
-                .relative()
-                .px_4()
-                .py(px(9.))
-                .when(n + 1 < offered, |el| {
-                    el.border_b_1().border_color(palette.line)
-                })
-                .when(needs, |el| {
-                    el.bg(tint(palette)).child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .w(px(2.))
-                            .bg(palette.accent),
-                    )
-                });
+            let shell = band_shell(
+                format!("providers offer {word}"),
+                match needs {
+                    true => Tone::Needs,
+                    false => Tone::Spare,
+                },
+                palette,
+            );
             let cell = offer_cell(offer, known, &now, palette);
             let steps = offer_steps(offer, out, palette, cx);
             let harness = offer_harness(offer, palette);
@@ -2906,29 +2255,29 @@ fn providers_available(
             );
             let panel = opened.map(|menu| menu_panel(menu, out, palette, cx));
             table = table.child(match narrow {
-                false => shell
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_4()
-                            .child(column(LEDGER_PROVIDER).child(cell))
-                            .child(steps.flex_1())
-                            .child(harness_column(harness, button)),
-                    )
-                    .children(panel.map(|panel| panel.mt_2())),
+                false => shell.child(
+                    face()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_4()
+                                .child(column(LEDGER_PROVIDER).child(cell))
+                                .child(steps.flex_1())
+                                .child(harness_column(harness, button)),
+                        )
+                        .children(panel.map(|panel| panel.mt_2())),
+                ),
                 true => {
                     let indent = px(ROW_LAMP + LAMP_GAP);
-                    shell
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(first_line(cell, button))
-                        .child(steps.ml(indent))
-                        .child(harness.ml(indent))
-                        .children(panel)
+                    shell.child(
+                        face()
+                            .gap_2()
+                            .child(first_line(cell, button))
+                            .child(steps.ml(indent))
+                            .child(harness.ml(indent))
+                            .children(panel),
+                    )
                 }
             });
         }
@@ -2948,44 +2297,6 @@ fn providers_available(
         }
     }
     body
-}
-
-/// The "Assignments" entry from one read: a card of the groups that run a
-/// harness kind, then one of the crew members, each a table with the
-/// columns' names, a group the person paused quiet with its state at the
-/// row's end, and a part with no rows left out. Where none runs one, one
-/// quiet line.
-fn providers_assigned(
-    body: Stateful<Div>,
-    providers: &Providers,
-    paused: &[&str],
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    let (groups, crew) = assignments(providers);
-    if groups.is_empty() && crew.is_empty() {
-        return body.child(quiet(
-            "providers assignments none",
-            "No group or crew member runs a harness kind".to_string(),
-            palette,
-        ));
-    }
-    let mono = select::mono(cx);
-    let parts = [
-        (
-            ("Groups", "groups", "a name, a provider, a harness, a model"),
-            groups,
-        ),
-        (("Crew", "crew", "the yard\u{2019}s named members"), crew),
-    ];
-    body.children(
-        parts
-            .into_iter()
-            .filter(|(_, rows)| !rows.is_empty())
-            .map(|(part, rows)| {
-                assigned_part(part, rows, providers, paused, mono.as_ref(), palette)
-            }),
-    )
 }
 
 #[cfg(test)]
@@ -3420,50 +2731,6 @@ mod tests {
         assert_eq!(model::step_marker("provider_step: nonsense"), None);
     }
 
-    /// The item's words under the pointer: its name alone, or how many
-    /// need the person, or that the yard is away; and its dot, which a yard
-    /// that is away has none of, whatever was read of it.
-    #[test]
-    fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
-        assert_eq!(tip(true, 0), "Providers");
-        assert_eq!(tip(true, 1), "Providers: 1 needs you");
-        assert_eq!(tip(true, 2), "Providers: 2 need you");
-        assert_eq!(tip(false, 2), "the yard is away");
-        assert!(!marked(true, 0));
-        assert!(marked(true, 1));
-        assert!(!marked(false, 1));
-    }
-
-    /// The pane's quiet line: while a read is out, over what was read or
-    /// alone before any read; not after a read has answered, nor where a
-    /// failed one has its words to say instead.
-    #[test]
-    fn the_pane_says_it_is_asking_while_a_read_is_out_and_before_any_read() {
-        assert!(asking(true, true, false), "a read out over the last read");
-        assert!(asking(true, false, false), "the first read, alone");
-        assert!(asking(false, false, false), "none read and none out");
-        assert!(!asking(false, true, false), "read and settled");
-        assert!(!asking(false, false, true), "a failure's words instead");
-        assert!(!asking(false, true, true), "a failure over the last read");
-    }
-
-    /// The view's two entries: "Providers" first, the one that is shown
-    /// before any is chosen, and a step from either goes to the other.
-    #[test]
-    fn the_view_has_two_entries_and_a_step_goes_to_the_other() {
-        assert_eq!(ProvidersEntry::default(), ProvidersEntry::Providers);
-        let names: Vec<&str> = ProvidersEntry::ALL.iter().map(|e| e.name()).collect();
-        assert_eq!(names, ["Providers", "Assignments"]);
-        assert_eq!(
-            ProvidersEntry::Providers.other(),
-            ProvidersEntry::Assignments
-        );
-        assert_eq!(
-            ProvidersEntry::Assignments.other(),
-            ProvidersEntry::Providers
-        );
-    }
-
     /// A provider word is shown by the maker the yard's table gives it, and
     /// as it comes where the table has none for it, or has it with no label,
     /// as a yard from before the table has none at all.
@@ -3585,15 +2852,12 @@ mod tests {
         assert_eq!(heads, ["Anthropic", "OpenAI", "opencode", "pi"]);
     }
 
-    /// The assignments are every group, the kinds in the yard's order and
-    /// each kind's groups in theirs, then every crew member the same way,
-    /// each with the provider it burns by its maker (none where it burns
-    /// none the yard names, and never the kind's maker) and the model it
-    /// asks for, the harness's default where it names none; and a kind in
-    /// use says what its agent lists, or why it lists none.
+    /// The crew members are every one that runs a kind, the kinds in the
+    /// yard's order and each kind's members in theirs, each with the model it
+    /// asks for, the harness's default where it names none; and a kind in use
+    /// says what its agent lists, or why it lists none.
     #[test]
-    fn the_assignments_are_every_group_then_every_crew_member_and_a_kind_says_what_its_agent_lists()
-    {
+    fn the_crew_is_every_member_that_runs_a_kind_and_a_kind_says_what_its_agent_lists() {
         let mut claude = kind("claude", "Claude Code", "Anthropic", true);
         claude.groups = vec![
             used("builders", "opus", "claude"),
@@ -3601,8 +2865,6 @@ mod tests {
         ];
         claude.crew = vec![used("yardmaster", "sonnet", "claude")];
         claude.models = vec!["fable".into(), "opus".into(), "sonnet".into()];
-        // A kind with a maker whose use names no provider: the maker is who
-        // provides the harness, not what the use burns.
         let mut codex = kind("codex", "Codex", "OpenAI", true);
         codex.groups = vec![used("workers", "", "")];
         let mut opencode = kind("opencode", "opencode", "", true);
@@ -3617,62 +2879,21 @@ mod tests {
             ],
             providers: vec![maker("claude", "Anthropic")],
         };
-        let (groups, crew) = assignments(&providers);
-        let rows = |listed: &[Use]| -> Vec<(String, String, String, Option<String>)> {
-            listed
-                .iter()
-                .map(|row| {
-                    (
-                        row.kind.kind.clone(),
-                        row.name.to_string(),
-                        row.model_words().to_string(),
-                        row.provider_words(&providers).map(str::to_string),
-                    )
-                })
-                .collect()
-        };
-        let row = |kind: &str, name: &str, model: &str, provider: Option<&str>| {
-            (
-                kind.to_string(),
-                name.to_string(),
-                model.to_string(),
-                provider.map(str::to_string),
-            )
-        };
+        let listed = crew(&providers);
+        let members: Vec<(&str, &str, &str)> = listed
+            .iter()
+            .map(|member| (member.kind.kind.as_str(), member.name, member.model_words()))
+            .collect();
+        // The groups are `Groups`' to say: only the crew stand here.
         assert_eq!(
-            rows(&groups),
+            members,
             [
-                row("claude", "builders", "opus", Some("Anthropic")),
-                row("claude", "keepers", "harness default", Some("Anthropic")),
-                row("codex", "workers", "harness default", None),
-                row(
-                    "opencode",
-                    "sonnet-reviewers",
-                    "anthropic/sonnet",
-                    Some("Anthropic")
-                ),
+                ("claude", "yardmaster", "sonnet"),
+                ("opencode", "signalman", "harness default"),
             ]
         );
-        assert_eq!(
-            rows(&crew),
-            [
-                row("claude", "yardmaster", "sonnet", Some("Anthropic")),
-                row("opencode", "signalman", "harness default", None),
-            ]
-        );
-        // A yard that runs nothing has no row in either part.
-        let none = Providers::default();
-        let (groups, crew) = assignments(&none);
-        assert!(groups.is_empty() && crew.is_empty());
-        // The word as it comes where the yard's table has no maker for it.
-        let bare = Providers {
-            kinds: providers.kinds.clone(),
-            ..Default::default()
-        };
-        assert_eq!(
-            assignments(&bare).0[0].provider_words(&bare),
-            Some("claude")
-        );
+        // A yard that runs nothing has none.
+        assert!(crew(&Providers::default()).is_empty());
 
         // The models stand beside the label as they are typed, with no
         // word before them.
