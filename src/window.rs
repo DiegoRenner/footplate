@@ -1612,17 +1612,17 @@ mod tests {
         BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, INPUT_NAME, INPUT_NOTE, RAIL,
         SELECT_CHOICE, TRACK_STATION, VOICE_NOTE, drawer_fits,
     };
-    use super::panel::{panel_stage_name, waits_head};
+    use super::panel::{column_rule_color, panel_stage_name, waits_head};
     use super::rail::{PROBE_AGAIN, post, run_address_of};
     use super::state::{Counts, pairing_failure, rail_counts, waiting};
     use super::ui::shorten;
     use super::words::{
         LineCounts, answered_words, ask_words, bead_back_name, bead_sub, bead_words, chip_you,
         decide_move_words, decide_words, decided_words, depot_lamp, flow_path, flow_status,
-        flow_words, footplate_words, headcode_color, line_counts, moving_quiet_words, next_stage,
-        on_you_words, remark_color, stage_group_words, stage_lamp, stage_state, station_node,
-        unread_words, waiting_words, waits_for_seat, with_beads_words, worked_first, worker_words,
-        working_group_words, working_tip, working_words, yardr_place, yardr_words,
+        flow_words, footplate_words, headcode_color, lamp_color, line_counts, moving_quiet_words,
+        next_stage, on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp,
+        stage_state, station_node, unread_words, waiting_words, waits_for_seat, with_beads_words,
+        worker_words, working_group_words, working_tip, working_words, yardr_place, yardr_words,
     };
     use super::*;
     use crate::api::{Flow, FlowBead, FlowDepot, FlowStage, Reach};
@@ -20213,6 +20213,340 @@ yardr.dev
         wait(cx, "the panel's quiet words", |cx| drawn(cx, "stat move"));
     }
 
+    /// In Lines, rust marks only beads waiting on the reader. With no
+    /// open ask and no Waiting row, triage ("waits for jo, yardmaster"),
+    /// a siding and a contributor stage draw quietly with no accent dot
+    /// and no accent chip (while remarks keep their colour rule). Once
+    /// an open ask arrives on one bead, that bead's chip and its stage,
+    /// flow and depot lamps alone take the accent; on an old yard
+    /// without Waiting, the remark rule still fills the chip.
+    #[gpui::test]
+    fn orange_in_lines_marks_only_beads_waiting_on_the_reader(cx: &mut TestAppContext) {
+        let flows = json!({"result": {
+            "travelling": 6,
+            "depots": [
+                {"name": "yardr", "kind": "git", "travelling": 5, "flows": [
+                    {"name": "default", "type": "", "source": "store", "stages": [
+                        {"stage": "siding", "group": "siding", "human": true,
+                         "lamp": "none", "terminal": false, "beads": [
+                            {"bead": "yd-side", "title": "Parked in siding",
+                             "expected": "—", "remark": "waits for jo",
+                             "tone": "amber", "working": false}]},
+                        {"stage": "new", "group": "builders", "human": false,
+                         "lamp": "none", "terminal": false, "beads": [
+                            {"bead": "yd-working", "title": "Being built",
+                             "expected": "1h–2h", "remark": "", "tone": "none",
+                             "working": true},
+                            {"bead": "yd-plain", "title": "Waiting in the flow",
+                             "expected": "1h–2h", "remark": "", "tone": "none",
+                             "working": false},
+                            {"bead": "yd-ask", "title": "Waits for a question",
+                             "expected": "1h–2h", "remark": "",
+                             "tone": "none", "working": false}]},
+                    ]},
+                    {"name": "contributors.issue", "type": "issue", "source": "store", "stages": [
+                        {"stage": "triage", "group": "decisions", "human": true,
+                         "lamp": "turn", "terminal": false, "beads": [
+                            {"bead": "yd-triage", "title": "Outside issue",
+                             "expected": "—", "remark": "waits for jo, yardmaster",
+                             "tone": "amber", "working": false}]},
+                    ]},
+                ], "elsewhere": []},
+                {"name": "footplate", "kind": "git", "travelling": 1, "flows": [
+                    {"name": "contributors.pr", "type": "pr", "source": "store", "stages": [
+                        {"stage": "contributor", "group": "outside", "human": true,
+                         "lamp": "turn", "terminal": false, "beads": [
+                            {"bead": "fp-pr", "title": "Waiting on author",
+                             "expected": "—", "remark": "waits for contributor",
+                             "tone": "amber", "working": false}]},
+                    ]},
+                ], "elsewhere": []},
+            ],
+            "unassigned": [],
+        }})
+        .to_string();
+
+        // Modern yard serving Waiting: no asks, no Waiting rows -> no
+        // accent dot on any depot, flow or stage, and no accent chip.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        yard.answer("Flows", &flows);
+        yard.answer("Waiting", r#"{"result": []}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_timetable(&view, cx);
+        click_on(cx, "row arrivals");
+        wait(cx, "the panel with triage, siding and contributor", |cx| {
+            drawn(cx, "panel chip yd-triage")
+                && drawn(cx, "panel chip yd-side")
+                && drawn(cx, "panel chip yd-working")
+                && drawn(cx, "panel more yardr default new")
+                && drawn(cx, "panel chip fp-pr")
+                && view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .is_some_and(|model| !model.waiting_too_old())
+                })
+        });
+        let palette = palette(cx);
+        assert!(drawn(cx, "panel node yardr default siding people"));
+        assert!(drawn(cx, "panel node yardr default new work"));
+        assert!(drawn(
+            cx,
+            "panel node yardr contributors.issue triage people"
+        ));
+        assert!(drawn(
+            cx,
+            "panel node footplate contributors.pr contributor people"
+        ));
+        assert!(!drawn(cx, "panel node yardr default siding you"));
+        assert!(!drawn(cx, "panel node yardr contributors.issue triage you"));
+        assert!(!drawn(
+            cx,
+            "panel node footplate contributors.pr contributor you"
+        ));
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let on_you = model.on_you_beads();
+            let me = model.me();
+            let waiting_too_old = model.waiting_too_old();
+            assert!(!model.waiting_too_old());
+            assert!(on_you.is_empty());
+            for depot in model.depots() {
+                assert_ne!(
+                    lamp_color(depot_lamp(depot, &on_you, me, waiting_too_old), palette),
+                    Some(palette.accent),
+                    "depot {}",
+                    depot.name
+                );
+                for flow in &depot.flows {
+                    assert_ne!(
+                        lamp_color(
+                            line_counts(flow, &on_you, me, waiting_too_old).lamp,
+                            palette
+                        ),
+                        Some(palette.accent),
+                        "flow {}",
+                        flow.name
+                    );
+                    for stage in &flow.stages {
+                        let lamp = stage_lamp(stage, &on_you, me, waiting_too_old);
+                        assert_ne!(
+                            lamp_color(lamp, palette),
+                            Some(palette.accent),
+                            "{}",
+                            stage.stage
+                        );
+                        assert_ne!(
+                            column_rule_color(lamp, palette),
+                            palette.accent,
+                            "{}",
+                            stage.stage
+                        );
+                        for bead in &stage.beads {
+                            assert!(
+                                !chip_you(bead, model.me(), &on_you, model.waiting_too_old()),
+                                "{}",
+                                bead.bead
+                            );
+                            assert_eq!(
+                                headcode_color(
+                                    bead.working,
+                                    &bead.remark,
+                                    &bead.tone,
+                                    &bead.held_by,
+                                    model.me(),
+                                    palette
+                                ),
+                                palette.text,
+                                "{}",
+                                bead.bead
+                            );
+                        }
+                    }
+                }
+            }
+            // Remarks keep their colour rule where the wait names the reader.
+            let triage = &model
+                .flow("yardr", "contributors.issue", "issue")
+                .unwrap()
+                .stages[0]
+                .beads[0];
+            assert_eq!(
+                remark_color(
+                    &triage.remark,
+                    &triage.tone,
+                    &triage.held_by,
+                    model.me(),
+                    palette
+                ),
+                palette.text_accent
+            );
+        });
+
+        // With an open ask on yd-ask, that bead's chip and its stage,
+        // flow and depot lamps take the accent, and only those.
+        yard.answer("UserAsks", &asks_about("yd-ask", "yardmaster", "Ship it?"));
+        yard.emit(
+            r#"{"seq": 21, "kind": "noted", "actor": "yardmaster", "bead": "yd-ask", "data": {}}"#,
+        );
+        wait(cx, "the open ask lights yd-ask", |cx| {
+            drawn(cx, "panel node yardr default new you")
+                && drawn(cx, "panel chip yd-ask")
+                && view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .is_some_and(|model| model.on_you_beads().contains("yd-ask"))
+                })
+        });
+        assert!(drawn(cx, "panel node yardr default siding people"));
+        assert!(drawn(
+            cx,
+            "panel node yardr contributors.issue triage people"
+        ));
+        assert!(drawn(
+            cx,
+            "panel node footplate contributors.pr contributor people"
+        ));
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let on_you = model.on_you_beads();
+            let me = model.me();
+            let waiting_too_old = model.waiting_too_old();
+            let yardr = model.depot("yardr").unwrap();
+            let footplate = model.depot("footplate").unwrap();
+            assert_eq!(depot_lamp(yardr, &on_you, me, waiting_too_old), "you");
+            assert_eq!(
+                lamp_color(depot_lamp(yardr, &on_you, me, waiting_too_old), palette),
+                Some(palette.accent)
+            );
+            assert_eq!(depot_lamp(footplate, &on_you, me, waiting_too_old), "turn");
+            assert_eq!(
+                lamp_color(depot_lamp(footplate, &on_you, me, waiting_too_old), palette),
+                Some(palette.strong)
+            );
+
+            let default = model.flow("yardr", "default", "").unwrap();
+            let issue = model.flow("yardr", "contributors.issue", "issue").unwrap();
+            let pr = model.flow("footplate", "contributors.pr", "pr").unwrap();
+            assert_eq!(
+                line_counts(default, &on_you, me, waiting_too_old).lamp,
+                "you"
+            );
+            assert_eq!(
+                line_counts(issue, &on_you, me, waiting_too_old).lamp,
+                "turn"
+            );
+            assert_eq!(line_counts(pr, &on_you, me, waiting_too_old).lamp, "turn");
+
+            assert_eq!(
+                stage_lamp(&default.stages[0], &on_you, me, waiting_too_old),
+                "none"
+            );
+            assert_eq!(
+                stage_lamp(&default.stages[1], &on_you, me, waiting_too_old),
+                "you"
+            );
+            assert_eq!(
+                column_rule_color(
+                    stage_lamp(&default.stages[1], &on_you, me, waiting_too_old),
+                    palette
+                ),
+                palette.accent
+            );
+            assert_eq!(
+                stage_lamp(&issue.stages[0], &on_you, me, waiting_too_old),
+                "turn"
+            );
+            assert_eq!(
+                stage_lamp(&pr.stages[0], &on_you, me, waiting_too_old),
+                "turn"
+            );
+
+            assert!(chip_you(
+                &default.stages[1].beads[2],
+                model.me(),
+                &on_you,
+                model.waiting_too_old()
+            ));
+            assert!(!chip_you(
+                &default.stages[0].beads[0],
+                model.me(),
+                &on_you,
+                model.waiting_too_old()
+            ));
+            assert!(!chip_you(
+                &issue.stages[0].beads[0],
+                model.me(),
+                &on_you,
+                model.waiting_too_old()
+            ));
+            assert!(!chip_you(
+                &pr.stages[0].beads[0],
+                model.me(),
+                &on_you,
+                model.waiting_too_old()
+            ));
+        });
+
+        // On an old yard without Waiting, the remark rule still fills
+        // the chip for beads whose wait names the reader.
+        let old = Yard::start();
+        a_yard_of_jo(&old);
+        old.answer("Arrivals", &arrivals_board());
+        old.answer("Flows", &flows);
+        let (old_view, old_cx) = opened(&old, &["Shall I land it?"], cx);
+        to_timetable(&old_view, old_cx);
+        click_on(old_cx, "row arrivals");
+        wait(old_cx, "the old yard panel", |cx| {
+            drawn(cx, "panel chip yd-triage")
+        });
+        assert!(drawn(
+            old_cx,
+            "panel node yardr contributors.issue triage you"
+        ));
+        old_view.read_with(old_cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert!(model.waiting_too_old());
+            let triage = &model
+                .flow("yardr", "contributors.issue", "issue")
+                .unwrap()
+                .stages[0]
+                .beads[0];
+            let on_you = model.on_you_beads();
+            assert_eq!(
+                stage_lamp(
+                    &model
+                        .flow("yardr", "contributors.issue", "issue")
+                        .unwrap()
+                        .stages[0],
+                    &on_you,
+                    model.me(),
+                    model.waiting_too_old()
+                ),
+                "you"
+            );
+            assert_eq!(
+                station_node(
+                    &model
+                        .flow("yardr", "contributors.issue", "issue")
+                        .unwrap()
+                        .stages[0],
+                    &on_you,
+                    model.me(),
+                    model.waiting_too_old()
+                ),
+                "you"
+            );
+            assert!(chip_you(
+                triage,
+                model.me(),
+                &on_you,
+                model.waiting_too_old()
+            ));
+        });
+    }
+
     /// The banner holds fifty-five waits on its one line: the head
     /// alone above the table, no row per bead, and a click opens the
     /// decisions mode. The arrivals row's wait for several counts with
@@ -20347,51 +20681,125 @@ yardr.dev
             flow_status(&waiting, 0),
             ("2 waiting".to_string(), "waiting")
         );
-        // The depot burns the worst of its flows' lamps.
+        // The depot burns the worst of its flows' lamps: fault over
+        // you over turn over moving.
+        let empty = HashSet::new();
+        let on_you: HashSet<&str> = ["yd-a"].into_iter().collect();
         let depot = FlowDepot {
             flows: vec![flow.clone(), waiting.clone()],
             ..FlowDepot::default()
         };
-        assert_eq!(depot_lamp(&depot), "turn");
+        assert_eq!(depot_lamp(&depot, &empty, "jo", false), "turn");
+        assert_eq!(depot_lamp(&depot, &on_you, "jo", false), "you");
         assert_eq!(
-            depot_lamp(&FlowDepot {
-                flows: vec![waiting.clone()],
-                ..FlowDepot::default()
-            }),
+            depot_lamp(
+                &FlowDepot {
+                    flows: vec![waiting.clone()],
+                    ..FlowDepot::default()
+                },
+                &empty,
+                "jo",
+                false
+            ),
             "none"
         );
-        // A chip waits on the reader unworked, with a wait naming
-        // them or membership in the model's on-you set; a worked chip
-        // never does.
-        let on_you: HashSet<&str> = ["yd-a"].into_iter().collect();
-        assert!(chip_you(&bead(false, "waits for jo"), "jo", &on_you));
-        assert!(chip_you(&bead(false, ""), "jo", &on_you));
-        assert!(!chip_you(&bead(false, ""), "jo", &HashSet::new()));
+        // Lamp and rule colours: rust for reader-side `you` alone,
+        // quiet strong for another person's `turn`.
+        let palette = Palette::of(Look::Dark, WindowAppearance::Dark);
+        assert_eq!(lamp_color("fault", palette), Some(palette.warn));
+        assert_eq!(lamp_color("you", palette), Some(palette.accent));
+        assert_eq!(lamp_color("turn", palette), Some(palette.strong));
+        assert_eq!(lamp_color("moving", palette), Some(palette.ok));
+        assert_eq!(lamp_color("none", palette), None);
+        assert_eq!(column_rule_color("fault", palette), palette.warn);
+        assert_eq!(column_rule_color("you", palette), palette.accent);
+        assert_eq!(column_rule_color("turn", palette), palette.line);
+        assert_eq!(column_rule_color("none", palette), palette.line);
+        // A chip waits on the reader unworked, from the on-you set
+        // alone on a yard serving Waiting; on an old yard the remark
+        // rule still fills it. A worked chip never does.
+        assert!(chip_you(&bead(false, "waits for jo"), "jo", &on_you, false));
+        assert!(chip_you(&bead(false, ""), "jo", &on_you, false));
+        assert!(!chip_you(&bead(false, ""), "jo", &empty, false));
         assert!(!chip_you(
-            &bead(true, "waits for jo"),
+            &bead(false, "waits for jo, yardmaster"),
             "jo",
-            &HashSet::new()
+            &empty,
+            false
         ));
-        // The end square, the rust fill, the working ring, the hollow
-        // ring, the plain dot.
+        assert!(!chip_you(&bead(false, "waits for jo"), "jo", &empty, false));
+        assert!(chip_you(
+            &bead(false, "waits for jo, yardmaster"),
+            "jo",
+            &empty,
+            true
+        ));
+        assert!(!chip_you(&bead(true, "waits for jo"), "jo", &on_you, false));
+        assert!(!chip_you(&bead(true, "waits for jo"), "jo", &empty, true));
+        // The end square, the rust fill for fault or reader-side you,
+        // the hollow ring for another person's turn or a people stage,
+        // the working ring, and the plain dot.
         assert_eq!(
-            station_node(&stage("merged", "none", false, true, vec![])),
+            station_node(
+                &stage("merged", "none", false, true, vec![]),
+                &empty,
+                "jo",
+                false
+            ),
             "end"
         );
         assert_eq!(
-            station_node(&stage("new", "turn", false, false, vec![bead(false, "")])),
+            station_node(
+                &stage("new", "turn", false, false, vec![bead(false, "")]),
+                &on_you,
+                "jo",
+                false
+            ),
             "you"
         );
         assert_eq!(
-            station_node(&stage("new", "none", false, false, vec![bead(true, "")])),
-            "work"
+            station_node(
+                &stage("new", "fault", false, false, vec![bead(false, "")]),
+                &empty,
+                "jo",
+                false
+            ),
+            "you"
         );
         assert_eq!(
-            station_node(&stage("decide", "none", true, false, vec![])),
+            station_node(
+                &stage("new", "turn", false, false, vec![bead(false, "")]),
+                &empty,
+                "jo",
+                false
+            ),
             "people"
         );
         assert_eq!(
-            station_node(&stage("new", "none", false, false, vec![])),
+            station_node(
+                &stage("new", "none", false, false, vec![bead(true, "")]),
+                &empty,
+                "jo",
+                false
+            ),
+            "work"
+        );
+        assert_eq!(
+            station_node(
+                &stage("decide", "none", true, false, vec![]),
+                &empty,
+                "jo",
+                false
+            ),
+            "people"
+        );
+        assert_eq!(
+            station_node(
+                &stage("new", "none", false, false, vec![]),
+                &empty,
+                "jo",
+                false
+            ),
             "crew"
         );
         // The path leaves the backlog out, the ends after the open
@@ -20701,47 +21109,75 @@ yardr.dev
     }
 
     /// A stage's lamp burns only where a bead stands on it: the served
-    /// fault or turn, and nothing on an empty stage whatever it serves.
+    /// fault, reader-side `you` where a bead waits on the reader, or the
+    /// served `turn`, and nothing on an empty stage whatever it serves.
     /// The panel's cell adds the running green where a bead is worked and
-    /// no fault or turn burns, as the phones' strips mark a stage moving;
-    /// the line view's columns draw the served lamp alone.
+    /// no fault, you or turn burns, as the phones' strips mark a stage
+    /// moving; the line view's columns draw `stage_lamp` alone.
     #[test]
     fn a_stage_s_lamp_burns_only_where_a_bead_stands_on_it() {
+        let empty = HashSet::new();
+        let on_you: HashSet<&str> = ["yd-0"].into_iter().collect();
         let stage = |lamp: &str, beads: usize| FlowStage {
             lamp: lamp.to_string(),
-            beads: vec![FlowBead::default(); beads],
+            beads: (0..beads)
+                .map(|n| FlowBead {
+                    bead: format!("yd-{n}"),
+                    ..FlowBead::default()
+                })
+                .collect(),
             ..FlowStage::default()
         };
-        assert_eq!(stage_lamp(&stage("fault", 1)), "fault");
-        assert_eq!(stage_lamp(&stage("turn", 2)), "turn");
-        assert_eq!(stage_lamp(&stage("none", 1)), "none");
-        assert_eq!(stage_lamp(&stage("fault", 0)), "none");
-        assert_eq!(stage_lamp(&stage("turn", 0)), "none");
+        assert_eq!(stage_lamp(&stage("fault", 1), &empty, "jo", false), "fault");
+        assert_eq!(
+            stage_lamp(&stage("fault", 1), &on_you, "jo", false),
+            "fault"
+        );
+        assert_eq!(stage_lamp(&stage("turn", 2), &empty, "jo", false), "turn");
+        assert_eq!(stage_lamp(&stage("turn", 2), &on_you, "jo", false), "you");
+        assert_eq!(stage_lamp(&stage("none", 1), &on_you, "jo", false), "you");
+        assert_eq!(stage_lamp(&stage("none", 1), &empty, "jo", false), "none");
+        assert_eq!(stage_lamp(&stage("fault", 0), &on_you, "jo", false), "none");
+        assert_eq!(stage_lamp(&stage("turn", 0), &on_you, "jo", false), "none");
+        let legacy = FlowStage {
+            lamp: "turn".to_string(),
+            beads: vec![FlowBead {
+                bead: "yd-legacy".to_string(),
+                remark: "waits for jo, yardmaster".to_string(),
+                ..FlowBead::default()
+            }],
+            ..FlowStage::default()
+        };
+        assert_eq!(stage_lamp(&legacy, &empty, "jo", true), "you");
         let worked = |lamp: &str| {
             let mut stage = stage(lamp, 2);
             stage.beads[1].working = true;
             stage
         };
-        assert_eq!(stage_state(&worked("none")), "moving");
-        assert_eq!(stage_state(&worked("fault")), "fault");
-        assert_eq!(stage_state(&worked("turn")), "turn");
-        assert_eq!(stage_state(&stage("none", 2)), "none");
-        assert_eq!(stage_state(&stage("none", 0)), "none");
-        // The line view's columns keep to the served lamp.
-        assert_eq!(stage_lamp(&worked("none")), "none");
+        assert_eq!(stage_state(&worked("none"), &empty, "jo", false), "moving");
+        assert_eq!(stage_state(&worked("none"), &on_you, "jo", false), "you");
+        assert_eq!(stage_state(&worked("fault"), &empty, "jo", false), "fault");
+        assert_eq!(stage_state(&worked("turn"), &empty, "jo", false), "turn");
+        assert_eq!(stage_state(&stage("none", 2), &empty, "jo", false), "none");
+        assert_eq!(stage_state(&stage("none", 0), &empty, "jo", false), "none");
+        // The line view's columns keep to `stage_lamp`.
+        assert_eq!(stage_lamp(&worked("none"), &empty, "jo", false), "none");
     }
 
-    /// A cell draws its worked beads first, each group in the served
-    /// order, and never reorders what no bead is worked in.
+    /// A panel cell shows the reader's waits first so a stage that is
+    /// theirs does not fold its bead under `+N`, then worked beads, then
+    /// other waits; each group keeps the served order.
     #[test]
-    fn a_cell_draws_its_worked_beads_before_the_waiting_ones() {
+    fn a_cell_draws_reader_waits_before_worked_beads() {
         let bead = |id: &str, working: bool| FlowBead {
             bead: id.to_string(),
             working,
             ..FlowBead::default()
         };
-        let order = |beads: &[FlowBead]| {
-            worked_first(beads)
+        let empty = HashSet::new();
+        let on_you: HashSet<&str> = ["reader"].into_iter().collect();
+        let order = |beads: &[FlowBead], on_you: &HashSet<&str>, waiting_too_old| {
+            panel_beads(beads, on_you, "jo", waiting_too_old)
                 .iter()
                 .map(|bead| bead.bead.clone())
                 .collect::<Vec<_>>()
@@ -20752,26 +21188,56 @@ yardr.dev
             bead("c", false),
             bead("d", true),
         ];
-        assert_eq!(order(&served), ["b", "d", "a", "c"]);
+        assert_eq!(order(&served, &empty, false), ["b", "d", "a", "c"]);
         // The worked bead listed last comes first.
-        assert_eq!(order(&[bead("a", false), bead("b", true)]), ["b", "a"]);
-        assert_eq!(order(&[bead("a", false), bead("c", false)]), ["a", "c"]);
-        assert_eq!(order(&[bead("b", true), bead("d", true)]), ["b", "d"]);
-        assert!(order(&[]).is_empty());
+        assert_eq!(
+            order(&[bead("a", false), bead("b", true)], &empty, false),
+            ["b", "a"]
+        );
+        assert_eq!(
+            order(&[bead("a", false), bead("c", false)], &empty, false),
+            ["a", "c"]
+        );
+        assert_eq!(
+            order(&[bead("b", true), bead("d", true)], &empty, false),
+            ["b", "d"]
+        );
+        assert!(order(&[], &empty, false).is_empty());
+
+        let reader_wait = FlowBead {
+            bead: "reader".to_string(),
+            ..FlowBead::default()
+        };
+        let panel = [bead("working", true), bead("other", false), reader_wait];
+        assert_eq!(
+            order(&panel, &on_you, false),
+            ["reader", "working", "other"]
+        );
+
+        let legacy_wait = FlowBead {
+            bead: "legacy".to_string(),
+            remark: "waits for jo, yardmaster".to_string(),
+            ..FlowBead::default()
+        };
+        let panel = [bead("working", true), legacy_wait, bead("other", false)];
+        assert_eq!(order(&panel, &empty, true), ["legacy", "working", "other"]);
     }
 
     /// A line's head counts what is worked and what waits on its stages
     /// but the backlog's, and the backlog; its lamp is the worst of those
-    /// stages': fault over turn over moving, and none where nothing stands.
-    /// The backlog's own lamp burns nowhere, since the panel draws it as a
-    /// count.
+    /// stages': fault over `you` over `turn` over moving, and none where
+    /// nothing stands. The backlog's own lamp burns nowhere, since the
+    /// panel draws it as a count.
     #[test]
     fn a_line_s_head_counts_what_is_worked_what_waits_and_the_backlog() {
+        let empty = HashSet::new();
+        let on_you: HashSet<&str> = ["review-0"].into_iter().collect();
         let stage = |name: &str, lamp: &str, worked: usize, waiting: usize| FlowStage {
             stage: name.to_string(),
             lamp: lamp.to_string(),
             beads: (0..worked + waiting)
                 .map(|n| FlowBead {
+                    bead: format!("{name}-{n}"),
                     working: n < worked,
                     ..FlowBead::default()
                 })
@@ -20789,7 +21255,7 @@ yardr.dev
             stage("approved", "none", 0, 0),
         ]);
         assert_eq!(
-            line_counts(&moving),
+            line_counts(&moving, &empty, "jo", false),
             LineCounts {
                 working: 2,
                 waiting: 3,
@@ -20797,28 +21263,44 @@ yardr.dev
                 lamp: "moving"
             }
         );
-        // A stage that burns fault or turn outranks one that moves, and
-        // fault outranks turn.
-        let lamp = |stages: Vec<FlowStage>| line_counts(&flow(stages)).lamp;
+        // Priority: fault over you over turn over moving.
+        let lamp = |stages: Vec<FlowStage>, you: &HashSet<&str>| {
+            line_counts(&flow(stages), you, "jo", false).lamp
+        };
         assert_eq!(
-            lamp(vec![
-                stage("new", "none", 1, 0),
-                stage("review", "turn", 0, 1)
-            ]),
+            lamp(
+                vec![stage("new", "none", 1, 0), stage("review", "turn", 0, 1)],
+                &empty
+            ),
             "turn"
         );
         assert_eq!(
-            lamp(vec![
-                stage("new", "none", 1, 0),
-                stage("review", "turn", 0, 1),
-                stage("approved", "fault", 0, 1),
-            ]),
+            lamp(
+                vec![stage("new", "turn", 0, 1), stage("review", "none", 0, 1),],
+                &on_you
+            ),
+            "you"
+        );
+        assert_eq!(
+            lamp(
+                vec![
+                    stage("new", "none", 1, 0),
+                    stage("review", "turn", 0, 1),
+                    stage("approved", "fault", 0, 1),
+                ],
+                &on_you
+            ),
             "fault"
         );
         // Waiting beads alone light nothing, and an empty line says none.
-        assert_eq!(lamp(vec![stage("new", "none", 0, 3)]), "none");
+        assert_eq!(lamp(vec![stage("new", "none", 0, 3)], &empty), "none");
         assert_eq!(
-            line_counts(&flow(vec![stage("backlog", "turn", 0, 1)])),
+            line_counts(
+                &flow(vec![stage("backlog", "turn", 0, 1)]),
+                &empty,
+                "jo",
+                false
+            ),
             LineCounts {
                 working: 0,
                 waiting: 0,
@@ -20826,14 +21308,18 @@ yardr.dev
                 lamp: "none"
             }
         );
-        assert_eq!(line_counts(&Flow::default()).lamp, "none");
+        assert_eq!(
+            line_counts(&Flow::default(), &empty, "jo", false).lamp,
+            "none"
+        );
     }
 
-    /// A headcode reads its marker: working in the text colour,
-    /// stalled in red, a held bead in red only where the reader holds
-    /// it, a wait on the reader in rust, and a hold by anyone else or
-    /// no one known, blocked, late or plain in the text colour.
-    /// Working stands first, whatever else the bead carries.
+    /// A plain chip's headcode reads its marker: working in the text
+    /// colour, stalled in red, a held bead in red only where the reader
+    /// holds it, and any other wait (including one naming the reader),
+    /// a hold by anyone else or no one known, blocked, late or plain in
+    /// the text colour. Working stands first, whatever else the bead
+    /// carries.
     #[test]
     fn headcodes_mark_working_held_and_waiting() {
         let palette = Palette::of(Look::Dark, WindowAppearance::Dark);
@@ -20867,7 +21353,18 @@ yardr.dev
         );
         assert_eq!(
             headcode_color(false, "waits for jo", "amber", "", "jo", palette),
-            palette.text_accent
+            palette.text
+        );
+        assert_eq!(
+            headcode_color(
+                false,
+                "waits for jo, yardmaster",
+                "amber",
+                "",
+                "jo",
+                palette
+            ),
+            palette.text
         );
         assert_eq!(
             headcode_color(false, "waits for jo", "amber", "", "ada", palette),
@@ -26199,15 +26696,15 @@ yardr.dev
                 .flat_map(|stage| &stage.beads)
                 .find(|bead| bead.bead == "yd-qskt")
                 .unwrap();
-            assert!(chip_you(bead, model.me(), &on_you));
+            assert!(chip_you(bead, model.me(), &on_you, model.waiting_too_old()));
         });
         // The stations read their state: the working ring where a bead
-        // is worked, the hollow ring on a people stage, the plain dot
-        // on an empty crew stage.
+        // is worked, rust where a bead is parked for the reader's move,
+        // the plain dot on an empty crew stage.
         assert!(drawn(cx, "panel node yardr default new work"));
         assert!(drawn(cx, "panel node yardr default review work"));
         assert!(drawn(cx, "panel node yardr default approved crew"));
-        assert!(drawn(cx, "panel node yardr design draft people"));
+        assert!(drawn(cx, "panel node yardr design draft you"));
         assert!(drawn(cx, "panel node footplate default new crew"));
         // The head: the name, the status, the backlog. The depot's head
         // opens the depot's board; the track's opens the flow's list.

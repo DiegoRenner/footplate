@@ -155,15 +155,21 @@ pub(crate) fn buffer_stop(selector: String, palette: Palette) -> Div {
         .bg(palette.faint)
 }
 
-/// The rule under a stage column's head: the track, 1 pixel in the
-/// border colour, in the lamp's colour where one burns, dashed where
-/// people handle the stage.
-pub(crate) fn column_rule(lamp: &str, human: bool, palette: Palette) -> Div {
-    let color = match lamp {
+/// The colour of a stage column's rule: red for fault, rust for the
+/// reader's own turn (`you`), and the quiet border colour otherwise.
+pub(crate) fn column_rule_color(lamp: &str, palette: Palette) -> gpui::Rgba {
+    match lamp {
         "fault" => palette.warn,
-        "turn" => palette.accent,
+        "you" => palette.accent,
         _ => palette.line,
-    };
+    }
+}
+
+/// The rule under a stage column's head: the track, 1 pixel in the
+/// border colour, in the lamp's colour where fault or `you` burns,
+/// dashed where people handle the stage.
+pub(crate) fn column_rule(lamp: &str, human: bool, palette: Palette) -> Div {
+    let color = column_rule_color(lamp, palette);
     match human {
         false => div().h_px().flex_none().bg(color),
         true => {

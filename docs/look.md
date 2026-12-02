@@ -249,9 +249,13 @@ transit with its moving and quiet flows (`4 in transit · 2 flows
 moving, 3 quiet`). Each moving flow nests under its depot with its
 lamp and its count (rust where any waits on the reader, else what is
 worked, else its travelling total); the quiet flows fold under `N
-quiet flows`. The No flow row stands last while beads travel with
-none, the quiet depots folded under Quiet depots (`N · nothing
-moving`). A depot's row opens the depot's board, a flow's its list.
+quiet flows`. Rust on a depot, flow or stage lamp is for the reader's
+own waits alone (an open ask or a bead parked for their move, or a
+remark naming them on an older yard); a stage waiting on another
+person's turn draws quietly in the strong dot. The No flow row stands
+last while beads travel with none, the quiet depots folded under Quiet
+depots (`N · nothing moving`). A depot's row opens the depot's board,
+a flow's its list.
 
 The arrivals head is `Arrivals` in the title role with `N in transit
 across all flows` under it and the Panel/Departures segmented control
@@ -277,11 +281,15 @@ which opens their list. Stations share the card's width down to 82
 (`TRACK_STATION`), past which the track scrolls sideways.
 
 A station's node is 14 wide: the plain crew dot, the hollow people
-ring, the working ring, the rust fill waiting on the reader, the end
-square. A bead's chip is a 20-high pill with its short handle in
-mono: rust filled where it waits on the reader, semibold where
-worked, red where held or stalled. A quiet flow's name holds 150
-(`QUIET_NAME`) with its path past it.
+ring (which also draws a stage waiting on another person's turn), the
+working ring, the rust fill where a fault burns or a bead waits on the
+reader, the end square. A bead's chip is a 20-high pill with its short
+handle in mono: rust filled where it waits on the reader alone (its
+on-you set on a yard that serves `Waiting`, or its remark on an older
+one), semibold where worked, red where held or stalled, and plain
+otherwise — including where a remark names several people with the
+reader among them. A quiet flow's name holds 150 (`QUIET_NAME`) with
+its path past it.
 
 A flow's pane opens with the depot, the flow under it and the flow's
 source, with the List/Board/Build segmented at the right. Under it the

@@ -112,38 +112,70 @@ pub(crate) fn waits_for_seat(bead: &FlowBead, stage: &FlowStage) -> bool {
     )
 }
 
-/// A stage's lamp as drawn: the served fault or turn, and nothing where
-/// no bead stands on the stage. An empty stage stands unlit whatever it
-/// serves; the panel's cells and the line view's columns share the rule.
-pub(crate) fn stage_lamp(stage: &FlowStage) -> &str {
+/// A stage's lamp as drawn for the reader: red for a served fault,
+/// rust (`you`) where a bead is in the model's on-you set or its chip
+/// reads as the reader's, `turn` where the yard serves a turn for
+/// someone else, and nothing where no bead stands on the stage. The
+/// chip rule also keeps old yards' remark-based waits in step with
+/// their station lamps. An empty stage stands unlit whatever it serves;
+/// the tree, the panel, the flow list and the line view's columns share
+/// this rule.
+pub(crate) fn stage_lamp(
+    stage: &FlowStage,
+    on_you: &HashSet<&str>,
+    me: &str,
+    waiting_too_old: bool,
+) -> &'static str {
     if stage.beads.is_empty() {
         return "none";
     }
+    if stage.lamp == "fault" {
+        return "fault";
+    }
+    if stage.beads.iter().any(|bead| {
+        on_you.contains(bead.bead.as_str()) || chip_you(bead, me, on_you, waiting_too_old)
+    }) {
+        return "you";
+    }
     match stage.lamp.as_str() {
-        "fault" | "turn" => stage.lamp.as_str(),
+        "turn" => "turn",
         _ => "none",
     }
 }
 
-/// A stage's lamp as the panel draws it: [`stage_lamp`]'s fault or turn,
-/// else `moving` where a bead stands worked, as the phones' strips mark a
-/// stage, and nothing where none does. The line view's columns draw
-/// [`stage_lamp`] alone.
-pub(crate) fn stage_state(stage: &FlowStage) -> &str {
-    match stage_lamp(stage) {
+/// A stage's lamp as the panel draws it: [`stage_lamp`]'s fault,
+/// reader-side `you` or served `turn`, else `moving` where a bead
+/// stands worked, as the phones' strips mark a stage, and nothing
+/// where none does. The line view's columns draw [`stage_lamp`] alone.
+pub(crate) fn stage_state(
+    stage: &FlowStage,
+    on_you: &HashSet<&str>,
+    me: &str,
+    waiting_too_old: bool,
+) -> &'static str {
+    match stage_lamp(stage, on_you, me, waiting_too_old) {
         "none" if stage.beads.iter().any(|bead| bead.working) => "moving",
         lamp => lamp,
     }
 }
 
-/// A stage's beads as its panel cell draws them: the worked ones first,
-/// each group in the served order, so that the headcode a cell has room
-/// for is a worked bead's whenever one stands there. For the drawing
-/// alone: the model keeps the served order, which the line view and the
-/// departures board draw.
-pub(crate) fn worked_first(beads: &[FlowBead]) -> Vec<&FlowBead> {
-    let (worked, waiting): (Vec<_>, Vec<_>) = beads.iter().partition(|bead| bead.working);
-    worked.into_iter().chain(waiting).collect()
+/// A stage's beads as its panel cell draws them: the reader's waits
+/// first, then the worked ones, then the remaining waits, each group in
+/// the served order. This keeps a reader-side node's bead visible before
+/// the cell folds its other chips under `+N`. For the drawing alone: the
+/// model keeps the served order, which the line view and departures board
+/// draw.
+pub(crate) fn panel_beads<'a>(
+    beads: &'a [FlowBead],
+    on_you: &HashSet<&str>,
+    me: &str,
+    waiting_too_old: bool,
+) -> Vec<&'a FlowBead> {
+    let (reader, others): (Vec<_>, Vec<_>) = beads.iter().partition(|bead| {
+        on_you.contains(bead.bead.as_str()) || chip_you(bead, me, on_you, waiting_too_old)
+    });
+    let (worked, waiting): (Vec<_>, Vec<_>) = others.into_iter().partition(|bead| bead.working);
+    reader.into_iter().chain(worked).chain(waiting).collect()
 }
 
 /// What a track's head says of its line: how many of the beads on its
@@ -159,20 +191,24 @@ pub(crate) struct LineCounts {
 }
 
 /// The counts and the lamp of a flow's head. The lamp is the worst of its
-/// stages' states, fault over turn over moving, as the phones' line cards
-/// have it, and reads the stages the panel draws a cell for: the backlog
-/// is a count, so a lamp of its own would burn in the head with none
-/// beneath it.
-pub(crate) fn line_counts(flow: &Flow) -> LineCounts {
+/// stages' states, fault over `you` over `turn` over moving, and reads
+/// the stages the panel draws a cell for: the backlog is a count, so a
+/// lamp of its own would burn in the head with none beneath it.
+pub(crate) fn line_counts(
+    flow: &Flow,
+    on_you: &HashSet<&str>,
+    me: &str,
+    waiting_too_old: bool,
+) -> LineCounts {
     let stages = || flow.stages.iter().filter(|stage| stage.stage != "backlog");
     let working = stages()
         .flat_map(|stage| &stage.beads)
         .filter(|bead| bead.working)
         .count();
     let beads: usize = stages().map(|stage| stage.beads.len()).sum();
-    let lamp = ["fault", "turn", "moving"]
+    let lamp = ["fault", "you", "turn", "moving"]
         .into_iter()
-        .find(|lamp| stages().any(|stage| stage_state(stage) == *lamp))
+        .find(|lamp| stages().any(|stage| stage_state(stage, on_you, me, waiting_too_old) == *lamp))
         .unwrap_or("none");
     LineCounts {
         working,
@@ -188,12 +224,18 @@ pub(crate) fn flow_words(flows: usize) -> String {
 }
 
 /// The lamp a depot's tree row burns: the worst of its flows' lamps,
-/// fault over turn over moving, as the phones' line cards have it.
-pub(crate) fn depot_lamp(depot: &FlowDepot) -> &'static str {
+/// fault over `you` over `turn` over moving.
+pub(crate) fn depot_lamp(
+    depot: &FlowDepot,
+    on_you: &HashSet<&str>,
+    me: &str,
+    waiting_too_old: bool,
+) -> &'static str {
     let mut lamp = "none";
     for flow in &depot.flows {
-        lamp = match (lamp, line_counts(flow).lamp) {
+        lamp = match (lamp, line_counts(flow, on_you, me, waiting_too_old).lamp) {
             ("fault", _) | (_, "fault") => "fault",
+            ("you", _) | (_, "you") => "you",
             ("turn", _) | (_, "turn") => "turn",
             ("moving", _) | (_, "moving") => "moving",
             _ => "none",
@@ -237,7 +279,7 @@ pub(crate) fn flow_status(flow: &Flow, on_you: usize) -> (String, &'static str) 
     if on_you > 0 {
         return (waits_head(on_you), "you");
     }
-    let counts = line_counts(flow);
+    let counts = line_counts(flow, &HashSet::new(), "", false);
     if counts.working > 0 {
         return (working_words(counts.working, &[]), "working");
     }
@@ -245,23 +287,40 @@ pub(crate) fn flow_status(flow: &Flow, on_you: usize) -> (String, &'static str) 
 }
 
 /// Whether the bead's chip on the track reads waiting on the reader:
-/// unworked, with a wait naming them or membership in the model's on-you
-/// set. Held and stalled beads read red on a plain chip instead, as their
-/// headcodes did; worked ones read semibold.
-pub(crate) fn chip_you(bead: &FlowBead, me: &str, on_you: &HashSet<&str>) -> bool {
-    !bead.working && (waits_on_you(&bead.remark, me) || on_you.contains(bead.bead.as_str()))
+/// unworked, and in the model's on-you set. On a yard from before
+/// `Waiting`, a wait naming the reader in the remark still fills the
+/// chip; on a yard that serves `Waiting`, the on-you set alone decides
+/// so a wait for several names draws plain. Held and stalled beads
+/// read red on a plain chip instead, as their headcodes did; worked
+/// ones read semibold.
+pub(crate) fn chip_you(
+    bead: &FlowBead,
+    me: &str,
+    on_you: &HashSet<&str>,
+    waiting_too_old: bool,
+) -> bool {
+    !bead.working
+        && (on_you.contains(bead.bead.as_str())
+            || (waiting_too_old && waits_on_you(&bead.remark, me)))
 }
 
 /// A station's node on the track: the end square where the stage
-/// closes the bead, rust where its lamp burns for a person's turn,
-/// the working ring where a bead is worked, hollow where people
-/// handle the stage, and plain for a crew stage.
-pub(crate) fn station_node(stage: &FlowStage) -> &'static str {
+/// closes the bead, rust where a fault burns or a bead waits on the
+/// reader, the hollow ring where a stage waits on another person's
+/// turn or people handle it, the working ring where a bead is worked,
+/// and plain for a crew stage.
+pub(crate) fn station_node(
+    stage: &FlowStage,
+    on_you: &HashSet<&str>,
+    me: &str,
+    waiting_too_old: bool,
+) -> &'static str {
     if stage.terminal {
         return "end";
     }
-    match stage_state(stage) {
-        "fault" | "turn" => "you",
+    match stage_state(stage, on_you, me, waiting_too_old) {
+        "fault" | "you" => "you",
+        "turn" => "people",
         "moving" => "work",
         _ if stage.human => "people",
         _ => "crew",
@@ -457,17 +516,26 @@ pub(crate) fn remark_color(
     }
 }
 
-/// A lamp as a dot: red for fault, rust for turn, the running green for
-/// moving, and no dot where none burns. A stage's is drawn from
-/// [`stage_lamp`] or [`stage_state`], so an empty stage stands unlit; the
-/// panel's worked headcode wears the same dot.
+/// The colour of a lamp dot: red for fault, rust for the reader's own
+/// turn (`you`), the quiet strong tone for another person's turn
+/// (`turn`), the running green for moving, and none where none burns.
+pub(crate) fn lamp_color(lamp: &str, palette: Palette) -> Option<Rgba> {
+    match lamp {
+        "fault" => Some(palette.warn),
+        "you" => Some(palette.accent),
+        "turn" => Some(palette.strong),
+        "moving" => Some(palette.ok),
+        _ => None,
+    }
+}
+
+/// A lamp as a dot: red for fault, rust for `you`, quiet strong for
+/// `turn`, the running green for moving, and no dot where none burns.
+/// A stage's is drawn from [`stage_lamp`] or [`stage_state`], so an
+/// empty stage stands unlit; the panel's worked headcode wears the
+/// same dot.
 pub(crate) fn lamp_dot(lamp: &str, selector: String, palette: Palette) -> Option<Div> {
-    let color = match lamp {
-        "fault" => palette.warn,
-        "turn" => palette.accent,
-        "moving" => palette.ok,
-        _ => return None,
-    };
+    let color = lamp_color(lamp, palette)?;
     Some(
         div()
             .debug_selector(move || selector.clone())
@@ -478,15 +546,13 @@ pub(crate) fn lamp_dot(lamp: &str, selector: String, palette: Palette) -> Option
     )
 }
 
-/// A headcode's colour on the panel, for the person `me` reads as: a
-/// bead being worked reads in the text colour (with the running dot
-/// beside it), a stalled bead in the error red, a held bead in red
-/// only where they hold it, and a wait on the reader in the waiting
-/// rust. Working stands first, whatever the stage's lamp says; a hold
-/// by anyone else or no one known stands plain in the text colour as
-/// a blocked or late bead does, its reason in words one zoom in. A
-/// hold or a wait for someone else is not theirs to answer, so it
-/// never takes the accent.
+/// A plain chip's headcode colour on the panel, for the person `me`
+/// reads as: a bead being worked reads in the text colour, a stalled
+/// bead in the error red, a held bead in red only where they hold it,
+/// and anything else plain in the text colour. A bead waiting on the
+/// reader takes [`chip_you`]'s filled accent chip instead, so a plain
+/// chip never takes the accent — even where a remark lists several
+/// names including the reader.
 pub(crate) fn headcode_color(
     working: bool,
     remark: &str,
@@ -505,8 +571,6 @@ pub(crate) fn headcode_color(
         }
     } else if tone == "red" {
         palette.warn
-    } else if waits_on_you(remark, me) {
-        palette.text_accent
     } else {
         palette.text
     }

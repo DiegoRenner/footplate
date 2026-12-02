@@ -2,6 +2,8 @@
 //! tracks and departures board, the lines' flows, and the beads that
 //! travel with no line.
 
+use std::collections::HashSet;
+
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rems,
     rgba,
@@ -24,8 +26,8 @@ use super::ui::{fold_chevron, outcome_glyph, segment, segmented, shorten};
 use super::words::{
     bead_words, chip_you, decide_move_words, depot_lamp, flow_path, flow_status, flow_words,
     headcode_color, lamp_dot, landed_age, line_counts, moving_quiet_words, next_stage,
-    on_you_words, remark_color, stage_group_words, stage_lamp, stage_state, station_node,
-    waiting_words, waits_for_seat, with_beads_words, worked_first, worker_words, working_tip,
+    on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
+    station_node, waiting_words, waits_for_seat, with_beads_words, worker_words, working_tip,
     working_words,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
@@ -315,8 +317,11 @@ impl Footplate {
         ) {
             sub.push_str(&format!(" · {flows}"));
         }
+        let on_you_beads = model.on_you_beads();
+        let me = model.me();
+        let waiting_too_old = model.waiting_too_old();
         let lamp = lamp_dot(
-            depot_lamp(depot),
+            depot_lamp(depot, &on_you_beads, me, waiting_too_old),
             format!("row lamp {}", depot.name),
             palette,
         );
@@ -457,7 +462,8 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let on_you = model.flow_on_you(&depot.name, &flow.name, &flow.flow_type);
-        let counts = line_counts(flow);
+        let on_you_beads = model.on_you_beads();
+        let counts = line_counts(flow, &on_you_beads, model.me(), model.waiting_too_old());
         let label = Self::flow_label(depot, flow);
         let (right, color) = match (quiet, on_you, counts.working) {
             (_, on_you, _) if on_you > 0 => (on_you.to_string(), palette.text_accent),
@@ -1364,7 +1370,7 @@ impl Footplate {
             "working" => palette.ok,
             _ => palette.text,
         };
-        let counts = line_counts(flow);
+        let counts = line_counts(flow, &HashSet::new(), "", false);
         let backlog = format!("· {} backlog", counts.backlog);
         let name_len = flow.name.chars().count();
         let status_len = status.chars().count();
@@ -1501,6 +1507,10 @@ impl Footplate {
             stage.stage.clone(),
         );
         let press_selector = format!("panel station {selector} {}", stage.stage);
+        let on_you = model.on_you_beads();
+        let me = model.me();
+        let waiting_too_old = model.waiting_too_old();
+        let node = station_node(stage, &on_you, me, waiting_too_old);
         // The node and the name stand in the press that opens the
         // stage's context drawer; the chips stand past it, with their
         // own taps.
@@ -1535,16 +1545,11 @@ impl Footplate {
                         true => rgba(0x00000000),
                         false => palette.strong,
                     }))
-                    .child(
-                        Self::panel_node(station_node(stage), palette).debug_selector({
-                            let (selector, stage, node) = (
-                                selector.clone(),
-                                stage.stage.clone(),
-                                station_node(stage).to_string(),
-                            );
-                            move || format!("panel node {selector} {stage} {node}")
-                        }),
-                    )
+                    .child(Self::panel_node(node, palette).debug_selector({
+                        let (selector, stage, node) =
+                            (selector.clone(), stage.stage.clone(), node.to_string());
+                        move || format!("panel node {selector} {stage} {node}")
+                    }))
                     .child(div().h(px(2.)).flex_1().rounded_full().bg(match last {
                         true => rgba(0x00000000),
                         false => palette.strong,
@@ -1590,19 +1595,49 @@ impl Footplate {
             .flex_wrap()
             .justify_center()
             .gap_1();
-        let on_you = model.on_you_beads();
-        let me = model.me();
-        match worked_first(&stage.beads).as_slice() {
+        match panel_beads(&stage.beads, &on_you, me, waiting_too_old).as_slice() {
             [] => {}
             [one] => {
-                chips = chips.child(self.panel_chip(one, &on_you, me, mono, palette, cx));
+                chips = chips.child(self.panel_chip(
+                    one,
+                    &on_you,
+                    me,
+                    waiting_too_old,
+                    mono,
+                    palette,
+                    cx,
+                ));
             }
             [one, two] => {
-                chips = chips.child(self.panel_chip(one, &on_you, me, mono.clone(), palette, cx));
-                chips = chips.child(self.panel_chip(two, &on_you, me, mono, palette, cx));
+                chips = chips.child(self.panel_chip(
+                    one,
+                    &on_you,
+                    me,
+                    waiting_too_old,
+                    mono.clone(),
+                    palette,
+                    cx,
+                ));
+                chips = chips.child(self.panel_chip(
+                    two,
+                    &on_you,
+                    me,
+                    waiting_too_old,
+                    mono,
+                    palette,
+                    cx,
+                ));
             }
             [one, hidden @ ..] => {
-                chips = chips.child(self.panel_chip(one, &on_you, me, mono, palette, cx));
+                chips = chips.child(self.panel_chip(
+                    one,
+                    &on_you,
+                    me,
+                    waiting_too_old,
+                    mono,
+                    palette,
+                    cx,
+                ));
                 chips = chips.child(
                     div()
                         .debug_selector({
@@ -1672,11 +1707,13 @@ impl Footplate {
     /// filled; a worked bead reads semibold; a held or stalled bead
     /// reads red on the plain chip. Hovering a worked chip says which
     /// session works it, with its group, kind and model.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn panel_chip(
         &self,
         bead: &FlowBead,
-        asked: &std::collections::HashSet<&str>,
+        asked: &HashSet<&str>,
         me: &str,
+        waiting_too_old: bool,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -1684,7 +1721,7 @@ impl Footplate {
         let sel = Selected::Bead(bead.bead.clone());
         let name = bead.bead.clone();
         let tip = worker_words(bead).map(|(tip, _)| tip);
-        let you = chip_you(bead, me, asked);
+        let you = chip_you(bead, me, asked, waiting_too_old);
         let color = match you {
             true => palette.on_accent,
             false => headcode_color(
@@ -2105,7 +2142,7 @@ impl Footplate {
             );
         }
         for flow in &depot.flows {
-            list = list.child(self.flow_section(flow, &now, mono.clone(), palette, cx));
+            list = list.child(self.flow_section(model, flow, &now, mono.clone(), palette, cx));
         }
         if !depot.elsewhere.is_empty() {
             list = list.child(self.elsewhere_column(depot, &now, mono.clone(), palette, cx));
@@ -2173,12 +2210,12 @@ impl Footplate {
                         .p_4()
                         .flex()
                         .flex_col()
-                        .child(self.flow_section(flow, &now, mono, palette, cx)),
+                        .child(self.flow_section(model, flow, &now, mono, palette, cx)),
                 );
             }
             FlowView::List => {
                 list = list
-                    .child(self.flow_strip(depot, flow, pane_width, rem, palette, cx))
+                    .child(self.flow_strip(model, depot, flow, pane_width, rem, palette, cx))
                     .child(
                         div()
                             .px_4()
@@ -2346,8 +2383,10 @@ impl Footplate {
     /// sideways past the pane's edge, where the track runs on a tie with
     /// a › stands at the edge to say so. A press on a knot opens the
     /// stage's context drawer, as a press on a panel station does.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_strip(
         &self,
+        model: &Model,
         depot: &str,
         flow: &Flow,
         pane_width: f32,
@@ -2355,6 +2394,9 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let on_you = model.on_you_beads();
+        let me = model.me();
+        let waiting_too_old = model.waiting_too_old();
         let mut strip = div()
             .id("flow stations")
             .debug_selector({
@@ -2396,19 +2438,24 @@ impl Footplate {
                 on = true;
             }
             labels.push(label.chars().count());
-            let knot = match station_node(stage) {
+            let knot = match station_node(stage, &on_you, me, waiting_too_old) {
                 "end" => div()
                     .size(px(10.))
                     .rounded_sm()
                     .flex_none()
                     .bg(palette.faint),
+                "you" => div()
+                    .size(px(10.))
+                    .rounded_full()
+                    .flex_none()
+                    .bg(palette.accent),
                 "work" => div()
                     .size(px(10.))
                     .rounded_full()
                     .flex_none()
                     .border_1()
                     .border_color(palette.ok),
-                "people" | "you" if stage.human => div()
+                "people" if stage.human => div()
                     .size(px(10.))
                     .rounded_full()
                     .flex_none()
@@ -2565,7 +2612,12 @@ impl Footplate {
                 outcome_glyph(model::Outcome::Approved, ROW_MARK, palette.ok).into_any_element()
             }
             _ => lamp_dot(
-                stage_state(stage),
+                stage_state(
+                    stage,
+                    &model.on_you_beads(),
+                    model.me(),
+                    model.waiting_too_old(),
+                ),
                 format!("flow lamp {} {}", flow.name, stage.stage),
                 palette,
             )
@@ -2699,8 +2751,14 @@ impl Footplate {
             _ if bead.working => lamp_dot("moving", format!("flow mark {name}"), palette)
                 .map(|dot| dot.into_any_element())
                 .unwrap_or_else(|| div().size(px(8.)).flex_none().into_any_element()),
-            _ if chip_you(bead, model.me(), &model.on_you_beads()) => {
-                lamp_dot("turn", format!("flow mark {name}"), palette)
+            _ if chip_you(
+                bead,
+                model.me(),
+                &model.on_you_beads(),
+                model.waiting_too_old(),
+            ) =>
+            {
+                lamp_dot("you", format!("flow mark {name}"), palette)
                     .map(|dot| dot.into_any_element())
                     .unwrap_or_else(|| div().size(px(8.)).flex_none().into_any_element())
             }
@@ -2959,12 +3017,14 @@ impl Footplate {
     /// edge. Stages never collapse.
     pub(crate) fn flow_section(
         &self,
+        model: &Model,
         flow: &Flow,
         now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let on_you = model.on_you_beads();
         let mut columns = div()
             .id(SharedString::from(format!("columns {}", flow.name)))
             .overflow_x_scroll()
@@ -2976,10 +3036,28 @@ impl Footplate {
         for stage in &flow.stages {
             columns = columns.child(match stage.stage.as_str() {
                 "backlog" => self
-                    .backlog_column(flow, stage, palette, cx)
+                    .backlog_column(
+                        flow,
+                        stage,
+                        &on_you,
+                        model.me(),
+                        model.waiting_too_old(),
+                        palette,
+                        cx,
+                    )
                     .into_any_element(),
                 _ => self
-                    .stage_column(flow, stage, now, mono.clone(), palette, cx)
+                    .stage_column(
+                        flow,
+                        stage,
+                        &on_you,
+                        model.me(),
+                        model.waiting_too_old(),
+                        now,
+                        mono.clone(),
+                        palette,
+                        cx,
+                    )
                     .into_any_element(),
             });
         }
@@ -3021,15 +3099,20 @@ impl Footplate {
     /// terminal stage reads terminal with the buffer stop, and lists
     /// under it what landed there in the trailing 24 hours; an empty
     /// stage says nothing stands here.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn stage_column(
         &self,
         flow: &Flow,
         stage: &FlowStage,
+        on_you: &HashSet<&str>,
+        me: &str,
+        waiting_too_old: bool,
         now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let lamp = stage_lamp(stage, on_you, me, waiting_too_old);
         let mut column = grown(LINE_COLUMN)
             .debug_selector({
                 let (flow, stage) = (flow.name.clone(), stage.stage.clone());
@@ -3057,7 +3140,7 @@ impl Footplate {
                                 .items_center()
                                 .gap_1()
                                 .children(lamp_dot(
-                                    stage_lamp(stage),
+                                    lamp,
                                     format!("column {} {} lamp", flow.name, stage.stage),
                                     palette,
                                 ))
@@ -3100,12 +3183,10 @@ impl Footplate {
                         }),
                 ),
             )
-            .child(
-                column_rule(stage_lamp(stage), stage.human, palette).debug_selector({
-                    let (flow, stage) = (flow.name.clone(), stage.stage.clone());
-                    move || format!("column {flow} {stage} rule")
-                }),
-            );
+            .child(column_rule(lamp, stage.human, palette).debug_selector({
+                let (flow, stage) = (flow.name.clone(), stage.stage.clone());
+                move || format!("column {flow} {stage} rule")
+            }));
         // What landed stands under the landed station alone — the
         // stage the list stands it under — and any other column
         // draws the stages' beads and nothing else.
@@ -3199,13 +3280,18 @@ impl Footplate {
     /// it and the track as the head's rule, then its count with the
     /// first titles as plain rows and "+N more" past them. A title's
     /// click opens its bead.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn backlog_column(
         &self,
         flow: &Flow,
         stage: &FlowStage,
+        on_you: &HashSet<&str>,
+        me: &str,
+        waiting_too_old: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let lamp = stage_lamp(stage, on_you, me, waiting_too_old);
         let mut column = grown(LINE_COLUMN)
             .debug_selector({
                 let flow = flow.name.clone();
@@ -3233,7 +3319,7 @@ impl Footplate {
                                 .items_center()
                                 .gap_1()
                                 .children(lamp_dot(
-                                    stage_lamp(stage),
+                                    lamp,
                                     format!("column {} backlog lamp", flow.name),
                                     palette,
                                 ))
@@ -3261,12 +3347,10 @@ impl Footplate {
                         ),
                 ),
             )
-            .child(
-                column_rule(stage_lamp(stage), stage.human, palette).debug_selector({
-                    let flow = flow.name.clone();
-                    move || format!("column {flow} backlog rule")
-                }),
-            )
+            .child(column_rule(lamp, stage.human, palette).debug_selector({
+                let flow = flow.name.clone();
+                move || format!("column {flow} backlog rule")
+            }))
             .child(
                 div()
                     .debug_selector({
