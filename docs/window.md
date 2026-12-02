@@ -744,8 +744,10 @@ the yard's events as they arrive, and no line stands where none has.
 ### Adding, moving and removing stages
 
 The open stage's Stages row carries Add stage…, Move up, Move down
-and Remove… for that stage, where the flow may be edited here. A
-type's flow is not edited here.
+and Remove… for that stage, where the flow may be edited here. Where
+the flow is kept says how, and the bead type it governs makes no
+difference: the flow of a type is a line as the depot's own is, and
+the change names it by its own name.
 
 On a store flow the change files the flow card, whole, by mail as
 above: the card stands in Decide and nothing changes until it is
@@ -765,8 +767,10 @@ yard lacks, so the yard's version stays and the plan reports it as
 On a git depot's repository flow the same controls compose the
 depot bead's mail instead: it names the depot, the flow and its
 `.flow` file, and carries the proposed text whole, and a removed
-stage's beads with move-them-out-first. The bead travels the depot's
-own flow and lands through its review. An added stage with no moves
+stage's beads with move-them-out-first. A type's repository flow is
+its own file, `.yardr/flows/type/<type>.flow`, never the depot's
+default. The bead travels the depot's own flow and lands through its
+review. An added stage with no moves
 yet stands in that text as a comment naming it, for the bead to wire.
 
 On a dir depot's directory flow the row offers no control and names
@@ -780,7 +784,17 @@ board lists them, and says to move them out first.
 ## Build
 
 A flow's pane in Lines has three views under its head, List, Board and
-Build. Build draws the depot's line as one track of round stages, read
+Build. The List groups the flow's beads by stage, with a head for each
+stage that has beads: its mark, its name, its count and its group's words.
+A press on a head folds that stage's rows away and leaves the head, with a
+chevron at its right end turned from down to right; a second press stands
+the rows again, so a long backlog does not push the stages after it out of
+sight. A bead that comes to a folded stage does not open it: the head's
+count and lamp say it came. The fold stays while another yard is open and
+when this one is opened again, and is not written to disk, so it goes with
+the window. The Board and Build have no fold.
+
+Build draws the depot's line as one track of round stages, read
 through `Line` as the Line window reads it, for the operator's window
 alone. It asks for the line of the depot the flow stands in when Build
 opens, and again when it is opened anew or another depot's flow is opened
@@ -866,9 +880,16 @@ store flow's stage file is the `flow set-stage <flow> <stage> --digest none`
 card; a repository flow's rides in the same depot bead as the flow file, at
 `.yardr/flows/<flow>/<stage>.md`, and is no card of its own.
 
-A "+" is drawn on the flows a card or a bead can be filed for: a store
-flow, a line's and a repository's; a directory depot's flow, which is the
-folder's file, and a type's flow, which this window does not edit, have none.
+A "+" is drawn on the flows a card or a bead can be filed for, wherever the
+flow is kept and whatever bead type it governs: a store flow, a line's and a
+repository's, the flow of a type (an issue's, a release's) as the depot's own;
+a directory depot's flow, which is the folder's file, has none, nor has a flow
+of a source this version does not know. A type's flow takes the same door as
+the depot's own and is named by its own name. A store type flow files its
+stages and stage file in cards for that flow; a repository type flow carries
+both in the depot bead over its own files, `.yardr/flows/type/<type>.flow` and
+`.yardr/flows/type/<type>/<stage>.md`. Its route change is the route card for
+the stage and group, as on the depot's own flow.
 
 Under the track, "Other flows in <depot>" lists each other flow of the line
 as a route strip, with where it comes from and how many stages and groups it
@@ -991,7 +1012,8 @@ and one of several words the general card (`code`, shown whole and unchecked,
 good for an hour once it is filed, its words numbered); a prompt is the group
 set card with `prompt=<file>`, the yardmaster naming the file; a store flow's
 stage is the flow card (`yardr flow set <flow>`), and a repository flow's the
-bead the depot files, which no card weighs. The cards scroll between the words
+bead the depot files, which no card weighs; a type's flow is filed by its own
+name, a type's repository flow over its own file (`type/<type>.flow`). The cards scroll between the words
 over them and the buttons under them, Close and Mail the yardmaster, which stand
 at the sheet's foot; Close, Esc and Undo shut the view, and nothing was mailed.
 

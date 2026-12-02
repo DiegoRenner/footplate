@@ -285,7 +285,9 @@ pub(crate) fn flow_row_budgets(
 
 /// The chars before an ellipsis in a flow group head's stage and group
 /// words. It leaves at least 18 meta chars for the group words, then gives
-/// the remaining width to the stage name.
+/// the remaining width to the stage name. The head's padding, its 10 wide
+/// mark and its fold's chevron at the right end (`ROW_MARK`) stand outside
+/// them, with the three gaps between the four.
 pub(crate) fn flow_group_budgets(
     pane: f32,
     rem: f32,
@@ -293,7 +295,7 @@ pub(crate) fn flow_group_budgets(
     words_len: usize,
 ) -> (usize, usize) {
     let scale = rem / 16.;
-    let fixed = 42. + 20. * scale;
+    let fixed = 42. + 30. * scale + ROW_MARK;
     let title_advance = 8.5 * scale;
     let meta_advance = 7. * scale;
     let stage_visible =
@@ -939,7 +941,9 @@ mod tests {
         let stage = "review-security";
         let words = "2 · mckean · waiting on a person · 0 of 1 seats";
         let (stage_budget, words_budget) = flow_group_budgets(290., 16., stage.len(), words.len());
-        assert_eq!(shorten(stage, stage_budget), "review-secu…");
+        // The fold's chevron at the head's right end takes its room from the
+        // name: three chars of it at this pane.
+        assert_eq!(shorten(stage, stage_budget), "review-s…");
         assert!(shorten(words, words_budget).ends_with('…'));
 
         let names = "critique · ready · review-security · approved";

@@ -19807,8 +19807,8 @@ yardr.dev
     /// The Stages row by its door: a repository flow composes the
     /// depot bead's mail, a pack's flow files the flow card as a store
     /// flow does, under the card's own words for it, a directory flow
-    /// names the terminal and composes no mail, and a type's flow is
-    /// not edited here.
+    /// names the terminal and composes no mail, and a flow of a bead
+    /// type has the row its source gives it, filing its own flow.
     #[gpui::test]
     fn stage_controls_follow_the_flow_s_door(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -19835,8 +19835,12 @@ yardr.dev
                 {"name": "managed", "type": "", "source": "pack starter", "stages": [
                     {"stage": "intake", "next": ["check"], "terminal": false, "other_routes": [], "open": 0},
                     {"stage": "check", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
-                {"name": "default", "type": "task", "source": "store", "stages": [
-                    {"stage": "task-new", "next": [], "terminal": false, "other_routes": [], "open": 0}]}],
+                {"name": "yardr.task", "type": "task", "source": "store", "stages": [
+                    {"stage": "task-new", "next": ["task-done"], "terminal": false, "other_routes": [], "open": 0},
+                    {"stage": "task-done", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
+                {"name": "type/release", "type": "release", "source": "repo@abcdef0", "stages": [
+                    {"stage": "ship", "next": ["shipped"], "terminal": false, "other_routes": [], "open": 0},
+                    {"stage": "shipped", "next": [], "terminal": true, "other_routes": [], "open": 0}]}],
               "crew": []}})
             .to_string(),
         );
@@ -19849,7 +19853,9 @@ yardr.dev
                  "stages": [{"stage": "inbox", "next": [], "terminal": false, "other_routes": [], "open": 0}]},
                 {"name": "notes-store", "type": "", "source": "store", "stages": [
                  {"stage": "inbox", "next": ["kept"], "terminal": false, "other_routes": [], "open": 0},
-                 {"stage": "kept", "next": [], "terminal": true, "other_routes": [], "open": 0}]}],
+                 {"stage": "kept", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
+                {"name": "type/memo", "type": "memo", "source": "repo (directory)", "directory": "/home/jo/notes",
+                 "stages": [{"stage": "memo-new", "next": [], "terminal": false, "other_routes": [], "open": 0}]}],
               "crew": []}}"#,
         );
         yard.answer("Mail", "{}");
@@ -19894,12 +19900,26 @@ yardr.dev
                     .iter()
                     .map(|flow| (flow.name.as_str(), flow.source.as_str()))
                     .collect::<Vec<_>>(),
-                [("dirflow", "repo (directory)"), ("notes-store", "store")]
+                [
+                    ("dirflow", "repo (directory)"),
+                    ("notes-store", "store"),
+                    ("type/memo", "repo (directory)")
+                ]
             );
         });
         assert!(drawn(cx, "line stages inbox terminal"));
         for control in ["add", "up", "down", "remove"] {
             assert!(!drawn(cx, &format!("line stages inbox {control}")));
+        }
+        assert_eq!(yard.asked("Mail").len(), 1);
+        // A directory flow of a bead type is the folder's file as well.
+        click_on(cx, "line flow memo type/memo repo (directory)");
+        wait(cx, "the typed directory flow", |cx| {
+            drawn(cx, "line detail memo-new")
+        });
+        assert!(drawn(cx, "line stages memo-new terminal"));
+        for control in ["add", "up", "down", "remove"] {
+            assert!(!drawn(cx, &format!("line stages memo-new {control}")));
         }
         assert_eq!(yard.asked("Mail").len(), 1);
         click_on(cx, "line flow notes-store store");
@@ -19953,11 +19973,66 @@ yardr.dev
             "{pack_mail}"
         );
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-        // A type's flow is not edited here.
-        click_on(cx, "line flow task default store");
+        // A flow of a bead type is a line as the depot's own is: a typed
+        // store flow offers the controls and files its flow card, by its own
+        // name and never the depot's default.
+        click_on(cx, "line flow task yardr.task store");
         wait(cx, "the typed flow", |cx| drawn(cx, "line detail task-new"));
-        assert!(drawn(cx, "line stages task-new typed"));
-        assert!(!drawn(cx, "line stages task-new remove"));
+        for control in ["add", "up", "down", "remove"] {
+            assert!(
+                drawn(cx, &format!("line stages task-new {control}")),
+                "{control}"
+            );
+        }
+        assert!(drawn(cx, "line stages task-new door"));
+        click_on(cx, "line stages task-new down");
+        wait(cx, "the typed flow's card", |_| {
+            yard.asked("Mail").len() == 4
+        });
+        let typed_card = yard.asked("Mail")[3]["text"].as_str().unwrap().to_string();
+        assert!(
+            typed_card.starts_with(
+                "depot: yardr\nflow: yardr.task\n\nFile the flow card flow set yardr.task"
+            ),
+            "{typed_card}"
+        );
+        assert!(
+            typed_card.contains("\"stages\":[\"task-done\",\"task-new\"]"),
+            "{typed_card}"
+        );
+        assert!(
+            !typed_card.contains("flow set default") && !typed_card.contains("flow file:"),
+            "{typed_card}"
+        );
+        // A typed repository flow is its own file, `type/<type>.flow`, as
+        // a bead of the depot, never the depot's default flow's.
+        click_on(cx, "line flow release type/release repo@abcdef0");
+        wait(cx, "the typed repository flow", |cx| {
+            drawn(cx, "line detail ship")
+        });
+        for control in ["add", "up", "down", "remove"] {
+            assert!(
+                drawn(cx, &format!("line stages ship {control}")),
+                "{control}"
+            );
+        }
+        click_on(cx, "line stages ship down");
+        wait(cx, "the typed repository flow's bead", |_| {
+            yard.asked("Mail").len() == 5
+        });
+        let typed_bead = yard.asked("Mail")[4]["text"].as_str().unwrap().to_string();
+        assert!(
+            typed_bead.starts_with(
+                "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\n\nFile a bead in depot yardr"
+            ),
+            "{typed_bead}"
+        );
+        assert!(typed_bead.contains("ship -> shipped"), "{typed_bead}");
+        assert!(
+            !typed_bead.contains("default.flow") && !typed_bead.contains("flow set"),
+            "{typed_bead}"
+        );
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
     /// A yard from before the Line call: the pane says the yard is
@@ -23975,6 +24050,187 @@ yardr.dev
         );
     }
 
+    /// A press on a stage's head in a flow's list folds its group to the
+    /// head, and a second press stands the rows again. The head keeps its
+    /// mark, its name, and its count and words, with its chevron at its right
+    /// end, and no other stage's rows move against their head; the landings
+    /// under the landed end fold with their group. A bead that comes to a
+    /// folded stage does not open it, and the keys step the lists' rows as
+    /// they did: a flow's beads are none of them. The groups stand folded
+    /// before the list is first drawn here: a selector once drawn stays in
+    /// the frame buffers (see `drawn`), so only what was never drawn can
+    /// stand witness to the rows' going and to the head's standing.
+    #[gpui::test]
+    fn a_press_on_a_stage_s_head_folds_its_group_to_the_head_and_a_second_press_opens_it(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        let mut flows: Value = serde_json::from_str(&flows_panel()).unwrap();
+        flows["result"]["depots"][0]["flows"][0]["landings"] = json!([
+            {"bead": "yd-old1", "title": "First to land",
+             "landed_at": "2026-10-08T09:30:00Z"},
+            {"bead": "yd-old2", "title": "Second to land",
+             "landed_at": "2026-10-08T10:30:00Z"},
+        ]);
+        yard.answer("Flows", &flows.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_timetable(&view, cx);
+        let folded = |view: &Entity<Footplate>, cx: &mut VisualTestContext, stage: &str| {
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .unwrap()
+                    .stage_folded("yardr", "default", "", stage)
+            })
+        };
+        // The backlog and the landed end stand folded before the list is
+        // drawn: what a press on their heads did, or what a yard left and
+        // found again has kept.
+        view.update(cx, |v, cx| {
+            for stage in ["backlog", "approved"] {
+                v.toggle_stage_fold("yardr", "default", "", stage, cx);
+            }
+        });
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "default".into(), "".into()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
+        // Every stage keeps its head with its count and words, and its
+        // chevron at the right end of it; the rows of the folded ones, and
+        // the landings under the landed end, are not drawn. Another
+        // stage's rows are.
+        for stage in ["backlog", "new", "review", "approved"] {
+            assert!(drawn(cx, &format!("flow group default {stage}")), "{stage}");
+            assert!(
+                drawn(cx, &format!("flow group chevron default {stage}")),
+                "{stage}"
+            );
+        }
+        for words in [
+            "backlog 2 · mckean · waiting on a person",
+            "new 3 · muse-builders",
+            "review 2 · muse-reviewers",
+            "approved the end of the flow",
+        ] {
+            assert!(
+                drawn(cx, &format!("flow group words default {words}")),
+                "{words}"
+            );
+        }
+        for bead in ["yd-b1", "yd-b2"] {
+            assert!(!drawn(cx, &format!("flow row {bead}")), "{bead}");
+        }
+        assert!(!drawn(cx, "flow landed yd-old1") && !drawn(cx, "flow landed yd-old2"));
+        for bead in [
+            "footplate-p512",
+            "yd-blocked",
+            "yd-extra",
+            "yd-zulu",
+            "yd-work",
+        ] {
+            assert!(drawn(cx, &format!("flow row {bead}")), "{bead}");
+        }
+        let head = bounds_of(cx, "flow group default backlog");
+        let chevron = bounds_of(cx, "flow group chevron default backlog");
+        let words = bounds_of(
+            cx,
+            "flow group words default backlog 2 · mckean · waiting on a person",
+        );
+        assert!(
+            words.right() <= chevron.left() && head.contains(&chevron.center()),
+            "{words:?} {chevron:?} in {head:?}"
+        );
+        assert!(
+            head.right() - chevron.right() <= px(17.),
+            "the chevron stands at the head's right end: {chevron:?} in {head:?}"
+        );
+        // The heads after a folded group stand where its rows left them.
+        let top = |cx: &mut VisualTestContext, stage: &str| {
+            bounds_of(cx, &format!("flow group default {stage}")).top()
+        };
+        let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+        let (backlog, new, review) = (top(cx, "backlog"), top(cx, "new"), top(cx, "review"));
+        assert!(near(new - backlog, head.size.height));
+
+        // A press on the backlog's head stands its two rows again, the heads
+        // after it move down their height (a row is 40 high), and nothing
+        // else moves against its own head: the stage after it keeps its
+        // three rows.
+        click_on(cx, "flow group default backlog");
+        wait(cx, "the backlog's rows", |cx| drawn(cx, "flow row yd-b2"));
+        assert!(drawn(cx, "flow row yd-b1"));
+        assert!(!folded(&view, cx, "backlog") && folded(&view, cx, "approved"));
+        assert!(near(top(cx, "backlog"), backlog));
+        assert!(near(top(cx, "new"), new + px(80.)));
+        assert!(near(top(cx, "review") - top(cx, "new"), review - new));
+        // The landed end's head, pressed, stands its landings.
+        click_on(cx, "flow group default approved");
+        wait(cx, "the landings", |cx| drawn(cx, "flow landed yd-old2"));
+        assert!(drawn(cx, "flow landed yd-old1"));
+        assert!(!folded(&view, cx, "approved"));
+
+        // A second press folds the group again, and the heads after it move
+        // up as far as they came down.
+        click_on(cx, "flow group default backlog");
+        wait(cx, "the backlog folded again", |cx| {
+            near(top(cx, "new"), new)
+        });
+        assert!(folded(&view, cx, "backlog"));
+        assert!(near(top(cx, "backlog"), backlog));
+        assert!(near(top(cx, "review"), review));
+        click_on(cx, "flow group default new");
+        wait(cx, "the new stage folded", |cx| {
+            near(top(cx, "review"), review - px(120.))
+        });
+        assert!(folded(&view, cx, "new"));
+        click_on(cx, "flow group default new");
+        wait(cx, "the new stage's rows", |cx| {
+            near(top(cx, "review"), review)
+        });
+
+        // A bead that comes to a folded stage does not open it, and the keys
+        // step the lists' rows: a bead open from the stage comes back to
+        // the flow, and a step from it goes to the row after the flow's.
+        let late = |id: &str| {
+            json!({"bead": id, "title": "Late to the stage", "expected": "1h",
+                   "remark": "", "tone": "none", "working": false})
+        };
+        flows["result"]["depots"][0]["flows"][0]["stages"][0]["beads"]
+            .as_array_mut()
+            .unwrap()
+            .push(late("yd-b3"));
+        view.update(cx, |v, cx| {
+            let board: crate::api::Flows = serde_json::from_value(flows["result"].clone()).unwrap();
+            v.change(cx, |m| m.flows(board));
+        });
+        assert!(folded(&view, cx, "backlog"));
+        wait(cx, "the count of the folded head", |cx| {
+            drawn(
+                cx,
+                "flow group words default backlog 3 · mckean · waiting on a person",
+            )
+        });
+        assert!(!drawn(cx, "flow row yd-b3"));
+        let open = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned())
+        };
+        let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
+        assert_eq!(open(&view, cx), Some(flow.clone()));
+        cx.simulate_keystrokes("tab");
+        let next = open(&view, cx);
+        assert_ne!(next, Some(flow));
+        assert!(
+            next.is_some_and(|row| !matches!(row, Selected::Bead(_))),
+            "a step opens a row of the list, never a bead of the flow's"
+        );
+    }
+
     /// Build, the flow pane's third view, draws the depot's line as a track
     /// of round stages. The list asks the yard for no line; Build asks for the
     /// depot's, and draws a disc for each stage of a line that fits the pane.
@@ -25437,11 +25693,17 @@ yardr.dev
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
-    /// A "+" stands only where a card or a bead can be filed for the flow: a
-    /// directory depot's flow is the folder's file, and a type's flow is not
-    /// edited in this window, so neither has one; a store flow has.
+    /// A "+" stands where a card or a bead can be filed for the flow, which
+    /// the flow's source says: a store flow, a line's and a repository's have
+    /// one, and the bead type a flow governs makes no difference. A directory
+    /// depot's flow is the folder's file, and a source this version does not
+    /// know has no door, typed or not, so neither has one. A stage added to a
+    /// type's flow stands marked proposed, and Save's mail names that flow: the
+    /// flow card `flow set <its name>` for a store flow, its own file
+    /// (`type/<type>.flow`) as a bead of the depot for a repository's, never
+    /// the depot's default.
     #[gpui::test]
-    fn a_directory_flow_and_a_type_s_flow_have_no_plus(cx: &mut TestAppContext) {
+    fn a_plus_stands_where_the_flow_s_source_has_a_door_whatever_its_type(cx: &mut TestAppContext) {
         let stage = |name: &str| {
             json!({"stage": name, "group": "builders", "human": false, "lamp": "none",
                    "beads": [{"bead": "yd-a", "title": "A", "expected": "1h", "remark": "",
@@ -25451,12 +25713,15 @@ yardr.dev
             json!({"name": name, "type": flow_type, "source": source,
                    "stages": [stage("new"), stage("done")]})
         };
-        let flows = json!({"result": {"travelling": 3, "depots": [
-            {"name": "yardr", "kind": "git", "travelling": 3, "flows": [
+        let flows = json!({"result": {"travelling": 7, "depots": [
+            {"name": "yardr", "kind": "git", "travelling": 7, "flows": [
                 flow("inbox", "", "repo (directory)"),
-                flow("design", "design", "store"),
-                flow("default", "", "store"),
+                flow("type/memo", "memo", "repo (directory)"),
                 flow("unknown", "", "future source"),
+                flow("type/odd", "odd", "future source"),
+                flow("yardr.design", "design", "store"),
+                flow("type/release", "release", "repo@abc1234"),
+                flow("contributors.issue", "issue", "pack contributors"),
             ], "elsewhere": []}], "unassigned": []}})
         .to_string();
         let read = |name: &str, flow_type: &str, source: &str| {
@@ -25466,51 +25731,208 @@ yardr.dev
         };
         let line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
             read("inbox", "", "repo (directory)"),
-            read("design", "design", "store"),
-            read("default", "", "store"),
+            read("type/memo", "memo", "repo (directory)"),
             read("unknown", "", "future source"),
+            read("type/odd", "odd", "future source"),
+            read("yardr.design", "design", "store"),
+            read("type/release", "release", "repo@abc1234"),
+            read("contributors.issue", "issue", "pack contributors"),
         ], "crew": []}})
         .to_string();
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &flows);
         yard.answer_for("Line", "depot", "yardr", &line);
+        yard.answer(
+            "ReadyStages",
+            &json!({"result": [
+                {"line": "starter", "source": "embedded in yardr", "flow": "default",
+                 "flow_type": "", "stage": "check", "type": "ai",
+                 "outcomes": ["done"],
+                 "stage_file": "# Check the bead\n\nRead it whole.\n",
+                 "group": {"name": "checkers", "runner": "herdr", "kind": "claude",
+                           "prompt": "You check beads.\n", "cmd": "", "card": true}},
+            ]})
+            .to_string(),
+        );
+        yard.answer("Mail", "{}");
         let (view, cx) = opened_in_build(&yard, "inbox", 1200., 800., cx);
-        // Nothing of a "+" was drawn for the folder's flow, nor for the
-        // type's, whose discs stand all the same.
+        let open = |view: &Entity<Footplate>, cx: &mut VisualTestContext, name: &str, ty: &str| {
+            let (name, ty) = (name.to_string(), ty.to_string());
+            view.update_in(cx, |v, window, cx| {
+                v.select(Selected::Flow("yardr".into(), name, ty), window, cx)
+            });
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        };
+        // Nothing of a "+" was drawn for the folder's flow, whose discs stand
+        // all the same, nor for the directory flow of a type, nor for a
+        // source this version does not know, typed or not. This comes first:
+        // a "+" once drawn stays in the frame buffers (see `drawn`).
         assert!(drawn(cx, "build stage done"));
         assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
-        view.update_in(cx, |v, window, cx| {
-            v.select(
-                Selected::Flow("yardr".into(), "design".into(), "design".into()),
-                window,
-                cx,
-            )
+        for (name, flow_type) in [("type/memo", "memo"), ("unknown", ""), ("type/odd", "odd")] {
+            open(&view, cx, name, flow_type);
+            assert!(
+                !drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"),
+                "{name}"
+            );
+        }
+
+        // A store flow of a bead type has them, after each stage as a store
+        // flow of the depot's own has: a press asks who works the stage and
+        // then for its name, the stage stands in the flow dashed with its
+        // pill, and Save lays out its card and mails the yardmaster for the
+        // flow's own card.
+        open(&view, cx, "yardr.design", "design");
+        wait(cx, "the typed store flow's plus", |cx| {
+            drawn(cx, "build plus 1")
         });
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
-        view.update_in(cx, |v, window, cx| {
-            v.select(
-                Selected::Flow("yardr".into(), "unknown".into(), String::new()),
-                window,
-                cx,
-            )
-        });
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        // A source this version does not know has no filing door either.
-        assert!(!drawn(cx, "build plus 0") && !drawn(cx, "build plus 1"));
-        // A store flow of the same stages has them, after each stage.
-        view.update_in(cx, |v, window, cx| {
-            v.select(
-                Selected::Flow("yardr".into(), "default".into(), String::new()),
-                window,
-                cx,
-            )
-        });
-        wait(cx, "the store flow's plus", |cx| drawn(cx, "build plus 1"));
         assert!(drawn(cx, "build plus 0"));
+        click_on(cx, "build plus 0");
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        click_on(cx, "build plus type ai");
+        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        cx.simulate_input("lint");
+        click_on(cx, "build naming add");
+        wait(cx, "the stage", |cx| drawn(cx, "build stage proposed lint"));
+        let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().changes_count("yardr"))
+        };
+        assert_eq!(counts(&view, cx), (1, 0));
+        click_on(cx, "build save");
+        wait(cx, "the card", |cx| {
+            view.read_with(cx, |v, _| v.build_cards.is_some())
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let line = model.line_read_for("yardr").unwrap();
+            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].question, "Add lint to design · yardr.design?");
+            assert_eq!(cards[0].command, "yardr flow set yardr.design");
+        });
+        click_on(cx, "build cards mail");
+        wait(cx, "the flow card's mail", |_| {
+            yard.asked("Mail").len() == 1
+        });
+        let card = yard.asked("Mail")[0]["text"].as_str().unwrap().to_string();
+        assert!(
+            card.starts_with(
+                "depot: yardr\nflow: yardr.design\n\nFile the flow card flow set yardr.design"
+            ),
+            "{card}"
+        );
+        assert!(
+            card.contains("\"stages\":[\"new\",\"lint\",\"done\"]"),
+            "{card}"
+        );
+        assert!(!card.contains("flow file:"), "{card}");
+        wait(cx, "what was mailed", |cx| drawn(cx, "build filed"));
+        assert_eq!(counts(&view, cx), (0, 1));
+
+        // A repository flow of a bead type is a bead in the depot over its
+        // own file, `type/<type>.flow`, which no card weighs.
+        open(&view, cx, "type/release", "release");
+        click_on(cx, "build plus 0");
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        click_on(cx, "build plus type ai");
+        wait(cx, "the question", |cx| drawn(cx, "build naming field"));
+        cx.simulate_input("lint");
+        click_on(cx, "build naming add");
+        wait(cx, "the stage", |cx| counts(&view, cx) == (1, 1));
+        click_on(cx, "build save");
+        wait(cx, "the card", |cx| {
+            view.read_with(cx, |v, _| v.build_cards.is_some())
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let line = model.line_read_for("yardr").unwrap();
+            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].weight, None);
+            assert_eq!(cards[0].question, "Add lint to release · type/release?");
+            assert_eq!(
+                cards[0].command,
+                "a bead in yardr that carries .yardr/flows/type/release.flow"
+            );
+        });
+        click_on(cx, "build cards mail");
+        wait(cx, "the bead's mail", |_| yard.asked("Mail").len() == 2);
+        let bead = yard.asked("Mail")[1]["text"].as_str().unwrap().to_string();
+        assert!(
+            bead.starts_with(
+                "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\n\nFile a bead in depot yardr"
+            ),
+            "{bead}"
+        );
+        assert!(
+            bead.contains("# stage lint: added here, with no moves yet\n"),
+            "{bead}"
+        );
+        assert!(
+            !bead.contains("default.flow") && !bead.contains("flow set"),
+            "{bead}"
+        );
+
+        // A ready stage goes to a bead type's pack flow as it does to the
+        // depot's own: its stage file, its route and the line's group as a
+        // new one are the cards of that flow, by its name, filed with its
+        // flow card.
+        open(&view, cx, "contributors.issue", "issue");
+        click_on(cx, "build plus 0");
+        wait(cx, "the type tiles", |cx| drawn(cx, "build plus types"));
+        click_on(cx, "build plus type ai");
+        wait(cx, "the ready stages", |cx| {
+            drawn(cx, "build ready starter default check")
+        });
+        click_on(cx, "build ready starter default check");
+        wait(cx, "the questions", |cx| drawn(cx, "build ready outcomes"));
+        click_on(cx, "build naming add");
+        wait(cx, "the stage and what came with it", |cx| {
+            counts(&view, cx) == (4, 2)
+        });
+        click_on(cx, "build save");
+        wait(cx, "the cards", |cx| {
+            view.read_with(cx, |v, _| v.build_cards.is_some())
+        });
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let line = model.line_read_for("yardr").unwrap();
+            let cards = model::build_cards("yardr", &model.build_to_file("yardr"), line);
+            assert_eq!(
+                cards
+                    .iter()
+                    .map(|card| card.question.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "Add the group checkers?",
+                    "Add check to issue · contributors.issue?",
+                    "Give check its stage file?",
+                    "Send check to checkers?"
+                ]
+            );
+        });
+        click_on(cx, "build cards mail");
+        wait(cx, "the ready stage's mail", |_| {
+            yard.asked("Mail").len() == 3
+        });
+        let ready = yard.asked("Mail")[2]["text"].as_str().unwrap().to_string();
+        let parts: Vec<&str> = ready.split("\n\n---\n\n").collect();
+        assert_eq!(parts.len(), 4, "{ready}");
+        assert!(
+            parts[1].contains("depot: yardr\nflow: contributors.issue\n\nFile the flow card flow set contributors.issue"),
+            "{ready}"
+        );
+        assert!(
+            parts[2].contains("flow set-stage contributors.issue check --digest none"),
+            "{ready}"
+        );
+        assert!(
+            parts[3].contains("route add --stage check --group checkers for depot yardr"),
+            "{ready}"
+        );
+        assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
     /// A repository flow's stage files are not the yard's own: the panel
@@ -46446,6 +46868,83 @@ yardr.dev
         // The head stands with the decided toggle against it, as folded.
         let head = bounds_of(cx, "waiting toggle");
         assert!(bounds_of(cx, "decided toggle").top() <= head.bottom() + px(1.));
+    }
+
+    /// A stage's group folded in a flow's list stays folded while another
+    /// yard is open and when this one is opened again, as the Waiting
+    /// section does: it is part of where the yard stood, and what the window
+    /// keeps of it for a model it makes anew. It is the window's alone, and
+    /// no file of settings holds it.
+    #[gpui::test]
+    fn a_yard_opened_again_keeps_the_stage_groups_the_person_folded(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let near = Yard::start();
+        a_yard_of_jo(&near);
+        near.answer("Arrivals", &arrivals_board());
+        near.answer("Flows", &flows_panel());
+        let second = Yard::start();
+        a_second_yard_of_jo(&second);
+        let far = Yard::start_tcp();
+        let file = three_yards(dir.path(), &second, &far);
+        let env = env_on(&near, &file);
+        let (view, cx) = opened_at(env, &file, cx);
+        wait(cx, "the yard's conversation", |cx| {
+            texts(&view, cx) == ["Shall I land it?"]
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        to_timetable(&view, cx);
+        let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
+        view.update_in(cx, |v, window, cx| v.select(flow.clone(), window, cx));
+        wait(cx, "the flow", |cx| drawn(cx, "flow strip default"));
+        let head = bounds_of(cx, "flow group default backlog");
+        let after = |cx: &mut VisualTestContext| {
+            bounds_of(cx, "flow group default new").top()
+                - bounds_of(cx, "flow group default backlog").top()
+        };
+        // The backlog's two rows stand under its head.
+        assert!(after(cx) > head.size.height + px(79.));
+        click_on(cx, "flow group default backlog");
+        wait(cx, "the folded backlog", |cx| {
+            (after(cx) - head.size.height).abs() < px(0.5)
+        });
+        let key = (
+            "yardr".to_string(),
+            "default".to_string(),
+            String::new(),
+            "backlog".to_string(),
+        );
+        view.read_with(cx, |v, _| {
+            assert!(v.model.as_ref().unwrap().folded_stages().contains(&key));
+            // What the window keeps of the yard it is left for, as a model
+            // made anew is given it back.
+            let kept = v.place(Mode::Timetable, flow.clone(), Default::default());
+            assert!(kept.folded_stages.contains(&key));
+        });
+
+        cx.simulate_keystrokes("secondary-2");
+        wait(cx, "the second home's yard", |cx| {
+            texts(&view, cx) == ["From the second home."]
+        });
+        cx.simulate_keystrokes("secondary-1");
+        wait(cx, "this machine's yard again, on its flow", |cx| {
+            open_row(&view, cx) == Some(flow.clone())
+        });
+        view.read_with(cx, |v, _| {
+            assert!(v.model.as_ref().unwrap().folded_stages().contains(&key))
+        });
+        // The list stands folded as it was left: the head with the next
+        // one under it, and no rows between.
+        wait(cx, "the folded backlog again", |cx| {
+            drawn(cx, "flow group default new") && (after(cx) - head.size.height).abs() < px(0.5)
+        });
+        // A press on the head stands its rows again.
+        click_on(cx, "flow group default backlog");
+        wait(cx, "the backlog's rows", |cx| {
+            after(cx) > head.size.height + px(79.)
+        });
+        view.read_with(cx, |v, _| {
+            assert!(!v.model.as_ref().unwrap().folded_stages().contains(&key))
+        });
     }
 
     /// A saved conversation position can be older than the newest page

@@ -152,6 +152,8 @@ pub(crate) struct Place {
     pub(crate) quiet_flows: HashSet<String>,
     /// The flows whose empty stages stood unfolded in their list.
     pub(crate) empty_open: HashSet<(String, String, String)>,
+    /// The stage groups that stood folded to their heads in a flow's list.
+    pub(crate) folded_stages: HashSet<(String, String, String, String)>,
     /// The history's chip and the folded rows standing open, as the
     /// folded history itself is kept.
     pub(crate) decided_chip: Option<Outcome>,

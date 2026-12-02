@@ -1057,6 +1057,7 @@ impl Footplate {
         model.fold_waiting(kept.waiting_folded);
         model.show_quiet_flows(&kept.quiet_flows);
         model.show_empty_open(&kept.empty_open);
+        model.fold_stages(&kept.folded_stages);
         model.set_decided_chip(kept.decided_chip);
         model.show_folds(&kept.decided_folds);
         // The filter's field is the window's, not the yard's: what is
@@ -1311,6 +1312,19 @@ impl Footplate {
                 // And the providers, as of a held yard.
                 effects.extend(model.ask_providers());
                 model.fold_waiting(kept.waiting_folded);
+                model.fold_stages(&kept.folded_stages);
+                // The folded shot is the flow's list with its backlog
+                // folded to its head, as a press on it leaves it: a debug
+                // build's alone, as the row above.
+                #[cfg(debug_assertions)]
+                if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-folded") {
+                    model.fold_stages(&std::collections::HashSet::from([(
+                        "yardr".to_string(),
+                        "default".to_string(),
+                        String::new(),
+                        "backlog".to_string(),
+                    )]));
+                }
                 // The departures shot opens the arrivals pane under the
                 // toggle: a debug build's alone, as the row above.
                 #[cfg(debug_assertions)]
@@ -2440,6 +2454,7 @@ impl Footplate {
             .map(|m| m.quiet_flows_open().clone())
             .unwrap_or_default();
         kept.empty_open = model.map(|m| m.empty_open().clone()).unwrap_or_default();
+        kept.folded_stages = model.map(|m| m.folded_stages().clone()).unwrap_or_default();
         kept.decided_chip = model.and_then(|m| m.decided_chip());
         kept.decided_folds = model.map(|m| m.decided_folds().clone()).unwrap_or_default();
         kept
@@ -8058,8 +8073,17 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-board") => return Some(Selected::Line("footplate".into())),
-        Ok("lines-flow") => {
+        Ok("lines-flow") | Ok("lines-folded") => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
+        }
+        // The typed Build shots stand on the design flow, a flow of a bead
+        // type, as the others stand on yardr's default.
+        Ok("build-typed") | Ok("build-typed-added") => {
+            return Some(Selected::Flow(
+                "yardr".into(),
+                "design.design".into(),
+                "design".into(),
+            ));
         }
         Ok(shot) if crate::shot::builds(shot) => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));

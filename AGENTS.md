@@ -39,8 +39,11 @@ The window, its state and the yard:
   The rest is in `src/window/`:
   - `src/window/arrivals.rs`: the timetable's views: the arrivals pane with
     its panel of tracks and departures board, the lines' flows (their head's
-    List, Board and Build segmented, and the first two views), and the
-    beads that travel with no flow.
+    List, Board and Build segmented, and the first two views; the List's
+    stage groups fold to their heads under a press, which the model keeps as
+    `Model::stage_folded`, carried through a yard left and found as
+    `empty_open` is, and never written to disk), and the beads that travel
+    with no flow.
   - `src/window/ask.rs`: the words and keys of an ask's card: its heads and
     counts (a section head, and the one that folds its rows), its buttons,
     and the texts a run or a setup holds, with the rows of a depot pack
@@ -430,7 +433,9 @@ The window, its state and the yard:
   which stand as one change by their names, one a line, so that the card's
   change box is a diff of them, with a ready stage's moves in `moves`; and
   what a ready stage brings beside it: its stage file, a new group and a
-  route card, which `build_remove_stage` and `undo` take back with it), names its depot and holds the text the line
+  route card, which `build_remove_stage` and `undo` take back with it, and
+  which find their flow by its name, of whatever bead type
+  (`line_flow_named`)), names its depot and holds the text the line
   had (`over`) and the one proposed; `propose` puts the newest and replaces
   one to the same key (held by `build_cmd_held` or `build_prompt_held`),
   `undo` drops the newest not mailed, `filed` marks what a Save's mail was
@@ -439,8 +444,11 @@ The window, its state and the yard:
   landed (the change goes), moved (it stands as words until `forget`) or
   still waiting (it stays marked). The track's flow with the stages added to
   it is `build_flow` (`build_flow_added` lays them in, `build_add_stage` adds
-  one). A stage is filed by the flow's door (`flow_door`: the flow card, the
-  depot bead, or none for a directory flow and a type's). The mails are
+  one). A stage is filed by the flow's door (`flow_door`, by its source
+  alone: the flow card, the depot bead, or none for a directory flow and a
+  source it does not know; the bead type a flow governs changes none of it,
+  and a type's flow is filed by its own name, `type/<type>.flow` for a
+  repository's). The mails are
   `line_cmd_mail` (a command of several words is `line_cmd_general_mail`,
   one `G:` line a word), `line_edit_mail` for a prompt, `line_flow_mail` or
   `line_flow_bead_mail` for a flow, each made for a change by

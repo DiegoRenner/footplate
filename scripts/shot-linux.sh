@@ -146,7 +146,8 @@
 # stations with its beads' chips, the quiet flows as one line each),
 # `lines-flow` (yardr's default flow
 # open from that tree: its list grouped by stage, the empty stages
-# folded), `lines-board` (footplate's board over its pull-request flow:
+# folded), `lines-folded` (that list with the backlog's group folded to
+# its head), `lines-board` (footplate's board over its pull-request flow:
 # one bead past triage, two terminals, two landings under merged
 # alone), `lines-context` (that pane with a stage's context drawer open
 # on footplate's default flow at new, over the pane), `lines-served` (that
@@ -170,7 +171,10 @@
 # (review's group prompt in its sheet, a line typed in it),
 # `build-prompt-card` (that prompt proposed, Save pressed: its card),
 # `build-command-card` (the script's command proposed and Save pressed) and
-# `build-flow-card` (the stage added and Save pressed), `crew-context` (the
+# `build-flow-card` (the stage added and Save pressed), `build-typed` (the
+# design flow, a flow of a bead type, in Build, with the "+" after each
+# stage), `build-typed-added` (a stage added there, dashed and proposed),
+# `crew-context` (the
 # yardmaster's conversation with the member's context drawer open on its
 # Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,
 # listing the yard's Prime answer), `keys`

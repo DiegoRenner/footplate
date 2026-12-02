@@ -2067,6 +2067,11 @@ pub struct Model {
     /// The flows whose empty stages stand unfolded in the flow's list,
     /// by depot, flow name and flow type.
     empty_open: HashSet<(String, String, String)>,
+    /// The stages whose group stands folded to its head in the flow's list,
+    /// by depot, flow name, flow type and stage name: the head keeps its
+    /// count and its words, and the rows go. The window's own, kept through
+    /// a yard lost and found and one left for another, and written nowhere.
+    folded_stages: HashSet<(String, String, String, String)>,
     /// One bead whole, by id, as the cards show it: read when a decision
     /// row opens, and again on every event whose bead is one shown.
     beads: HashMap<String, Bead>,
@@ -2416,8 +2421,10 @@ impl Model {
             m.bead_from = self.bead_from.clone();
         }
         // A folded Waiting stays folded: a yard found again must not spring
-        // open the list the person tidied.
+        // open the list the person tidied. Nor must the stage groups of a
+        // flow's list they folded.
         m.waiting_folded = self.waiting_folded;
+        m.folded_stages = self.folded_stages.clone();
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
         m.reads.restarted();
@@ -3714,6 +3721,45 @@ impl Model {
         if !self.empty_open.remove(&key) {
             self.empty_open.insert(key);
         }
+    }
+
+    /// Whether the flow's group of `stage` stands folded to its head in its
+    /// list. A bead that arrives in a folded stage does not open it, and a
+    /// bead open from it stays open: only the list's rows are folded away.
+    pub fn stage_folded(&self, depot: &str, name: &str, flow_type: &str, stage: &str) -> bool {
+        self.folded_stages.contains(&(
+            depot.to_string(),
+            name.to_string(),
+            flow_type.to_string(),
+            stage.to_string(),
+        ))
+    }
+
+    /// Folds the flow's group of `stage` to its head, or opens it again.
+    pub fn toggle_stage_fold(&mut self, depot: &str, name: &str, flow_type: &str, stage: &str) {
+        let key = (
+            depot.to_string(),
+            name.to_string(),
+            flow_type.to_string(),
+            stage.to_string(),
+        );
+        if !self.folded_stages.remove(&key) {
+            self.folded_stages.insert(key);
+        }
+    }
+
+    /// The stage groups folded in their flows' lists, kept where the yard
+    /// stood when it was left for another.
+    pub fn folded_stages(&self) -> &HashSet<(String, String, String, String)> {
+        &self.folded_stages
+    }
+
+    /// Folds the stage groups that stood folded when the yard was left for
+    /// another, besides those that stand folded already: a model made of a
+    /// yard found again has them from the one it replaces, and is given none
+    /// by what the window kept.
+    pub fn fold_stages(&mut self, folded: &HashSet<(String, String, String, String)>) {
+        self.folded_stages.extend(folded.iter().cloned());
     }
 
     /// The arrivals board as read: the rows as served, ordered and
@@ -8124,13 +8170,22 @@ impl Model {
     /// Takes the stage `stage` back off the flow `flow`'s change, with what
     /// came with it: its stage file, its route and the new group the route
     /// sends it to (where no other stage's route does). A change mailed
-    /// stays; the flow's change goes where it then adds nothing.
+    /// stays; the flow's change goes where it then adds nothing. The flow is
+    /// named as the yard names it, whatever bead type it governs: of the
+    /// changes to it (a store flow that serves several types is read as one
+    /// flow for each), the one that adds the stage is the one.
     pub fn build_remove_stage(&mut self, depot: &str, flow: &str, stage: &str) {
         let proposed = |change: &Change| change.depot == depot && change.now == ChangeNow::Proposed;
         if let Some(change) = self.changes.iter_mut().find(|change| {
-            proposed(change) && matches!(&change.key, ChangeKey::Flow { flow: f, flow_type, .. } if f == flow && flow_type.is_empty())
+            proposed(change)
+                && matches!(&change.key, ChangeKey::Flow { flow: f, .. } if f == flow)
+                && build_flow_new(change).contains(&stage)
         }) {
-            let kept: Vec<&str> = change.proposed.lines().filter(|name| *name != stage).collect();
+            let kept: Vec<&str> = change
+                .proposed
+                .lines()
+                .filter(|name| *name != stage)
+                .collect();
             change.proposed = kept.join("\n");
             change.moves.retain(|moved| moved.stage != stage);
         }
@@ -8338,9 +8393,7 @@ impl Model {
                     _ => None,
                 })
                 .collect(),
-            ChangeKey::Flow {
-                flow, flow_type, ..
-            } if flow_type.is_empty() => build_flow_new(&newest)
+            ChangeKey::Flow { flow, .. } => build_flow_new(&newest)
                 .into_iter()
                 .map(|stage| (flow.clone(), stage.to_string()))
                 .collect(),
@@ -8443,7 +8496,7 @@ impl Model {
                 // A stage the line does not read yet has no file and no
                 // route: its flow's card waits, and so does this one.
                 ChangeKey::StageFile { flow, stage } => {
-                    let now = line_own_stage(line, flow, stage)
+                    let now = line_stage_named(line, flow, stage)
                         .and_then(|stage| stage.stage_file.as_ref())
                         .map_or(String::new(), |file| file.text.clone());
                     (
@@ -8452,7 +8505,7 @@ impl Model {
                     )
                 }
                 ChangeKey::Route { flow, stage } => {
-                    let now = line_own_stage(line, flow, stage)
+                    let now = line_stage_named(line, flow, stage)
                         .and_then(|stage| stage.route.as_ref())
                         .and_then(|route| route.chain.first())
                         .map_or(String::new(), |group| group.name.clone());
@@ -11136,16 +11189,17 @@ pub enum ChangeKey {
         path: String,
         digest: String,
     },
-    /// A flow's stages, by its name, type and source (which say how it is
-    /// filed): the stages added to it stand as one change, since the card
+    /// A flow's stages, by its name, type and source (the source says how it
+    /// is filed): the stages added to it stand as one change, since the card
     /// carries the whole flow.
     Flow {
         flow: String,
         flow_type: String,
         source: String,
     },
-    /// The stage file of a stage a ready stage added to the flow `flow`
-    /// (the depot's own, by its name): the text proposed whole, over none.
+    /// The stage file of a stage a ready stage added to the flow `flow` (by
+    /// its name, whatever bead type it governs): the text proposed whole,
+    /// over none.
     StageFile { flow: String, stage: String },
     /// A new group, the line's group of a ready stage: its name, runner,
     /// kind and command, with its prompt (its role, never a stage file) as
@@ -11187,9 +11241,7 @@ impl ChangeKey {
     /// Where a change to a flow is filed; none for a change to a group.
     pub fn door(&self) -> Option<FlowDoor> {
         match self {
-            ChangeKey::Flow {
-                flow_type, source, ..
-            } => Some(flow_door(flow_type, source)),
+            ChangeKey::Flow { source, .. } => Some(flow_door(source)),
             _ => None,
         }
     }
@@ -11206,29 +11258,28 @@ pub enum FlowDoor {
     /// flow file, which lands through its review.
     Bead,
     /// No card or bead is filed from here: a directory depot's flow is the
-    /// folder's file, and a type's flow is not edited in this window.
+    /// folder's file, and a source this version does not know has no door.
     Closed,
 }
 
-/// The door of the flow of `flow_type` that comes from `source`.
-pub fn flow_door(flow_type: &str, source: &str) -> FlowDoor {
-    if !flow_type.is_empty() {
-        FlowDoor::Closed
-    } else {
-        match source {
-            "store" => FlowDoor::Card,
-            source if source.starts_with("pack ") => FlowDoor::Card,
-            source if source.starts_with("repo@") => FlowDoor::Bead,
-            // Unknown sources have no filing door. In particular, they
-            // must not be treated as repository flows by default.
-            _ => FlowDoor::Closed,
-        }
+/// The door of a flow that comes from `source`. The source says where the
+/// flow is kept, and so how a change to it is filed; the bead type it
+/// governs does not, so a type's flow has the door its source has, as the
+/// depot's own flow does.
+pub fn flow_door(source: &str) -> FlowDoor {
+    match source {
+        "store" => FlowDoor::Card,
+        source if source.starts_with("pack ") => FlowDoor::Card,
+        source if source.starts_with("repo@") => FlowDoor::Bead,
+        // Unknown sources have no filing door. In particular, they
+        // must not be treated as repository flows by default.
+        _ => FlowDoor::Closed,
     }
 }
 
 /// The door of `flow`.
 pub fn line_flow_door(flow: &LineFlow) -> FlowDoor {
-    flow_door(&flow.flow_type, &flow.source)
+    flow_door(&flow.source)
 }
 
 /// Where a pending change stands.
@@ -11419,7 +11470,7 @@ pub fn build_change_mail(
             }
         }
         ChangeKey::StageFile { flow, stage } => {
-            let read = line_own_flow(line, flow)?;
+            let read = line_flow_named(line, flow)?;
             match line_flow_door(read) {
                 FlowDoor::Card => Some(line_stage_set_mail(depot, flow, stage, &change.proposed)),
                 FlowDoor::Bead | FlowDoor::Closed => None,
@@ -11441,7 +11492,7 @@ pub fn build_change_mail(
             },
         )),
         ChangeKey::Route { flow, stage } => {
-            line_own_flow(line, flow)?;
+            line_flow_named(line, flow)?;
             Some(line_route_add_mail(depot, stage, &change.proposed))
         }
     }
@@ -11453,7 +11504,7 @@ pub fn build_rides(change: &Change, line: &Line, with: &[Change]) -> bool {
     let ChangeKey::StageFile { flow, stage } = &change.key else {
         return false;
     };
-    line_own_flow(line, flow).is_some_and(|read| {
+    line_flow_named(line, flow).is_some_and(|read| {
         line_flow_door(read) == FlowDoor::Bead
             && with.iter().any(|other| {
                 other.key.is_flow(read) && build_flow_new(other).contains(&stage.as_str())
@@ -11461,17 +11512,18 @@ pub fn build_rides(change: &Change, line: &Line, with: &[Change]) -> bool {
     })
 }
 
-/// The depot's own flow (of no bead type) the line reads as `flow`: the
-/// one a "+" adds stages to.
-pub fn line_own_flow<'a>(line: &'a Line, flow: &str) -> Option<&'a LineFlow> {
-    line.flows
-        .iter()
-        .find(|read| read.name == flow && read.flow_type.is_empty())
+/// The flow the line reads as `flow`, whatever bead type it governs: the one
+/// a "+" adds stages to. A flow is named as the yard names it, and the yard
+/// names a stage's file and its route by that name alone, so a store flow
+/// that serves several types, which the line reads once for each, is one
+/// flow here, and the first reading stands for it.
+pub fn line_flow_named<'a>(line: &'a Line, flow: &str) -> Option<&'a LineFlow> {
+    line.flows.iter().find(|read| read.name == flow)
 }
 
-/// The stage `stage` of the depot's own flow `flow`, as the line reads it.
-pub fn line_own_stage<'a>(line: &'a Line, flow: &str, stage: &str) -> Option<&'a LineStage> {
-    line_own_flow(line, flow)?
+/// The stage `stage` of the flow `flow`, as the line reads it.
+pub fn line_stage_named<'a>(line: &'a Line, flow: &str, stage: &str) -> Option<&'a LineStage> {
+    line_flow_named(line, flow)?
         .stages
         .iter()
         .find(|read| read.stage == stage)
@@ -11525,10 +11577,12 @@ fn build_part_needs(change: &Change, with: &[Change]) -> Option<String> {
     };
     let mut needs = Vec::new();
     if with.iter().any(|other| {
-        matches!(&other.key, ChangeKey::Flow { flow: f, flow_type, .. } if f == flow && flow_type.is_empty())
+        matches!(&other.key, ChangeKey::Flow { flow: f, .. } if f == flow)
             && build_flow_new(other).contains(&stage.as_str())
     }) {
-        needs.push(format!("the flow card for flow {flow}, which adds the stage {stage}"));
+        needs.push(format!(
+            "the flow card for flow {flow}, which adds the stage {stage}"
+        ));
     }
     if matches!(change.key, ChangeKey::Route { .. })
         && with.iter().any(|other| {
@@ -17925,6 +17979,80 @@ mod tests {
         assert!(!m.empty_stages_expanded("yardr", "default", ""));
         m.toggle_empty_stages("yardr", "default", "");
         assert!(m.empty_stages_expanded("yardr", "default", ""));
+        // A stage's group stands open until its head is pressed, and folds by
+        // its flow's name with its type and its own name: no other stage of
+        // the flow, no flow of another type or name, nor another depot's, is
+        // folded with it.
+        assert!(!m.stage_folded("yardr", "default", "", "new"));
+        m.toggle_stage_fold("yardr", "default", "", "new");
+        assert!(m.stage_folded("yardr", "default", "", "new"));
+        for (depot, flow, flow_type, stage) in [
+            ("yardr", "default", "", "review"),
+            ("yardr", "default", "task", "new"),
+            ("yardr", "design", "", "new"),
+            ("footplate", "default", "", "new"),
+        ] {
+            assert!(
+                !m.stage_folded(depot, flow, flow_type, stage),
+                "{depot} {flow} {flow_type:?} {stage}"
+            );
+        }
+        // The fold is the list's rows alone. A bead open from the folded
+        // stage stays open and comes back to its flow, the keys step the
+        // lists' rows as they did (a flow's beads are none of them), and a
+        // bead that arrives in the stage does not open it.
+        let flow = Selected::Flow("yardr".into(), "default".into(), "".into());
+        let walk = |m: &mut Model| {
+            m.select(flow.clone());
+            let mut seen = Vec::new();
+            for _ in 0..5 {
+                m.step_in(Mode::Timetable, 1);
+                seen.push(m.selected().cloned().unwrap());
+            }
+            seen
+        };
+        let folded = walk(&mut m);
+        m.toggle_stage_fold("yardr", "default", "", "new");
+        assert!(!m.stage_folded("yardr", "default", "", "new"));
+        let open = walk(&mut m);
+        assert_eq!(folded, open);
+        assert!(open.contains(&flow));
+        assert!(open.iter().all(|row| !matches!(row, Selected::Bead(_))));
+        // Folded again, the bead open from it stays open through the fold
+        // and its being opened, and comes back to the flow.
+        m.select(flow.clone());
+        m.select(Selected::Bead("yd-zulu".into()));
+        m.toggle_stage_fold("yardr", "default", "", "new");
+        assert!(m.stage_folded("yardr", "default", "", "new"));
+        assert_eq!(m.selected(), Some(&Selected::Bead("yd-zulu".into())));
+        m.toggle_stage_fold("yardr", "default", "", "new");
+        m.toggle_stage_fold("yardr", "default", "", "new");
+        assert_eq!(m.selected(), Some(&Selected::Bead("yd-zulu".into())));
+        assert_eq!(m.bead_back(), flow);
+        let mut board = flow_view();
+        board.depots[0].flows[0].stages[0].beads.push(flowed(
+            "yd-late",
+            "Late to the stage",
+            "1h",
+            "",
+            "none",
+        ));
+        m.flows(board);
+        assert!(m.stage_folded("yardr", "default", "", "new"));
+        assert_eq!(m.selected(), Some(&Selected::Bead("yd-zulu".into())));
+        // What stands folded stands through a yard lost and found, which
+        // makes a model of its own, and is given back by what the window
+        // kept of a yard left for another, besides what stands folded
+        // already: an empty keeping takes none away.
+        let (found, _) = m.resumed(yard_without_waiting(), Mode::Timetable);
+        assert!(found.stage_folded("yardr", "default", "", "new"));
+        let (mut back, _) = Model::new(yard_without_waiting(), Mode::Timetable, None);
+        assert!(!back.stage_folded("yardr", "default", "", "new"));
+        back.fold_stages(m.folded_stages());
+        assert!(back.stage_folded("yardr", "default", "", "new"));
+        back.fold_stages(&HashSet::new());
+        assert!(back.stage_folded("yardr", "default", "", "new"));
+        assert_eq!(back.folded_stages(), m.folded_stages());
     }
 
     /// The No flow row stands last, only while beads travel with no flow,
@@ -23480,10 +23608,121 @@ mod tests {
             }],
             ..Default::default()
         });
+        landed.flows[0].stages.insert(1, stage.clone());
+        m.select(Selected::LineWindow("yardr".into()));
+        m.line_read("yardr", 2, landed);
+        assert_eq!(m.changes("yardr").count(), 0);
+
+        // The flow of a bead type takes a ready stage as the depot's own
+        // flow does, by the flow's own name: a pack's flow is filed by the
+        // flow card, and the stage's file and route are the cards of that
+        // flow; a repository's type flow is a bead over its own file with the
+        // stage file beside it, in the directory of its name.
+        let typed = |name: &str, flow_type: &str, source: &str| {
+            let mut line = line_of(source);
+            line.flows[0].name = name.into();
+            line.flows[0].flow_type = flow_type.into();
+            line
+        };
+        let (mut m, issue_line) = (
+            opened(typed("contributors.issue", "issue", "pack contributors")),
+            typed("contributors.issue", "issue", "pack contributors"),
+        );
+        let issue = m.line_read_for("yardr").unwrap().flows[0].clone();
+        assert!(m.build_add_ready("yardr", &issue, "review", &pick));
+        let issue_route = ChangeKey::Route {
+            flow: "contributors.issue".into(),
+            stage: "check".into(),
+        };
+        let line = m.line_read_for("yardr").unwrap().clone();
+        let to_file = m.build_to_file("yardr");
+        assert_eq!(to_file.len(), 4);
+        let mail = build_save_mail("yardr", &to_file, &line);
+        let parts: Vec<&str> = mail.split("\n\n---\n\n").collect();
+        assert_eq!(parts.len(), 4);
+        assert!(parts[1].contains("File the flow card flow set contributors.issue"));
+        assert!(parts[2].starts_with(
+            "File this one after the flow card for flow contributors.issue, which adds the stage check above"
+        ));
+        assert!(parts[2].contains("flow set-stage contributors.issue check --digest none"));
+        assert!(parts[3].contains("route add --stage check --group checkers for depot yardr"));
+        assert!(!mail.contains("flow set default"), "{mail}");
+        assert_eq!(
+            build_cards("yardr", &to_file, &line)
+                .iter()
+                .map(|c| c.question.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Add the group checkers?",
+                "Add check to issue · contributors.issue?",
+                "Give check its stage file?",
+                "Send check to checkers?"
+            ]
+        );
+        // Undo takes the stage back with all that came with it, and so does
+        // a removal, with another stage added beside it left to its own.
+        assert_eq!(m.undo("yardr").map(|c| c.key), Some(issue_route.clone()));
+        assert_eq!(m.changes("yardr").count(), 0);
+        assert!(m.build_add_ready("yardr", &issue, "review", &pick));
+        assert!(m.build_add_stage("yardr", &issue, "check", "lint"));
+        m.build_remove_stage("yardr", "contributors.issue", "check");
+        let left: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
+        assert_eq!(left, [ChangeKey::of_flow(&issue)]);
+        assert_eq!(
+            line_flow_names(&m.build_flow("yardr", &issue).stages),
+            "review\nlint\nmerged"
+        );
+        // A store flow that serves two types is read once for each, as one
+        // flow by its name: the stage added through either is taken back
+        // by the change that adds it, not by the first of the name.
+        let twin = LineFlow {
+            flow_type: "task".into(),
+            ..line_of("store").flows[0].clone()
+        };
+        let mut twins = line_of("store");
+        twins.flows.push(twin.clone());
+        let mut m = opened(twins);
+        let own = m.line_read_for("yardr").unwrap().flows[0].clone();
+        assert!(m.build_add_stage("yardr", &own, "review", "lint"));
+        assert!(m.build_add_stage("yardr", &twin, "review", "check"));
+        m.build_remove_stage("yardr", "default", "check");
+        let left: Vec<ChangeKey> = m.changes("yardr").map(|c| c.key.clone()).collect();
+        assert_eq!(left, [ChangeKey::of_flow(&own)]);
+        assert_eq!(
+            m.changes("yardr").next().unwrap().proposed,
+            "review\nlint\nmerged"
+        );
+        // A filed stage file and route land as the line reads them.
+        let mut m = opened(issue_line);
+        assert!(m.build_add_ready("yardr", &issue, "review", &pick));
+        let sent = m.build_to_file("yardr");
+        m.filed("yardr", &sent);
+        let mut landed = typed("contributors.issue", "issue", "pack contributors");
         landed.flows[0].stages.insert(1, stage);
         m.select(Selected::LineWindow("yardr".into()));
         m.line_read("yardr", 2, landed);
         assert_eq!(m.changes("yardr").count(), 0);
+        // A repository's type flow is its own file, `type/<type>.flow`, and
+        // its stage file rides in the bead beside it, in the directory of
+        // its name, with no card of its own.
+        let mut m = opened(typed("type/release", "release", "repo@abcdef0"));
+        let release = m.line_read_for("yardr").unwrap().flows[0].clone();
+        assert!(m.build_add_ready("yardr", &release, "review", &pick));
+        let line = m.line_read_for("yardr").unwrap().clone();
+        let to_file = m.build_to_file("yardr");
+        assert_eq!(to_file.len(), 4);
+        let mail = build_save_mail("yardr", &to_file, &line);
+        let parts: Vec<&str> = mail.split("\n\n---\n\n").collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts[1].starts_with(
+            "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\nstage file: .yardr/flows/type/release/check.md\n"
+        ));
+        assert!(
+            parts[1]
+                .ends_with(".yardr/flows/type/release/check.md:\n\n# Check\n\nCheck the bead.\n")
+        );
+        assert!(!mail.contains("flow set-stage") && !mail.contains("default.flow"));
+        assert_eq!(build_cards("yardr", &to_file, &line).len(), 3);
     }
 
     /// The ready stages are read for the type a "+" picks, an older pick's
@@ -23833,20 +24072,31 @@ mod tests {
             line_removal_refused("new", &[], 2),
             "Remove files nothing: 2 beads standing in new. Move them out first."
         );
-        // Where a stage added to a flow is filed follows the flow's source:
-        // the flow card on a store flow and on a pack's, the depot bead's
-        // mail on a repository flow, none on a directory flow (the folder's
-        // file) or a type's flow, which this window does not edit.
-        for (source, flow_type, door) in [
-            ("store", "", FlowDoor::Card),
-            ("pack starter", "", FlowDoor::Card),
-            ("repo@abcdef0", "", FlowDoor::Bead),
-            ("repo (directory)", "", FlowDoor::Closed),
-            ("future source", "", FlowDoor::Closed),
-            ("store", "task", FlowDoor::Closed),
-            ("repo@abcdef0", "task", FlowDoor::Closed),
+        // Where a stage added to a flow is filed follows the flow's source
+        // alone: the flow card on a store flow and on a pack's, the depot
+        // bead's mail on a repository flow, none on a directory flow (the
+        // folder's file) or a source this version does not know. The bead
+        // type a flow governs changes none of it: every line is a line.
+        for (flow_type, source, door) in [
+            ("", "store", FlowDoor::Card),
+            ("", "pack starter", FlowDoor::Card),
+            ("", "repo@abcdef0", FlowDoor::Bead),
+            ("", "repo (directory)", FlowDoor::Closed),
+            ("", "future source", FlowDoor::Closed),
+            ("issue", "store", FlowDoor::Card),
+            ("issue", "pack contributors", FlowDoor::Card),
+            ("release", "repo@abcdef0", FlowDoor::Bead),
+            ("memo", "repo (directory)", FlowDoor::Closed),
+            ("memo", "future source", FlowDoor::Closed),
         ] {
-            assert_eq!(flow_door(flow_type, source), door, "{source} {flow_type}");
+            let flow = LineFlow {
+                flow_type: flow_type.into(),
+                source: source.into(),
+                ..Default::default()
+            };
+            assert_eq!(flow_door(source), door, "{source}");
+            assert_eq!(line_flow_door(&flow), door, "{source} {flow_type:?}");
+            assert_eq!(ChangeKey::of_flow(&flow).door(), Some(door), "{source}");
         }
         let flow_from = |name: &str, source: &str| LineFlow {
             name: name.into(),
@@ -23854,15 +24104,35 @@ mod tests {
             stages: stages.clone(),
             ..Default::default()
         };
+        // A flow of a bead type, as the yard names it: a store flow or a
+        // pack's by its own name, a repository's `type/<type>`, the name of
+        // the file it is read from.
+        let typed_from = |name: &str, flow_type: &str, source: &str| LineFlow {
+            flow_type: flow_type.into(),
+            ..flow_from(name, source)
+        };
         let (store, pack, repo, dir) = (
             flow_from("default", "store"),
             flow_from("managed", "pack starter"),
             flow_from("repo", "repo@abcdef0"),
             flow_from("notes", "repo (directory)"),
         );
+        let (issue, release, memo) = (
+            typed_from("contributors.issue", "issue", "pack contributors"),
+            typed_from("type/release", "release", "repo@abcdef0"),
+            typed_from("type/memo", "memo", "repo (directory)"),
+        );
         let doors = Line {
             depot: "yardr".into(),
-            flows: vec![store.clone(), pack.clone(), repo.clone(), dir.clone()],
+            flows: vec![
+                store.clone(),
+                pack.clone(),
+                repo.clone(),
+                dir.clone(),
+                issue.clone(),
+                release.clone(),
+                memo.clone(),
+            ],
             ..Default::default()
         };
         let add_to = |flow: &LineFlow| {
@@ -23913,6 +24183,69 @@ mod tests {
         assert!(bead.contains("# stage check: added here, with no moves yet\n"));
         assert!(bead.contains("flow file: .yardr/flows/repo.flow"));
         assert_eq!(build_change_mail("yardr", &add_to(&dir), &doors, &[]), None);
+        // A bead type's flow is filed as its source files it, by its own
+        // name and never the depot's default: a type's pack flow is the flow
+        // card `flow set <its name>`, a type's repository flow its own file
+        // (`type/<type>.flow`), and a type's directory flow none.
+        let card = build_change_mail("yardr", &add_to(&issue), &doors, &[]).unwrap();
+        assert_eq!(
+            card,
+            line_flow_mail("yardr", "contributors.issue", &line_flow_json(&added))
+        );
+        assert!(
+            card.starts_with(
+                "depot: yardr\nflow: contributors.issue\n\nFile the flow card flow set contributors.issue "
+            ),
+            "{card}"
+        );
+        assert!(!card.contains("flow set default"), "{card}");
+        let typed_bead = build_change_mail("yardr", &add_to(&release), &doors, &[]).unwrap();
+        assert_eq!(
+            typed_bead,
+            line_flow_bead_mail(
+                "yardr",
+                "type/release",
+                ".yardr/flows/type/release.flow",
+                &line_flow_file_text(&added),
+                None,
+                &[]
+            )
+        );
+        assert!(
+            typed_bead.starts_with(
+                "depot: yardr\nflow: type/release\nflow file: .yardr/flows/type/release.flow\n\nFile a bead in depot yardr"
+            ),
+            "{typed_bead}"
+        );
+        assert!(
+            !typed_bead.contains(".yardr/flows/default.flow"),
+            "{typed_bead}"
+        );
+        assert_eq!(
+            build_change_mail("yardr", &add_to(&memo), &doors, &[]),
+            None
+        );
+        // Their cards name the type with the flow, and the command or the
+        // file Save will ask the yardmaster for.
+        let (issue_card, release_card) = (
+            build_card("yardr", &add_to(&issue), &doors, &[]).unwrap(),
+            build_card("yardr", &add_to(&release), &doors, &[]).unwrap(),
+        );
+        assert_eq!(
+            issue_card.question,
+            "Add check to issue · contributors.issue?"
+        );
+        assert_eq!(issue_card.command, "yardr flow set contributors.issue");
+        assert_eq!(
+            release_card.question,
+            "Add check to release · type/release?"
+        );
+        assert_eq!(
+            release_card.command,
+            "a bead in yardr that carries .yardr/flows/type/release.flow"
+        );
+        assert_eq!(release_card.weight, None);
+        assert!(build_card("yardr", &add_to(&memo), &doors, &[]).is_none());
         // A flow the line no longer reads has no mail, nor a card; Save
         // mails the rest.
         let gone = flow_from("elsewhere", "store");

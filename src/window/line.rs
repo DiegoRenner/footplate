@@ -528,10 +528,12 @@ impl Footplate {
     /// Files the stage change `proposed` of `flow`, by the door its source
     /// names (`model::line_flow_door`): a store flow by its flow card, and a
     /// pack's flow by the same card, since it is a store flow its pack
-    /// brought; a git depot's repository flow by a bead in the depot. No
-    /// other flow is filed from here (a directory flow is the folder's file,
-    /// and a type's flow is not edited), and a pack's flow is never filed as
-    /// a bead of the depot, which has no file of it.
+    /// brought; a git depot's repository flow by a bead in the depot. The
+    /// bead type a flow governs makes no difference: a type's flow is filed
+    /// by its own name, and a repository's by its own file, never the depot's
+    /// default. No other flow is filed from here (a directory flow is the
+    /// folder's file), and a pack's flow is never filed as a bead of the
+    /// depot, which has no file of it.
     pub(crate) fn file_flow_change(
         &mut self,
         depot: &str,
@@ -1513,8 +1515,9 @@ impl Footplate {
     /// for it: where it was copied from and what `yardr pack apply`
     /// writes; a git depot's repository flow composes the depot bead's
     /// mail; a dir depot's directory flow offers no control and names
-    /// the terminal; a type's flow is not edited here. A removal with
-    /// beads standing files nothing and names them.
+    /// the terminal. A flow of a bead type has the row its source gives it,
+    /// as the depot's own flow does. A removal with beads standing files
+    /// nothing and names them.
     fn line_stages(
         &self,
         depot: &str,
@@ -1535,18 +1538,6 @@ impl Footplate {
                 })
                 .child("Stages"),
         );
-        if !flow.flow_type.is_empty() {
-            return row.child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let stage = stage_name.clone();
-                        move || format!("line stages {stage} typed")
-                    })
-                    .child("A type's flow is not edited here."),
-            );
-        }
         if flow.source == "repo (directory)" {
             return row.child(
                 div()
@@ -2288,6 +2279,7 @@ impl Footplate {
                 | "build-plus-types"
                 | "build-plus-ready"
                 | "build-plus-pick"
+                | "build-typed-added"
         ) || self.line_edit.is_some()
             || self.line_sent.is_some()
             || self.stage_edit.is_some()
@@ -2321,7 +2313,7 @@ impl Footplate {
         match shot {
             "build-hover" | "build-added" | "build-prompt-edit" | "build-prompt-card"
             | "build-command-card" | "build-flow-card" | "build-plus-types"
-            | "build-plus-ready" | "build-plus-pick" => {
+            | "build-plus-ready" | "build-plus-pick" | "build-typed-added" => {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
                 return;
@@ -2601,12 +2593,19 @@ impl Footplate {
     /// Save pressed, so the general card's whole command is visible;
     /// `build-flow-card` the stage added and Save pressed. Each card is the
     /// view of what the yardmaster will be asked to file, before the mail.
+    /// `build-typed-added` stands on the design flow, a flow of a bead type,
+    /// with a stage added after `critique` (`brand`, as proposed as
+    /// `security` is on the default's).
     fn shot_build_changes(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = match shot {
+            "build-typed-added" => "design.design",
+            _ => "default",
+        };
         let Some(read) = self
             .model
             .as_ref()
             .and_then(|m| m.line_read_for("yardr"))
-            .and_then(|line| line.flows.iter().find(|flow| flow.name == "default"))
+            .and_then(|line| line.flows.iter().find(|flow| flow.name == name))
             .cloned()
         else {
             return;
@@ -2621,6 +2620,12 @@ impl Footplate {
             "build-added" | "build-flow-card" => {
                 self.change(cx, |m| {
                     m.build_add_stage("yardr", &read, "review", "security");
+                    Vec::new()
+                });
+            }
+            "build-typed-added" => {
+                self.change(cx, |m| {
+                    m.build_add_stage("yardr", &read, "critique", "brand");
                     Vec::new()
                 });
             }

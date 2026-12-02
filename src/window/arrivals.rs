@@ -103,6 +103,28 @@ impl Footplate {
         });
     }
 
+    /// The flow list's group head sets whether the stage's rows stand under
+    /// it.
+    pub(crate) fn toggle_stage_fold(
+        &mut self,
+        depot: &str,
+        name: &str,
+        flow_type: &str,
+        stage: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let (depot, name, flow_type, stage) = (
+            depot.to_string(),
+            name.to_string(),
+            flow_type.to_string(),
+            stage.to_string(),
+        );
+        self.change(cx, |m| {
+            m.toggle_stage_fold(&depot, &name, &flow_type, &stage);
+            Vec::new()
+        });
+    }
+
     /// The timetable's list: the arrivals row with the yard-wide
     /// travelling total, then the depots with beads — each active depot
     /// with its flows nested under it, No flow while beads travel with
@@ -2229,6 +2251,7 @@ impl Footplate {
                 for stage in &flow.stages {
                     list = list.child(self.flow_group(
                         model,
+                        depot,
                         flow,
                         stage,
                         &now,
@@ -2562,11 +2585,18 @@ impl Footplate {
     /// and its group words, then one row per bead — the backlog's with
     /// where each stands next, the landed end's with what landed under
     /// it. Nothing where the stage stands empty: the empty fold names
-    /// those. Stages never collapse.
+    /// those. A press on the head folds the group to the head alone, with its
+    /// mark, name, count and words as they were and its chevron turned to
+    /// the right, so that a long backlog does not push the stages after it
+    /// out of sight; a second press stands the rows again. The model keeps
+    /// the fold (`Model::stage_folded`), not the beads: one that arrives in
+    /// a folded stage does not open it, and the head's count and lamp say
+    /// it came.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_group(
         &self,
         model: &Model,
+        depot: &str,
         flow: &Flow,
         stage: &FlowStage,
         now: &chrono::DateTime<chrono::Utc>,
@@ -2624,8 +2654,19 @@ impl Footplate {
             .map(|dot| dot.into_any_element())
             .unwrap_or_else(|| div().size(px(8.)).flex_none().into_any_element()),
         };
+        let folded = model.stage_folded(depot, &flow.name, &flow.flow_type, &stage.stage);
+        let (depot_name, flow_name, flow_type, stage_key) = (
+            depot.to_string(),
+            flow.name.clone(),
+            flow.flow_type.clone(),
+            stage.stage.clone(),
+        );
         let mut group = div().flex().flex_col().child(
             div()
+                .id(SharedString::from(format!(
+                    "flow group {} {}",
+                    flow.name, stage.stage
+                )))
                 .debug_selector({
                     let (flow, stage) = (flow.name.clone(), stage.stage.clone());
                     move || format!("flow group {flow} {stage}")
@@ -2639,6 +2680,11 @@ impl Footplate {
                 .flex_row()
                 .items_center()
                 .gap_2p5()
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_stage_fold(&depot_name, &flow_name, &flow_type, &stage_key, cx)
+                }))
                 .child(mark)
                 .child(
                     div()
@@ -2650,14 +2696,33 @@ impl Footplate {
                 )
                 .child(
                     div()
+                        .debug_selector({
+                            let (flow, stage, words) =
+                                (flow.name.clone(), stage.stage.clone(), group_words.clone());
+                            move || format!("flow group words {flow} {stage} {words}")
+                        })
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child(group_words),
+                )
+                // The chevron stands at the head's right end, so that the
+                // mark, the name and the words stand where they did.
+                .child(
+                    div()
+                        .debug_selector({
+                            let (flow, stage) = (flow.name.clone(), stage.stage.clone());
+                            move || format!("flow group chevron {flow} {stage}")
+                        })
+                        .flex_none()
+                        .child(fold_chevron(!folded, palette.faint)),
                 ),
         );
+        if folded {
+            return group.into_any_element();
+        }
         for bead in &stage.beads {
             group = group.child(self.flow_bead_row(
                 model,
@@ -3014,7 +3079,8 @@ impl Footplate {
     /// One flow's section: the flow name with its type where typed and
     /// its source, then its stages in travel order as columns — the
     /// panel's track straightened — scrolling sideways past the pane's
-    /// edge. Stages never collapse.
+    /// edge. The columns never fold: only the List's groups do
+    /// (`flow_group`).
     pub(crate) fn flow_section(
         &self,
         model: &Model,

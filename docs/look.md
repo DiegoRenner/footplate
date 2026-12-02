@@ -303,7 +303,13 @@ what it waits for: `waiting on a person`, a siding's `1 of 4 to fold`
 seats`; `paused` and `no route matches` say why a stage cannot move),
 the backlog's rows with the stage past them (`→ next`), and the served
 landing rows under the flow's landed end with their elapsed time. Empty
-stages fold to one row naming them. A row is 40 high: the
+stages fold to one row naming them. A press on a head folds its group to
+the head alone, which keeps its mark, name, count and words where they
+stood and shows a chevron at its right end in the faint text (down while
+the rows stand, right while they are folded); a second press stands them
+again, with the pointer and the hover the other folds have. A bead that
+comes to a folded stage does not open it: the count and the lamp say it
+came. A row is 40 high: the
 mark (the working dot, the rust dot, the backlog's ring, the landed
 check), the short id in mono (`FLOW_ID`), the title, and at the
 right who works it with how long it has stood. The board under the

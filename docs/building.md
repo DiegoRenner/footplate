@@ -497,8 +497,10 @@ pane over the rich yard: the depot tree with its nested flows, the head's
 stats, each moving flow a track of stations with its beads' chips, the quiet
 flows as one line each),
 `lines-flow` (yardr's default flow open from that tree: its list grouped by
-stage, the empty stages folded), `lines-board` (footplate's board over its
-pull-request flow: one bead past triage, two terminals, two landings under
+stage, the empty stages folded), `lines-folded` (that list with the backlog's
+group folded to its head: its count and words stay, its chevron turns right,
+and the stages after it stand where its rows were), `lines-board` (footplate's
+board over its pull-request flow: one bead past triage, two terminals, two landings under
 merged alone), `lines-context` (that pane with a stage's
 context drawer open on footplate's default flow at new, over the pane),
 `lines-served` (that pane with the drawer's Group tab open on yardr's
@@ -533,9 +535,13 @@ pressed: the card the yardmaster will be asked for, with its change box),
 pressed), `build-flow-card` (the stage added and Save pressed: the flow card
 with the stage's change box and the flow as a route strip), `build-plus-types`
 (the "+" after review pressed: its four type tiles), `build-plus-ready` (AI
-picked: "Write a new one" over the ready stages of two lines) and
+picked: "Write a new one" over the ready stages of two lines),
 `build-plus-pick` (the first ready stage picked: its name, its first outcome
-led to approved, and the line's group chosen as a new group),
+led to approved, and the line's group chosen as a new group), `build-typed`
+(the design flow, a flow of a bead type, open in Build: the "+" after each of
+its four stages, as the default's has them) and `build-typed-added` (a stage,
+`brand`, added there after `critique`: dashed and proposed, the head with
+`1 change`),
 `crew-context` (the yardmaster's conversation with the member's context
 drawer open on its Role tab, over the pane), `crew-prime` (that drawer on its
 Prime tab: the yard's Prime answer as four numbered items, the memories

@@ -300,6 +300,7 @@ pub const STATES: &[&str] = &[
     "lines-siding",
     "lines-arrivals",
     "lines-flow",
+    "lines-folded",
     "lines-board",
     "lines-context",
     "lines-served",
@@ -320,6 +321,8 @@ pub const STATES: &[&str] = &[
     "build-plus-types",
     "build-plus-ready",
     "build-plus-pick",
+    "build-typed",
+    "build-typed-added",
     "crew-context",
     "crew-prime",
     "keys",
@@ -1501,6 +1504,14 @@ pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
 /// Serves `state` from `yard`: the yard of the window's tests, with the
 /// mails and the asks the state opens at.
 fn populate(yard: &Yard, state: &str) {
+    // `lines-folded` is `lines-flow` with the backlog's group folded to its
+    // head, which the window does on its own when the state is read
+    // (`Footplate::told`): the yard serves the same.
+    let state = if state == "lines-folded" {
+        "lines-flow"
+    } else {
+        state
+    };
     // As the window's tests have it (window::tests::a_yard_of_jo): jo is
     // the yard's operator, and the login name is no user of it, so the
     // window is for jo whatever it runs as.
@@ -1875,6 +1886,8 @@ fn populate(yard: &Yard, state: &str) {
         | "build-plus-types"
         | "build-plus-ready"
         | "build-plus-pick"
+        | "build-typed"
+        | "build-typed-added"
         | "crew-context"
         | "crew-prime"
         | "line-window"
@@ -3963,6 +3976,8 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-plus-types"
             | "build-plus-ready"
             | "build-plus-pick"
+            | "build-typed"
+            | "build-typed-added"
     )
 }
 
@@ -5641,7 +5656,7 @@ mod tests {
                         "{state}"
                     );
                 }
-                "lines-arrivals" | "lines-flow" => {
+                "lines-arrivals" | "lines-flow" | "lines-folded" => {
                     // The rich flows with a quiet flow on yardr, the
                     // arrivals board over the shared one, two open asks
                     // on yardr's default flow and two beads parked for
@@ -5709,7 +5724,9 @@ mod tests {
                 | "build-flow-card"
                 | "build-plus-types"
                 | "build-plus-ready"
-                | "build-plus-pick" => {
+                | "build-plus-pick"
+                | "build-typed"
+                | "build-typed-added" => {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
@@ -5732,6 +5749,23 @@ mod tests {
                         ["default", "design.design", "type/release"],
                         "{state}"
                     );
+                    // The typed shots stand on the design flow: a flow of a
+                    // bead type, kept in the store, which Build draws a "+"
+                    // for as it does for the default's.
+                    if matches!(*state, "build-typed" | "build-typed-added") {
+                        let typed = &line.flows[1];
+                        assert_eq!(
+                            (typed.name.as_str(), typed.flow_type.as_str()),
+                            ("design.design", "design"),
+                            "{state}"
+                        );
+                        assert_eq!(typed.stages.len(), 4, "{state}");
+                        assert_eq!(
+                            crate::model::line_flow_door(typed),
+                            crate::model::FlowDoor::Card,
+                            "{state}"
+                        );
+                    }
                     let stages = &line.flows[0].stages;
                     let open = std::collections::HashSet::new();
                     // The pane at 1200 holds seven stops at the least step
@@ -5774,6 +5808,8 @@ mod tests {
                                     | "build-plus-types"
                                     | "build-plus-ready"
                                     | "build-plus-pick"
+                                    | "build-typed"
+                                    | "build-typed-added"
                             );
                             let review = &stages[2];
                             let file = review.stage_file.as_ref();
