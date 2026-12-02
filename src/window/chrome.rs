@@ -8270,6 +8270,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("line-picker")
         | Ok("line-refused")
         | Ok("line-pack")
+        | Ok("line-closed")
         | Ok("line-stage-edit")
         | Ok("line-stage-review")
         | Ok("line-stage-copy")

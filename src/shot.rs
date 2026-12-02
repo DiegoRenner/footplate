@@ -264,6 +264,7 @@ pub const STATES: &[&str] = &[
     "line-picker",
     "line-refused",
     "line-pack",
+    "line-closed",
     "line-stage-edit",
     "line-stage-review",
     "line-stage-copy",
@@ -1971,6 +1972,7 @@ fn populate(yard: &Yard, state: &str) {
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
+                | "line-closed"
                 | "line-stage-edit"
                 | "line-stage-review"
                 | "line-stage-copy"
@@ -2036,6 +2038,14 @@ fn populate(yard: &Yard, state: &str) {
                               "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
                               "text": "Mind the yard.\n", "carriable": true}},
                             {"name": "signalman"}]}});
+            // The closed shot's line has a flow from a source this version
+            // does not know, whose Stages row files nothing and says why.
+            if state == "line-closed" {
+                line["result"]["flows"].as_array_mut().unwrap().push(json!(
+                    {"name": "later", "type": "", "source": "future source", "stages": [
+                        {"stage": "new", "next": ["merged"], "terminal": false, "other_routes": [], "open": 0},
+                        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]}));
+            }
             // The role file shots read the builders' prompt as the depot's own
             // role file, which the yard finds in the depot's repository at a
             // commit and which no card carries; the filed shot has the yard
@@ -2264,6 +2274,7 @@ fn populate(yard: &Yard, state: &str) {
         | "line-picker"
         | "line-refused"
         | "line-pack"
+        | "line-closed"
         | "line-stage-edit"
         | "line-stage-review"
         | "line-stage-copy"
@@ -7369,6 +7380,7 @@ mod tests {
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
+                | "line-closed"
                 | "line-stage-edit"
                 | "line-stage-review"
                 | "line-stage-copy"
@@ -7395,11 +7407,17 @@ mod tests {
                     );
                     let sources: Vec<&str> =
                         line.flows.iter().map(|flow| flow.source.as_str()).collect();
-                    assert_eq!(
-                        sources,
-                        ["store", "pack starter", "repo@abcdef0", "repo (directory)"],
-                        "{state}"
-                    );
+                    let mut known =
+                        vec!["store", "pack starter", "repo@abcdef0", "repo (directory)"];
+                    if *state == "line-closed" {
+                        known.push("future source");
+                        assert_eq!(
+                            crate::model::line_flow_door(&line.flows[4]),
+                            crate::model::FlowDoor::Closed,
+                            "{state}"
+                        );
+                    }
+                    assert_eq!(sources, known, "{state}");
                     assert_eq!(line.flows[3].directory, "/home/jo/notes", "{state}");
                     let first = &line.flows[0].stages[0];
                     assert_eq!(first.other_routes[0].scope, "yard-wide", "{state}");

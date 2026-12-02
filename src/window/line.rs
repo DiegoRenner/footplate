@@ -1454,15 +1454,37 @@ impl Footplate {
                     }),
             );
         }
+        // The controls stand only where a change can be filed, by the door
+        // Build's "+" asks too: a source this version does not know has
+        // none, and a press there would file nothing and say nothing.
+        let door = model::line_flow_door(flow);
+        if door == model::FlowDoor::Closed {
+            return row.child(
+                div()
+                    .text_sm()
+                    .text_color(palette.faint)
+                    .debug_selector({
+                        let stage = stage_name.clone();
+                        move || format!("line stages {stage} closed")
+                    })
+                    .child(format!(
+                        "This version of footplate does not know where a flow from {} is kept, so it files no change to it here.",
+                        flow.source
+                    )),
+            );
+        }
         // A pack's flow stands in the store as any flow does, so its change
         // is the same card; the pack's words stand under it.
         let pack = flow.source.strip_prefix("pack ").map(str::to_string);
-        let door = match flow.source.as_str() {
-            "store" => "On a store flow the change stands on its card in Decide.",
-            _ if pack.is_some() => "On a line's flow the change stands on its card in Decide.",
-            _ => {
+        let door = match door {
+            model::FlowDoor::Card if pack.is_some() => {
+                "On a line's flow the change stands on its card in Decide."
+            }
+            model::FlowDoor::Card => "On a store flow the change stands on its card in Decide.",
+            model::FlowDoor::Bead => {
                 "This flow is the depot's file: the change travels as a bead and lands through its review."
             }
+            model::FlowDoor::Closed => unreachable!("closed flows return before the door words"),
         };
         let (depot, flow) = (depot.to_string(), flow.clone());
         let at = flow
@@ -2068,6 +2090,7 @@ impl Footplate {
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
+                | "line-closed"
                 | "line-stage-review"
                 | "line-stage-copy"
                 | "line-stage-copying"
@@ -2321,21 +2344,28 @@ impl Footplate {
                 cx.notify();
                 return;
             }
-            "line-pack" => {
+            "line-pack" | "line-closed" => {
+                // The pack's flow at its middle stage, or the flow from a
+                // source this version does not know at its first.
+                let closed = shot == "line-closed";
                 let key = self
                     .model
                     .as_ref()
                     .and_then(|m| m.line_read_for("yardr"))
                     .and_then(|line| {
-                        line.flows
-                            .iter()
-                            .find(|flow| flow.source.starts_with("pack "))
+                        line.flows.iter().find(|flow| {
+                            if closed {
+                                flow.source == "future source"
+                            } else {
+                                flow.source.starts_with("pack ")
+                            }
+                        })
                     })
                     .map(model::line_flow_key);
                 if let Some(key) = key {
                     self.line_flow = key;
                 }
-                self.line_stage = "review".to_string();
+                self.line_stage = if closed { "new" } else { "review" }.to_string();
                 // The Stages row stands at the foot of the detail, with
                 // the pack's words under its controls.
                 self.decision.scroll_to_bottom();

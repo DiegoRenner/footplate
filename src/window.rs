@@ -21324,7 +21324,9 @@ yardr.dev
                  {"stage": "inbox", "next": ["kept"], "terminal": false, "other_routes": [], "open": 0},
                  {"stage": "kept", "next": [], "terminal": true, "other_routes": [], "open": 0}]},
                 {"name": "type/memo", "type": "memo", "source": "repo (directory)", "directory": "/home/jo/notes",
-                 "stages": [{"stage": "memo-new", "next": [], "terminal": false, "other_routes": [], "open": 0}]}],
+                 "stages": [{"stage": "memo-new", "next": [], "terminal": false, "other_routes": [], "open": 0}]},
+                {"name": "later", "type": "", "source": "future source",
+                 "stages": [{"stage": "later-new", "next": [], "terminal": false, "other_routes": [], "open": 0}]}],
               "crew": []}}"#,
         );
         yard.answer("Mail", "{}");
@@ -21372,7 +21374,8 @@ yardr.dev
                 [
                     ("dirflow", "repo (directory)"),
                     ("notes-store", "store"),
-                    ("type/memo", "repo (directory)")
+                    ("type/memo", "repo (directory)"),
+                    ("later", "future source")
                 ]
             );
         });
@@ -21389,6 +21392,17 @@ yardr.dev
         assert!(drawn(cx, "line stages memo-new terminal"));
         for control in ["add", "up", "down", "remove"] {
             assert!(!drawn(cx, &format!("line stages memo-new {control}")));
+        }
+        assert_eq!(yard.asked("Mail").len(), 1);
+        // A source this version does not know has no door, as Build's "+"
+        // has none: no control, and one line that says why.
+        click_on(cx, "line flow later future source");
+        wait(cx, "the flow of an unknown source", |cx| {
+            drawn(cx, "line detail later-new")
+        });
+        assert!(drawn(cx, "line stages later-new closed"));
+        for control in ["add", "up", "down", "remove"] {
+            assert!(!drawn(cx, &format!("line stages later-new {control}")));
         }
         assert_eq!(yard.asked("Mail").len(), 1);
         click_on(cx, "line flow notes-store store");

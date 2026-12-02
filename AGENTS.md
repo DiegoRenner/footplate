@@ -319,7 +319,8 @@ The window, its state and the yard:
     pack brought, with the card's own lines for it under the row:
     `model::line_pack_words`), or the depot bead's mail on a git
     depot's repository flow, offers no control on a dir depot's
-    directory flow, and files nothing where a bead
+    directory flow nor on a source `model::line_flow_door` closes
+    (one line says why), and files nothing where a bead
     stands in a removed stage (`model::line_route_mail` and its
     neighbours compose each); the stage's Last change line is the
     representative rule's latest route or group change from the
