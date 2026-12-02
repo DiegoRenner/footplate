@@ -4502,8 +4502,11 @@ impl Footplate {
                     }),
             };
             let unwritable = self.model.as_ref().and_then(|m| m.unwritable(&ask.asker));
-            let ask_about = match &unwritable {
-                None => move_button(
+            // A pick, words or secret card's row draws no Ask control where
+            // the asker cannot be written to: the line saying so stands
+            // under the row, where it wraps, as a run card's does.
+            let ask_about = unwritable.is_none().then(|| {
+                move_button(
                     format!("ask {bead_id} {ask_seq}"),
                     "Ask about this".to_string(),
                     "a".to_string(),
@@ -4512,17 +4515,7 @@ impl Footplate {
                     cx,
                     Some(cx.listener(|this, _, window, cx| this.ask_about_now(window, cx))),
                 )
-                .into_any_element(),
-                Some(why) => div()
-                    .id(SharedString::from(format!(
-                        "ask unreachable {bead_id} {ask_seq}"
-                    )))
-                    .debug_selector(|| format!("ask unreachable {bead_id} {ask_seq}"))
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(why.clone())
-                    .into_any_element(),
-            };
+            });
             // While the yard is reconnecting the card's answers are held
             // as the conversation's sends are: the buttons stand
             // disabled, with the reason beside them, and the keys hold
@@ -4533,7 +4526,8 @@ impl Footplate {
             // keys do nothing), and the words under them say what the card
             // waits for.
             let waiting = self.write_sending(&bead_id, ask_seq).is_some();
-            if ask.run.is_some() || ask.setup.is_some() {
+            let moves_row = ask.run.is_some() || ask.setup.is_some();
+            let row = if moves_row {
                 // A run or setup card's four moves in one row of buttons
                 // with key chips: Approve filled, the rest outlined. One
                 // fill holds, and a held or waited card's moves take no
@@ -4548,7 +4542,7 @@ impl Footplate {
                     (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx)));
                 let decline_click = (!waiting)
                     .then(|| cx.listener(|this, _, window, cx| this.decline_now(window, cx)));
-                let moves = div()
+                div()
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -4588,17 +4582,91 @@ impl Footplate {
                         palette,
                         cx,
                         decline_click,
-                    ));
-                card = card.child(moves);
-                if let Some(why) = &unwritable {
-                    card = card.child(
-                        div()
-                            .debug_selector(|| format!("ask unreachable {bead_id} {ask_seq}"))
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(why.clone()),
-                    );
-                }
+                    ))
+            } else {
+                // A pick, words or secret card's moves in one row with the
+                // run card's: Answer filled with its key on a chip, the
+                // rest outlined. Give shows no key, as before.
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .when_some(answer, |el, (id, text, enabled)| {
+                        let click = (enabled && !held && !waiting)
+                            .then(|| cx.listener(|this, _, _, cx| this.decide(cx)));
+                        el.child(move_button(
+                            id,
+                            text,
+                            "↵".to_string(),
+                            true,
+                            palette,
+                            cx,
+                            click,
+                        ))
+                    })
+                    .when_some(give, |el, (id, text, enabled)| {
+                        el.child(send_button(
+                            id,
+                            text,
+                            enabled && !held && !waiting,
+                            palette,
+                            cx,
+                        ))
+                    })
+                    .when(held, |el| el.child(send_held(palette)))
+                    // Under the control, as the held words are: where the
+                    // write stands with the yard, until it says.
+                    .when_some(
+                        self.sending_words(&bead_id, ask_seq, palette),
+                        |el, words| el.child(words),
+                    )
+                    .children(ask_about)
+                    .child(
+                        move_button(
+                            format!("later {bead_id} {ask_seq}"),
+                            "Later".to_string(),
+                            "x".to_string(),
+                            false,
+                            palette,
+                            cx,
+                            Some(cx.listener(|this, _, _, cx| this.later_now(cx))),
+                        )
+                        .when(waiting, |el| el.opacity(0.5)),
+                    )
+                    .child(
+                        move_button(
+                            format!("decline {bead_id} {ask_seq}"),
+                            "Decline".to_string(),
+                            "d".to_string(),
+                            false,
+                            palette,
+                            cx,
+                            Some(cx.listener(|this, _, window, cx| this.decline_now(window, cx))),
+                        )
+                        .when(waiting, |el| el.opacity(0.5))
+                        // Declining is not a pick, and a run ask has no
+                        // pick to take it for: only another ask's button
+                        // says so.
+                        .when(ask.run.is_none(), |el| {
+                            el.tooltip(move |_, cx| {
+                                cx.new(|_| RailTip(DECLINE_IS_NO_PICK.to_string())).into()
+                            })
+                        }),
+                    )
+            };
+            card = card.child(row);
+            // Under the row of any card: why the asker cannot be asked.
+            if let Some(why) = &unwritable {
+                card = card.child(
+                    div()
+                        .debug_selector(|| format!("ask unreachable {bead_id} {ask_seq}"))
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .child(why.clone()),
+                );
+            }
+            if moves_row {
                 // Under the moves, as under the buttons: where the
                 // write stands with the yard, until it says.
                 card = card
@@ -4607,81 +4675,6 @@ impl Footplate {
                         self.sending_words(&bead_id, ask_seq, palette),
                         |el, words| el.child(words),
                     );
-            } else {
-                // A pick, words or secret card's moves in one row with the
-                // run card's: Answer filled with its key on a chip, the
-                // rest outlined. Give shows no key, as before.
-                card = card.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .when_some(answer, |el, (id, text, enabled)| {
-                            let click = (enabled && !held && !waiting)
-                                .then(|| cx.listener(|this, _, _, cx| this.decide(cx)));
-                            el.child(move_button(
-                                id,
-                                text,
-                                "↵".to_string(),
-                                true,
-                                palette,
-                                cx,
-                                click,
-                            ))
-                        })
-                        .when_some(give, |el, (id, text, enabled)| {
-                            el.child(send_button(
-                                id,
-                                text,
-                                enabled && !held && !waiting,
-                                palette,
-                                cx,
-                            ))
-                        })
-                        .when(held, |el| el.child(send_held(palette)))
-                        // Under the control, as the held words are: where the
-                        // write stands with the yard, until it says.
-                        .when_some(
-                            self.sending_words(&bead_id, ask_seq, palette),
-                            |el, words| el.child(words),
-                        )
-                        .child(ask_about)
-                        .child(
-                            move_button(
-                                format!("later {bead_id} {ask_seq}"),
-                                "Later".to_string(),
-                                "x".to_string(),
-                                false,
-                                palette,
-                                cx,
-                                Some(cx.listener(|this, _, _, cx| this.later_now(cx))),
-                            )
-                            .when(waiting, |el| el.opacity(0.5)),
-                        )
-                        .child(
-                            move_button(
-                                format!("decline {bead_id} {ask_seq}"),
-                                "Decline".to_string(),
-                                "d".to_string(),
-                                false,
-                                palette,
-                                cx,
-                                Some(
-                                    cx.listener(|this, _, window, cx| this.decline_now(window, cx)),
-                                ),
-                            )
-                            .when(waiting, |el| el.opacity(0.5))
-                            // Declining is not a pick, and a run ask has no
-                            // pick to take it for: only another ask's button
-                            // says so.
-                            .when(ask.run.is_none(), |el| {
-                                el.tooltip(move |_, cx| {
-                                    cx.new(|_| RailTip(DECLINE_IS_NO_PICK.to_string())).into()
-                                })
-                            }),
-                        ),
-                );
             }
             // The keys of a secret, run or setup ask's card: an
             // ordinary card carries each key on its control, and lists

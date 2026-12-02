@@ -11980,6 +11980,19 @@ yardr.dev
             Some(Selected::Decision("bead-u".into()))
         );
         assert_eq!(current_ask_of(&view, cx), 3);
+
+        // The line stands under the row of buttons and wraps inside the
+        // card, at the window's floor and wider: in the row it kept its one
+        // line's width and ran past the pane's edge.
+        for (w, h) in [(624., 640.), (960., 640.)] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            cx.run_until_parked();
+            assert!(
+                bounds_of(cx, "ask unreachable bead-u 3").right()
+                    <= bounds_of(cx, "card bead-u 3").right(),
+                "the line runs past the card at {w}x{h}"
+            );
+        }
     }
 
     /// One bead with three open asks and one dealt with, for the buttons.
