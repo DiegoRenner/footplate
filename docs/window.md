@@ -596,7 +596,9 @@ changes, and stand as they are while the line is read again, so that the
 row a save was made in still says what the save left. It reads through `Line` when the window opens or
 its depot changes, and at no other time but the writes of its own
 (a stage file or a prompt saved, a repository flow copied), which read it
-again once the yard has answered: where a filing is by mail the window says
+again once the yard has answered, and a prompt's editor opening, which
+reads each of the yard's other depots once, to say where the prompt is used
+([Editing a prompt](#editing-a-prompt)): where a filing is by mail the window says
 to reopen it once the card lands rather than pretending to be live. A yard from
 before the call says in its pane, in no red, that its yardr is older
 than the Line window, and the window is not offered again.
@@ -626,6 +628,28 @@ the Line window, in the context drawer's Prompt and Role tabs (where Edit
 is in the foot, with a note of what an edit does) and in Build's sheet
 (below), since the prompt is the group's or the crew member's whatever stage
 reads it.
+
+A prompt is one file wherever it is read, so a save changes it for every
+stage and crew member that reads that file, in every depot, and the editor
+says so before Save…. Over the field it names the group the prompt is of,
+with what runs it as the stage detail words a group (`Assigned: builders
+(herdr · kind claude · model opus)`; a crew member's says `Crew member
+yardmaster`), and under that it says `Used by: 3 stages in 2 depots`, with
+`, 1 crew member` after it where crew read the file too. Each use is a row,
+`yardr · default · new — builders` (a flow of a bead type is named by its
+type first, `task · default`) or `crew yardmaster`, and a list of more than
+eight rows ends in `and K more`, which a press opens. The same list stands
+in the review under the weight line, so the save is made with it in view.
+Two prompts are one file where the yard found both at the same place by the
+same source; a depot's own role file is that depot's alone, so another
+depot's file of the same relative path is another file and is not listed.
+The list is made from the `Line` read of every depot the yard serves, which
+the editor asks for once as it opens, with no polling (Cancel and Edit
+again asks again). Until the answers are in it says `reading where this is
+used…`, and a depot whose line could not be read is named under the list,
+`other: not read (why)`, while the rest still show. A group that serves a
+stage only behind another rule's first group, in a depot where no chain
+shows its prompt, is not listed: the read carries no prompt for it.
 
 Save… opens the review, which writes nothing: the change line by line, as a
 stage file's is, and the weight, in the words of a card's: `WEIGHTY · code:

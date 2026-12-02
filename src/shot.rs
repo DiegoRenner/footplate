@@ -257,6 +257,7 @@ pub const STATES: &[&str] = &[
     "arrival",
     "flow",
     "line-window",
+    "line-prompt-edit",
     "line-prompt-review",
     "line-picker",
     "line-refused",
@@ -1882,6 +1883,7 @@ fn populate(yard: &Yard, state: &str) {
         if matches!(
             state,
             "line-window"
+                | "line-prompt-edit"
                 | "line-prompt-review"
                 | "line-picker"
                 | "line-refused"
@@ -1955,6 +1957,45 @@ fn populate(yard: &Yard, state: &str) {
                               "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
                               "text": "Mind the yard.\n", "carriable": true}},
                             {"name": "signalman"}]}})
+                .to_string(),
+            );
+        }
+        // The editor of the builders' prompt says where else that file is
+        // read, from the line of each other depot the yard serves: the
+        // depot footplate has the same file read by its muse builders, on
+        // its default flow's first stage and on its task flow's, so that the
+        // list stands over two depots.
+        if matches!(state, "line-prompt-edit" | "line-prompt-review") {
+            let builders = "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md";
+            let reads = json!({"path": builders, "source": "file", "found": builders,
+                "text": "Build the thing.\nRun the depot's test command before handing on.\n",
+                "digest": "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1",
+                "carriable": true});
+            let route = |id: &str, group: serde_json::Value| {
+                json!({"id": id, "scope": "this depot's own",
+                    "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                    "chain": [group], "limit": 2})
+            };
+            let muse = json!({"name": "muse-builders", "runner": "herdr", "kind": "muse",
+                "model": "kimi", "prompt": reads});
+            let reviewers = json!({"name": "reviewers", "runner": "herdr", "kind": "claude",
+                "prompt": {"path": "/home/jo/.yardr/roles/reviewers.md", "source": "file",
+                           "found": "/home/jo/.yardr/roles/reviewers.md",
+                           "text": "Check the change against its bead.\n", "carriable": true}});
+            yard.answer_for(
+                "Line",
+                "depot",
+                "footplate",
+                &json!({"result": {"depot": "footplate", "kind": "git", "flows": [
+                    {"name": "default", "type": "", "source": "store", "stages": [
+                        {"stage": "new", "next": ["review"], "terminal": false,
+                         "route": route("r-6", muse.clone()), "other_routes": [], "open": 1},
+                        {"stage": "review", "next": [], "terminal": false,
+                         "route": route("r-7", reviewers), "other_routes": [], "open": 0}]},
+                    {"name": "default", "type": "task", "source": "store", "stages": [
+                        {"stage": "build", "next": [], "terminal": false,
+                         "route": route("r-8", muse), "other_routes": [], "open": 0}]},
+                ], "crew": []}})
                 .to_string(),
             );
         }
@@ -7209,6 +7250,7 @@ mod tests {
                     assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
                 "line-window"
+                | "line-prompt-edit"
                 | "line-prompt-review"
                 | "line-picker"
                 | "line-refused"
@@ -7270,6 +7312,32 @@ mod tests {
                         .unwrap();
                     assert!(prompt.carriable, "{state}");
                     assert_eq!(prompt.digest.len(), 64, "{state}");
+                    // The editor of that prompt lists where its file is
+                    // read: the stage here and, in footplate's line, the
+                    // muse builders of two stages of two flows, the depots
+                    // in order. Without that line the other states list the
+                    // one stage.
+                    let other = yard.client().line("footplate");
+                    if matches!(*state, "line-prompt-edit" | "line-prompt-review") {
+                        let other = other.unwrap();
+                        let uses = crate::model::prompt_uses(
+                            prompt,
+                            "yardr",
+                            &[("yardr", &line), ("footplate", &other)],
+                        );
+                        assert_eq!(
+                            uses.rows(),
+                            [
+                                "footplate · default · new — muse-builders",
+                                "footplate · task · default · build — muse-builders",
+                                "yardr · default · new — builders",
+                            ],
+                            "{state}"
+                        );
+                        assert_eq!((uses.stage_count(), uses.depot_count()), (3, 2), "{state}");
+                    } else {
+                        assert!(other.is_err(), "{state}");
+                    }
                     // The pack's `new` stage file is the yard's copy, saved
                     // over once: the text it replaced stands in the read, so
                     // that Restore prior text… is offered, and the digest a

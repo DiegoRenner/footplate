@@ -435,10 +435,14 @@ arrival's bead open from the panel, its body holding the whole-text
 Markdown sample), `flow` (yardr's line open on
 its flow), `line-window` (the Line window open on yardr's depot, with
 its flows named by their source and its first stage's detail),
-`line-prompt-review` (that window with the editor open on the builders'
-prompt, a file the yard wrote named by its digest, a change typed in it and
-Save… pressed: the review with the change line by line and the prompt's
-weight), `line-picker` (that window on a yard-wide rule's stage, with
+`line-prompt-edit` (that window with the editor open on the builders'
+prompt, a file the yard wrote named by its digest, over its text: over the
+field, the group the prompt is of with what runs it, and where the file is
+read, `Used by: 3 stages in 2 depots` with a row for each, from yardr's line
+and footplate's, the yard's other depot, whose muse builders read the same
+file on two stages), `line-prompt-review` (that window with a change typed in
+it and Save… pressed: the review with the change line by line, the prompt's
+weight and the same list under it), `line-picker` (that window on a yard-wide rule's stage, with
 its serving picker under the Rule line, a group marked with Send live, and the route change the stream
 gave its Last change line), `line-refused` (that window
 with a stage removal refused where a bead stands in the stage), `line-pack` (that window on a line's flow, at its

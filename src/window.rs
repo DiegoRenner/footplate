@@ -17860,6 +17860,305 @@ yardr.dev
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
+    /// Before Save…, a prompt's editor says whose the prompt is and where it
+    /// is read: every stage of every depot the yard serves, and every crew
+    /// member, whose prompt is the same file. The other depots' lines are
+    /// asked for once as the editor opens, and again by none of its steps;
+    /// Cancel and another Edit ask again, and an Edit that finds the editor
+    /// open asks nothing. Until they answer the editor says it is reading; a
+    /// depot whose line could not be read is named and the rest still show;
+    /// a depot's own file of another depot is no use; past eight rows the
+    /// list ends in "and K more", which a press opens; the review stands the
+    /// same list under its weight line; and a crew member's prompt is listed
+    /// by the same rule.
+    #[gpui::test]
+    fn a_prompt_editor_lists_where_the_prompt_is_used_before_its_save(cx: &mut TestAppContext) {
+        use stagefile::DepotRead;
+        use stagefile::StageStep::Review;
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        // The yard serves four depots, and the Line window stands on the
+        // first.
+        let mut flows: Value = serde_json::from_str(&stage_file_flows()).unwrap();
+        for name in ["other", "third", "broken"] {
+            flows["result"]["depots"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name": name, "kind": "git", "travelling": 0,
+                    "flows": [], "elsewhere": []}));
+        }
+        yard.answer("Flows", &flows.to_string());
+        let prompt = |source: &str, found: &str, text: &str| {
+            json!({"path": found, "source": source, "found": found, "text": text,
+                "digest": crate::fake::digest(text), "carriable": source != "depot"})
+        };
+        let group = |name: &str, prompt: &Value| {
+            json!({"name": name, "runner": "herdr", "kind": "claude", "model": "opus",
+                "prompt": prompt})
+        };
+        let stage = |name: &str, chain: Vec<Value>| {
+            json!({"stage": name, "next": [], "terminal": false,
+                "route": {"id": format!("r-{name}"), "scope": "this depot's own",
+                  "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                  "chain": chain, "limit": 1},
+                "other_routes": [], "open": 0})
+        };
+        let line_of = |depot: &str, stages: Vec<Value>, crew: Vec<Value>| {
+            json!({"result": {"depot": depot, "kind": "git", "crew": crew,
+                "flows": [{"name": "default", "type": "", "source": "store",
+                           "stages": stages}]}})
+            .to_string()
+        };
+        let builders = prompt(
+            "home",
+            "/home/jo/.yardr/roles/builders.md",
+            "Build the thing.\n",
+        );
+        let master = prompt(
+            "home",
+            "/home/jo/.yardr/roles/yardmaster.md",
+            "Mind the yard.\n",
+        );
+        // Builders read it in yardr, and a coders group reads it in nine
+        // stages of another depot; a third depot's own file of the same
+        // name is another file; the fourth depot's line cannot be read.
+        yard.answer_for(
+            "Line",
+            "depot",
+            "yardr",
+            &line_of(
+                "yardr",
+                vec![stage("new", vec![group("builders", &builders)])],
+                vec![
+                    json!({"name": "yardmaster", "prompt": master}),
+                    json!({"name": "signalman", "prompt": builders}),
+                ],
+            ),
+        );
+        yard.answer_for(
+            "Line",
+            "depot",
+            "other",
+            &line_of(
+                "other",
+                (1..=9)
+                    .map(|n| stage(&format!("s{n}"), vec![group("coders", &builders)]))
+                    .collect(),
+                // The crew is the yard's: this depot's read of it is not used.
+                vec![json!({"name": "outsider", "prompt": builders})],
+            ),
+        );
+        let own = prompt("depot", ".yardr/roles/builders.md", "Own.\n");
+        yard.answer_for(
+            "Line",
+            "depot",
+            "third",
+            &line_of(
+                "third",
+                vec![stage("new", vec![group("builders", &own)])],
+                vec![],
+            ),
+        );
+        yard.answer_for(
+            "Line",
+            "depot",
+            "broken",
+            &json!({"error": {"code": "error", "message": "store busy"}}).to_string(),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(2400.)));
+        to_timetable(&view, cx);
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Line("yardr".into()), window, cx)
+        });
+        wait(cx, "the depot's line", |cx| drawn(cx, "flow head yardr"));
+        click_on(cx, "line window open yardr");
+        wait(cx, "the line window", |cx| drawn(cx, "line rule new"));
+        assert_eq!(yard.asked("Line").len(), 1);
+
+        // Edit with the other depots' lines held at the yard: the editor
+        // stands with its group named at once, and says it is reading where
+        // the prompt is used, with no list yet.
+        let group_owner = model::PromptOwner::Group("builders".into());
+        let edit = |view: &Entity<Footplate>,
+                    cx: &mut VisualTestContext,
+                    depot: &str,
+                    owner: &model::PromptOwner| {
+            let over = view.read_with(cx, |v, _| {
+                let line = v.model.as_ref().unwrap().line_read_for(depot).unwrap();
+                model::line_prompt_of(line, owner).unwrap().clone()
+            });
+            view.update_in(cx, |v, window, cx| {
+                v.edit_prompt(depot, owner, &over, window, cx)
+            });
+        };
+        yard.hold_calls("Line");
+        edit(&view, cx, "yardr", &group_owner);
+        assert!(drawn_untick(
+            cx,
+            "line prompt new builders editor reach assigned"
+        ));
+        assert!(drawn_untick(
+            cx,
+            "line prompt new builders editor reach reading"
+        ));
+        assert!(!drawn_untick(
+            cx,
+            "line prompt new builders editor reach uses"
+        ));
+        yard.release_calls("Line");
+        wait(cx, "the other depots' lines", |_| {
+            yard.asked("Line").len() == 4
+        });
+        wait(cx, "the list", |cx| {
+            drawn(cx, "line prompt new builders editor reach uses")
+        });
+        let asked = |yard: &Yard| {
+            let mut asked: Vec<String> = yard
+                .asked("Line")
+                .iter()
+                .map(|args| args["depot"].as_str().unwrap().to_string())
+                .collect();
+            asked.sort();
+            asked
+        };
+        assert_eq!(asked(&yard), ["broken", "other", "third", "yardr"]);
+
+        // What the editor drew its list from: the lines read, with the yard's
+        // words for the one that was not, and every use of the file in the
+        // order it stands, a depot's own file of another depot left out.
+        let reach = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let reach = v.stage_edit.as_ref().unwrap().reach.as_ref().unwrap();
+                let own = v.model.as_ref().unwrap().line_read_for("yardr").unwrap();
+                let target = model::line_prompt_of(own, &group_owner).unwrap();
+                let mut lines = vec![("yardr", own)];
+                lines.extend(reach.reads.iter().filter_map(|(name, read)| match read {
+                    DepotRead::Read(line) => Some((name.as_str(), line)),
+                    _ => None,
+                }));
+                let failed: Vec<(String, String)> = reach
+                    .reads
+                    .iter()
+                    .filter_map(|(name, read)| match read {
+                        DepotRead::Failed(why) => Some((name.clone(), why.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                (
+                    model::prompt_uses(target, "yardr", &lines).rows(),
+                    failed,
+                    reach.all,
+                )
+            })
+        };
+        let (rows, failed, all) = reach(&view, cx);
+        let mut want: Vec<String> = (1..=9)
+            .map(|n| format!("other · default · s{n} — coders"))
+            .collect();
+        want.push("yardr · default · new — builders".to_string());
+        want.push("crew signalman".to_string());
+        assert_eq!(rows, want);
+        assert_eq!(
+            failed,
+            vec![("broken".to_string(), "store busy".to_string())]
+        );
+        assert!(!all);
+        // Eight rows stand, the rest wait behind "and 3 more", and the
+        // depot that was not read is named under them.
+        for n in 0..8 {
+            assert!(
+                drawn(
+                    cx,
+                    &format!("line prompt new builders editor reach use {n}")
+                ),
+                "{n}"
+            );
+        }
+        assert!(!drawn(cx, "line prompt new builders editor reach use 8"));
+        assert!(drawn(cx, "line prompt new builders editor reach more"));
+        assert!(drawn(
+            cx,
+            "line prompt new builders editor reach unread broken"
+        ));
+        assert!(!drawn(
+            cx,
+            "line prompt new builders editor reach unread other"
+        ));
+        assert!(!drawn(
+            cx,
+            "line prompt new builders editor reach unread third"
+        ));
+        click_on(cx, "line prompt new builders editor reach more");
+        assert!(drawn(cx, "line prompt new builders editor reach use 10"));
+        assert!(reach(&view, cx).2);
+
+        // The review stands the same list under its weight line, and no
+        // step of the editor asks the yard for a line again.
+        stage_type(&view, cx, "Build the thing.\nThen test it.\n");
+        click_on(cx, "line prompt new builders editor save");
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        for part in ["assigned", "uses", "use 0", "use 10", "unread broken"] {
+            assert!(
+                drawn(
+                    cx,
+                    &format!("line prompt new builders editor review reach {part}")
+                ),
+                "{part}"
+            );
+        }
+        click_on(cx, "line prompt new builders editor back");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("Line").len(), 4);
+
+        // An Edit that finds the editor open over the prompt asks nothing;
+        // Cancel and another Edit ask again, and the rest of the list is
+        // folded away again with the new editor.
+        edit(&view, cx, "yardr", &group_owner);
+        cx.run_until_parked();
+        assert_eq!(yard.asked("Line").len(), 4);
+        click_on(cx, "line prompt new builders editor cancel");
+        edit(&view, cx, "yardr", &group_owner);
+        wait(cx, "the lines read again", |_| {
+            yard.asked("Line").len() == 7
+        });
+        wait(cx, "the list again", |cx| {
+            view.read_with(cx, |v, _| {
+                let reach = v.stage_edit.as_ref().unwrap().reach.as_ref().unwrap();
+                reach
+                    .reads
+                    .iter()
+                    .all(|(_, read)| !matches!(read, DepotRead::Reading))
+            }) && drawn(cx, "line prompt new builders editor reach uses")
+        });
+        assert!(!reach(&view, cx).2);
+
+        // A crew member's prompt is listed by the same rule: the crew
+        // members that read the file, and no stage, and it is named as a
+        // crew member.
+        edit(
+            &view,
+            cx,
+            "yardr",
+            &model::PromptOwner::Crew("yardmaster".into()),
+        );
+        wait(cx, "the crew member's lines", |_| {
+            yard.asked("Line").len() == 10
+        });
+        wait(cx, "the crew member's list", |cx| {
+            drawn(cx, "line crew prompt yardmaster editor reach uses")
+        });
+        assert!(drawn(
+            cx,
+            "line crew prompt yardmaster editor reach assigned"
+        ));
+        assert!(drawn(cx, "line crew prompt yardmaster editor reach use 0"));
+        assert!(!drawn(cx, "line crew prompt yardmaster editor reach use 1"));
+        assert!(!drawn(cx, "line crew prompt yardmaster editor reach more"));
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+        assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
+    }
+
     /// The Flows answer of the stage file tests: one depot, one flow, one
     /// stage on the board, which is all the Line window needs to open from.
     fn stage_file_flows() -> String {

@@ -11302,9 +11302,15 @@ pub fn line_flow_key(flow: &LineFlow) -> String {
 /// The flow's name in the picker, with a type where it is one flow of
 /// that type: `task · default` beside an untyped `default`.
 pub fn line_flow_heading(flow: &LineFlow) -> String {
-    match flow.flow_type.is_empty() {
-        true => flow.name.clone(),
-        false => format!("{} · {}", flow.flow_type, flow.name),
+    flow_heading(&flow.name, &flow.flow_type)
+}
+
+/// [`line_flow_heading`] over a flow's name and type, for what keeps those
+/// two and not the flow.
+fn flow_heading(name: &str, flow_type: &str) -> String {
+    match flow_type.is_empty() {
+        true => name.to_string(),
+        false => format!("{flow_type} · {name}"),
     }
 }
 
@@ -13279,6 +13285,176 @@ pub fn line_prompt_of<'a>(line: &'a Line, owner: &PromptOwner) -> Option<&'a Lin
             .find(|member| member.name == *name)
             .and_then(|member| member.prompt.as_ref()),
     }
+}
+
+/// What a prompt's editor says first of whose the prompt is, from the line
+/// read: a group by its name and what runs it, as the stage detail words a
+/// group of a chain (`Assigned: builders (herdr · kind claude · model
+/// opus)`), a crew member by its name alone. A group the read no longer
+/// names keeps its name and says no more.
+pub fn prompt_assigned_words(line: &Line, owner: &PromptOwner) -> String {
+    match owner {
+        PromptOwner::Crew(name) => format!("Crew member {name}"),
+        PromptOwner::Group(name) => {
+            let group = line
+                .flows
+                .iter()
+                .flat_map(|flow| &flow.stages)
+                .filter_map(|stage| stage.route.as_ref())
+                .flat_map(|route| &route.chain)
+                .find(|group| group.name == *name);
+            match group {
+                Some(group) => format!("Assigned: {name} ({})", line_group_words(group)),
+                None => format!("Assigned: {name}"),
+            }
+        }
+    }
+}
+
+/// One stage that reads a prompt's file: where it stands in the yard, and
+/// the group of its chain whose prompt that is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PromptUse {
+    pub depot: String,
+    pub flow: String,
+    /// The bead type the flow governs, `""` for the depot's own.
+    pub flow_type: String,
+    pub stage: String,
+    pub group: String,
+}
+
+impl PromptUse {
+    /// The use as the editor lists it: a stage of a flow of a depot, and the
+    /// group that reads the file there (`yardr · default · new — builders`;
+    /// a flow of a bead type is named as the pickers name it, `task ·
+    /// default`).
+    pub fn words(&self) -> String {
+        format!(
+            "{} · {} · {} — {}",
+            self.depot,
+            flow_heading(&self.flow, &self.flow_type),
+            self.stage,
+            self.group
+        )
+    }
+}
+
+/// Where one prompt's file is read, as the lines of the depots say it: each
+/// stage whose group's prompt is that file and each crew member whose prompt
+/// is. What a change to the file reaches.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PromptUses {
+    /// By depot, then each flow's stages as the yard served them.
+    pub stages: Vec<PromptUse>,
+    pub crew: Vec<String>,
+}
+
+impl PromptUses {
+    /// How many stages read the file: a stage in which two groups read it
+    /// counts once.
+    pub fn stage_count(&self) -> usize {
+        let stages: HashSet<_> = self
+            .stages
+            .iter()
+            .map(|at| (&at.depot, &at.flow, &at.flow_type, &at.stage))
+            .collect();
+        stages.len()
+    }
+
+    /// In how many depots those stages stand.
+    pub fn depot_count(&self) -> usize {
+        let depots: HashSet<_> = self.stages.iter().map(|at| &at.depot).collect();
+        depots.len()
+    }
+
+    /// Every use in the words the editor lists it in: the stages, then the
+    /// crew members as `crew yardmaster`.
+    pub fn rows(&self) -> Vec<String> {
+        self.stages
+            .iter()
+            .map(PromptUse::words)
+            .chain(self.crew.iter().map(|name| format!("crew {name}")))
+            .collect()
+    }
+}
+
+/// Whether two prompts, read in `a_depot` and in `b_depot`, are one file: the
+/// yard found both at the same place by the same source. A depot's own file
+/// is found relative to its depot, so one of that name in another depot is
+/// another file; every other source's `found` is absolute. A prompt the yard
+/// found nowhere has no `found` and is no file, the same as itself.
+fn same_prompt_file(a: &LinePrompt, a_depot: &str, b: &LinePrompt, b_depot: &str) -> bool {
+    !a.found.is_empty()
+        && a.source == b.source
+        && a.found == b.found
+        && (a.source != "depot" || a_depot == b_depot)
+}
+
+/// Where `target`, a prompt read in `target_depot`'s line, is used: every
+/// stage of every line in `lines` (a depot's name and its read each) with a
+/// group in its route chain whose prompt is the same file
+/// ([`same_prompt_file`]), and the crew members of the target depot's read
+/// whose prompt is (the crew is the yard's and not a depot's, so each read
+/// says the same of it and one is taken). A group reads one prompt per
+/// depot, so another route's first group is a use as well where the same
+/// depot's chains have that group reading the file. That read carries no
+/// prompt of its own, so a group that stands there alone is not listed.
+/// Sorted by depot, with each depot's stages as the yard served them.
+pub fn prompt_uses(target: &LinePrompt, target_depot: &str, lines: &[(&str, &Line)]) -> PromptUses {
+    let mut uses = PromptUses::default();
+    for (depot, line) in lines {
+        let reads = |prompt: &Option<LinePrompt>| {
+            prompt
+                .as_ref()
+                .is_some_and(|prompt| same_prompt_file(target, target_depot, prompt, depot))
+        };
+        let stages = || {
+            line.flows
+                .iter()
+                .flat_map(|flow| flow.stages.iter().map(move |stage| (flow, stage)))
+        };
+        let groups: HashSet<&str> = stages()
+            .filter_map(|(_, stage)| stage.route.as_ref())
+            .flat_map(|route| &route.chain)
+            .filter(|group| reads(&group.prompt))
+            .map(|group| group.name.as_str())
+            .collect();
+        for (flow, stage) in stages() {
+            let chain = stage.route.iter().flat_map(|route| &route.chain);
+            let reading = chain
+                .filter(|group| reads(&group.prompt))
+                .map(|group| group.name.as_str());
+            let behind = stage
+                .other_routes
+                .iter()
+                .map(|other| other.group.as_str())
+                .filter(|group| groups.contains(group));
+            let mut here: Vec<&str> = Vec::new();
+            for group in reading.chain(behind) {
+                if here.contains(&group) {
+                    continue;
+                }
+                here.push(group);
+                uses.stages.push(PromptUse {
+                    depot: depot.to_string(),
+                    flow: flow.name.clone(),
+                    flow_type: flow.flow_type.clone(),
+                    stage: stage.stage.clone(),
+                    group: group.to_string(),
+                });
+            }
+        }
+        if *depot == target_depot {
+            uses.crew.extend(
+                line.crew
+                    .iter()
+                    .filter(|member| reads(&member.prompt))
+                    .map(|member| member.name.clone()),
+            );
+        }
+    }
+    uses.stages.sort_by(|a, b| a.depot.cmp(&b.depot));
+    uses
 }
 
 /// Where a change that was mailed stands once the line is read again:
@@ -23590,6 +23766,190 @@ mod tests {
         assert_eq!(
             primes(m.open_crew_context("yardr", "yardmaster")),
             Vec::new()
+        );
+    }
+
+    /// Where a prompt's file is read, from the lines of every depot: a home
+    /// file read by a group in two depots is listed in both, by depot and in
+    /// each flow's order, with another route's first group where the same
+    /// depot's chains have it reading the file, and the target depot's crew
+    /// members that read it. A depot's own file is that depot's alone: the
+    /// same relative path in another depot is another file and is not
+    /// counted, from either side, and a prompt the yard found nowhere is no
+    /// file that any other is.
+    #[test]
+    fn a_prompt_s_uses_are_the_stages_and_crew_that_read_the_same_file() {
+        use crate::api::{LineCrew, LineGroup, LineOther, LineRoute};
+        let file = |source: &str, found: &str| LinePrompt {
+            path: found.to_string(),
+            source: source.into(),
+            found: found.into(),
+            ..Default::default()
+        };
+        let group = |name: &str, prompt: &LinePrompt| LineGroup {
+            name: name.into(),
+            runner: "herdr".into(),
+            kind: "claude".into(),
+            model: "opus".into(),
+            prompt: Some(prompt.clone()),
+            ..Default::default()
+        };
+        let stage = |name: &str, chain: Vec<LineGroup>, behind: &[&str]| LineStage {
+            stage: name.into(),
+            route: Some(LineRoute {
+                chain,
+                ..Default::default()
+            }),
+            other_routes: behind
+                .iter()
+                .map(|group| LineOther {
+                    group: group.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let flow = |name: &str, flow_type: &str, stages: Vec<LineStage>| LineFlow {
+            name: name.into(),
+            flow_type: flow_type.into(),
+            stages,
+            ..Default::default()
+        };
+        let line = |depot: &str, flows: Vec<LineFlow>, crew: &[(&str, &LinePrompt)]| Line {
+            depot: depot.into(),
+            flows,
+            crew: crew
+                .iter()
+                .map(|(name, prompt)| LineCrew {
+                    name: name.to_string(),
+                    prompt: Some((*prompt).clone()),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let home = file("home", "/home/jo/.yardr/roles/builders.md");
+        let other_home = file("home", "/home/jo/.yardr/roles/reviewers.md");
+        let own = file("depot", ".yardr/roles/builders.md");
+        let nowhere = LinePrompt::default();
+        let yardr = line(
+            "yardr",
+            vec![
+                flow(
+                    "default",
+                    "",
+                    vec![
+                        // The same group in the chain and behind another
+                        // route: one use, not two. A group that is not
+                        // matched in a chain of the depot is no use.
+                        stage(
+                            "new",
+                            vec![group("builders", &home)],
+                            &["builders", "scripts"],
+                        ),
+                        stage(
+                            "review",
+                            vec![group("reviewers", &other_home)],
+                            &["builders"],
+                        ),
+                        stage("audit", vec![group("auditors", &own)], &[]),
+                        stage("lost", vec![group("ghosts", &nowhere)], &[]),
+                    ],
+                ),
+                flow(
+                    "default",
+                    "task",
+                    vec![stage("build", vec![group("builders", &home)], &[])],
+                ),
+            ],
+            &[("yardmaster", &other_home), ("signalman", &home)],
+        );
+        let elsewhere = line(
+            "other",
+            vec![flow(
+                "default",
+                "",
+                vec![
+                    stage("build", vec![group("coders", &home)], &[]),
+                    // Two groups of one stage reading the file are two uses
+                    // of one stage.
+                    stage(
+                        "ship",
+                        vec![group("coders", &home), group("helpers", &home)],
+                        &[],
+                    ),
+                ],
+            )],
+            // The crew is the yard's: this depot's read of it is not asked.
+            &[("outsider", &home)],
+        );
+        let third = line(
+            "third",
+            vec![flow(
+                "default",
+                "",
+                vec![stage("new", vec![group("builders", &own)], &[])],
+            )],
+            &[],
+        );
+        let lines = [("yardr", &yardr), ("other", &elsewhere), ("third", &third)];
+
+        let uses = prompt_uses(&home, "yardr", &lines);
+        assert_eq!(
+            uses.rows(),
+            vec![
+                "other · default · build — coders",
+                "other · default · ship — coders",
+                "other · default · ship — helpers",
+                "yardr · default · new — builders",
+                "yardr · default · review — builders",
+                "yardr · task · default · build — builders",
+                "crew signalman",
+            ]
+        );
+        assert_eq!((uses.stage_count(), uses.depot_count()), (5, 2));
+        assert_eq!(uses.crew, vec!["signalman".to_string()]);
+        assert_eq!(
+            uses.stages[3],
+            PromptUse {
+                depot: "yardr".into(),
+                flow: "default".into(),
+                flow_type: String::new(),
+                stage: "new".into(),
+                group: "builders".into(),
+            }
+        );
+        // A depot's own file counts in its depot alone, whichever depot's
+        // read it is asked of.
+        assert_eq!(
+            prompt_uses(&own, "third", &lines).rows(),
+            vec!["third · default · new — builders"]
+        );
+        assert_eq!(
+            prompt_uses(&own, "yardr", &lines).rows(),
+            vec!["yardr · default · audit — auditors"]
+        );
+        // A prompt nothing was found for is no file, not even its own.
+        assert_eq!(
+            prompt_uses(&nowhere, "yardr", &lines),
+            PromptUses::default()
+        );
+        // With only the target depot read, only its own uses stand.
+        assert_eq!(prompt_uses(&home, "yardr", &lines[..1]).stage_count(), 3);
+
+        // The editor opens with whose prompt it is: a group by its runner
+        // as the stage detail words it, a group the read no longer names by
+        // its name, a crew member as that.
+        assert_eq!(
+            prompt_assigned_words(&yardr, &PromptOwner::Group("builders".into())),
+            "Assigned: builders (herdr · kind claude · model opus)"
+        );
+        assert_eq!(
+            prompt_assigned_words(&yardr, &PromptOwner::Group("gone".into())),
+            "Assigned: gone"
+        );
+        assert_eq!(
+            prompt_assigned_words(&yardr, &PromptOwner::Crew("yardmaster".into())),
+            "Crew member yardmaster"
         );
     }
 

@@ -1979,10 +1979,12 @@ struct LineText<'a> {
 
 #[cfg(debug_assertions)]
 impl Footplate {
-    /// The editor's shots, once the line is read: `line-prompt-review` opens
-    /// the editor on the first stage's first prompt a card can carry, with a
+    /// The editor's shots, once the line is read: `line-prompt-edit` opens
+    /// the editor on the first stage's first prompt a card can carry, over
+    /// its text, with what it says of whose the prompt is and where else its
+    /// file is read over the field; `line-prompt-review` the same with a
     /// change typed in it and Save… pressed, so that the review shows the
-    /// change and its weight; `line-pack` stands on the pack's flow, at its
+    /// change, its weight and the same list; `line-pack` stands on the pack's flow, at its
     /// middle stage. `line-stage-review` opens the stage
     /// file editor of the pack's flow, in the drawer standing on it, at the
     /// review of a change typed over its text (`line-stage-edit` is that
@@ -2008,7 +2010,8 @@ impl Footplate {
         let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
         if !matches!(
             shot.as_str(),
-            "line-prompt-review"
+            "line-prompt-edit"
+                | "line-prompt-review"
                 | "line-picker"
                 | "line-refused"
                 | "line-pack"
@@ -2359,19 +2362,23 @@ impl Footplate {
         let Some((group, prompt)) = found else {
             return;
         };
-        if shot == "line-prompt-review" {
-            // The builders' prompt, a line added to it, and Save… pressed:
-            // the review shows the change and its weight.
+        if matches!(shot, "line-prompt-edit" | "line-prompt-review") {
+            // The builders' prompt open in its editor, with the list of where
+            // its file is read over the field: and in the review's shot a line
+            // added to it and Save… pressed, so that the review shows the
+            // change, its weight and the same list.
             let owner = PromptOwner::Group(group);
             self.edit_prompt("yardr", &owner, &prompt, window, cx);
-            let typed = format!(
-                "{}Leave the branch with one commit per piece.\n",
-                prompt.text
-            );
-            if let Some(edit) = self.stage_edit.as_ref() {
-                edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+            if shot == "line-prompt-review" {
+                let typed = format!(
+                    "{}Leave the branch with one commit per piece.\n",
+                    prompt.text
+                );
+                if let Some(edit) = self.stage_edit.as_ref() {
+                    edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+                }
+                self.review_stage_edit(window, cx);
             }
-            self.review_stage_edit(window, cx);
         }
         // The prompt's row stands near the foot of the pane at the shot's
         // size: the review and its buttons are below.

@@ -5340,8 +5340,9 @@ impl Client {
     /// stages in the flow's order, who serves each stage, its stage
     /// file and the prompts of its groups and of the crew, whole. The
     /// operator's to read: on the socket the operator's alone, and over
-    /// the listener a device of the operator's. Made only when the
-    /// Line window opens or its depot changes.
+    /// the listener a device of the operator's. Made when the Line window
+    /// opens or its depot changes, and for each other depot of the yard,
+    /// once, as a prompt's editor opens, to say where the prompt is used.
     pub fn line(&self, depot: &str) -> Result<Line> {
         self.answer("Line", json!({ "depot": depot }))
     }

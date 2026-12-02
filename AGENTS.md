@@ -403,8 +403,17 @@ The window, its state and the yard:
     leaves one line under the prompt (`prompt_saved`, over `StageSaved`): that
     it was saved, the file the yard kept the old text in (`prior_path`), that
     one more Edit with that text is the way back (no Restore), and that a
-    session already running keeps its prompt. One editor stands at a time,
-    over either. The stage file's section stands on every flow whose source
+    session already running keeps its prompt. A prompt's editor also says,
+    over its field and again in the review under the weight line, whose the
+    prompt is and where else its file is read (`reach_view`, over
+    `model::prompt_uses` and `prompt_assigned_words`): the `Line` of every
+    other depot of `Model::depots()`, which `read_reach` asks for once as the
+    editor opens and keeps in the editor (`StageEdit::reach`, a
+    `PromptReach` of `DepotRead`s, never in the model, whose one `line` is
+    the open depot's), says `reading where this is used…` until they have
+    all answered, names a depot that failed (`reach_unread`) and folds the
+    rows past eight behind "and K more" (`show_reach`). One editor stands at
+    a time, over either. The stage file's section stands on every flow whose source
     `model::StageSource`
     knows (`editable`): the yard's warning of a broken `## Ask` in warn,
     where the yard says a store flow differs from the repository's a line
@@ -499,8 +508,11 @@ The window, its state and the yard:
   files come from and whether they edit in place (`StageSource`), where
   the yard says the store flow differs from the repository's
   (`line_drift_words`), whether a file moved under an editor
-  (`line_stage_file_moved`), and the line diff the review shows
-  (`line_diff`, `line_diff_rows`). So are the rules of Build's track: which
+  (`line_stage_file_moved`), the line diff the review shows
+  (`line_diff`, `line_diff_rows`), and where a prompt's file is read, by
+  stage and crew member across the depots' lines (`prompt_uses`: one file
+  by `source` and `found`, a depot's own file in its depot alone). So are
+  the rules of Build's track: which
   stages fold into one stop from each stage's `next` and outcomes, and only
   once the pane has no room for them (`build_runs`, `build_stops`), what it
   draws of the outcomes (`build_routes`), and what stands under a disc

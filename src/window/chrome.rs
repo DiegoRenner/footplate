@@ -8227,6 +8227,7 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
         Ok("line-window")
+        | Ok("line-prompt-edit")
         | Ok("line-prompt-review")
         | Ok("line-picker")
         | Ok("line-refused")

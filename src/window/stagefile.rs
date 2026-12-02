@@ -11,7 +11,11 @@
 //! crew member's are the same editor over another target (`EditAt`): the
 //! gate takes back the group's or the member's name, and the write is
 //! `PutPrompt`, the yard writing the prompt where it keeps it, with no card
-//! either; a session already running keeps the prompt it started with.
+//! either; a session already running keeps the prompt it started with. A
+//! prompt is one file wherever it is read, so its editor says before Save…,
+//! and again in the review, whose it is and every stage and crew member in
+//! every depot that reads the same file (`PromptReach`): the `Line` of each
+//! other depot, which the editor asks for once as it opens.
 //! A stage file of a repository flow is the repository's, which the
 //! yard does not write to: its Edit is the same editor, and the first save
 //! copies all of the depot's repository flows into the yard's store
@@ -31,9 +35,10 @@ use super::Footplate;
 use super::ask::card_button;
 use super::line::{remap_flow_text_reads, sendable};
 use super::ui::{field, small_button};
-use crate::api::{CopiedFlows, Error, LineFlow, LinePrompt, LineStage, LineStageFile};
+use super::words::plural;
+use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
 use crate::input;
-use crate::model::{self, DiffRow, LineDiff, PromptOwner, STAGE_FILE_NONE};
+use crate::model::{self, DiffRow, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
 use crate::unlock;
@@ -53,6 +58,14 @@ const EDITOR_MOVED: &str = "This stage file changed since you read it, so Save i
 /// What the editor says of a prompt that changed under it, as a stage file's
 /// does.
 const PROMPT_MOVED: &str = "This prompt changed since you read it, so Save is held. Copy your text if you want it, cancel, and edit again over the text that stands now.";
+
+/// How many rows of where a prompt is used the editor draws before the rest
+/// wait behind "and K more".
+const REACH_ROWS: usize = 8;
+
+/// What the editor says in the list's place while the lines of the other
+/// depots are still being read.
+const REACH_READING: &str = "reading where this is used…";
 
 /// What the review says of what a save changes, as the weighty class the
 /// yard words the cards' weight by: a stage file is what each session in
@@ -222,6 +235,37 @@ impl Reviewed {
     }
 }
 
+/// What a prompt's editor has of one other depot's line, which it asked for
+/// as it opened to say where the prompt is used.
+pub(crate) enum DepotRead {
+    /// The call is out.
+    Reading,
+    Read(Line),
+    /// Why the line was not read, in the yard's words.
+    Failed(String),
+}
+
+/// Where else a prompt is read, as its editor finds out as it opens: each
+/// other depot of the yard (the editor's own is the model's, which a read
+/// made again after a copy changes) with what became of its `Line` call.
+/// Made once for an editor, so that a depot's line is read for it at no
+/// other time; Cancel and another Edit make it again.
+pub(crate) struct PromptReach {
+    /// In the order the yard names its depots.
+    pub(crate) reads: Vec<(String, DepotRead)>,
+    /// "and K more" was pressed: the rest of the list stands.
+    pub(crate) all: bool,
+}
+
+impl PromptReach {
+    /// Whether any depot's line is still being read.
+    fn reading(&self) -> bool {
+        self.reads
+            .iter()
+            .any(|(_, read)| matches!(read, DepotRead::Reading))
+    }
+}
+
 /// The editor, while one is open: over which stage file or prompt, the text
 /// as the read named it when the editor opened (its digest, `none` where
 /// the stage had no file, and its text) and the field the proposed text is
@@ -249,6 +293,9 @@ pub(crate) struct StageEdit {
     /// Why the last save did not go, in the yard's words, with what was
     /// typed still in the field.
     pub(crate) said: Option<String>,
+    /// Where else the prompt is read, for an editor over a prompt; none over
+    /// a stage file.
+    pub(crate) reach: Option<PromptReach>,
 }
 
 impl StageEdit {
@@ -439,6 +486,44 @@ fn prompt_failed_words(err: &Error) -> String {
         true => model::PUT_PROMPT_TOO_OLD.to_string(),
         false => failed_words("saved", err),
     }
+}
+
+/// What the head of the list says of where a prompt's file is read: the
+/// stages that read it with the depots they stand in, then the crew
+/// members that read it (`Used by: 3 stages in 2 depots, 1 crew member`).
+fn reach_head(uses: &PromptUses) -> String {
+    let (stages, crew) = (uses.stage_count(), uses.crew.len());
+    let crew = plural(crew, "", "crew member", "crew members");
+    let stages = format!(
+        "{} in {}",
+        plural(stages, "", "stage", "stages"),
+        plural(uses.depot_count(), "", "depot", "depots")
+    );
+    match (uses.stages.is_empty(), uses.crew.is_empty()) {
+        (true, true) => "Used by: no stage and no crew member".to_string(),
+        (true, false) => format!("Used by: {crew}"),
+        (false, true) => format!("Used by: {stages}"),
+        (false, false) => format!("Used by: {stages}, {crew}"),
+    }
+}
+
+/// How many of `total` rows of the list stand: the first few, or all of them
+/// once "and K more" was pressed.
+fn reach_shown(total: usize, all: bool) -> usize {
+    match all {
+        true => total,
+        false => total.min(REACH_ROWS),
+    }
+}
+
+/// What the control after the first rows says: how many stand behind it.
+fn reach_more(left: usize) -> String {
+    format!("and {left} more")
+}
+
+/// A depot whose line could not be read, named with the yard's words.
+fn reach_unread(depot: &str, why: &str) -> String {
+    format!("{depot}: not read ({why})")
 }
 
 impl Footplate {
@@ -699,6 +784,12 @@ impl Footplate {
             true => (StageStep::Review, Reviewed::of(&over_text, &seed)),
             false => (StageStep::Edit, Reviewed::default()),
         };
+        // A prompt is one file wherever it is read: the other depots' lines
+        // are asked for now, once, to say where.
+        let reach = match &at {
+            EditAt::Prompt { depot, .. } => Some(self.read_reach(depot, field.entity_id(), cx)),
+            EditAt::StageFile(_) => None,
+        };
         self.stage_edit = Some(StageEdit {
             at: at.clone(),
             over_digest,
@@ -710,6 +801,7 @@ impl Footplate {
             sending: false,
             refresh_after_copy: false,
             said: None,
+            reach,
         });
         self.stage_saved = None;
         if review {
@@ -717,6 +809,80 @@ impl Footplate {
         }
         self.focus_stage_step(window, cx);
         self.notice(String::new(), cx);
+    }
+
+    /// Asks the yard for the line of every depot it serves but `own`, the
+    /// depot the prompt was read in, whose line the model holds, so that the
+    /// editor `editor` can say where the prompt is used. One `Line` call for
+    /// each depot, at once and off the window's thread, as the Line window
+    /// reads a depot's; an answer lands in the editor that asked, and
+    /// nowhere if that one is gone or the yard is another by then. Made as
+    /// an editor opens and at no other time: there is no polling.
+    fn read_reach(&self, own: &str, editor: gpui::EntityId, cx: &mut Context<Self>) -> PromptReach {
+        let depots: Vec<String> = self
+            .model
+            .as_ref()
+            .map(|model| {
+                model
+                    .depots()
+                    .iter()
+                    .map(|depot| depot.name.clone())
+                    .filter(|name| name != own)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let session = self.session;
+        for depot in &depots {
+            let asked = depot.clone();
+            self.ask_in(
+                session,
+                cx,
+                {
+                    let depot = depot.clone();
+                    move |client, _| client.line(&depot)
+                },
+                move |this, answered, cx| {
+                    if this.session != session {
+                        return;
+                    }
+                    let Some(reach) = this
+                        .stage_edit
+                        .as_mut()
+                        .filter(|edit| edit.field.entity_id() == editor)
+                        .and_then(|edit| edit.reach.as_mut())
+                    else {
+                        return;
+                    };
+                    if let Some((_, read)) = reach.reads.iter_mut().find(|(name, _)| *name == asked)
+                    {
+                        *read = match answered {
+                            Ok(line) => DepotRead::Read(line),
+                            Err(err) => DepotRead::Failed(err.to_string()),
+                        };
+                    }
+                    cx.notify();
+                },
+            );
+        }
+        PromptReach {
+            reads: depots
+                .into_iter()
+                .map(|depot| (depot, DepotRead::Reading))
+                .collect(),
+            all: false,
+        }
+    }
+
+    /// "and K more": the rest of the list of where the prompt is used stands.
+    fn show_reach(&mut self, cx: &mut Context<Self>) {
+        if let Some(reach) = self
+            .stage_edit
+            .as_mut()
+            .and_then(|edit| edit.reach.as_mut())
+        {
+            reach.all = true;
+            cx.notify();
+        }
     }
 
     /// The review is the last of the drawer's tab, with its buttons under
@@ -2064,6 +2230,13 @@ impl Footplate {
                         .overflow_hidden(),
                     false => field_box.min_h(rems(8.)),
                 };
+                // What a save of a prompt reaches stands over the text, so
+                // that it is read before the text is typed and before Save….
+                if let Some(reach) =
+                    self.reach_view(edit, &format!("{selector} reach"), drawer, palette, cx)
+                {
+                    editor = editor.child(reach);
+                }
                 editor = editor
                     .child(field_box.debug_selector({
                         let selector = selector.clone();
@@ -2145,6 +2318,17 @@ impl Footplate {
                         drawer,
                     ));
                 }
+                // The same list as the editor's, under the weight: the save
+                // is confirmed with what it reaches in view.
+                if let Some(reach) = self.reach_view(
+                    edit,
+                    &format!("{selector} review reach"),
+                    drawer,
+                    palette,
+                    cx,
+                ) {
+                    editor = editor.child(reach);
+                }
                 if !self.unlock_available() {
                     let line = match at {
                         EditAt::StageFile(at) => typeback_stage_line(&at.stage, copies),
@@ -2202,6 +2386,94 @@ impl Footplate {
             ));
         }
         Some(editor.child(buttons))
+    }
+
+    /// What a save of a prompt reaches, which the editor shows over its field
+    /// and the review under its weight line: whose the prompt is, and every
+    /// stage and crew member that reads the same file, in every depot
+    /// (`model::prompt_uses`, over the open depot's line as the model holds
+    /// it now and the other depots' as they were read). The first rows stand
+    /// and the rest wait behind "and K more". Until every other depot has
+    /// answered it says that it is reading; a depot whose line was not read
+    /// is named under the list, and the rest still show. None over a stage
+    /// file.
+    fn reach_view(
+        &self,
+        edit: &StageEdit,
+        selector: &str,
+        drawer: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let EditAt::Prompt { depot, owner } = &edit.at else {
+            return None;
+        };
+        let reach = edit.reach.as_ref()?;
+        let line = self
+            .model
+            .as_ref()
+            .and_then(|model| model.line_read_for(depot));
+        let mut view = div().flex().flex_col().gap_1();
+        if let Some(line) = line {
+            view = view.child(Self::stage_words(
+                model::prompt_assigned_words(line, owner),
+                format!("{selector} assigned"),
+                palette.text,
+                drawer,
+            ));
+        }
+        // The open depot's line is read again after a save or a copy, and
+        // stands unread meanwhile: nothing is said of the uses then.
+        let Some(line) = line.filter(|_| !reach.reading()) else {
+            return Some(view.child(Self::stage_words(
+                REACH_READING,
+                format!("{selector} reading"),
+                palette.faint,
+                drawer,
+            )));
+        };
+        if let Some(prompt) = model::line_prompt_of(line, owner) {
+            let mut reads = vec![(depot.as_str(), line)];
+            reads.extend(reach.reads.iter().filter_map(|(name, read)| match read {
+                DepotRead::Read(line) => Some((name.as_str(), line)),
+                _ => None,
+            }));
+            let uses = model::prompt_uses(prompt, depot, &reads);
+            let rows = uses.rows();
+            let (total, shown) = (rows.len(), reach_shown(rows.len(), reach.all));
+            view = view.child(Self::stage_words(
+                reach_head(&uses),
+                format!("{selector} uses"),
+                palette.text,
+                drawer,
+            ));
+            for (n, row) in rows.into_iter().take(shown).enumerate() {
+                view = view.child(
+                    Self::stage_words(row, format!("{selector} use {n}"), palette.faint, drawer)
+                        .pl_2(),
+                );
+            }
+            let left = total - shown;
+            if left > 0 {
+                view = view.child(div().flex().child(Self::stage_control(
+                    format!("{selector} more"),
+                    &reach_more(left),
+                    palette,
+                    cx.listener(|this, _, _, cx| this.show_reach(cx)),
+                )));
+            }
+        }
+        for (name, read) in &reach.reads {
+            if let DepotRead::Failed(why) = read {
+                view = view.child(Self::stage_words(
+                    reach_unread(name, why),
+                    format!("{selector} unread {name}"),
+                    palette.warn,
+                    drawer,
+                ));
+            }
+        }
+        Some(view)
     }
 
     /// The change line by line, as the review draws it (`change_box`).
@@ -2370,6 +2642,51 @@ mod tests {
         assert_eq!(
             prompt_failed_words(&refused("group builders: it changed since it was read")),
             "not saved: group builders: it changed since it was read"
+        );
+        // Where the prompt is read: the head counts the stages and the
+        // depots they stand in, with the crew members that read it after
+        // them or alone, and says so where nothing does.
+        let at = |depot: &str, stage: &str| model::PromptUse {
+            depot: depot.into(),
+            flow: "default".into(),
+            flow_type: String::new(),
+            stage: stage.into(),
+            group: "builders".into(),
+        };
+        let mut uses = PromptUses {
+            stages: vec![
+                at("other", "build"),
+                at("yardr", "new"),
+                at("yardr", "ship"),
+            ],
+            crew: vec![],
+        };
+        assert_eq!(reach_head(&uses), "Used by: 3 stages in 2 depots");
+        uses.stages.truncate(1);
+        assert_eq!(reach_head(&uses), "Used by: 1 stage in 1 depot");
+        uses.crew = vec!["yardmaster".into(), "signalman".into()];
+        assert_eq!(
+            reach_head(&uses),
+            "Used by: 1 stage in 1 depot, 2 crew members"
+        );
+        uses.stages.clear();
+        assert_eq!(reach_head(&uses), "Used by: 2 crew members");
+        uses.crew.truncate(1);
+        assert_eq!(reach_head(&uses), "Used by: 1 crew member");
+        uses.crew.clear();
+        assert_eq!(reach_head(&uses), "Used by: no stage and no crew member");
+        // Eight rows stand and the rest wait behind "and K more", until it
+        // is pressed; a depot the yard did not answer for is named with its
+        // words.
+        assert_eq!(
+            [(3, false), (8, false), (9, false), (20, false), (20, true)]
+                .map(|(total, all)| reach_shown(total, all)),
+            [3, 8, 8, 8, 20]
+        );
+        assert_eq!(reach_more(12), "and 12 more");
+        assert_eq!(
+            reach_unread("other", "store busy"),
+            "other: not read (store busy)"
         );
     }
 }
