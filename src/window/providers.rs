@@ -903,6 +903,7 @@ pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
     match state {
         Lamp::Ok => dot.bg(palette.ok),
         Lamp::Needs => dot.bg(palette.accent),
+        Lamp::Failed => dot.bg(palette.warn),
         Lamp::Paused | Lamp::Off => dot.border_1().border_color(palette.disabled),
         Lamp::Next => dot.border_1().border_color(palette.accent),
     }
@@ -914,6 +915,8 @@ pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
 pub(crate) enum Lamp {
     Ok,
     Needs,
+    /// The row's last act failed: red, as look.md has a failure at the row.
+    Failed,
     Paused,
     Off,
     Next,

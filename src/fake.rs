@@ -1627,13 +1627,62 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     // answer, from the line the test scripted.
     let written = match scripted {
         Some(_) => None,
-        None => line_write(&mut state, method, &args),
+        None => {
+            line_write(&mut state, method, &args).or_else(|| group_write(&mut state, method, &args))
+        }
     };
     Some(scripted.or(written).unwrap_or_else(|| Reply {
         status: 200,
         body: format!(r#"{{"error":{{"code":"error","message":"no such method {method}"}}}}"#),
         chunk: None,
     }))
+}
+
+/// What the yard answers to `PutGroupSettings` where a test scripted no
+/// answer to it: the `Groups` answer it did script is the yard's groups, and
+/// a limit written changes it, so that the next read shows the group as it
+/// now stands. The yard's check is the one the window must meet: the limit
+/// as it was read (`expect`), unless the group already holds the one given;
+/// a limit given clears the one `provider off` remembered. None where no
+/// scripted `Groups` has the group, or the call is another: a yard from
+/// before the call, which says there is no such method.
+fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
+    if method != "PutGroupSettings" {
+        return None;
+    }
+    let reply = state.answers.get_mut("Groups")?;
+    let mut groups: Value = serde_json::from_str(&reply.body).ok()?;
+    let name = args["group"].as_str()?;
+    let group = groups["result"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|group| group["name"] == name)?;
+    let was = group.clone();
+    if let Some(limit) = args["limit"].as_i64() {
+        let read = &args["expect"]["limit"];
+        let now = group["limit"].as_i64().unwrap_or(0);
+        if now != limit && read.as_i64() != Some(now) {
+            return Some(Reply {
+                status: 200,
+                body: serde_json::json!({"error": {"code": "error", "message": format!(
+                    "group {name} has limit {now}, not {read}: it changed since it was read. Nothing was written."
+                )}})
+                .to_string(),
+                chunk: None,
+            });
+        }
+        group["limit"] = serde_json::json!(limit);
+        if let Some(group) = group.as_object_mut() {
+            group.remove("paused_limit");
+        }
+    }
+    let is = group.clone();
+    reply.body = groups.to_string();
+    Some(Reply {
+        status: 200,
+        body: serde_json::json!({"result": {"was": was, "is": is}}).to_string(),
+        chunk: None,
+    })
 }
 
 /// The digest the yard holds a stage file under: its text's sha256, in

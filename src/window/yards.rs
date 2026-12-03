@@ -623,6 +623,10 @@ impl Footplate {
         self.agents_busy = None;
         self.agents_read = false;
         self.agents_said = None;
+        // A pull belongs to the yard that was open when it was sent. Its
+        // answer can arrive after another yard is shown, where its group
+        // name might be the same.
+        self.agents_pulled = None;
     }
 
     /// The open yard is another: what Telemetry said of the last is gone

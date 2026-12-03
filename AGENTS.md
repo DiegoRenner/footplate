@@ -40,8 +40,8 @@ The window, its state and the yard:
   settings, the first run, the away screen) and stacks the layers over it.
   The rest is in `src/window/`:
   - `src/window/agents.rs`: the rail's Agents item and the view it opens,
-    which changes nothing itself: configuration, like the settings, and no
-    mode of work. The item is a word at the foot of the rail, above Feedback
+    which changes nothing itself but an agent group's limit by its switch:
+    configuration, like the settings, and no mode of work. The item is a word at the foot of the rail, above Feedback
     where that is offered and above the gear where not, with one dot where
     `Model::providers_needing` names anything (`agents_tile`, selector "agents
     tile"; dimmed, inert and with no dot while the yard is away). The view
@@ -60,12 +60,18 @@ The window, its state and the yard:
     the modes' lists stood and would be clamped to the top by a list of three)
     and the chosen entry's pane beside it to the window's right edge, drawn as
     Decide's Grants is (`talk_agents`, root `agents content`: a head with the
-    entry's name and its counts as pills (`pill`); no band of its own, the
-    column has the one; no button and no foot). `AgentsEntry { Providers,
+    entry's name and its counts as pills (`pill`; Agent groups' two are
+    `count_pill`, a lamp and a number); no band of its own, the column has
+    the one; no button; a foot on Agent groups alone, look.md's key hint bar,
+    `key_bar`). `AgentsEntry { Providers,
     Groups, Routing }`, kept in `Footplate::agents_entry` for the run of the
     window and not written to disk, names the entries ("Providers", "Agent
     groups", "Routing"); Tab moves between them (`next`, `previous`), in
-    `step`, ahead of Build's check, since Build may stand under the view.
+    `step_agents`, which `step` calls ahead of Build's check, since Build may
+    stand under the view; on Agent groups it walks the bands first (`walk`,
+    `Footplate::agents_band`) and goes on past either end. While the view
+    shows the window's keys answer in `keys::AGENTS_CONTEXT`, where space
+    (`Pull`), `r` (`ShowRoutes`) and Copy act on the band walked to.
     Every page draws its pieces as bands, as the design's direction 2
     (ladder-bands, yardr-design-8c80) draws them: `piece_band` over
     `band_shell` and a `Tone` (plain; the accent's tint and left bar where it
@@ -77,20 +83,37 @@ The window, its state and the yard:
     a band has none of is an empty cell where another follows, so that the
     next stands where it does in every band; a manual group's `Members` stand
     over the model's and the prompt's columns), the face's least height and
-    its room (`height`), and a right end, which a band that only reads keeps
-    empty at the width of the edit's "…" and button (`end_room`, `BAND_END`:
-    a later bead's edit). A band's fields wrap to lines of their own where the
-    pane has no room for one. "Providers" is `providers.rs`'s page, in the same
+    its room (`height`), an `edge` where it is not its tone's (the accent
+    where the keys walked to it, red at half strength where its pull failed),
+    and a right end: an agent group's ⋯ and switch (`group_end`), which a
+    band without them (a crew member's) keeps empty at their width
+    (`end_room`, `BAND_END`). A band's fields wrap to lines of their own where
+    the pane has no room for one; the gap after each cell is its margin,
+    since gpui places a wrapping row's items with no column gap. "Providers" is `providers.rs`'s page, in the same
     bands. "Agent groups" (`groups_page`) is a band for each group an agent
     runs in (`agent_group`: runner `herdr`, `AGENT_RUNNER`; `agent_counts` is
     what the entry and the head count) that `Model::groups` holds
     (`Client::groups`, the yard's `Groups`), in the store's order
     (`group_fields`: `harness_words`, the kind's label for a herdr group and
     the runner for the rest; the model and `prompt_words` of its config,
-    "harness default" for none; the limit as "at once"; a manual group's
-    members; `group_paused`: a limit of 0 with a `paused_limit`, or
+    "harness default" for none; a manual group's members; `group_paused`: an
+    agent group's limit of 0, another's with a `paused_limit` or
     `ProviderStatus::paused` naming it), then a "Crew" section, one band
-    each from `providers::crew`. The names' column is the longest name's
+    each from `providers::crew`. An agent group's switch (`switch_on`, its
+    limit in `switch_tip`) pauses or resumes it at once: `pull_group` stands
+    it as pulled in `Footplate::agents_pulled` and asks
+    `Model::pull_group`'s `Effect::PutGroupLimit` (`Client::put_group_settings`,
+    the limit alone over the one read, unweighed), whose answer
+    `Model::group_settings_read` stands in the groups; `group_pulled` takes a
+    refusal or no answer into `Footplate::agents_failed`, which draws the red
+    lamp and edge and `why_panel` at the switch (`went_back`, the yard's
+    words, `group_fix`: the Providers step its harness needs, by `row_state`)
+    until the next act (`next_act`), esc or the view shut. Its ⋯ floats
+    `group_menu` as `providers.rs`'s menus float, kept in
+    `Footplate::providers_menu` by `menu_key` (`menu_items`: Show its routes,
+    `routes_stage`, and Copy command, `group_command`); the menu and the
+    popover share `float_panel`, Build's notch (`build::paint_notch`) on the
+    hover ground in the strong edge. The names' column is the longest name's
     width where the band leaves the room for it (`name_column`, measured by
     the text system's advance of the code face; `fit_names`, `name_room`),
     and past that the room, each name cut to it. "Routing" (`routing_page`)
@@ -709,7 +732,11 @@ The window, its state and the yard:
   with no depot is a yard default), both of the store and cheap.
   `Client::provider_step` asks the yard for the card of a harness kind's
   step (`install` or `sign_in`, never `use`) and answers its bead and ask
-  (`ProviderCard`). `Client::ready_stages` is the operator's read of
+  (`ProviderCard`). `Client::put_group_settings` changes a group at once
+  with no card (`PutGroupSettings`: keys set and unset, its limit, each
+  over what was read, `weighed` where more than a limit or an effort moves)
+  and answers it as it was and is (`GroupChange`); the Agent groups switch
+  sends its limit alone. `Client::ready_stages` is the operator's read of
   the reusable stages of every line the yard knows, of one type, each with
   its stage file and its line's group (`ReadyStage`). `Client::file_bead`
   files a task for the person in the depot a project names (`FileBead`) and

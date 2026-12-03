@@ -1671,6 +1671,23 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Groups;
                         }
+                        // The frame's two states: reviewers' ⋯ menu open, as
+                        // a press would leave it, and kimi-builders' resume
+                        // refused, as the yard's answer leaves it, since a
+                        // shot has no pointer to press with.
+                        Ok("agents-groups-menu") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.providers_menu = Some(super::agents::menu_key("reviewers"));
+                        }
+                        Ok("agents-groups-failed") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.agents_failed = Some((
+                                "kimi-builders".to_string(),
+                                "Kimi is not signed in on this machine.".to_string(),
+                            ));
+                        }
                         Ok("agents-routing") => {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Routing;
@@ -4066,6 +4083,32 @@ impl Footplate {
                         this.step_card_in(session, cx);
                     },
                 ),
+                Effect::PutGroupLimit {
+                    group,
+                    limit,
+                    expect,
+                } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let group = group.clone();
+                        move |client, me| {
+                            client.put_group_settings(
+                                &group,
+                                &[],
+                                &[],
+                                Some(limit),
+                                serde_json::json!({ "limit": expect }),
+                                me,
+                                false,
+                            )
+                        }
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| m.group_settings_read(&answered));
+                        this.group_pulled(session, &group, answered.err(), cx);
+                    },
+                ),
                 Effect::Bead { bead } => {
                     // Stamped as the queue's reads are: the notes of a
                     // read made before a note's call ended cannot say the
@@ -4347,6 +4390,11 @@ impl Footplate {
     /// Copies what is selected of the messages and the ask cards. The
     /// line copies its own selection while the focus is in it.
     pub(crate) fn copy(&mut self, _: &input::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        // On the Agent groups entry the band walked to has its command
+        // copied, as its menu's Copy command does.
+        if self.copy_walked(cx) {
+            return;
+        }
         if let Some(text) = self.selection.read(cx).text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
         }
@@ -4367,14 +4415,10 @@ impl Footplate {
         // moves between as it moves between a mode's rows: it goes to the
         // next or the previous, around the ends, and the view stays open. Ahead of Build's
         // check below, since what stands under the view is not stepped.
+        // On the Agent groups entry a step walks its bands first, whose
+        // switches space pulls (look.md's key hint bar: `tab switch`).
         if self.agents_shown() {
-            self.agents_entry = match by < 0 {
-                true => self.agents_entry.previous(),
-                false => self.agents_entry.next(),
-            };
-            self.providers_menu = None;
-            cx.notify();
-            return;
+            return self.step_agents(by, cx);
         }
         // The list is not drawn while Build is open: there are no rows to
         // step, and a step would leave Build for a row nobody can see.
@@ -4488,6 +4532,12 @@ impl Footplate {
         }
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
+        }
+        // A refused pull's popover shuts first, and the view stays.
+        if self.agents_failed.is_some() && self.agents_shown() {
+            self.agents_failed = None;
+            cx.notify();
+            return;
         }
         // A Providers row's menu counts while the view stands: a mode that
         // shut the view leaves its state behind, and an esc is not its.

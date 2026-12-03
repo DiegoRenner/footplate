@@ -1238,16 +1238,18 @@ its counts as pills at the right, and under it a body that scrolls, with no
 button of its own or foot. Each page draws its pieces as bands, full width,
 one under another: a raised ground in a hairline, its fields each read as a
 small caption over its value. A band that only reads keeps the room at its
-right end that its edit's "…" and Edit will take. A press on an entry chooses it, and `tab` and
+right end that an agent group's ⋯ and switch take. A press on an entry chooses it, and `tab` and
 `shift+tab` move to the next and the previous, around the ends, without
-stepping a row of the mode under the view or shutting the view. The view opens
+stepping a row of the mode under the view or shutting the view; on "Agent
+groups" they walk its bands first (below). The view opens
 on the entry last shown in this run of the window, "Providers" the first
 time; the choice is not written to the settings. The settings are across yards
 and this is one yard's, so it stands apart from them, and the two never stand
 together. It shuts as they do: `esc`, a press on the item or on the gear, a
-mode or a row opened, and a yard that goes away. It changes nothing itself: the
-Providers entry's steps ask the yard for a card, which is answered in Decide,
-and every entry is drawn from what the yard last answered. The settings' own
+mode or a row opened, and a yard that goes away. It changes one thing itself,
+an agent group's limit by its switch (below): the Providers entry's steps ask
+the yard for a card, which is answered in Decide, and every entry is drawn
+from what the yard last answered. The settings' own
 "Agents and you" section is another thing.
 
 The item carries one mark. Quiet, its word is in the faint colour, as the
@@ -1421,33 +1423,62 @@ own.
 `Groups`: one band for each group an agent runs in (its runner `herdr`), in
 the order the yard's store has them (by name), one under another. A person's
 group (`manual`), a script's (`exec`) and a peer's are not listed or counted
-here. A band is 44 pixels high, a step of 49 with the gap under it, and reads
-the group's name in the code face, with a lamp before it (green, or hollow
-where the group is paused), then its fields, each a small caption over its
-value, every value in the code face at one size on one line, in columns every
-band shares:
+here. A band is 48 pixels high with 6 between (look.md's bands as rows), and
+reads the group's name in the code face, with a lamp before it (green, hollow
+where the group is paused, red after a pull the yard refused), then its fields,
+each a small caption over its value, every value in the code face at one size
+on one line, in columns every band shares, and at its right end its ⋯ and its
+switch:
 
 | Field | Says |
 |---|---|
 | Harness | the label of the kind the group runs: the one its config names or, where it names none, the one `Providers` lists it under (the yard's default kind); the runner where no kind is known |
 | Model | the group's model, typed as the yard's config has it; "harness default" where it names none |
 | Prompt | the file its role prompt is read from, by its name (`builder.md` for `roles/builder.md`), the whole path under the pointer; `none` where it names none |
-| At once | how many sessions of the group may run at once: its limit |
 
-Whose login a group runs on is its edit's to show, not its band's. The names
+How many sessions of the group may run at once, its limit, is its switch's
+tooltip (`3 at once`; `paused · 2 at once when on`). Whose login a group runs
+on is its edit's to show, not its band's. The names
 stand in one column, as wide as the page's longest name needs, so that no name
 is cut while the band has the room; where it has not (a long name beside the
 list in a window of 1200), the column is the room the fields leave, and a
-longer name ends in an ellipsis, its whole under the pointer. A group is
-paused where its limit is 0 and the yard remembers the limit it was paused
-from (`yardr provider off`), or `ProviderStatus` names it among the groups
-that start agents at a limit of 0. A paused group's band is quiet, its lamp
-hollow, and `paused` stands under its name. A value longer than its column
+longer name ends in an ellipsis, its whole under the pointer. An agent group
+is paused where its limit is 0, as the yard counts it, whatever it remembers
+of the limit before. A paused group's band keeps its raised ground with its
+words quiet, its lamp hollow, and `paused` stands under its name.
+
+The switch, 30 by 18 and in the accent while the group runs, pauses or resumes
+it at once: no question and no card, and pulling it back is the undo. It moves
+the moment it is pulled and the window writes `PutGroupSettings` with the
+group's limit alone (0 to pause; to resume, the limit `yardr provider off`
+remembered, or 1 where it remembers none, since a pause by the switch
+remembers nothing), over the limit it was read at, and stands the group the
+yard answers. A pull the yard refuses, or that gets no answer, springs back:
+the band's lamp and edge turn red and a popover opens at the switch, which
+says where the group went back to (`kimi-builders went back to paused`), the
+yard's words under it, and, where the group's harness needs a sign-in or an
+install, a button (`Sign in to Kimi…`, `Install Kimi…`) that takes the step
+its Providers band offers, filing its card and opening it in Decide. The
+popover stays until the next act on the page or `esc`.
+
+The ⋯ opens a menu that floats over the page under it, nothing under it
+moving, with each item's key at its right: Show its routes (`r`) opens
+"Routing" at the stage of the first default route whose links name the
+group, its first stage where none does, and Copy command (`⌘C`, `Ctrl+C` on
+Linux and Windows) puts `yardr group show <name>` on the clipboard. A press
+outside it, a second press on the ⋯ or `esc` shuts it.
+
+The keys: `tab` and `shift+tab` walk the bands in order, the band walked to
+edged in the accent, and past the last or the first go on to the next or the
+previous entry; coming to "Agent groups" by `tab` the walk stands on the first
+band, by `shift+tab` on the last. `space` pulls the walked band's switch, `r`
+shows its routes and `⌘C` copies its command, as the menu's items do. The
+page's foot is a key hint bar, `tab switch  space pull`. A value longer than its column
 ends in an ellipsis, and the whole is under the pointer. Where the pane has no
 room for the fields in one line, as beside the list at the window's least
-size, they wrap to lines of their own. The head has the pills `12 on` (with
-the green lamp: the agent groups not paused) and a quiet `5 paused` where a
-group is. Under the groups a "Crew" heading counts the crew members that run a
+size, they wrap to lines of their own. The head has two counts at its right,
+each a lamp and its number: the green lamp with the agent groups running and
+the hollow one with those paused (`● 7  ○ 4`). Under the groups a "Crew" heading counts the crew members that run a
 harness kind, as `Providers` lists them, one band each with its harness and
 the model it asks for ("harness default" where it names none). A yard with no
 agent group says so in one line.
@@ -1491,7 +1522,8 @@ bead`; then its routes in the order the yard tries them, each a band:
 The head has one pill, `the yard default · 9 routes`. A yard with no default
 route says so in one line.
 
-It is read in four calls, and writes in one, `ProviderStep`, above. `Providers`
+It is read in four calls, and writes in two, `ProviderStep` and an agent
+group's `PutGroupSettings`, above. `Providers`
 is read when the window becomes the operator's, when the yard is read whole,
 and each time the view opens, and never otherwise: each answer runs the yard's
 agents, for up to 20 seconds, so no event, clock or refresh asks for it, and

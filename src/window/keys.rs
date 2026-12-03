@@ -17,6 +17,12 @@ pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 /// anything.
 pub(crate) const SETUP_SECRET_CONTEXT: &str = "FootplateSetupSecret";
 
+/// Where the Agents view stands: no field takes text there, so space, `r`
+/// and Copy are the Agent groups page's (space pulls the band walked to,
+/// `r` shows its routes, Copy copies its command), with the keys every
+/// sheet has besides.
+pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
+
 /// Where the switcher's list is open: the arrows move in it, Enter opens
 /// the yard they are on, esc leaves it, + adds a yard, and no key is a
 /// card's.
@@ -92,7 +98,16 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         ],
         KeysView::Settings => vec![("esc".into(), "back to what was open".into())],
         KeysView::Agents => vec![
-            ("tab · shift+tab".into(), "the next, the previous entry".into()),
+            (
+                "tab · shift+tab".into(),
+                "the next, the previous entry; on Agent groups, band".into(),
+            ),
+            ("space".into(), "pulls the band's switch, on Agent groups".into()),
+            ("r".into(), "the band's routes, on Agent groups".into()),
+            (
+                format!("{SECONDARY}+c"),
+                "copies the band's command, on Agent groups".into(),
+            ),
             ("esc".into(), "back to what was open".into()),
         ],
         KeysView::Conversation => vec![

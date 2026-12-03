@@ -3621,7 +3621,12 @@ fn prompt_empty(prompt: &LinePrompt) -> String {
 /// Paints the notch under which the panel points at its stage: a triangle
 /// of the panel's ground standing on its top edge, which it covers there,
 /// with its two slanted sides in the panel's hairline.
-fn paint_notch(origin: gpui::Point<gpui::Pixels>, fill: Rgba, edge: Rgba, window: &mut Window) {
+pub(crate) fn paint_notch(
+    origin: gpui::Point<gpui::Pixels>,
+    fill: Rgba,
+    edge: Rgba,
+    window: &mut Window,
+) {
     let at = |x: f32, y: f32| gpui::point(origin.x + px(x), origin.y + px(y));
     let (wide, high) = (BUILD_NOTCH_WIDE, BUILD_NOTCH_HIGH);
     let mut ground = gpui::PathBuilder::fill();

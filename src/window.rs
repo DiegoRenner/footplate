@@ -56,7 +56,9 @@ use agents::AgentsEntry;
 use context::ContextOpen;
 use feedback::Feedback;
 use firstrun::{FirstRun, Means};
-use keys::{APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT};
+use keys::{
+    AGENTS_CONTEXT, APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT,
+};
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{WINDOW_MIN, WINDOW_MIN_H};
@@ -124,7 +126,9 @@ actions!(
         PageUp,
         PageDown,
         AwayDetails,
-        ShowKeys
+        ShowKeys,
+        Pull,
+        ShowRoutes
     ]
 );
 
@@ -146,7 +150,7 @@ pub(crate) fn number_key(place: usize) -> Option<String> {
 /// the line's words, `x` puts aside, `d` declines, `a` asks about this,
 /// `e` expands.
 pub fn bind_keys(cx: &mut App) {
-    for context in [CONTEXT, NO_LINE_CONTEXT] {
+    for context in [CONTEXT, NO_LINE_CONTEXT, AGENTS_CONTEXT] {
         cx.bind_keys([
             KeyBinding::new("tab", Next, Some(context)),
             KeyBinding::new("shift-tab", Previous, Some(context)),
@@ -205,6 +209,12 @@ pub fn bind_keys(cx: &mut App) {
         // the line's text, and the "? all keys" hints open it with a
         // click instead.
         KeyBinding::new("?", ShowKeys, Some(NO_LINE_CONTEXT)),
+    ]);
+    // The Agent groups page's own keys, where no field takes text.
+    cx.bind_keys([
+        KeyBinding::new("space", Pull, Some(AGENTS_CONTEXT)),
+        KeyBinding::new("r", ShowRoutes, Some(AGENTS_CONTEXT)),
+        KeyBinding::new("?", ShowKeys, Some(AGENTS_CONTEXT)),
     ]);
     cx.bind_keys([
         KeyBinding::new("up", ChoiceUp, Some(SWITCH_CONTEXT)),
@@ -657,11 +667,24 @@ pub struct Footplate {
     /// the list column: none for the first the yard's routes have, and one
     /// the routes no longer have reads as none. Kept as the entry is.
     agents_stage: Option<String>,
-    /// The row of the Providers entry whose "…" menu stands open under it, by
-    /// the key the row gives it, if one does: one at a time, shut as the
-    /// yard card's is (esc, a second press, an item, another entry, the
-    /// view), and kept nowhere.
+    /// The band of the Agents view whose "…" menu stands open under it, by
+    /// the key the band gives it (a Providers row's, or `group <name>` for
+    /// an agent group's), if one does: one at a time, shut as the yard
+    /// card's is (esc, a second press, an item, another entry, the view),
+    /// and kept nowhere.
     providers_menu: Option<String>,
+    /// The agent group whose switch was pulled and the way it was pulled
+    /// (on or off), while the yard has not answered: the switch stands so
+    /// until the answer; one group pull is out at a time, and a yard switch
+    /// clears it.
+    agents_pulled: Option<(String, bool)>,
+    /// The agent group whose last pull the yard refused or did not answer,
+    /// with the words that say why: its band stands red with the popover at
+    /// its switch until the next act on the page, esc, or the view shut.
+    agents_failed: Option<(String, String)>,
+    /// The agent group's band that tab walked to, whose switch space pulls:
+    /// its edge in the accent. Kept while the view stands.
+    agents_band: Option<String>,
     /// A yard in the settings, to add, to sign in or to pair again: its
     /// name, its socket or its address, which of the account's yards at
     /// the edge, a pairing's code and a sign-in's email and password as
@@ -1169,6 +1192,9 @@ impl Footplate {
             agents_entry: AgentsEntry::default(),
             agents_stage: None,
             providers_menu: None,
+            agents_pulled: None,
+            agents_failed: None,
+            agents_band: None,
             yard_name,
             socket,
             address,
@@ -1312,9 +1338,11 @@ impl Render for Footplate {
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // The settings and the Agents view stand where the card or
-            // the notices do: the keys that pick and mark read are not for
-            // what is not in view.
+            // The Agents view stands where the card or the notices do, and
+            // holds no field: the keys that pick and mark read are not for
+            // what is not in view, and its own (space, `r`) are its pages'.
+            _ if self.agents_shown() => AGENTS_CONTEXT,
+            // The settings stand there too, with fields of their own.
             _ if self.sheet_open() => CONTEXT,
             // Nor are they for the window with an image over it: the
             // window holds the keys until it shuts.
@@ -1439,6 +1467,16 @@ impl Render for Footplate {
             .on_action(cx.listener(Self::focus_filter))
             .on_action(cx.listener(Self::leave))
             .on_action(cx.listener(|this, _: &ShowKeys, _, cx| this.toggle_keys(cx)))
+            .on_action(cx.listener(|this, _: &Pull, _, cx| {
+                if this.agent_groups_shown() {
+                    this.pull_walked(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowRoutes, _, cx| {
+                if this.agent_groups_shown() {
+                    this.show_walked_routes(cx);
+                }
+            }))
             .on_action(cx.listener(Self::jump_newest))
             .on_action(cx.listener(Self::jump_oldest))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| this.page(false, window, cx)))
@@ -24959,6 +24997,278 @@ yardr.dev
         assert_eq!(yard.asked("Providers").len(), 2);
     }
 
+    /// An agent group's band acts as look.md's held frame has it: its switch
+    /// pauses or resumes the group at once by `PutGroupSettings` (its limit
+    /// alone, over the one it was read at, unweighed), standing as pulled
+    /// before the answer; a refusal leaves it as read with the lamp red and a
+    /// popover of the yard's words and the sign-in its harness needs, which
+    /// takes the Providers step, and esc shuts it; its ⋯ floats a menu of
+    /// Show its routes (R) and Copy command over the page with nothing under
+    /// it moved; and tab walks the bands, space pulls the one walked to, R
+    /// shows its routes and Copy copies its command. Another pull cannot
+    /// replace the pending switch, and a yard switch clears it.
+    #[gpui::test]
+    fn an_agent_groups_switch_pauses_and_resumes_it_at_once_and_fails_at_the_band(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let second = Yard::start();
+        a_second_yard_of_jo(&second);
+        // Codex is installed and not signed in: what a refused resume of
+        // workers, which runs it, offers to fix.
+        let mut providers: Value = serde_json::from_str(&providers_answer("")).unwrap();
+        let codex = &mut providers["result"]["kinds"][1];
+        codex["installed"] = json!(true);
+        codex["ways"] = json!(["ChatGPT", "API key"]);
+        codex["signed_in"] = json!("");
+        yard.answer("Providers", &providers.to_string());
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), status_kinds(), json!([]), json!([])),
+        );
+        yard.answer("Groups", &groups_answer());
+        yard.answer("Routes", &routes_answer());
+        let (view, cx) = opened_on_two_yards(dir.path(), (&yard, &second), &Told::new(), true, cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some()
+                && status_of(&view, cx).is_some()
+                && groups_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        click_on(cx, "agents entry groups");
+        wait(cx, "the bands", |cx| {
+            drawn(cx, "agents group builders switch on")
+        });
+        // The head counts what runs and what is paused, and the foot names
+        // the page's keys. No band has an At once field: the limit is the
+        // switch's tooltip.
+        assert!(drawn(cx, "agents pill on") && drawn(cx, "agents pill paused"));
+        assert!(drawn(cx, "agents key tab") && drawn(cx, "agents key space"));
+        assert!(!drawn(cx, "agents group builders at once"));
+        // Each band is look.md's 48 high, with 6 between.
+        let (first, second) = (
+            bounds_of(cx, "agents group builders"),
+            bounds_of(cx, "agents group gpt-reviewers"),
+        );
+        assert_eq!(first.size.height, px(48.));
+        assert_eq!(second.top() - first.bottom(), px(6.));
+        // The switch and the ⋯ stand at the band's right end.
+        let switch = bounds_of(cx, "agents group builders switch");
+        assert_eq!((switch.size.width, switch.size.height), (px(30.), px(18.)));
+        assert!(
+            first.right() - switch.right() <= px(14.),
+            "{switch:?} in {first:?}"
+        );
+
+        // The ⋯ floats its menu over the page: the band under it stands
+        // where it stood.
+        let under = bounds_of(cx, "agents group gpt-reviewers");
+        click_on(cx, "agents group builders menu");
+        assert!(drawn(cx, "agents group builders menu routes"));
+        assert!(drawn(cx, "agents group builders menu copy"));
+        assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
+        let keys: Vec<String> = agents::menu_items()
+            .into_iter()
+            .map(|(_, _, key)| key)
+            .collect();
+        assert_eq!(keys[0], "R");
+        assert_eq!(
+            keys[1],
+            if cfg!(target_os = "macos") {
+                "\u{2318}C"
+            } else {
+                "Ctrl+C"
+            }
+        );
+        click_on(cx, "agents group builders menu copy");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("yardr group show builders".to_string())
+        );
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
+
+        // A pull of a running group: the switch is off before the yard
+        // answers, and the call is its limit alone, over the one read.
+        yard.hold_calls("PutGroupSettings");
+        view.update(cx, |v, cx| v.pull_group("builders", false, cx));
+        assert!(drawn_untick(cx, "agents group builders switch off"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_pulled.clone()),
+            Some(("builders".to_string(), false))
+        );
+        yard.release_calls("PutGroupSettings");
+        wait(cx, "the pull answered", |cx| {
+            view.read_with(cx, |v, _| v.agents_pulled.is_none())
+        });
+        assert_eq!(
+            yard.asked("PutGroupSettings"),
+            vec![json!({"group": "builders", "limit": 0, "expect": {"limit": 3}, "actor": "jo"})]
+        );
+        wait(cx, "builders paused", |cx| {
+            drawn(cx, "agents group builders under")
+        });
+        // The window holds one optimistic switch state, so a second group's
+        // pull cannot replace it or queue another write.
+        view.update(cx, |v, _| {
+            v.agents_pulled = Some(("builders".to_string(), false));
+        });
+        view.update(cx, |v, cx| v.pull_group("gpt-reviewers", false, cx));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_pulled.clone()),
+            Some(("builders".to_string(), false))
+        );
+        assert!(drawn(cx, "agents group gpt-reviewers switch on"));
+        view.update(cx, |v, _| v.agents_pulled = None);
+
+        // A resume the yard refuses: the switch stands as read, the lamp and
+        // edge red, and the popover says what went back, the yard's words
+        // and the sign-in Codex needs.
+        let refusal = "Codex is not signed in on this machine.";
+        yard.answer_once_status(
+            "PutGroupSettings",
+            200,
+            &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+        );
+        click_on(cx, "agents group workers switch");
+        wait(cx, "the popover", |cx| {
+            drawn(cx, "agents group workers why")
+        });
+        assert_eq!(
+            yard.asked("PutGroupSettings").last(),
+            Some(&json!({"group": "workers", "limit": 2, "expect": {"limit": 0}, "actor": "jo"}))
+        );
+        // As read: the pull is no longer out, and the group still paused (its
+        // "on" knob was drawn while the pull was out, so its absence says
+        // nothing).
+        assert!(drawn(cx, "agents group workers switch off"));
+        assert_eq!(view.read_with(cx, |v, _| v.agents_pulled.clone()), None);
+        let workers = groups_of(&view, cx)
+            .unwrap()
+            .into_iter()
+            .find(|group| group.name == "workers")
+            .unwrap();
+        assert_eq!(workers.limit, 0);
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_failed.clone()),
+            Some(("workers".to_string(), refusal.to_string()))
+        );
+        assert!(drawn(cx, "agents group workers why words"));
+        // The sign-in takes Codex's Providers step.
+        yard.file_step("codex", "yard-providers", 100);
+        yard.answer("UserAsks", &journal_asks(&[100]));
+        click_on(cx, "agents group workers fix");
+        wait(cx, "the step asked", |_| {
+            yard.asked("ProviderStep")
+                == vec![json!({"kind": "codex", "step": "sign_in", "actor": "jo"})]
+        });
+        assert_eq!(view.read_with(cx, |v, _| v.agents_failed.clone()), None);
+        // Back on the page, a refusal again; esc shuts its popover and the
+        // view stays.
+        click_on(cx, "agents tile");
+        wait(cx, "the page", |cx| agents_open(&view, cx));
+        if agents_entry(&view, cx) != AgentsEntry::Groups {
+            click_on(cx, "agents entry groups");
+        }
+        yard.answer_once_status(
+            "PutGroupSettings",
+            200,
+            &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+        );
+        click_on(cx, "agents group workers switch");
+        wait(cx, "the refusal", |cx| {
+            view.read_with(cx, |v, _| v.agents_failed.is_some())
+        });
+        cx.simulate_keystrokes("escape");
+        assert_eq!(view.read_with(cx, |v, _| v.agents_failed.clone()), None);
+        assert!(agents_open(&view, cx));
+        // A resume the yard takes gives back the limit it remembered.
+        click_on(cx, "agents group workers switch");
+        wait(cx, "the resume", |cx| {
+            drawn(cx, "agents group workers switch on")
+        });
+        assert_eq!(
+            yard.asked("PutGroupSettings").last(),
+            Some(&json!({"group": "workers", "limit": 2, "expect": {"limit": 0}, "actor": "jo"}))
+        );
+
+        // Tab walks the bands in the page's order, and past the first goes
+        // on to the previous entry; coming back it stands on the first band.
+        let band = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.agents_band.clone());
+        cx.simulate_keystrokes("tab");
+        assert_eq!(band(cx).as_deref(), Some("builders"));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(band(cx).as_deref(), Some("gpt-reviewers"));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(band(cx).as_deref(), Some("builders"));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert_eq!(band(cx), None);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(band(cx).as_deref(), Some("builders"));
+        // Space pulls the band walked to: builders, paused by a switch, has
+        // no limit remembered, and resumes at 1.
+        cx.simulate_keystrokes("space");
+        wait(cx, "the pull", |_| {
+            yard.asked("PutGroupSettings").last()
+                == Some(
+                    &json!({"group": "builders", "limit": 1, "expect": {"limit": 0},
+                    "actor": "jo"}),
+                )
+        });
+        // Copy copies the walked band's command.
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("yardr group show builders".to_string())
+        );
+        // R opens Routing at the stage of the first route naming the band's
+        // group: workers is first named at `new`, which is not the first
+        // stage (`alpha`).
+        cx.simulate_keystrokes("tab tab tab");
+        assert_eq!(band(cx).as_deref(), Some("workers"));
+        cx.simulate_keystrokes("r");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Routing);
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_stage.clone()).as_deref(),
+            Some("new")
+        );
+        // Back from Routing, the walk stands on the last band.
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(
+            band(cx).as_deref(),
+            Some("yardr-design-visual-designers-of-the-west-yard")
+        );
+
+        wait(cx, "builders resumed", |cx| {
+            view.read_with(cx, |v, _| v.agents_pulled.is_none())
+                && groups_of(&view, cx).is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .any(|group| group.name == "builders" && group.limit == 1)
+                })
+        });
+        // A pending answer belongs to the yard that received it. Switching
+        // yards drops its optimistic state; the late answer cannot leave a
+        // switch pulled in the next yard.
+        let old_session = view.read_with(cx, |v, _| v.session);
+        view.update(cx, |v, _| {
+            v.agents_pulled = Some(("builders".to_string(), false));
+        });
+        view.update_in(cx, |v, window, cx| v.switch_to("second home", window, cx));
+        assert_eq!(open_yard(&view, cx), "second home");
+        assert_eq!(view.read_with(cx, |v, _| v.agents_pulled.clone()), None);
+        // Its answer arrives late for the old session and leaves the new
+        // yard's state alone.
+        view.update(cx, |v, cx| {
+            v.group_pulled(old_session, "builders", None, cx)
+        });
+        assert_eq!(view.read_with(cx, |v, _| v.agents_pulled.clone()), None);
+    }
+
     /// The second entry is the agent groups: a band for each group the yard
     /// answers that an agent runs in, in the store's order, with its
     /// harness, model, prompt and how many it runs at once, each value on one
@@ -25028,9 +25338,11 @@ yardr.dev
         }
         assert!(!drawn(cx, "agents group elders"));
         assert!(!drawn(cx, "agents group line-script"));
-        // A group reads its harness, model, prompt and how many it runs at
-        // once; whose login it runs on is its edit's to show.
-        for field in ["harness", "model", "prompt", "at once"] {
+        // A group reads its harness, model and prompt, with no At once (its
+        // limit is its switch's tooltip); whose login it runs on is its
+        // edit's to show.
+        assert!(!drawn(cx, "agents group builders at once"));
+        for field in ["harness", "model", "prompt"] {
             assert!(
                 drawn(cx, &format!("agents group builders {field}")),
                 "{field}"
@@ -25038,7 +25350,7 @@ yardr.dev
         }
         assert!(!drawn(cx, "agents group builders login"));
         // Every value stands on one line at one size, the harness's too.
-        let values: Vec<_> = ["harness", "model", "prompt", "at once"]
+        let values: Vec<_> = ["harness", "model", "prompt"]
             .into_iter()
             .map(|field| bounds_of(cx, &format!("agents group builders {field} value")))
             .collect();
@@ -25061,7 +25373,7 @@ yardr.dev
         });
         assert_eq!(counted, (5, 1));
         // Each band is as wide as the pane's body, one under another in the
-        // store's order, as high as the design's (44, 49 a step), and a
+        // store's order, as high as look.md's (48, 54 a step), and a
         // name is never cut: the longest is drawn whole, in its column, and
         // its band is as high as a short one's.
         let pane = bounds_of(cx, "agents pane");
@@ -25076,17 +25388,19 @@ yardr.dev
                 pane.left() <= band.left() && band.right() <= pane.right() + px(1.),
                 "{name} is not in the pane: {band:?} in {pane:?}"
             );
-            assert!(
-                band.size.height >= px(40.) && band.size.height <= px(48.),
-                "{name}'s band is not the design's height: {band:?}"
+            assert_eq!(
+                band.size.height,
+                px(48.),
+                "{name}'s band is not look.md's height: {band:?}"
             );
             last = band.bottom();
         }
         let builders = bounds_of(cx, "agents group builders");
         let next = bounds_of(cx, "agents group gpt-reviewers");
-        assert!(
-            next.top() - builders.top() <= px(50.),
-            "the bands are further apart than the design's step: {builders:?} {next:?}"
+        assert_eq!(
+            next.top() - builders.top(),
+            px(54.),
+            "the bands are not look.md's step apart: {builders:?} {next:?}"
         );
         assert_eq!(
             bounds_of(cx, &format!("agents group {long}")).size.height,

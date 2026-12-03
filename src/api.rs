@@ -1431,6 +1431,14 @@ pub struct Group {
     pub paused_limit: Option<i64>,
 }
 
+/// What `PutGroupSettings` answers: the group as it stood and as it stands
+/// now, so that one more call with the two the other way round undoes it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct GroupChange {
+    pub was: Group,
+    pub is: Group,
+}
+
 /// The keys of a group's config that the Agents view reads: each empty where
 /// the group names none.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -5527,6 +5535,51 @@ impl Client {
             args["weighed"] = json!(true);
         }
         self.answer("PutStageFile", args)
+    }
+
+    /// Changes a group at once, with no card, as `yardr group set` does on
+    /// the yard's machine: `set` writes config keys (`model`, `effort`,
+    /// `login_for`) and `unset` removes them; `limit`, where given, is how
+    /// many of its sessions run at once, and 0 pauses it. `expect` is the
+    /// group as the window read it, an object with the value of each key the
+    /// call changes and the `limit` it read: a group that holds another value
+    /// since is refused in the yard's words, unless it already holds the one
+    /// given, so a call that got no answer can be made again. A limit alone
+    /// is not weighty; more than an effort or a limit alone is, and the yard
+    /// refuses it without `weighed`. The answer is the group as it was and as
+    /// it is. Not a read: a timeout on it may have changed the group.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_group_settings(
+        &self,
+        group: &str,
+        set: &[(&str, &str)],
+        unset: &[&str],
+        limit: Option<i64>,
+        expect: Value,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<GroupChange> {
+        let mut args = json!({ "group": group, "actor": actor });
+        if !set.is_empty() {
+            let set: Map<String, Value> = set
+                .iter()
+                .map(|(key, value)| (key.to_string(), json!(value)))
+                .collect();
+            args["set"] = Value::Object(set);
+        }
+        if !unset.is_empty() {
+            args["unset"] = json!(unset);
+        }
+        if let Some(limit) = limit {
+            args["limit"] = json!(limit);
+        }
+        if expect.as_object().is_some_and(|expect| !expect.is_empty()) {
+            args["expect"] = expect;
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutGroupSettings", args)
     }
 
     /// Writes the prompt of a herdr group or of a crew member, as the
@@ -12204,6 +12257,102 @@ mod tests {
             yard.answer_nothing("PutStageFile");
             let err = put(&digest, true).unwrap_err();
             assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A group's settings are written in their own call, by name on the
+    /// socket and at an address alike: the group, its limit with the one it
+    /// was read at, the operator, and the keys to set and unset with their
+    /// read values only where the call changes them, `weighed` only where it
+    /// is said. The yard answers the group as it was and as it is, and says
+    /// no in its own words, whole.
+    #[test]
+    fn a_groups_settings_are_put_by_name_over_what_was_read() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as of any method.
+            let err = client
+                .put_group_settings(
+                    "workers",
+                    &[],
+                    &[],
+                    Some(0),
+                    json!({"limit": 2}),
+                    "jo",
+                    false,
+                )
+                .unwrap_err();
+            assert_eq!(err.to_string(), "no such method PutGroupSettings", "{way}");
+            yard.answer(
+                "PutGroupSettings",
+                &json!({"result": {
+                    "was": {"name": "workers", "runner": "herdr", "config": {"kind": "codex"},
+                            "limit": 2},
+                    "is": {"name": "workers", "runner": "herdr", "config": {"kind": "codex"},
+                           "limit": 0}}})
+                .to_string(),
+            );
+            // A limit alone: no keys, no word that it was weighed.
+            let change = client
+                .put_group_settings(
+                    "workers",
+                    &[],
+                    &[],
+                    Some(0),
+                    json!({"limit": 2}),
+                    "jo",
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutGroupSettings").last(),
+                Some(
+                    &json!({"group": "workers", "limit": 0, "expect": {"limit": 2},
+                    "actor": "jo"})
+                ),
+                "{way}"
+            );
+            assert_eq!((change.was.limit, change.is.limit), (2, 0), "{way}");
+            assert_eq!(change.is.name, "workers", "{way}");
+            // Keys set and unset go with their read values, and the word.
+            client
+                .put_group_settings(
+                    "workers",
+                    &[("model", "gpt-6")],
+                    &["effort"],
+                    None,
+                    json!({"model": "gpt-5.5", "effort": "high"}),
+                    "jo",
+                    true,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutGroupSettings").last(),
+                Some(&json!({"group": "workers", "set": {"model": "gpt-6"},
+                    "unset": ["effort"], "expect": {"model": "gpt-5.5", "effort": "high"},
+                    "actor": "jo", "weighed": true})),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have changed the group.
+            assert!(!reads("PutGroupSettings"), "{way}");
+            let refusal = "group workers has limit 3, not 2: it changed since it was read. Nothing was written.";
+            yard.answer(
+                "PutGroupSettings",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            let err = client
+                .put_group_settings(
+                    "workers",
+                    &[],
+                    &[],
+                    Some(0),
+                    json!({"limit": 2}),
+                    "jo",
+                    false,
+                )
+                .unwrap_err();
+            assert_eq!(err.to_string(), refusal, "{way}");
         }
     }
 

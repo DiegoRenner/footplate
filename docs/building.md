@@ -584,13 +584,17 @@ and its uses, and the kinds not in use on a line),
 with the yard's groups and routes read as well, so that the list counts them:
 five providers in use, the sign-in and the window that need you tinted in
 their bands and counted in the head's `2 need you`),
-`agents-groups` (the same view on its "Agent groups" entry: a band for each of
-the yard's sixteen agent groups with its harness, model, prompt and how many
-it runs at once, the long `footplate-windows-release-builders` cut to the
-names' column a window of 1200 leaves, five groups paused and quiet, and the
-head's `11 on` and `5 paused`; the manual group and the two scripts are not
-listed; the crew stand under them, below the fold; `SHOT_SIZE=624x800` shoots
-it with the fields wrapped),
+`agents-groups` (the same view on its "Agent groups" entry, on the eleven
+agent groups of yardr-design's held frame (direction 3,
+`3-track-plan-groups.png`) in its order: each band with its harness, model and
+prompt, its ⋯ and its switch, four paused with quiet words and the switch off,
+the head's `● 7  ○ 4` and the key hint bar at the foot; `SHOT_SIZE=624x800`
+shoots it with the fields wrapped), `agents-groups-menu` (that page with
+reviewers' ⋯ menu open over the band under it: Show its routes `R` and Copy
+command `⌘C`), `agents-groups-failed` (that page with kimi-builders' resume
+refused: its lamp and edge red and the popover at its switch, `kimi-builders
+went back to paused`, the yard's `Kimi is not signed in on this machine.` and
+`Sign in to Kimi…`; shoot both at `SHOT_SIZE=1200x800` beside the frame),
 `agents-routing` (the same view on its "Routing" entry: the stages of the
 yard's default routes under the entry in the list column, `new`, `review`,
 `draft` and `review-security`, each with its count, and the page of `new`,

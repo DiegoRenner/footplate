@@ -24,23 +24,27 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, App, Context, Div, Focusable, FontWeight, SharedString, Stateful, Window, div,
-    font, prelude::*, px, rems,
+    AnyElement, App, ClipboardItem, Context, Corner, Div, Focusable, FontWeight, MouseDownEvent,
+    SharedString, Stateful, Window, anchored, canvas, deferred, div, font, prelude::*, px, rems,
 };
 
 use super::Footplate;
+use super::build::paint_notch;
 use super::chrome::row_shell;
-use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
+use super::metrics::{
+    BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, RADIUS_CARD, RADIUS_CONTROL, RAIL_DOT, RAIL_LABEL,
+    RAIL_TILE, ROW_LAMP, ledger_fits,
+};
 use super::providers::{
-    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, PANE_HEAD, Use, blocks, counted, crew, label, lamp,
-    meta_line, pill, providers_available, quiet, tint, when,
+    ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, Next, PANE_HEAD, Use, blocks, counted, crew, label,
+    lamp, meta_line, pill, providers_available, quiet, row_state, tint, when,
 };
 use super::rail::RailTip;
-use super::ui::shorten;
-use crate::api::{FlowDepot, Group, ProviderStatus, Providers, Route, WAIT};
-use crate::model::{self, Model, Need};
+use super::ui::{shorten, small_button};
+use crate::api::{FlowDepot, Group, ProviderKind, ProviderStatus, Providers, Route, WAIT};
+use crate::model::{self, Model, Need, ProviderStep, StepCard};
 use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE};
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
 
 /// What a group's prompt says where it names none.
 const NO_PROMPT: &str = "none";
@@ -82,17 +86,45 @@ const CAPTION_LINE: f32 = 14. / 16.;
 const VALUE_LINE: f32 = 17. / 16.;
 const NAME_LINE: f32 = 18. / 16.;
 
-/// The room at a band's right end, in rems: the design's "…" and its widest
-/// button (Resume), which the bead that edits a band puts there. A band that
-/// only reads keeps it empty, so that one that edits lays out no other way.
-const BAND_END: f32 = 6.;
+/// The room at a band's right end, in rems: an agent group's ⋯ and its
+/// switch with the gap between them (the frame's 28, 10 and 30). A band
+/// that has neither (a crew member's) keeps it empty, so that its columns
+/// stand where a group's do.
+const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
 
-/// A group's band, in pixels: its face at least this high, with this much
-/// above and under its line (the design's 42 and 5: a band of 44 with its
-/// edge, 49 a step with the gap under it).
-const GROUP_FACE: f32 = 42.;
-const GROUP_PAD: f32 = 5.;
-const BANDS_GAP: f32 = 5.;
+/// A band's ⋯, square, in pixels, and the gap between it and the switch.
+const DOTS: f32 = 28.;
+const END_GAP: f32 = 10.;
+
+/// A band's switch, in pixels: its track, its knob and the room round the
+/// knob (the frame's 30 by 18, 14 and 2).
+const SWITCH_WIDE: f32 = 30.;
+const SWITCH_HIGH: f32 = 18.;
+const KNOB: f32 = 14.;
+const KNOB_ROOM: f32 = 2.;
+
+/// A group's band, in pixels: its face at least this high inside its edge,
+/// with this much above and under its line, and the gap between two bands
+/// (look.md's 48 high with 6 between).
+const GROUP_FACE: f32 = 46.;
+const GROUP_PAD: f32 = 0.;
+const BANDS_GAP: f32 = 6.;
+
+/// The least name column of the Agent groups page, in rems: the frame's
+/// lamp and name cells (26 and 196 pixels) less the 4 pixels more of left
+/// padding than the frame's band has and the 12 of the gap after the
+/// column, so that its columns stand where the frame's do while the band
+/// has the room.
+const GROUP_NAMES: f32 = (26. + 196. - 16.) / 16.;
+
+/// The popover a refused pull opens at the switch, and the menu of a ⋯, in
+/// pixels: the popover's width, and how far under its control each hangs,
+/// clear of the notch.
+const WHY_WIDE: f32 = 290.;
+const HANG: f32 = 10.;
+
+/// The key hint bar at the page's foot, in pixels (look.md's 32).
+const FOOT_HIGH: f32 = 32.;
 
 /// A route's band, in pixels: its head at least this high, with this much
 /// above and under it (the design's 34 and 3).
@@ -106,11 +138,10 @@ const ROUTE_PAD: f32 = 3.;
 /// page's, the same for every band, sized to leave the longest group name
 /// its room at the 1200 window; a longer field value keeps its whole under
 /// the pointer.
-const COLUMNS: [(&str, f32, usize); 4] = [
-    ("Harness", 5.375, 13),
-    ("Model", 7.375, 15),
-    ("Prompt", 8.8125, 18),
-    ("At once", 2., 4),
+const COLUMNS: [(&str, f32, usize); 3] = [
+    ("Harness", 5.75, 12),
+    ("Model", 13.25, 28),
+    ("Prompt", 7.5, 16),
 ];
 
 /// A manual group's members stand over the model's and the prompt's
@@ -264,12 +295,151 @@ pub(crate) fn routes_count(routes: usize) -> String {
     }
 }
 
-/// Whether a group is paused: its limit is 0 and the yard remembers the
-/// limit it was paused from (`yardr provider off`), or the status names it
-/// among the groups that start agents at a limit of 0.
+/// Whether a group is paused. An agent group is paused by its limit of 0
+/// alone, as the yard counts it: a switch's pause sets the limit and
+/// remembers nothing, and the status, read after the groups, says the same
+/// of it a moment later. Another group is paused where its limit is 0 and
+/// the yard remembers the limit it was paused from (`yardr provider off`),
+/// or the status names it.
 pub(crate) fn group_paused(group: &Group, status: Option<&ProviderStatus>) -> bool {
-    (group.limit == 0 && group.paused_limit.is_some())
-        || status.is_some_and(|status| status.paused.iter().any(|p| p.group == group.name))
+    match agent_group(group) {
+        true => group.limit == 0,
+        false => {
+            (group.limit == 0 && group.paused_limit.is_some())
+                || status.is_some_and(|status| status.paused.iter().any(|p| p.group == group.name))
+        }
+    }
+}
+
+/// Whether a group's switch stands on: where the window pulled it and the
+/// yard has not answered, as it was pulled; else as the group was read.
+pub(crate) fn switch_on(
+    group: &Group,
+    status: Option<&ProviderStatus>,
+    pulled: Option<&(String, bool)>,
+) -> bool {
+    match pulled {
+        Some((name, on)) if *name == group.name => *on,
+        _ => !group_paused(group, status),
+    }
+}
+
+/// What a group's switch says under the pointer: how many of its sessions
+/// run at once, or, paused, how many will once it is pulled on.
+pub(crate) fn switch_tip(group: &Group) -> String {
+    match group.limit {
+        0 => format!(
+            "paused \u{b7} {} at once when on",
+            group.paused_limit.filter(|limit| *limit > 0).unwrap_or(1)
+        ),
+        n => format!("{n} at once"),
+    }
+}
+
+/// What the popover of a refused pull says first: where the group went back
+/// to, as it was read.
+pub(crate) fn went_back(name: &str, on: bool) -> String {
+    match on {
+        true => format!("{name} went back to running"),
+        false => format!("{name} went back to paused"),
+    }
+}
+
+/// The command the menu's Copy command puts on the clipboard. The name is
+/// the yard's text and the command is pasted into a shell, so a name with
+/// anything but letters, digits and `._-` is single-quoted (and one that
+/// begins with `-` is, so it is never taken as a flag).
+pub(crate) fn group_command(name: &str) -> String {
+    let plain = !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if plain {
+        format!("yardr group show {name}")
+    } else {
+        format!("yardr group show '{}'", name.replace('\'', "'\\''"))
+    }
+}
+
+/// The harness kind a group runs: the one its config names, or the one
+/// `Providers` lists it under (the yard's default).
+fn group_kind<'a>(group: &Group, providers: &'a Providers) -> Option<&'a ProviderKind> {
+    providers
+        .kinds
+        .iter()
+        .find(|kind| match group.config.kind.as_str() {
+            "" => kind.groups.iter().any(|used| used.name == group.name),
+            named => kind.kind == named,
+        })
+}
+
+/// The fix a refused pull's popover offers: the step its harness kind needs
+/// first where that is a sign-in or an install, as the kind's Providers band
+/// offers it (with the open card that stands for it), and the words of its
+/// button (`Sign in to Kimi…`). None where the kind needs neither, or is not
+/// known.
+pub(crate) fn group_fix(
+    group: &Group,
+    providers: Option<&Providers>,
+    needing: &[Need],
+    status: Option<&ProviderStatus>,
+    cards: &[StepCard],
+) -> Option<(String, Next, String)> {
+    let kind = group_kind(group, providers?)?;
+    let next = row_state(kind, needing, status, cards).next?;
+    let words = match next.step {
+        ProviderStep::Install => format!("Install {}\u{2026}", label(kind)),
+        ProviderStep::SignIn | ProviderStep::SignInAgain => {
+            format!("Sign in to {}\u{2026}", label(kind))
+        }
+        _ => return None,
+    };
+    Some((kind.kind.clone(), next, words))
+}
+
+/// The stage Show its routes opens Routing at: that of the first route
+/// whose links name the group, in the order the page lists them; the first
+/// stage where none does.
+pub(crate) fn routes_stage<'a>(stages: &[(&'a str, Vec<&Route>)], group: &str) -> Option<&'a str> {
+    stages
+        .iter()
+        .find(|(_, routes)| {
+            routes
+                .iter()
+                .any(|route| route.links().any(|(name, _)| name == group))
+        })
+        .or(stages.first())
+        .map(|(stage, _)| *stage)
+}
+
+/// Where a step of the keys goes from the band `at` of the bands `names`,
+/// `by` one way or the other: the next or the previous band; the first (or
+/// the last) where none is walked to; and none past either end, where the
+/// step goes on to the next or the previous entry of the view, so that the
+/// keys walk every band and still reach the other entries.
+pub(crate) fn walk<'a>(names: &[&'a str], at: Option<&str>, by: isize) -> Option<&'a str> {
+    let next = match names.iter().position(|name| Some(*name) == at) {
+        Some(place) => place as isize + by,
+        None if by < 0 => names.len() as isize - 1,
+        None => 0,
+    };
+    usize::try_from(next)
+        .ok()
+        .and_then(|next| names.get(next).copied())
+}
+
+/// The menu's two items, each with its key (look.md: a key written ⌘ on
+/// macOS reads Ctrl elsewhere).
+pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 2] {
+    let copy = match cfg!(target_os = "macos") {
+        true => "\u{2318}C".to_string(),
+        false => "Ctrl+C".to_string(),
+    };
+    [
+        ("routes", "Show its routes", "R".to_string()),
+        ("copy", "Copy command", copy),
+    ]
 }
 
 /// A group's harness as its band says it: the label of the kind a herdr
@@ -309,9 +479,9 @@ pub(crate) fn prompt_words(path: &str) -> String {
 
 /// A group's fields as its band reads them, each a label and the value under
 /// it: the harness; a herdr group's model and prompt, a manual group's
-/// members; and how many sessions it runs at once. A script or a peer has
-/// its runner and its limit alone. Whose login a group runs on is its edit's
-/// to show, not the band's.
+/// members. A script or a peer has its runner alone. How many sessions it
+/// runs at once is its switch's tooltip, and whose login it runs on is its
+/// edit's to show, not the band's.
 pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<Field> {
     let herdr = group.runner == "herdr";
     let mut fields = vec![Field::new("Harness", harness_words(group, providers))];
@@ -331,7 +501,6 @@ pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<
     } else if !group.members.is_empty() {
         fields.push(Field::new("Members", group.members.join(", ")));
     }
-    fields.push(Field::new("At once", group.limit.to_string()));
     fields
 }
 
@@ -596,7 +765,8 @@ pub(crate) enum Tone {
     /// A piece that needs the person: the accent's tint over the raised
     /// ground, with the accent's bar at its left edge.
     Needs,
-    /// A piece that is paused or off: the window's ground, its words quiet.
+    /// A piece that is paused or off: the raised ground, its words quiet
+    /// (look.md: a paused or off band's words are faint).
     Quiet,
     /// A kind the yard can bring in and does not run: the window's ground
     /// inside a dashed edge.
@@ -628,7 +798,7 @@ pub(crate) fn band_shell(selector: String, tone: Tone, palette: Palette) -> Div 
                 .w(px(2.))
                 .bg(palette.accent),
         ),
-        Tone::Quiet => shell.border_color(palette.line),
+        Tone::Quiet => shell.bg(palette.raised).border_color(palette.line),
         Tone::Spare => shell.border_color(palette.strong).border_dashed(),
     }
 }
@@ -659,6 +829,9 @@ pub(crate) struct Piece<'a> {
     /// pixels.
     pub height: (f32, f32),
     pub right: Option<AnyElement>,
+    /// The band's edge where it is not its tone's: the accent where the
+    /// keys walked to it, red at half strength where its last act failed.
+    pub edge: Option<gpui::Rgba>,
 }
 
 /// A page's name column: its width in rems, and the chars a name shows in
@@ -898,25 +1071,35 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
         at += 1;
     }
     let (least, pad) = piece.height;
-    band_shell(selector, piece.tone, palette).child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(BAND_GAP))
-            .gap_y(px(4.))
-            .pl(px(16.))
-            .pr(px(12.))
-            .py(px(pad))
-            .min_h(px(least))
-            .child(name_cell)
-            .children(cells)
-            .children(
-                piece
-                    .right
-                    .map(|right| div().flex_none().ml_auto().child(right)),
-            ),
-    )
+    band_shell(selector, piece.tone, palette)
+        .when_some(piece.edge, |shell, edge| shell.border_color(edge))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_y(px(4.))
+                .pl(px(16.))
+                .pr(px(12.))
+                .py(px(pad))
+                .min_h(px(least))
+                // The gap after each cell is its own margin: gpui's layout
+                // places the items of a wrapping row with no column gap and
+                // still takes the gaps out of the right end's auto margin,
+                // which then stood short of the band's edge.
+                .child(name_cell.mr(px(BAND_GAP)))
+                .children(
+                    cells
+                        .into_iter()
+                        .map(|cell| div().flex_none().mr(px(BAND_GAP)).child(cell)),
+                )
+                .children(
+                    piece
+                        .right
+                        .map(|right| div().flex_none().ml_auto().child(right)),
+                ),
+        )
 }
 
 /// The room a band that only reads keeps at its right end for the controls
@@ -999,6 +1182,10 @@ impl Footplate {
             return;
         }
         self.agents_open = opening;
+        // What the Agent groups page left of its last act goes with the
+        // view.
+        self.agents_failed = None;
+        self.agents_band = None;
         // One sheet stands at a time.
         self.settings_open = false;
         self.sheet_changed(cx);
@@ -1011,6 +1198,195 @@ impl Footplate {
             _ => self.focus.clone(),
         };
         window.focus(&focus);
+        cx.notify();
+    }
+
+    /// Whether the Agent groups entry stands in the view: its keys walk its
+    /// bands and pull their switches.
+    pub(crate) fn agent_groups_shown(&self) -> bool {
+        self.agents_shown() && self.agents_entry == AgentsEntry::Groups
+    }
+
+    /// The names of the bands the keys walk, in the page's order.
+    fn agent_group_names(&self) -> Vec<String> {
+        (self
+            .model
+            .as_ref()
+            .and_then(Model::groups)
+            .unwrap_or_default())
+        .iter()
+        .filter(|group| agent_group(group))
+        .map(|group| group.name.clone())
+        .collect()
+    }
+
+    /// Each act on the page ends what the last one left: a refused pull's
+    /// popover, and an open menu.
+    fn next_act(&mut self) {
+        self.agents_failed = None;
+        self.providers_menu = None;
+    }
+
+    /// Tab and shift-tab in the view: on the Agent groups entry the next or
+    /// the previous band ([`walk`]), and past its first or last band, or on
+    /// another entry, the next or the previous entry, round the ends.
+    /// Arriving on Agent groups the walk stands on its first band, or its
+    /// last coming back.
+    pub(crate) fn step_agents(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.next_act();
+        if self.agents_entry == AgentsEntry::Groups {
+            let names = self.agent_group_names();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            if let Some(band) = walk(&names, self.agents_band.as_deref(), by) {
+                self.agents_band = Some(band.to_string());
+                cx.notify();
+                return;
+            }
+        }
+        self.agents_entry = match by < 0 {
+            true => self.agents_entry.previous(),
+            false => self.agents_entry.next(),
+        };
+        let names = self.agent_group_names();
+        self.agents_band = match (self.agents_entry, by < 0) {
+            (AgentsEntry::Groups, false) => names.first().cloned(),
+            (AgentsEntry::Groups, true) => names.last().cloned(),
+            _ => None,
+        };
+        cx.notify();
+    }
+
+    /// The band the keys act on: the one walked to, else the one whose menu
+    /// stands open.
+    fn acted_band(&self) -> Option<String> {
+        let names = self.agent_group_names();
+        self.agents_band
+            .clone()
+            .or_else(|| {
+                (self.providers_menu.as_deref())
+                    .and_then(|key| key.strip_prefix("group "))
+                    .map(str::to_string)
+            })
+            .filter(|name| names.contains(name))
+    }
+
+    /// Space on the Agent groups entry: the band walked to has its switch
+    /// pulled.
+    pub(crate) fn pull_walked(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.acted_band() else {
+            return;
+        };
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(group) = (model.groups().unwrap_or_default())
+            .iter()
+            .find(|group| group.name == name)
+        else {
+            return;
+        };
+        let on = switch_on(group, model.provider_status(), self.agents_pulled.as_ref());
+        self.pull_group(&name, !on, cx);
+    }
+
+    /// R on the Agent groups entry: the walked band's routes, as its menu's
+    /// item.
+    pub(crate) fn show_walked_routes(&mut self, cx: &mut Context<Self>) {
+        if let Some(name) = self.acted_band() {
+            self.show_group_routes(&name, cx);
+        }
+    }
+
+    /// Copy (⌘C, Ctrl+C) on the Agent groups entry: the walked band's
+    /// command, as its menu's item; false where no band is walked to, and
+    /// the window's own copy goes on.
+    pub(crate) fn copy_walked(&mut self, cx: &mut Context<Self>) -> bool {
+        match self
+            .agent_groups_shown()
+            .then(|| self.acted_band())
+            .flatten()
+        {
+            Some(name) => {
+                self.copy_group_command(&name, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A group's ⋯ menu stands open, or shuts again: one at a time, with
+    /// the Providers bands' menus.
+    pub(crate) fn toggle_group_menu(&mut self, name: &str, cx: &mut Context<Self>) {
+        let key = menu_key(name);
+        let open = self.providers_menu.as_deref() == Some(key.as_str());
+        self.next_act();
+        if !open {
+            self.providers_menu = Some(key);
+        }
+        cx.notify();
+    }
+
+    /// A pull of a group's switch: it stands as pulled at once, and the yard
+    /// is asked to pause or resume the group, with no card and no question.
+    /// Nothing while a pull is out, or where the model asks nothing (a
+    /// window not the operator's, a group not read).
+    pub(crate) fn pull_group(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
+        self.next_act();
+        if self.agents_pulled.is_some() {
+            cx.notify();
+            return;
+        }
+        let effects = (self.model.as_ref()).map_or_else(Vec::new, |m| m.pull_group(name, on));
+        if !effects.is_empty() {
+            self.agents_pulled = Some((name.to_string(), on));
+            self.change(cx, move |_| effects);
+        }
+        cx.notify();
+    }
+
+    /// The yard's answer to a pull of the open yard's: the switch stands as
+    /// the group now reads; a refusal, or a call that got no answer, leaves
+    /// it as it was read and says why at the band, until the next act.
+    pub(crate) fn group_pulled(
+        &mut self,
+        session: u64,
+        name: &str,
+        refused: Option<crate::api::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        if session != self.session {
+            return;
+        }
+        if self
+            .agents_pulled
+            .as_ref()
+            .is_some_and(|(out, _)| out == name)
+        {
+            self.agents_pulled = None;
+        }
+        if let Some(err) = refused {
+            self.agents_failed = Some((name.to_string(), err.to_string()));
+        }
+        cx.notify();
+    }
+
+    /// Show its routes: Routing, at the stage of the first route whose links
+    /// name the group (its first stage where none does).
+    pub(crate) fn show_group_routes(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.next_act();
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        self.agents_stage = routes_stage(&routed(model), name).map(str::to_string);
+        self.agents_entry = AgentsEntry::Routing;
+        self.agents_band = None;
+        cx.notify();
+    }
+
+    /// Copy command: `yardr group show <name>` on the clipboard.
+    pub(crate) fn copy_group_command(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.next_act();
+        cx.write_to_clipboard(ClipboardItem::new_string(group_command(name)));
         cx.notify();
     }
 
@@ -1301,22 +1677,8 @@ impl Footplate {
             AgentsEntry::Groups => {
                 if let Some(groups) = model.groups() {
                     let (agents, paused) = agent_counts(groups, status);
-                    pills.push(pill(
-                        "agents pill on",
-                        format!("{} on", agents - paused),
-                        true,
-                        false,
-                        palette,
-                    ));
-                    if paused > 0 {
-                        pills.push(pill(
-                            "agents pill paused",
-                            format!("{paused} paused"),
-                            false,
-                            false,
-                            palette,
-                        ));
-                    }
+                    pills.push(count_pill("agents pill on", agents - paused, true, palette));
+                    pills.push(count_pill("agents pill paused", paused, false, palette));
                 }
             }
             AgentsEntry::Routing => {
@@ -1403,7 +1765,7 @@ impl Footplate {
                     cx,
                 )
             }
-            AgentsEntry::Groups => groups_page(body, model, pane / rem, palette, cx),
+            AgentsEntry::Groups => self.groups_page(body, model, pane / rem, palette, cx),
             AgentsEntry::Routing => routing_page(
                 body,
                 model,
@@ -1413,6 +1775,12 @@ impl Footplate {
                 cx,
             ),
         };
+        // The key hint bar: the keys that act on the page, where any does.
+        let foot = (self.agents_entry == AgentsEntry::Groups
+            && model
+                .groups()
+                .is_some_and(|groups| groups.iter().any(agent_group)))
+        .then(|| key_bar(&[("tab", "switch"), ("space", "pull")], narrow, palette, cx));
         div()
             .debug_selector(|| "agents content".to_string())
             .flex_1()
@@ -1423,121 +1791,501 @@ impl Footplate {
             .children(self.reconnect_strip(palette))
             .child(head)
             .child(body)
+            .children(foot)
     }
 }
 
-/// The "Agent groups" entry: a band for each group an agent runs in, in the
-/// store's order, then the crew members under a heading of their own, each
-/// with its harness and its model. The names stand in one column as wide as
-/// the longest needs, where the pane, `pane` rems wide, has the room. Where
-/// the yard has neither, one quiet line says so.
-fn groups_page(
-    body: Stateful<Div>,
-    model: &Model,
-    pane: f32,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    let mono = select::mono(cx);
-    let providers = model.providers();
-    let status = model.provider_status();
-    let mut body = read_lines(
-        body,
-        "agents asking",
-        model::GROUPS_TOO_OLD,
-        Read {
-            out: model.groups_asking(),
-            read: model.groups().is_some(),
-            notice: model.groups_notice(),
-            unserved: model.groups_unserved(),
-        },
-        palette,
-    );
-    let groups: Vec<&Group> = (model.groups().unwrap_or_default())
-        .iter()
-        .filter(|group| agent_group(group))
-        .collect();
-    if model.groups().is_some() && groups.is_empty() {
-        body = body.child(quiet("agents groups none", NO_GROUPS.to_string(), palette));
-    }
-    // The crew members run a harness too, and are no group's: a short
-    // section at the end, one band each. They stand in what `Providers`
-    // answers, so a yard that has not answered shows none.
-    let crew = providers.map(crew).unwrap_or_default();
-    let width = name_column(
-        groups
-            .iter()
-            .map(|group| group.name.as_str())
-            .chain(crew.iter().map(|used| used.name)),
-        name_room(pane),
-        mono.as_ref(),
-        cx,
-    );
-    let bands = groups.iter().map(|group| {
-        let paused = group_paused(group, status);
-        piece_band(
-            Piece {
-                selector: format!("agents group {}", group.name),
-                name: &group.name,
-                width: Some(width),
-                lamp: Some(match paused {
-                    true => Lamp::Paused,
-                    false => Lamp::Ok,
-                }),
-                under: paused.then(|| "paused".to_string()),
-                tone: match paused {
-                    true => Tone::Quiet,
-                    false => Tone::Plain,
-                },
-                fields: group_fields(group, providers),
-                height: (GROUP_FACE, GROUP_PAD),
-                right: Some(end_room()),
+/// A count of the page head, as look.md's head has it: a lamp and its
+/// number in the meta role, green for what runs and a hollow ring for what
+/// is paused (`● 14  ○ 9`).
+fn count_pill(selector: &'static str, count: usize, on: bool, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || selector.to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(lamp(
+            match on {
+                true => Lamp::Ok,
+                false => Lamp::Paused,
             },
-            mono.as_ref(),
             palette,
+        ))
+        .child(count.to_string())
+}
+
+/// A key in a chip, as a move button's is: the code face, on the raised
+/// ground in the strong edge.
+fn key_chip(key: &str, palette: Palette, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .px(px(5.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(palette.strong)
+        .bg(palette.raised)
+        .text_size(rems(CAPTION))
+        .line_height(rems(1.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.text)
+        .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+        .child(key.to_string())
+}
+
+/// The page's foot (look.md's key hint bar): one line under a hairline,
+/// each key that acts on the page now in a chip with its word after it.
+fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette, cx: &App) -> Div {
+    div()
+        .debug_selector(|| "agents keys".to_string())
+        .flex_none()
+        .h(px(FOOT_HIGH))
+        .flex()
+        .items_center()
+        .gap(px(18.))
+        .when(narrow, |el| el.px(px(14.)))
+        .when(!narrow, |el| el.px_6())
+        .border_t_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .children(keys.iter().map(|(key, word)| {
+            let selector = format!("agents key {key}");
+            div()
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(key_chip(key, palette, cx))
+                .child(word.to_string())
+        }))
+}
+
+/// The panel a ⋯ menu and a refused pull's popover stand in (look.md: the
+/// make of Build's panel), floating under its control with the notch toward
+/// it, its right edge `right` pixels in from the control's. The frame's
+/// ground and edge are the hover ground and the strong edge, a step over
+/// the raised band it floats on.
+fn float_panel(selector: String, right: f32, palette: Palette) -> Div {
+    let (fill, edge) = (palette.hover, palette.strong);
+    div()
+        .debug_selector(move || selector.clone())
+        .occlude()
+        .relative()
+        .mt(px(HANG))
+        .rounded(px(RADIUS_CARD))
+        .border_1()
+        .border_color(edge)
+        .bg(fill)
+        .shadow(vec![gpui::BoxShadow {
+            color: palette.shadow.into(),
+            offset: gpui::point(px(0.), px(10.)),
+            blur_radius: px(30.),
+            spread_radius: px(0.),
+        }])
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| paint_notch(bounds.origin, fill, edge, window),
+            )
+            .absolute()
+            .top(px(-BUILD_NOTCH_HIGH))
+            .right(px(right - BUILD_NOTCH_WIDE / 2.))
+            .w(px(BUILD_NOTCH_WIDE))
+            .h(px(BUILD_NOTCH_HIGH + 1.)),
         )
-    });
-    body = body.child(
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(BANDS_GAP))
-            .children(bands),
-    );
-    if !crew.is_empty() {
-        body = body.child(heading(
-            "agents crew".to_string(),
-            CREW,
-            counted(crew.len(), "member", "members"),
+}
+
+/// The "Agent groups" entry: a band for each group an agent runs in, in the
+/// store's order, each with its ⋯ and its switch at its right end, then the
+/// crew members under a heading of their own, each with its harness and its
+/// model. The names stand in one column as wide as the longest needs, and
+/// no narrower than the frame's, where the pane, `pane` rems wide, has the
+/// room. Where the yard has neither, one quiet line says so.
+impl Footplate {
+    fn groups_page(
+        &self,
+        body: Stateful<Div>,
+        model: &Model,
+        pane: f32,
+        palette: Palette,
+        cx: &mut Context<Footplate>,
+    ) -> Stateful<Div> {
+        let mono = select::mono(cx);
+        let providers = model.providers();
+        let status = model.provider_status();
+        let now = Utc::now();
+        let needing = model.providers_needing(&now);
+        let cards = model.step_cards();
+        let mut body = read_lines(
+            body,
+            "agents asking",
+            model::GROUPS_TOO_OLD,
+            Read {
+                out: model.groups_asking(),
+                read: model.groups().is_some(),
+                notice: model.groups_notice(),
+                unserved: model.groups_unserved(),
+            },
             palette,
-        ));
+        );
+        let groups: Vec<&Group> = (model.groups().unwrap_or_default())
+            .iter()
+            .filter(|group| agent_group(group))
+            .collect();
+        if model.groups().is_some() && groups.is_empty() {
+            body = body.child(quiet("agents groups none", NO_GROUPS.to_string(), palette));
+        }
+        // The crew members run a harness too, and are no group's: a short
+        // section at the end, one band each. They stand in what `Providers`
+        // answers, so a yard that has not answered shows none.
+        let crew = providers.map(crew).unwrap_or_default();
+        let room = name_room(pane);
+        let mut width = name_column(
+            groups
+                .iter()
+                .map(|group| group.name.as_str())
+                .chain(crew.iter().map(|used| used.name)),
+            room,
+            mono.as_ref(),
+            cx,
+        );
+        width.width = width.width.max(GROUP_NAMES.min(room));
+        let bands: Vec<Div> = groups
+            .iter()
+            .map(|group| {
+                let on = switch_on(group, status, self.agents_pulled.as_ref());
+                let failed = self
+                    .agents_failed
+                    .as_ref()
+                    .filter(|(name, _)| *name == group.name)
+                    .map(|(_, words)| words.as_str());
+                let fix =
+                    failed.and_then(|_| group_fix(group, providers, &needing, status, &cards));
+                let focused = self.agents_band.as_deref() == Some(group.name.as_str());
+                let right = self.group_end(group, on, failed, fix, palette, cx);
+                piece_band(
+                    Piece {
+                        selector: format!("agents group {}", group.name),
+                        name: &group.name,
+                        width: Some(width),
+                        lamp: Some(match (failed.is_some(), on) {
+                            (true, _) => Lamp::Failed,
+                            (false, true) => Lamp::Ok,
+                            (false, false) => Lamp::Paused,
+                        }),
+                        under: (!on).then(|| "paused".to_string()),
+                        tone: match on {
+                            true => Tone::Plain,
+                            false => Tone::Quiet,
+                        },
+                        fields: group_fields(group, providers),
+                        height: (GROUP_FACE, GROUP_PAD),
+                        right: Some(right),
+                        edge: match (failed.is_some(), focused) {
+                            (true, _) => Some(failed_edge(palette)),
+                            (false, true) => Some(palette.accent),
+                            (false, false) => None,
+                        },
+                    },
+                    mono.as_ref(),
+                    palette,
+                )
+            })
+            .collect();
         body = body.child(
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
                 .gap(px(BANDS_GAP))
-                .children(crew.into_iter().map(|used| {
-                    piece_band(
-                        Piece {
-                            selector: format!("agents crew {}", used.name),
-                            name: used.name,
-                            width: Some(width),
-                            lamp: Some(Lamp::Ok),
-                            under: None,
-                            tone: Tone::Plain,
-                            fields: crew_fields(&used),
-                            height: (GROUP_FACE, GROUP_PAD),
-                            right: Some(end_room()),
-                        },
-                        mono.as_ref(),
-                        palette,
-                    )
-                })),
+                .children(bands),
         );
+        if !crew.is_empty() {
+            body = body.child(heading(
+                "agents crew".to_string(),
+                CREW,
+                counted(crew.len(), "member", "members"),
+                palette,
+            ));
+            body = body.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(BANDS_GAP))
+                    .children(crew.into_iter().map(|used| {
+                        piece_band(
+                            Piece {
+                                selector: format!("agents crew {}", used.name),
+                                name: used.name,
+                                width: Some(width),
+                                lamp: Some(Lamp::Ok),
+                                under: None,
+                                tone: Tone::Plain,
+                                fields: crew_fields(&used),
+                                height: (GROUP_FACE, GROUP_PAD),
+                                right: Some(end_room()),
+                                edge: None,
+                            },
+                            mono.as_ref(),
+                            palette,
+                        )
+                    })),
+            );
+        }
+        body
     }
-    body
+
+    /// An agent group's right end: its ⋯, with its menu floating under it
+    /// while it stands open, and its switch, with the popover of a refused
+    /// pull floating under it while it stands. Nothing of the page moves for
+    /// either.
+    fn group_end(
+        &self,
+        group: &Group,
+        on: bool,
+        failed: Option<&str>,
+        fix: Option<(String, Next, String)>,
+        palette: Palette,
+        cx: &mut Context<Footplate>,
+    ) -> AnyElement {
+        let name = group.name.clone();
+        let key = menu_key(&name);
+        let open = self.providers_menu.as_deref() == Some(key.as_str());
+        let selector = format!("agents group {name} menu");
+        let dots = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .size(px(DOTS))
+            .rounded(px(RADIUS_CONTROL))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(rems(TYPE_LABEL))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .map(|el| match open {
+                true => el.bg(palette.open).text_color(palette.text),
+                false => el
+                    .text_color(palette.faint)
+                    .hover(|style| style.bg(palette.hover).text_color(palette.text)),
+            })
+            .on_click(cx.listener({
+                let name = name.clone();
+                move |this, _, _, cx| this.toggle_group_menu(&name, cx)
+            }))
+            .child("\u{22ef}");
+        let dots = div().relative().flex_none().child(dots).when(open, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .top(px(DOTS))
+                    .right_0()
+                    .size_0()
+                    .child(deferred(
+                        anchored().anchor(Corner::TopRight).child(group_menu(
+                            &name,
+                            DOTS / 2.,
+                            palette,
+                            cx,
+                        )),
+                    )),
+            )
+        });
+        let selector = format!("agents group {name} switch");
+        let tip = switch_tip(group);
+        let switch = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .relative()
+            .w(px(SWITCH_WIDE))
+            .h(px(SWITCH_HIGH))
+            .rounded(px(SWITCH_HIGH / 2.))
+            .cursor_pointer()
+            .bg(match on {
+                true => palette.accent,
+                false => palette.strong,
+            })
+            .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+            .on_click(cx.listener({
+                let name = name.clone();
+                move |this, _, _, cx| this.pull_group(&name, !on, cx)
+            }))
+            .child({
+                let selector = format!(
+                    "agents group {name} switch {}",
+                    if on { "on" } else { "off" }
+                );
+                div()
+                    .debug_selector(move || selector.clone())
+                    .absolute()
+                    .top(px(KNOB_ROOM))
+                    .left(px(match on {
+                        true => SWITCH_WIDE - KNOB - KNOB_ROOM,
+                        false => KNOB_ROOM,
+                    }))
+                    .size(px(KNOB))
+                    .rounded_full()
+                    .bg(gpui::white())
+            });
+        let switch = div()
+            .relative()
+            .flex_none()
+            .child(switch)
+            .when_some(failed, |el, words| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(SWITCH_HIGH))
+                        .right_0()
+                        .size_0()
+                        .child(deferred(
+                            anchored()
+                                .anchor(Corner::TopRight)
+                                .child(why_panel(&name, on, words, fix, palette, cx)),
+                        )),
+                )
+            });
+        div()
+            .flex_none()
+            .w(rems(BAND_END))
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(END_GAP))
+            .child(dots)
+            .child(switch)
+            .into_any_element()
+    }
+}
+
+/// The key a group's ⋯ menu is kept open by, among the Agents view's
+/// menus.
+pub(crate) fn menu_key(group: &str) -> String {
+    format!("group {group}")
+}
+
+/// A band's edge where its last act failed: red at half strength over the
+/// raised ground (look.md's failure at the row).
+fn failed_edge(palette: Palette) -> gpui::Rgba {
+    mix(palette.warn, 0.55, palette.raised)
+}
+
+/// A group's open ⋯ menu: Show its routes and Copy command, each with its
+/// key at the right. A press outside it shuts it and does nothing more, as
+/// the Providers bands' menus do; esc shuts it too.
+fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+    let items = menu_items().map(|(word, label, key)| {
+        let selector = format!("agents group {name} menu {word}");
+        let group = name.to_string();
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .min_w(px(200.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(RADIUS_CONTROL))
+            .text_size(rems(TYPE_LABEL))
+            .text_color(palette.text)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .group("item")
+            .hover(|style| style.bg(palette.accent).text_color(palette.on_accent))
+            .child(label)
+            .child(
+                div()
+                    .text_size(rems(CAPTION))
+                    .text_color(palette.faint)
+                    .group_hover("item", |style| style.text_color(palette.on_accent))
+                    .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+                    .child(key),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| match word {
+                "routes" => this.show_group_routes(&group, cx),
+                _ => this.copy_group_command(&group, cx),
+            }))
+    });
+    float_panel(format!("agents group {name} menu list"), notch, palette)
+        .p_1()
+        .flex()
+        .flex_col()
+        .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            this.providers_menu = None;
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .children(items)
+}
+
+/// The popover of a refused pull: where the group went back to, in red,
+/// the yard's words under it, and the fix its harness needs where it needs
+/// a sign-in or an install, which takes that step as the Providers band
+/// does (or opens the card that stands for it).
+fn why_panel(
+    name: &str,
+    on: bool,
+    words: &str,
+    fix: Option<(String, Next, String)>,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    let fix = fix.map(|(kind, next, label)| {
+        let selector = format!("agents group {name} fix");
+        let button = small_button(label, palette)
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .min_h(px(28.))
+            .py_0()
+            .text_size(rems(TYPE_META));
+        match next.card {
+            Some((bead, ask)) => button.on_click(cx.listener(move |this, _, _, cx| {
+                this.agents_failed = None;
+                this.open_card(bead.clone(), ask, cx)
+            })),
+            None => {
+                let step = next.step;
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    this.agents_failed = None;
+                    this.change(cx, |m| m.provider_step(&kind, step));
+                }))
+            }
+        }
+    });
+    let selector = format!("agents group {name} why");
+    float_panel(selector, SWITCH_WIDE / 2., palette)
+        .w(px(WHY_WIDE))
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(4.))
+        .text_size(rems(TYPE_BODY))
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(rems(TYPE_LABEL))
+                .text_color(palette.warn)
+                .child(went_back(name, on)),
+        )
+        .child({
+            let selector = format!("agents group {name} why words");
+            div()
+                .debug_selector(move || selector.clone())
+                .text_color(palette.text)
+                .child(words.to_string())
+        })
+        .children(fix.map(|button| div().pt(px(4.)).child(button)))
 }
 
 /// One link of a route's ladder: which link it is, the group in the green
@@ -1637,6 +2385,7 @@ fn route_band(
             fields: Vec::new(),
             height: (ROUTE_FACE, ROUTE_PAD),
             right: Some(end_room()),
+            edge: None,
         },
         mono,
         palette,
@@ -1897,9 +2646,11 @@ mod tests {
         assert!(stage_words(1).starts_with("1 route \u{b7} "));
     }
 
-    /// A group is paused where its limit is 0 with the limit it was paused
-    /// from remembered, and where the status names it; a limit of 0 the yard
-    /// remembers nothing of and the status does not name is only a limit.
+    /// An agent group is paused by its limit of 0 alone, remembered or not
+    /// and whatever the status says, since a switch's pause remembers
+    /// nothing and the status is read after the groups; another group where
+    /// its limit is 0 with the limit it was paused from remembered, or the
+    /// status names it.
     #[test]
     fn a_group_is_paused_by_its_remembered_limit_or_by_the_status() {
         let status = ProviderStatus {
@@ -1915,11 +2666,18 @@ mod tests {
         };
         assert!(group_paused(&paused_from, None));
         assert!(group_paused(&paused_from, Some(&status)));
-        // The status names a group the yard remembers no limit of: a limit
-        // set to 0 by hand.
+        // A limit set to 0 by a switch, which the yard remembers nothing of,
+        // with the status read or not yet.
         assert!(group_paused(&group("reviewers", "herdr", 0), Some(&status)));
-        assert!(!group_paused(&group("reviewers", "herdr", 0), None));
-        // A limit above 0 is not paused, whatever was remembered.
+        assert!(group_paused(&group("reviewers", "herdr", 0), None));
+        // A limit above 0 is not paused, whatever was remembered, and
+        // whatever a status read before a resume still says.
+        assert!(!group_paused(
+            &group("reviewers", "herdr", 1),
+            Some(&status)
+        ));
+        // A person's group at 0 with nothing remembered is only a limit.
+        assert!(!group_paused(&group("elders", "manual", 0), None));
         let running = Group {
             paused_limit: Some(3),
             ..group("builders", "herdr", 2)
@@ -1937,12 +2695,12 @@ mod tests {
             },
         ];
         assert_eq!(agent_counts(&groups, Some(&status)), (2, 1));
-        assert_eq!(agent_counts(&groups, None), (2, 0));
+        assert_eq!(agent_counts(&groups, None), (2, 1));
         assert!(agent_group(&groups[0]) && !agent_group(&groups[2]) && !agent_group(&groups[3]));
     }
 
     #[test]
-    fn a_herdr_group_reads_its_harness_model_prompt_and_limit() {
+    fn a_herdr_group_reads_its_harness_model_and_prompt() {
         let providers = providers();
         let mut builders = herdr("builders", "claude", "opus", "roles/builder.md", 3);
         let fields = group_fields(&builders, Some(&providers));
@@ -1952,13 +2710,14 @@ mod tests {
                 ("Harness", "Claude Code"),
                 ("Model", "opus"),
                 ("Prompt", "builder.md"),
-                ("At once", "3"),
             ]
         );
         assert_eq!(fields[2].tooltip.as_deref(), Some("roles/builder.md"));
+        // How many it runs at once is its switch's tooltip, no field of it.
+        assert_eq!(switch_tip(&builders), "3 at once");
         // The login a group runs on is its edit's to show, not the band's.
         builders.config.login_for = "sam".into();
-        assert_eq!(group_fields(&builders, None).len(), 4);
+        assert_eq!(group_fields(&builders, None).len(), 3);
         // A kind the yard does not list is said as it is named.
         assert_eq!(group_fields(&builders, None)[0].value, "claude");
         // No model and no prompt are the harness's own and none.
@@ -1983,20 +2742,120 @@ mod tests {
         };
         assert_eq!(
             pairs(&group_fields(&elders, None)),
-            [
-                ("Harness", "manual"),
-                ("Members", "jo, sam"),
-                ("At once", "5"),
-            ]
+            [("Harness", "manual"), ("Members", "jo, sam")]
         );
         // Anyone may move a bead of a manual group with no members.
-        assert_eq!(group_fields(&group("anyone", "manual", 1), None).len(), 2);
+        assert_eq!(group_fields(&group("anyone", "manual", 1), None).len(), 1);
         for runner in ["exec", "peer"] {
             assert_eq!(
                 pairs(&group_fields(&group("line", runner, 1), None)),
-                [("Harness", runner), ("At once", "1")]
+                [("Harness", runner)]
             );
         }
+    }
+
+    /// A switch stands as the group reads, or as it was pulled while the
+    /// yard has not answered; its tooltip says how many run at once, or
+    /// will once it is on; and a refused pull says where it went back to.
+    #[test]
+    fn a_switch_stands_as_read_or_as_pulled_and_says_its_limit() {
+        let running = group("builders", "herdr", 3);
+        let paused = Group {
+            paused_limit: Some(2),
+            ..group("workers", "herdr", 0)
+        };
+        assert!(switch_on(&running, None, None));
+        assert!(!switch_on(&paused, None, None));
+        let pulled = ("builders".to_string(), false);
+        assert!(!switch_on(&running, None, Some(&pulled)));
+        // A pull of another group says nothing of this one.
+        assert!(!switch_on(&paused, None, Some(&pulled)));
+        assert_eq!(switch_tip(&running), "3 at once");
+        assert_eq!(switch_tip(&paused), "paused \u{b7} 2 at once when on");
+        assert_eq!(
+            switch_tip(&group("keepers", "herdr", 0)),
+            "paused \u{b7} 1 at once when on"
+        );
+        assert_eq!(
+            went_back("kimi-builders", false),
+            "kimi-builders went back to paused"
+        );
+        assert_eq!(went_back("builders", true), "builders went back to running");
+        assert_eq!(group_command("reviewers"), "yardr group show reviewers");
+        assert_eq!(
+            group_command("a; rm -rf ~"),
+            "yardr group show 'a; rm -rf ~'"
+        );
+        assert_eq!(group_command("x$(id)\n"), "yardr group show 'x$(id)\n'");
+        assert_eq!(group_command("it's"), "yardr group show 'it'\\''s'");
+        assert_eq!(group_command("-h"), "yardr group show '-h'");
+        assert_eq!(
+            group_command("a; rm -rf ~"),
+            "yardr group show 'a; rm -rf ~'"
+        );
+        assert_eq!(group_command("x$(id)\n"), "yardr group show 'x$(id)\n'");
+        assert_eq!(group_command("it's"), "yardr group show 'it'\\''s'");
+        assert_eq!(group_command("-h"), "yardr group show '-h'");
+    }
+
+    /// A refused pull offers the step its group's harness needs first where
+    /// that is a sign-in or an install, by the kind's label, and nothing
+    /// where it needs neither.
+    #[test]
+    fn a_refused_pull_offers_the_sign_in_or_the_install_its_harness_needs() {
+        let mut providers = providers();
+        let codex = &mut providers.kinds[1];
+        codex.installed = Some(true);
+        codex.ways = vec!["ChatGPT".into()];
+        let reviewers = herdr("reviewers", "codex", "gpt-6", "", 1);
+        let fix = group_fix(&reviewers, Some(&providers), &[], None, &[]).unwrap();
+        assert_eq!(
+            (fix.0.as_str(), fix.1.step, fix.2.as_str()),
+            ("codex", ProviderStep::SignIn, "Sign in to Codex\u{2026}")
+        );
+        // Not installed, with a file to fetch: Install.
+        providers.kinds[1].installed = Some(false);
+        providers.kinds[1].fetch = true;
+        let fix = group_fix(&reviewers, Some(&providers), &[], None, &[]).unwrap();
+        assert_eq!(fix.2, "Install Codex\u{2026}");
+        // A group of the default kind is found by the kind that lists it.
+        providers.kinds[0].installed = Some(true);
+        providers.kinds[0].ways = vec!["Claude subscription".into()];
+        let defaults = herdr("defaults", "", "", "", 1);
+        let fix = group_fix(&defaults, Some(&providers), &[], None, &[]).unwrap();
+        assert_eq!(fix.2, "Sign in to Claude Code\u{2026}");
+        // Signed in: nothing to offer.
+        providers.kinds[0].signed_in = "Claude subscription".into();
+        assert_eq!(group_fix(&defaults, Some(&providers), &[], None, &[]), None);
+        assert_eq!(group_fix(&defaults, None, &[], None, &[]), None);
+    }
+
+    /// Show its routes opens the stage of the first route that names the
+    /// group, in the page's order, and the first stage where none does; the
+    /// keys walk the bands and step past their ends.
+    #[test]
+    fn a_groups_routes_are_at_the_first_stage_naming_it_and_the_walk_goes_round() {
+        let first = route("r-1", "alpha", "builders");
+        let named = Route {
+            otherwise: vec![link("workers", "")],
+            ..route("r-2", "new", "builders")
+        };
+        let stages = vec![("alpha", vec![&first]), ("new", vec![&named])];
+        assert_eq!(routes_stage(&stages, "workers"), Some("new"));
+        assert_eq!(routes_stage(&stages, "builders"), Some("alpha"));
+        assert_eq!(routes_stage(&stages, "nobody"), Some("alpha"));
+        assert_eq!(routes_stage(&[], "nobody"), None);
+        let names = ["a", "b", "c"];
+        assert_eq!(walk(&names, None, 1), Some("a"));
+        assert_eq!(walk(&names, None, -1), Some("c"));
+        assert_eq!(walk(&names, Some("a"), 1), Some("b"));
+        assert_eq!(walk(&names, Some("b"), -1), Some("a"));
+        // Past either end the step is the view's: the next or the previous
+        // entry.
+        assert_eq!(walk(&names, Some("c"), 1), None);
+        assert_eq!(walk(&names, Some("a"), -1), None);
+        assert_eq!(walk(&names, Some("gone"), 1), Some("a"));
+        assert_eq!(walk(&[], None, 1), None);
     }
 
     #[test]
@@ -2204,7 +3063,7 @@ mod tests {
         // The room of a band in the pane a 1200 window leaves beside the
         // view's 220 list: enough for the 34-character name in the shot.
         let room = name_room((1200. - 64. - 220.) / 16.);
-        assert!(room * 16. > 300. && room * 16. < 310., "{}", room * 16.);
+        assert!(room * 16. > 290. && room * 16. < 310., "{}", room * 16.);
         assert_eq!(fit_names(34, 0.62, room).chars, 34);
         // A pane twice as wide holds the longest name whole.
         assert_eq!(fit_names(34, 0.6, name_room(1900. / 16.)).chars, 34);

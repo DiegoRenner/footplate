@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Duration, Local};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::fake::{Live, Posthog, Router, Yard};
 use crate::yard::Env;
@@ -346,6 +346,8 @@ pub const STATES: &[&str] = &[
     "agents-pane",
     "agents-providers",
     "agents-groups",
+    "agents-groups-menu",
+    "agents-groups-failed",
     "agents-routing",
     "agents-windows",
     "agents-needs",
@@ -754,6 +756,124 @@ fn provider_status_shot(state: &str) -> String {
     .to_string()
 }
 
+/// The agent groups of yardr-design's held frame of the Agent groups page
+/// (direction 3, `3-track-plan-groups.png`), in its order: each one's name,
+/// harness kind, model, prompt and whether it is paused, so that a shot of
+/// the `agents-groups` states compares with the frame row for row.
+const FRAME_GROUPS: [(&str, &str, &str, &str, bool); 11] = [
+    (
+        "builders",
+        "claude",
+        "claude-sonnet-5-5",
+        "builder.md",
+        false,
+    ),
+    (
+        "opus-builders",
+        "claude",
+        "claude-opus-5-5",
+        "builder.md",
+        false,
+    ),
+    (
+        "agy-opus-builders",
+        "agy",
+        "claude-opus-5-5-high",
+        "builder.md",
+        false,
+    ),
+    ("codex-builders", "codex", "gpt-6.1-sol", "builder.md", true),
+    ("copilot-builders", "copilot", "fusion", "builder.md", false),
+    ("kimi-builders", "kimi", "kimi-code/k3", "builder.md", true),
+    (
+        "muse-builders",
+        "muse",
+        "muse-spark-1.3-contributor",
+        "builder.md",
+        true,
+    ),
+    ("muse-wonder", "muse", "muse-wonder-1.0", "builder.md", true),
+    (
+        "neon-builders",
+        "agy",
+        "gemini-4-neon-high",
+        "builder.md",
+        false,
+    ),
+    ("reviewers", "codex", "gpt-6-luna", "reviewer.md", false),
+    (
+        "security-heavy",
+        "claude",
+        "claude-opus-5-5",
+        "review-security.md",
+        false,
+    ),
+];
+
+/// What the yard answers `Groups` in the `agents-groups` shots: the frame's
+/// groups, a running one at a limit of 2 and a paused one at 0 with the
+/// limit it was paused from.
+fn frame_groups_shot() -> String {
+    let groups: Vec<Value> = FRAME_GROUPS
+        .iter()
+        .map(|(name, kind, model, prompt, paused)| {
+            let mut group = json!({"name": name, "runner": "herdr",
+                "config": {"kind": kind, "model": model, "prompt": format!("roles/{prompt}")},
+                "limit": if *paused { 0 } else { 2 }});
+            if *paused {
+                group["paused_limit"] = json!(2);
+            }
+            group
+        })
+        .collect();
+    json!({ "result": groups }).to_string()
+}
+
+/// What the yard answers `Providers` in the same shots: the frame's
+/// harnesses, each running its groups, with no crew (the frame draws none);
+/// Kimi installed and not signed in, so that a refused resume of
+/// kimi-builders offers its sign-in.
+fn frame_providers_shot() -> String {
+    let kind = |kind: &str, label: &str, signed_in: &str| {
+        let groups: Vec<Value> = FRAME_GROUPS
+            .iter()
+            .filter(|group| group.1 == kind)
+            .map(|(name, _, model, ..)| {
+                json!({"name": name, "model": model, "provider": kind, "routed": true})
+            })
+            .collect();
+        let models: Vec<&str> = FRAME_GROUPS
+            .iter()
+            .filter(|group| group.1 == kind)
+            .map(|group| group.2)
+            .collect();
+        json!({"kind": kind, "label": label, "provider": label, "in_use": true,
+            "installed": true, "fetch": true, "ways": [label, "API key"],
+            "signed_in": signed_in, "groups": groups, "crew": [], "models": models,
+            "models_unknown": ""})
+    };
+    json!({"result": {"kinds": [
+        kind("claude", "Claude Code", "Claude subscription"),
+        kind("agy", "agy", "Google"),
+        kind("codex", "Codex", "ChatGPT"),
+        kind("copilot", "Copilot", "GitHub"),
+        kind("kimi", "Kimi", ""),
+        kind("muse", "Muse Code", "Meta")],
+        "providers": []}})
+    .to_string()
+}
+
+/// What the yard answers `ProviderStatus` in the same shots: the frame's
+/// paused groups, and nothing else to tell.
+fn frame_status_shot() -> String {
+    let paused: Vec<Value> = FRAME_GROUPS
+        .iter()
+        .filter(|group| group.4)
+        .map(|(name, kind, ..)| json!({"group": name, "kind": kind}))
+        .collect();
+    json!({"result": {"limits": [], "kinds": [], "paused": paused, "signed_out": []}}).to_string()
+}
+
 /// What the yard answers `Groups` in the Agents shots, as the groups of
 /// [`providers_shot`] stand in the store (by name): herdr groups on each kind
 /// with their model, prompt and limit, the five of the status paused from the
@@ -959,6 +1079,8 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-pane"
             | "agents-providers"
             | "agents-groups"
+            | "agents-groups-menu"
+            | "agents-groups-failed"
             | "agents-routing"
             | "agents-windows"
             | "agents-needs"
@@ -2321,6 +2443,8 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-pane"
         | "agents-providers"
         | "agents-groups"
+        | "agents-groups-menu"
+        | "agents-groups-failed"
         | "agents-routing"
         | "agents-windows"
         | "agents-needs"
@@ -2425,6 +2549,9 @@ fn populate(yard: &Yard, state: &str) {
             } else if matches!(state, "agents-fresh" | "agents-unstaged" | "agents-menu") {
                 yard.answer("Providers", &providers_steps_shot(state));
                 yard.answer("ProviderStatus", &provider_status_steps_shot(state));
+            } else if state.starts_with("agents-groups") {
+                yard.answer("Providers", &frame_providers_shot());
+                yard.answer("ProviderStatus", &frame_status_shot());
             } else if state.starts_with("agents") {
                 yard.answer("Providers", &providers_shot());
                 if state != "agents-pane" {
@@ -2432,8 +2559,12 @@ fn populate(yard: &Yard, state: &str) {
                 }
             }
             match state {
-                "agents-providers" | "agents-groups" | "agents-routing" => {
+                "agents-providers" | "agents-routing" => {
                     yard.answer("Groups", &groups_shot());
+                    yard.answer("Routes", &routes_shot());
+                }
+                "agents-groups" | "agents-groups-menu" | "agents-groups-failed" => {
+                    yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
                 "agents-fresh" => {
@@ -5898,6 +6029,8 @@ mod tests {
                 | "agents-pane"
                 | "agents-providers"
                 | "agents-groups"
+                | "agents-groups-menu"
+                | "agents-groups-failed"
                 | "agents-routing"
                 | "agents-windows"
                 | "agents-needs"

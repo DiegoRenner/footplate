@@ -1282,6 +1282,15 @@ pub enum Effect {
     /// [`Model::provider_step_read`]. Made by a press on a Providers row's
     /// button or on an item of its menu alone, one at a time.
     ProviderStep { kind: String, step: ProviderStep },
+    /// `PutGroupSettings` of `group`'s limit alone, over the limit it was
+    /// read at (`expect`), and no `weighed`, since a limit alone is not
+    /// weighty; answered to [`Model::group_settings_read`]. Made by a pull of
+    /// an agent group's switch alone ([`Model::pull_group`]).
+    PutGroupLimit {
+        group: String,
+        limit: i64,
+        expect: i64,
+    },
     /// `SourceGrants`; answered to [`Model::grants`].
     Grants,
     /// `Teammates`; answered to [`Model::teammates`].
@@ -4936,6 +4945,58 @@ impl Model {
             .map(|generation| Effect::Routes { generation })
             .into_iter()
             .collect()
+    }
+
+    /// A pull of an agent group's switch: `on` resumes it with the limit
+    /// `provider off` remembered, or 1 where none was, and off pauses it with
+    /// a limit of 0, each over the limit the window read. Nothing where the
+    /// window is not the operator's, the group is not read, or it stands as
+    /// asked already.
+    pub fn pull_group(&self, name: &str, on: bool) -> Vec<Effect> {
+        if !self.is_operator() {
+            return Vec::new();
+        }
+        let Some(group) = self
+            .groups()
+            .and_then(|groups| groups.iter().find(|group| group.name == name))
+        else {
+            return Vec::new();
+        };
+        let limit = match on {
+            true => group.paused_limit.filter(|limit| *limit > 0).unwrap_or(1),
+            false => 0,
+        };
+        if (group.limit > 0) == on {
+            return Vec::new();
+        }
+        vec![Effect::PutGroupLimit {
+            group: name.to_string(),
+            limit,
+            expect: group.limit,
+        }]
+    }
+
+    /// The yard's answer to a pull: the group it now is stands in the groups
+    /// at once, so that the switch stays where it was pulled, and the groups
+    /// and the status are read again, since the paused count and the routes'
+    /// links follow it. A refusal changes nothing here: the window says it at
+    /// the band.
+    pub fn group_settings_read(
+        &mut self,
+        answered: &Result<api::GroupChange, api::Error>,
+    ) -> Vec<Effect> {
+        let Ok(change) = answered else {
+            return Vec::new();
+        };
+        if let Some(group) = (self.groups.rows.iter_mut())
+            .flatten()
+            .find(|group| group.name == change.is.name)
+        {
+            *group = change.is.clone();
+        }
+        let mut effects = self.groups_changed("group_set");
+        effects.extend(self.status_changed());
+        effects
     }
 
     /// The cards that stand open for a step of a harness kind: each open
