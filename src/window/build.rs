@@ -174,7 +174,7 @@ impl Footplate {
         self.select_at = None;
         self.build_depots = !self.build_depots;
         if self.build_depots {
-            self.start_select(OpenSelect::BuildDepots, cx);
+            self.start_select(OpenSelect::BuildDepots);
         }
         cx.notify();
     }

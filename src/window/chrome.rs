@@ -40,7 +40,6 @@ use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
 
 use super::Footplate;
-use super::agents::Pick;
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
@@ -66,13 +65,13 @@ use super::ui::{
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Dismiss, JumpNewest, JumpOldest, Leave};
 
-/// A Select whose list can stand open, one at a time: the group Edit
-/// panel's Model or Login, a route panel's link, Build's depot picker, and
-/// the Voice section's voice and microphone. The keys walk the open one's
-/// list ([`Footplate::open_select`]).
+/// A Select of footplate's own whose list can stand open, one at a time: a
+/// route panel's link, Build's depot picker, and the Voice section's voice
+/// and microphone. The keys walk the open one's list
+/// ([`Footplate::open_select`]). The group Edit panel's Model and Login are
+/// the kit's Selects, which walk their own (`agents::GroupFields`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpenSelect {
-    Group(Pick),
     Link(usize),
     BuildDepots,
     Voice,
@@ -5590,7 +5589,7 @@ impl Footplate {
         self.voice_input_menu = false;
         self.voice_menu = !self.voice_menu;
         if self.voice_menu {
-            self.start_select(OpenSelect::Voice, cx);
+            self.start_select(OpenSelect::Voice);
         }
         cx.notify();
     }
@@ -5604,7 +5603,7 @@ impl Footplate {
         self.voice_input_menu = !self.voice_input_menu;
         if self.voice_input_menu {
             self.read_inputs(cx);
-            self.start_select(OpenSelect::VoiceInput, cx);
+            self.start_select(OpenSelect::VoiceInput);
         }
         cx.notify();
     }
@@ -5615,9 +5614,6 @@ impl Footplate {
     /// shut) is not open to the keys.
     pub(crate) fn open_select(&self) -> Option<OpenSelect> {
         if self.agents_shown() {
-            if let Some(pick) = self.agents_editing.as_ref().and_then(|d| d.picking) {
-                return Some(OpenSelect::Group(pick));
-            }
             if let Some(at) = (self.agents_route_editing.as_ref()).and_then(|d| d.picking) {
                 return Some(OpenSelect::Link(at));
             }
@@ -5636,9 +5632,8 @@ impl Footplate {
 
     /// What the open Select offers, in its list's order, and the row that
     /// stands chosen, where one does.
-    fn select_choices(&self, which: OpenSelect, cx: &App) -> (Vec<String>, Option<usize>) {
+    fn select_choices(&self, which: OpenSelect) -> (Vec<String>, Option<usize>) {
         let (choices, chosen) = match which {
-            OpenSelect::Group(pick) => self.group_pick_choices(pick, cx).unwrap_or_default(),
             OpenSelect::Link(at) => self.link_pick_choices(at).unwrap_or_default(),
             OpenSelect::BuildDepots => match self.model.as_ref() {
                 Some(model) => {
@@ -5674,8 +5669,8 @@ impl Footplate {
 
     /// Scrolls the open list to its chosen row, or the first row where it
     /// has no choice yet. Key walking starts there.
-    pub(crate) fn start_select(&mut self, which: OpenSelect, cx: &App) {
-        let (choices, chosen) = self.select_choices(which, cx);
+    pub(crate) fn start_select(&mut self, which: OpenSelect) {
+        let (choices, chosen) = self.select_choices(which);
         let at = chosen
             .filter(|at| *at < choices.len())
             .or_else(|| (!choices.is_empty()).then_some(0));
@@ -5696,7 +5691,7 @@ impl Footplate {
     /// ↑ or ↓ in an open Select's list: the walked row moves by one, from
     /// the chosen row the first time, and stops at the list's ends.
     pub(crate) fn walk_select(&mut self, which: OpenSelect, by: isize, cx: &mut Context<Self>) {
-        let (choices, chosen) = self.select_choices(which, cx);
+        let (choices, chosen) = self.select_choices(which);
         let Some(last) = choices.len().checked_sub(1) else {
             return;
         };
@@ -5719,14 +5714,13 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (choices, chosen) = self.select_choices(which, cx);
+        let (choices, chosen) = self.select_choices(which);
         let Some(value) = (self.select_walked(which).or(chosen)).and_then(|at| choices.get(at))
         else {
             return self.shut_select(cx);
         };
         let value = value.clone();
         match which {
-            OpenSelect::Group(pick) => self.pick_setting(pick, value, cx),
             OpenSelect::Link(at) => self.pick_link_group(at, value, cx),
             OpenSelect::BuildDepots => self.build_pick_depot(&value, window, cx),
             OpenSelect::Voice => self.pick_voice(&value, cx),
@@ -5737,9 +5731,6 @@ impl Footplate {
     /// Every Select's list shuts, with nothing picked: esc, a press outside
     /// it.
     pub(crate) fn shut_select(&mut self, cx: &mut Context<Self>) {
-        if let Some(draft) = self.agents_editing.as_mut() {
-            draft.picking = None;
-        }
         if let Some(draft) = self.agents_route_editing.as_mut() {
             draft.picking = None;
         }
@@ -5760,7 +5751,7 @@ impl Footplate {
             this.update(cx, |this, cx| {
                 this.voice_inputs = Some(inputs);
                 if this.voice_input_menu && this.select_at.is_none() {
-                    this.start_select(OpenSelect::VoiceInput, cx);
+                    this.start_select(OpenSelect::VoiceInput);
                 }
                 cx.notify();
             })

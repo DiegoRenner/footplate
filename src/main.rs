@@ -140,7 +140,9 @@ fn main() {
     let (env, _shot) = shot::start_if_asked(env);
     let name = session::login_name();
 
-    let application = gpui_platform::application();
+    // The kit's icons (a Select's chevron, a Button's spinner) are its own
+    // files, embedded in the binary: the application reads them from here.
+    let application = gpui_platform::application().with_assets(gpui_kit::assets::Assets);
     // The system unhides a hidden footplate by itself on a click in the
     // dock and on cmd+tab. Started again while it is hidden, it is only
     // told so, here, and shows its window itself. The window is opened

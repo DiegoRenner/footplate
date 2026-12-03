@@ -759,9 +759,11 @@ pub struct Footplate {
     /// (Ctrl+Z) writes back once: a newer save replaces it, and a read of
     /// the group that differs from what was saved drops it.
     agents_saved: Option<crate::api::GroupChange>,
-    /// The Edit panel's Effort: a level of the group's kind, or empty for
-    /// the harness's own. Enter in it saves.
-    agents_effort: Entity<Line>,
+    /// The Edit panel's controls that are the kit's (its Model and Login
+    /// Selects, its Effort field), made when a panel is first drawn.
+    agents_fields: Option<agents::GroupFields>,
+    /// Where each control an Edit panel floats from stood when last drawn.
+    panel_spots: agents::PanelSpots,
     /// A route's panel while it stands open, Edit links… under its band or
     /// New route… under the head's button: shut by Cancel, esc, a press
     /// outside, a save the yard took, any other act on the page and the
@@ -1039,17 +1041,6 @@ impl Footplate {
         })
         .detach();
         cx.observe(&device_name, |_, _, cx| cx.notify()).detach();
-        // The Edit panel's Effort: Enter in it saves, as Save does.
-        let agents_effort = cx.new(|cx| {
-            let mut field = Line::new(cx);
-            field.set_placeholder("harness default", cx);
-            field
-        });
-        cx.subscribe(&agents_effort, |this, _, _: &Submitted, cx| {
-            this.save_group_edit(cx)
-        })
-        .detach();
-        cx.observe(&agents_effort, |_, _, cx| cx.notify()).detach();
         let agents_route_filters = route_edit::RouteFilters::new(cx);
         // Enter in a field of a yard adds it, or sends the pairing's code.
         let field = |hint: &'static str, cx: &mut Context<Self>| {
@@ -1344,7 +1335,8 @@ impl Footplate {
             agents_editing: None,
             agents_edit_generation: 0,
             agents_saved: None,
-            agents_effort,
+            agents_fields: None,
+            panel_spots: agents::PanelSpots::default(),
             agents_route_editing: None,
             agents_route_filters,
             agents_route_confirm: None,
@@ -1489,6 +1481,9 @@ impl Render for Footplate {
         // Whether the yardmaster's column has the room is the window's to
         // say, before what it changes is laid out.
         self.sync_room(window, cx);
+        // An Edit panel's controls that are the kit's are told what it
+        // holds before it is drawn.
+        self.sync_group_fields(window, cx);
         self.reconcile_scroll(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -1512,7 +1507,9 @@ impl Render for Footplate {
             // it, a space or an `r` is its text.
             _ if self.agents_shown()
                 && ((self.agents_editing.is_some()
-                    && self.agents_effort.focus_handle(cx).is_focused(window))
+                    && (self.agents_fields.as_ref()).is_some_and(|fields| {
+                        fields.effort.focus_handle(cx).is_focused(window)
+                    }))
                     || self.route_field_focused(window, cx)) =>
             {
                 CONTEXT
@@ -3644,7 +3641,10 @@ mod tests {
         shown: &[&str],
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        // The kit first, as main puts it in: the Agents view's Edit panel
+        // draws its controls.
         cx.update(|cx| {
+            crate::theme::kit_init(cx);
             input::bind_keys(cx);
             bind_keys(cx);
         });
@@ -25864,12 +25864,13 @@ yardr.dev
         assert_eq!(editing(cx).as_deref(), Some("builders"));
         assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
 
-        // A picker's list floats over the panel (look.md: a Select opens a
-        // floating list): opening it moves nothing, and the foot's Cancel
-        // and Save stand where they stood, for Model and for Login.
-        let picking = |cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| v.agents_editing.as_ref().and_then(|d| d.picking))
-        };
+        // A picker is the kit's Select: its list floats over the panel
+        // from the kit's own layer (look.md: a Select opens a floating
+        // list), so opening it moves nothing, and the foot's Cancel and
+        // Save stand where they stood, for Model and for Login. Its rows
+        // are the kit's, each under footplate's selector.
+        let picking =
+            |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.group_list_open(cx));
         let foot = |cx: &mut VisualTestContext| {
             (
                 bounds_of(cx, "agents edit cancel"),
@@ -25880,49 +25881,48 @@ yardr.dev
         let shut = foot(cx);
         click_on(cx, "agents edit model");
         assert_eq!(picking(cx), Some(agents::Pick::Model));
-        assert!(drawn(cx, "agents edit model list"));
+        let (choices, chosen) = view
+            .read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx))
+            .unwrap();
+        let row = |choice: &str| match choice.is_empty() {
+            true => "agents edit model pick default".to_string(),
+            false => format!("agents edit model pick {choice}"),
+        };
+        let (first, last) = (row(&choices[0]), row(choices.last().unwrap()));
+        assert!(drawn(cx, &first) && drawn(cx, &last));
         assert_eq!(foot(cx), shut);
-        // It stands under its field, at least as wide, and whole in the
-        // window.
-        let (field, list) = (
-            bounds_of(cx, "agents edit model"),
-            bounds_of(cx, "agents edit model list"),
-        );
-        assert!(
-            list.top() >= field.bottom() && list.left() == field.left(),
-            "{list:?} under {field:?}"
-        );
-        assert!(list.size.width >= field.size.width);
+        // It hangs under its field, its rows within the field's width, and
+        // stands whole in the window: it covers neither Cancel nor Save.
+        let field = bounds_of(cx, "agents edit model");
+        let (top, bottom) = (bounds_of(cx, &first), bounds_of(cx, &last));
+        assert!(top.top() >= field.bottom(), "{top:?} under {field:?}");
+        assert!(top.left() >= field.left() && top.right() <= field.right());
+        assert!(bottom.bottom() < shut.0.top(), "{bottom:?} over Cancel");
         let room = cx.update(|window, _| window.viewport_size());
-        assert!(list.bottom() <= room.height && list.right() <= room.width);
-        // Near the window's foot it is lifted until it is whole, with the
-        // window's margin under it.
-        let short = field.bottom() + list.size.height / 2.;
+        assert!(bottom.bottom() <= room.height && bottom.right() <= room.width);
+        // In a window too short for it under its field, the kit flips it
+        // over the field, whole in the window.
+        let short = field.bottom() + (bottom.bottom() - field.bottom()) / 2.;
         cx.simulate_resize(gpui::size(room.width, short));
-        let lifted = bounds_of(cx, "agents edit model list");
-        assert_eq!(lifted.size, list.size);
-        assert!(lifted.bottom() <= short - px(8.), "{lifted:?} in {short:?}");
+        let (lifted_top, lifted) = (bounds_of(cx, &first), bounds_of(cx, &last));
+        assert!(
+            lifted_top.top() >= px(0.) && lifted.bottom() <= short,
+            "{lifted:?} in {short:?}"
+        );
         cx.simulate_resize(room);
-        assert_eq!(bounds_of(cx, "agents edit model list"), list);
+        assert_eq!(bounds_of(cx, &last), bottom);
         // A press on its field shuts it, with nothing picked.
         click_on(cx, "agents edit model");
         assert_eq!(picking(cx), None);
         assert_eq!(foot(cx), shut);
 
         // ↓ walks the list from the chosen model to the next, and ⏎ picks
-        // it: the list shuts and the panel stays.
+        // it: the list shuts and the panel stays, and the keys are the
+        // window's again.
         click_on(cx, "agents edit model");
-        let (choices, chosen) = view
-            .read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx))
-            .unwrap();
         let at = choices.iter().position(|choice| *choice == chosen).unwrap();
         let next = choices[at + 1].clone();
-        cx.simulate_keystrokes("down");
-        assert_eq!(
-            view.read_with(cx, |v, _| v.select_at),
-            Some((chrome::OpenSelect::Group(agents::Pick::Model), at + 1))
-        );
-        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("down enter");
         assert_eq!(picking(cx), None);
         assert_eq!(editing(cx).as_deref(), Some("builders"));
         assert_eq!(
@@ -25943,15 +25943,14 @@ yardr.dev
         click_on(cx, "agents edit login");
         assert_eq!(picking(cx), Some(agents::Pick::Login));
         assert_eq!(foot(cx), picked);
-        let login_list = bounds_of(cx, "agents edit login list");
-        let room = cx.update(|window, _| window.viewport_size());
-        assert!(login_list.left() >= px(8.) && login_list.right() <= room.width - px(8.));
-        assert!(login_list.size.width <= room.width - px(16.));
+        let login = bounds_of(cx, "agents edit login");
         let long_row = bounds_of(cx, &format!("agents edit login pick {long_user}"));
+        let room = cx.update(|window, _| window.viewport_size());
         assert!(
-            login_list.contains(&long_row.center()),
-            "the long login row {long_row:?} is outside {login_list:?}"
+            long_row.left() >= login.left() && long_row.right() <= login.right(),
+            "the long login row {long_row:?} is outside its field {login:?}"
         );
+        assert!(long_row.right() <= room.width - px(8.));
         cx.simulate_keystrokes("escape");
         assert_eq!(picking(cx), None);
         assert_eq!(editing(cx).as_deref(), Some("builders"));
@@ -26098,9 +26097,11 @@ yardr.dev
         click_on(cx, "agents group builders menu");
         click_on(cx, "agents group builders menu edit");
         click_on(cx, "agents edit effort");
-        view.update(cx, |v, cx| {
-            v.agents_effort
-                .update(cx, |field, cx| field.set_text("low", cx));
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                let effort = v.agents_fields.as_ref().unwrap().effort.clone();
+                effort.update(cx, |field, cx| field.set_value("low", window, cx));
+            })
         });
         click_on(cx, "agents edit save");
         wait(cx, "the already-applied save", |cx| editing(cx).is_none());

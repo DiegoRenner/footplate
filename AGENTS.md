@@ -37,7 +37,8 @@ command); it is deleted once that decision is made.
 The window, its state and the yard:
 
 - `src/main.rs`: opens the one window, owns the app lifecycle; draws nothing.
-  It puts gpui-kit in (`theme::kit_init`) and opens the window through the
+  It puts gpui-kit in (`theme::kit_init`), gives the application the kit's
+  icons (`gpui_kit::assets::Assets`), and opens the window through the
   kit's `Root` (`gpui_kit::open_window`), over the `Footplate` view.
   `--version` is answered before any of it, on Windows once it has attached
   to the prompt's console (a release has none of its own); the Windows
@@ -129,7 +130,15 @@ The window, its state and the yard:
     command, `group_command`). Edit… (and
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
-    edited, the Effort being the window's field `Footplate::agents_effort`);
+    edited, the Effort being the window's field), the first view drawn by
+    gpui-kit: its Model and Login the kit's `Select` over `SelectState`, its
+    Effort the kit's `Input`, its − and + and Cancel and Save the kit's
+    `Button` (`Footplate::agents_fields`, a `GroupFields`, made when a panel
+    is first drawn and told its choices, chosen rows and effort at the start
+    of each frame by `sync_group_fields`; a pick is `pick_setting`, the open
+    list `group_list_open`), the panel itself on the kit's popover surface in
+    the kit's anchored layer (`kit_hang`, `Positioner::side` from the ⋯'s
+    bounds of the last frame, kept in `Footplate::panel_spots`);
     Save (`save_group_edit`) sends `group_edit`'s changed keys alone through
     `Client::put_group_settings` by `ask_in`, no Effect, held to what was read
     and weighed past an effort or a limit alone (`WEIGHT_LINE`); a refusal
@@ -140,8 +149,9 @@ The window, its state and the yard:
     `undo_group_save`) writes back once by `undo_edit`, and which a Groups
     read that differs drops (`drop_stale_undo`, from `chrome.rs`'s Groups
     arm); its refusal is `Footplate::agents_undo_failed`, drawn at the
-    switch as a pull's is. The Edit panel's frame, foot and Save are
-    `edit_shell` (an `EditShell`), which Routing's route panel draws too, and
+    switch as a pull's is. The Edit panel's frame, foot, Cancel and Save are
+    `edit_shell` (an `EditShell`), which Routing's route panel draws and
+    floats by `kit_hang` too, and
     the popover that asks before what cannot be undone is `confirm_popover`
     (Providers' Remove sign-in… and Routing's Delete route…). The menu and the
     popover share `float_panel`, Build's notch (`build::paint_notch`) on the
@@ -654,7 +664,7 @@ The window, its state and the yard:
     under the field by `select_float`, or `select_over` inside a panel that
     floats already, from where `SelectSpots` saw the field last frame, and
     `chrome.rs`'s `OpenSelect` is the one open, which `SELECT_CONTEXT`'s keys
-    walk),
+    walk; the group Edit panel's two are the kit's, which walk their own),
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.

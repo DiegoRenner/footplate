@@ -529,7 +529,7 @@ impl Footplate {
             false => Some(at),
         };
         match draft.picking {
-            Some(at) => self.start_select(OpenSelect::Link(at), cx),
+            Some(at) => self.start_select(OpenSelect::Link(at)),
             None => self.select_at = None,
         }
         cx.notify();
@@ -580,7 +580,7 @@ impl Footplate {
             draft.picking = Some(at);
             at
         };
-        self.start_select(OpenSelect::Link(at), cx);
+        self.start_select(OpenSelect::Link(at));
         cx.notify();
     }
 
@@ -821,22 +821,28 @@ impl Footplate {
         keys
     }
 
-    /// What the band of the route `id` floats from its ⋯ while it stands:
-    /// its panel, its Delete popover, or the popover of a delete or an undo
-    /// that did not go; and whether its ⋯ stands filled for it.
+    /// The Edit links… panel the band of the route `id` floats from its ⋯
+    /// while it stands, by the kit's anchored layer (`agents::kit_hang`).
+    pub(crate) fn route_band_panel(
+        &self,
+        id: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let draft = (self.agents_route_editing.as_ref()).filter(|d| d.id() == Some(id))?;
+        let draft = draft.clone();
+        Some(self.route_panel(&draft, palette, cx))
+    }
+
+    /// What else the band of the route `id` floats from its ⋯ while it
+    /// stands: its Delete popover, or the popover of a delete or an undo
+    /// that did not go.
     pub(crate) fn route_band_float(
         &self,
         id: &str,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(draft) = (self.agents_route_editing.as_ref()).filter(|d| d.id() == Some(id)) {
-            let draft = draft.clone();
-            return Some(
-                self.route_panel(&draft, DOTS / 2., palette, cx)
-                    .into_any_element(),
-            );
-        }
         if self.agents_route_confirm.as_deref() == Some(id) {
             let deleted = id.to_string();
             return Some(
@@ -901,12 +907,13 @@ impl Footplate {
         let panel = (self.agents_route_editing.as_ref())
             .filter(|draft| draft.read.is_none())
             .cloned()
-            .map(|draft| self.route_panel(&draft, 40., palette, cx));
-        div()
-            .relative()
-            .flex_none()
-            .child(button)
-            .when_some(panel, |el, panel| el.child(super::agents::hang(28., panel)))
+            .map(|draft| self.route_panel(&draft, palette, cx));
+        super::agents::kit_hang(
+            div().relative().flex_none().child(button),
+            "agents route new edit".to_string(),
+            &self.panel_spots,
+            panel,
+        )
     }
 
     /// The `agents-routing-edit` and `agents-routing-delete` shots: the
@@ -939,13 +946,7 @@ impl Footplate {
     /// chain's end, `wait` or nothing, with `+ else` beside it; at its foot the chain as it
     /// was → as it is, the weight line, what the last save that did not go
     /// says, and Cancel and Save.
-    fn route_panel(
-        &self,
-        draft: &RouteDraft,
-        notch: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn route_panel(&self, draft: &RouteDraft, palette: Palette, cx: &mut Context<Self>) -> Div {
         let mono = select::mono(cx);
         let groups: Vec<String> = (self.model.as_ref())
             .and_then(Model::groups)
@@ -1106,11 +1107,11 @@ impl Footplate {
             EditShell {
                 selector,
                 wide: ROUTE_WIDE,
-                notch,
                 changes,
                 weight: call.is_some().then_some(ROUTE_WEIGHT_LINE),
                 said: draft.said.clone(),
                 can_save: call.is_some() && !draft.sending,
+                sending: draft.sending,
                 save: |this, cx| this.save_route_edit(cx),
                 cancel: |this, window, cx| this.shut_route_edit(window, cx),
             },
