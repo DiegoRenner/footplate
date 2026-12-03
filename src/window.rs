@@ -1594,10 +1594,12 @@ impl Render for Footplate {
                         this.set_mode(Mode::Decisions, window, cx)
                     }
                     // With a card's ⋯ menu open, Enter is its Show the bead.
-                    None if let Some(card) = this.decide_menu_card() => {
-                        this.decide_menu_act(&card, "show", cx)
-                    }
-                    None => this.decide(cx),
+                    // A match in the arm and no `if let` guard on it, which a
+                    // stable Rust older than the gate's may refuse (E0658).
+                    None => match this.decide_menu_card() {
+                        Some(card) => this.decide_menu_act(&card, "show", cx),
+                        None => this.decide(cx),
+                    },
                 }),
             )
             .on_action(
@@ -49666,7 +49668,8 @@ yardr.dev
     /// line does; the last card draws no such line. A number picks, Enter
     /// answers with the pick and opens the next card at the pane's top,
     /// and cmd+z opens the answered one again. `x` puts the open ask aside,
-    /// and the menu's Copy copies its id.
+    /// and the menu's Copy copies its id; with the menu open Enter shows
+    /// the bead and answers nothing.
     #[gpui::test]
     fn a_long_ask_pins_its_answers_and_the_keys_move_card_by_card(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -49849,8 +49852,19 @@ yardr.dev
         assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
 
         // A number picks, and Enter answers with the pick: the next card
-        // opens at the pane's top.
+        // opens at the pane's top. With the card's menu open Enter is its
+        // Show the bead instead: the menu shuts, the pick stands, and the
+        // card is not answered.
         cx.simulate_keystrokes("3");
+        assert_eq!(chosen_of(&view, cx, "yd-p1js", 31590), 3);
+        cx.simulate_keystrokes(".");
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.providers_menu.is_some()));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
+        assert!(yard.asked("AnswerAsk").is_empty());
+        assert_eq!(current_ask_of(&view, cx), 31590);
         assert_eq!(chosen_of(&view, cx, "yd-p1js", 31590), 3);
         let mut decided: Value = serde_json::from_str(&long_asks()).unwrap();
         let answered = decided["result"]["open"][0].clone();
