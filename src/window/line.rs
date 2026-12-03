@@ -1219,7 +1219,7 @@ impl Footplate {
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.line_new_group.is_none() {
                             let name = cx.new(input::Line::new);
-                            window.focus(&name.focus_handle(cx));
+                            window.focus(&name.focus_handle(cx), cx);
                             this.line_new_group = Some(LineNewGroup {
                                 name,
                                 runner: GROUP_RUNNERS[0].to_string(),
@@ -1504,7 +1504,7 @@ impl Footplate {
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.line_new_stage.is_none() {
                             let field = cx.new(input::Line::new);
-                            window.focus(&field.focus_handle(cx));
+                            window.focus(&field.focus_handle(cx), cx);
                             this.line_new_stage = Some(field);
                         }
                         cx.notify();

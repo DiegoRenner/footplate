@@ -222,7 +222,7 @@ impl Footplate {
             .as_ref()
             .filter(|open| open.depot == depot && open.group == group)
         {
-            window.focus(&open.field.focus_handle(cx));
+            window.focus(&open.field.focus_handle(cx), cx);
             return;
         }
         let field = cx.new(input::Line::new);
@@ -234,7 +234,7 @@ impl Footplate {
             this.build_propose_cmd(cx)
         })
         .detach();
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         self.build_cmd = Some(BuildCmd {
             depot: depot.to_string(),
             group: group.to_string(),
@@ -263,7 +263,7 @@ impl Footplate {
         // window's.
         let (focus, handle) = (self.focus.clone(), self.handle);
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
         });
         self.change(cx, |m| {
             m.propose(&depot, ChangeKey::Cmd(group), &read, &typed);
@@ -274,7 +274,7 @@ impl Footplate {
     /// Cancel: shuts the editor, and what was typed in it goes with it.
     fn build_cancel_cmd(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.build_cmd.take().is_some() {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
         }
         cx.notify();
     }
@@ -378,7 +378,7 @@ impl Footplate {
                 && open.flow_type == flow_type
                 && open.after == after
         }) {
-            window.focus(&open.field.focus_handle(cx));
+            window.focus(&open.field.focus_handle(cx), cx);
             return;
         }
         let field = cx.new(input::Line::new);
@@ -391,7 +391,7 @@ impl Footplate {
         .detach();
         // The type tiles stand first, with no field: the window keeps the
         // focus, so that esc shuts the question.
-        window.focus(&self.focus.clone());
+        window.focus(&self.focus.clone(), cx);
         self.build_plus = Some(BuildPlus {
             depot: depot.to_string(),
             flow: flow.to_string(),
@@ -413,7 +413,7 @@ impl Footplate {
         };
         plus.kind = Some(kind);
         plus.ready = None;
-        window.focus(&plus.field.focus_handle(cx));
+        window.focus(&plus.field.focus_handle(cx), cx);
         self.change(cx, move |m| m.ask_ready(kind));
     }
 
@@ -425,11 +425,11 @@ impl Footplate {
         match plus.ready.take() {
             Some(_) => {
                 plus.field.update(cx, |field, cx| field.set_text("", cx));
-                window.focus(&plus.field.focus_handle(cx));
+                window.focus(&plus.field.focus_handle(cx), cx);
             }
             None => {
                 plus.kind = None;
-                window.focus(&self.focus.clone());
+                window.focus(&self.focus.clone(), cx);
             }
         }
         cx.notify();
@@ -455,7 +455,7 @@ impl Footplate {
         cx.observe(&group, |_, _, cx| cx.notify()).detach();
         plus.field
             .update(cx, |field, cx| field.set_text(&row.stage, cx));
-        window.focus(&plus.field.focus_handle(cx));
+        window.focus(&plus.field.focus_handle(cx), cx);
         plus.ready = Some(BuildReady {
             outcomes: row.outcomes.iter().map(|o| (o.clone(), None)).collect(),
             row,
@@ -599,7 +599,7 @@ impl Footplate {
         // window's.
         let (focus, handle) = (self.focus.clone(), self.handle);
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
         });
         self.change(cx, move |m| {
             match &ready {
@@ -614,7 +614,7 @@ impl Footplate {
     /// typed goes with it.
     fn build_cancel_plus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.build_plus.take().is_some() {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
         }
         cx.notify();
     }
@@ -1947,6 +1947,7 @@ impl Footplate {
                         offset: gpui::point(px(0.), px(6.)),
                         blur_radius: px(20.),
                         spread_radius: px(0.),
+                        inset: false,
                     }])
             })
             .child(top)
@@ -2652,6 +2653,7 @@ impl Footplate {
                                 offset: gpui::point(px(0.), px(6.)),
                                 blur_radius: px(20.),
                                 spread_radius: px(0.),
+                                inset: false,
                             }]),
                     )
                     .into_any_element()
@@ -2942,6 +2944,7 @@ impl Footplate {
                 offset: gpui::point(px(0.), px(0.)),
                 blur_radius: px(0.),
                 spread_radius: px(BUILD_PLUS_HALO),
+                inset: false,
             }])
             .cursor_pointer()
             .when(hot, |el| el.bg(palette.button).border_color(palette.button))

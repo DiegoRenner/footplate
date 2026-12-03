@@ -166,7 +166,7 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("shift-tab", Previous, Some(context)),
             // The line's own binding is the deeper one: with the focus in
             // the line it copies the line's selection, as before.
-            KeyBinding::new("secondary-c", input::Copy, Some(context)),
+            input::key("secondary-c", input::Copy, Some(context), cx),
             // The arrows choose even while words are typed: the line keeps
             // left and right for its cursor, and up and down while its
             // words have a row to go to.
@@ -175,11 +175,11 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("escape", Leave, Some(context)),
             // The jump control's key works while words are typed: the
             // line has no binding for it.
-            KeyBinding::new("secondary-end", JumpNewest, Some(context)),
+            input::key("secondary-end", JumpNewest, Some(context), cx),
             // Home and End with the modifier are the oldest loaded and
             // the newest: plain they are the line's caret keys, for the
             // row's ends.
-            KeyBinding::new("secondary-home", JumpOldest, Some(context)),
+            input::key("secondary-home", JumpOldest, Some(context), cx),
             // A page up or down scrolls what is shown, with the focus
             // anywhere: the line has no binding for these keys.
             KeyBinding::new("pageup", PageUp, Some(context)),
@@ -205,8 +205,8 @@ pub fn bind_keys(cx: &mut App) {
         // A run ask is approved with a key no other card answers with, and
         // never with Enter alone: the habit of answering picks must not
         // run a command.
-        KeyBinding::new("secondary-enter", Approve, Some(NO_LINE_CONTEXT)),
-        KeyBinding::new("secondary-enter", Approve, Some(SETUP_SECRET_CONTEXT)),
+        input::key("secondary-enter", Approve, Some(NO_LINE_CONTEXT), cx),
+        input::key("secondary-enter", Approve, Some(SETUP_SECRET_CONTEXT), cx),
         KeyBinding::new("d", Decline, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("a", AskAbout, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("e", Expand, Some(NO_LINE_CONTEXT)),
@@ -221,7 +221,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("?", ShowKeys, Some(NO_LINE_CONTEXT)),
         // Decide's open card's ⋯ menu, and the last answer opened again.
         KeyBinding::new(".", OpenMenu, Some(NO_LINE_CONTEXT)),
-        KeyBinding::new("secondary-z", TakeBack, Some(NO_LINE_CONTEXT)),
+        input::key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
     ]);
     // The Agents view's pages' own keys, where no field takes text: the
     // walked band's switch, its menu and its menu's items.
@@ -229,13 +229,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", Pull, Some(AGENTS_CONTEXT)),
         KeyBinding::new("g", ShowGroups, Some(AGENTS_CONTEXT)),
         KeyBinding::new(".", ShowMenu, Some(AGENTS_CONTEXT)),
-        KeyBinding::new("secondary-r", AskLimits, Some(AGENTS_CONTEXT)),
-        KeyBinding::new("secondary-backspace", RemoveSignIn, Some(AGENTS_CONTEXT)),
+        input::key("secondary-r", AskLimits, Some(AGENTS_CONTEXT), cx),
+        input::key(
+            "secondary-backspace",
+            RemoveSignIn,
+            Some(AGENTS_CONTEXT),
+            cx,
+        ),
         KeyBinding::new("?", ShowKeys, Some(AGENTS_CONTEXT)),
         // Enter opens the walked band's Edit, or saves the one open; the
         // undo of its last save is the window's own key for taking back.
         KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
-        KeyBinding::new("secondary-z", TakeBack, Some(AGENTS_CONTEXT)),
+        input::key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
         // New route… on Routing.
         KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
     ]);
@@ -267,33 +272,33 @@ pub fn bind_keys(cx: &mut App) {
     // with digits: with the modifier, and with no context, so they
     // answer with the focus in the line too.
     cx.bind_keys([
-        KeyBinding::new("secondary-[", PreviousMode, None),
-        KeyBinding::new("secondary-]", NextMode, None),
+        input::key("secondary-[", PreviousMode, None, cx),
+        input::key("secondary-]", NextMode, None, cx),
     ]);
     // The switcher and a yard by its place in the list, from anywhere:
     // with the modifier, since a plain digit is a card's pick.
     cx.bind_keys([
-        KeyBinding::new("secondary-y", SwitchYards, None),
-        KeyBinding::new("secondary-1", Yard1, None),
-        KeyBinding::new("secondary-2", Yard2, None),
-        KeyBinding::new("secondary-3", Yard3, None),
-        KeyBinding::new("secondary-4", Yard4, None),
-        KeyBinding::new("secondary-5", Yard5, None),
-        KeyBinding::new("secondary-6", Yard6, None),
-        KeyBinding::new("secondary-7", Yard7, None),
-        KeyBinding::new("secondary-8", Yard8, None),
-        KeyBinding::new("secondary-9", Yard9, None),
+        input::key("secondary-y", SwitchYards, None, cx),
+        input::key("secondary-1", Yard1, None, cx),
+        input::key("secondary-2", Yard2, None, cx),
+        input::key("secondary-3", Yard3, None, cx),
+        input::key("secondary-4", Yard4, None, cx),
+        input::key("secondary-5", Yard5, None, cx),
+        input::key("secondary-6", Yard6, None, cx),
+        input::key("secondary-7", Yard7, None, cx),
+        input::key("secondary-8", Yard8, None, cx),
+        input::key("secondary-9", Yard9, None, cx),
     ]);
     // The settings and their own keys, wherever the focus is, the yard
     // there or away. Larger is on `=`, the key `+` is on, with shift or
     // without.
     cx.bind_keys([
-        KeyBinding::new("secondary-,", OpenSettings, None),
-        KeyBinding::new("secondary-=", Larger, None),
-        KeyBinding::new("secondary-+", Larger, None),
-        KeyBinding::new("secondary--", Smaller, None),
-        KeyBinding::new("secondary-0", UsualSize, None),
-        KeyBinding::new("secondary-shift-l", NextLook, None),
+        input::key("secondary-,", OpenSettings, None, cx),
+        input::key("secondary-=", Larger, None, cx),
+        input::key("secondary-+", Larger, None, cx),
+        input::key("secondary--", Smaller, None, cx),
+        input::key("secondary-0", UsualSize, None, cx),
+        input::key("secondary-shift-l", NextLook, None, cx),
     ]);
 }
 
@@ -954,6 +959,14 @@ impl Footplate {
 
     /// The window before it has a yard.
     fn bare(env: Env, name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // gpui's test scheduler takes a wake from a thread of its own for a
+        // test that is not deterministic, and ends it in a panic, or aborts
+        // the run where the wake comes after the test. The window's are by
+        // design: the yard is followed, and its calls made, on threads of
+        // footplate's, against a fake yard that answers on its own. Parking
+        // allowed, the scheduler lets them wake the window's tasks.
+        #[cfg(test)]
+        cx.background_executor().allow_parking();
         // The title in the window's options reaches a macOS and an X11
         // window; a Wayland one has only what is set on it.
         window.set_window_title(crate::NAME);
@@ -2528,7 +2541,7 @@ mod tests {
     fn screen_stand(
         view: &Entity<Footplate>,
         cx: &mut VisualTestContext,
-    ) -> (gpui::Point<Pixels>, gpui::Size<Pixels>) {
+    ) -> (gpui::Point<Pixels>, gpui::Point<Pixels>) {
         frames(cx);
         view.read_with(cx, |v, _| {
             (v.screen_scroll.offset(), v.screen_scroll.max_offset())
@@ -2828,7 +2841,7 @@ mod tests {
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -3117,7 +3130,7 @@ mod tests {
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(Client::new(&socket), "mac-login".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         // A Wayland window has no title but the one set on it.
@@ -3634,7 +3647,7 @@ mod tests {
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -4416,11 +4429,17 @@ mod tests {
 
         // The pointer on the letter, the settings open, the pointer to the
         // place of the list, and the settings shut.
+        // The list's place is read before the settings cover it: gpui keeps
+        // no debug bounds of a frame that did not draw them.
+        let rows = bounds_of(cx, "rows").center();
+        let to_rows = |cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(rows, None, gpui::Modifiers::default())
+        };
         hover_on(cx, "text 12");
         assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
         assert!(reacting(&view, cx));
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
-        hover_on(cx, "rows");
+        to_rows(cx);
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
         frames(cx);
         assert_eq!(pointer_on(&view, cx), None, "on the letter");
@@ -4436,7 +4455,7 @@ mod tests {
         assert_eq!(pointer_on(&view, cx), Some((12, Piece::Bar)));
         assert_eq!(emoji(&view, cx), Some((12, "🎉".to_string())));
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
-        hover_on(cx, "rows");
+        to_rows(cx);
         view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
         frames(cx);
         assert_eq!(pointer_on(&view, cx), None, "on the bar");
@@ -4467,6 +4486,7 @@ mod tests {
         // 12 of its own; the pointer to the place of the list, and this
         // machine's yard shown again.
         hover_on(cx, "text 12");
+        let at = bounds_of(cx, "text 12").center();
         assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
         assert!(reacting(&view, cx));
         view.update_in(cx, |v, window, cx| v.switch_to("second home", window, cx));
@@ -4475,8 +4495,17 @@ mod tests {
             texts(&view, cx) == ["From the second home."]
         });
         frames(cx);
-        assert_eq!(pointer_on(&view, cx), None, "in the second home");
-        assert!(!reacting(&view, cx), "in the second home");
+        // gpui hovers again, at each frame, what stands under the pointer:
+        // the bar stands over the second home's mail 12 where that is under
+        // the pointer, and over nothing where it is not, never by the mark
+        // this machine's mail left.
+        let under = bounds_of(cx, "text 12").contains(&at);
+        assert_eq!(
+            pointer_on(&view, cx),
+            under.then_some((12, Piece::Body)),
+            "in the second home"
+        );
+        assert_eq!(reacting(&view, cx), under, "in the second home");
         hover_on(cx, "rows");
         view.update_in(cx, |v, window, cx| v.switch_to("this machine", window, cx));
         assert_eq!(open_yard(&view, cx), "this machine");
@@ -5505,7 +5534,7 @@ mod tests {
         // Esc with the window's keys shuts it too.
         click(cx, 12, mail, 10, 1.);
         assert_eq!(drawer_of(&view, cx), Some("bead-a".to_string()));
-        view.update_in(cx, |v, window, _| window.focus(&v.focus.clone()));
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert_eq!(drawer_of(&view, cx), None);
@@ -6198,7 +6227,7 @@ mod tests {
         drag(cx, from, to);
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(clipboard(cx).as_deref(), Some("see"));
-        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_keystrokes("secondary-a secondary-c");
         assert_eq!(clipboard(cx).as_deref(), Some("Land it today."));
         assert_eq!(selected(&view, cx).as_deref(), Some("see"));
@@ -7466,7 +7495,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         // The bead opens on its oldest ask, and the bead is read.
@@ -7612,7 +7641,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -8016,7 +8045,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -8092,7 +8121,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -8221,7 +8250,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -8971,7 +9000,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -9158,7 +9187,7 @@ yardr.dev
         // screen shorter than the card has nowhere further to go, so it
         // stands as ever, at its top.
         let origin = gpui::point(px(0.), px(0.));
-        let none = gpui::size(px(0.), px(0.));
+        let none = gpui::point(px(0.), px(0.));
         let (at, max) = screen_stand(&view, cx);
         assert_eq!((at, max), (origin, none));
         // A refresh that brings a pane taller than the card stands it at its
@@ -9176,31 +9205,25 @@ yardr.dev
             screen_of(&view, cx) == "120 lines"
         });
         let (at, max) = screen_stand(&view, cx);
-        assert!(max.height > px(0.), "the pane does not overflow its card");
-        assert_eq!(at, gpui::point(px(0.), -max.height));
+        assert!(max.y > px(0.), "the pane does not overflow its card");
+        assert_eq!(at, gpui::point(px(0.), -max.y));
         // A reader who scrolled up finds it there again after a refresh: it
         // means the pane's now, which is at its bottom.
         scroll_on(cx, "screen body assembly", gpui::point(px(0.), px(300.)));
         let (up, _) = screen_stand(&view, cx);
-        assert!(
-            up.y > -max.height,
-            "the wheel did not move the lines: {up:?}"
-        );
+        assert!(up.y > -max.y, "the wheel did not move the lines: {up:?}");
         let asked = yard.asked("SessionScreen").len();
         click_on(cx, "screen refresh");
         wait(cx, "the tall screen read again", |cx| {
             yard.asked("SessionScreen").len() == asked + 1 && screen_of(&view, cx) == "120 lines"
         });
         let (at, max) = screen_stand(&view, cx);
-        assert_eq!(at, gpui::point(px(0.), -max.height));
+        assert_eq!(at, gpui::point(px(0.), -max.y));
         // Scrolled up again and left so: the handle keeps that offset while
         // the screen is shut.
         scroll_on(cx, "screen body assembly", gpui::point(px(0.), px(300.)));
         let (up, _) = screen_stand(&view, cx);
-        assert!(
-            up.y > -max.height,
-            "the wheel did not move the lines: {up:?}"
-        );
+        assert!(up.y > -max.y, "the wheel did not move the lines: {up:?}");
         // Esc shuts it, and the line has the keys again.
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
@@ -9214,8 +9237,8 @@ yardr.dev
             screen_of(&view, cx) == "120 lines"
         });
         let (at, max) = screen_stand(&view, cx);
-        assert!(max.height > px(0.), "the pane does not overflow its card");
-        assert_eq!((at, max.width), (gpui::point(px(0.), -max.height), px(0.)));
+        assert!(max.y > px(0.), "the pane does not overflow its card");
+        assert_eq!((at, max.x), (gpui::point(px(0.), -max.y), px(0.)));
         // That pane is eight columns, under the card's least width, so its
         // card stands at the least: 20 rems.
         let rem = cx.update(|window, _| window.rem_size());
@@ -9263,7 +9286,7 @@ yardr.dev
             "the card {card:?} is not its row {row:?} with its padding and border"
         );
         assert_eq!(
-            max.width,
+            max.x,
             px(0.),
             "the row {row:?} runs out of its body {body:?}"
         );
@@ -9297,12 +9320,12 @@ yardr.dev
             (card - (overlay - rem * IMAGE_MARGIN * 2.)).abs() < px(0.5),
             "the card {card:?} is not the window {overlay:?} less its margins"
         );
-        assert!(max.width > px(0.), "the pane does not scroll sideways");
+        assert!(max.x > px(0.), "the pane does not scroll sideways");
         assert!(
-            (max.width - (longest - body)).abs() < px(1.),
+            (max.x - (longest - body)).abs() < px(1.),
             "{max:?} to scroll to the end of a line {longest:?} wide in a body {body:?} wide"
         );
-        assert_eq!(at, gpui::point(px(0.), -max.height));
+        assert_eq!(at, gpui::point(px(0.), -max.y));
         // The wheel moves the lines sideways by what it brings, and the
         // height as it stands.
         scroll_on(cx, "screen body assembly", gpui::point(px(-300.), px(0.)));
@@ -9312,17 +9335,14 @@ yardr.dev
         // pane at its bottom, as above, and leaves them where they are.
         scroll_on(cx, "screen body assembly", gpui::point(px(0.), px(300.)));
         let (up, _) = screen_stand(&view, cx);
-        assert!(
-            up.y > -max.height,
-            "the wheel did not move the lines: {up:?}"
-        );
+        assert!(up.y > -max.y, "the wheel did not move the lines: {up:?}");
         let asked = yard.asked("SessionScreen").len();
         click_on(cx, "screen refresh");
         wait(cx, "the wide screen read again", |cx| {
             yard.asked("SessionScreen").len() == asked + 1 && screen_of(&view, cx) == "120 lines"
         });
         let (again, max) = screen_stand(&view, cx);
-        assert_eq!(again, gpui::point(px(-300.), -max.height));
+        assert_eq!(again, gpui::point(px(-300.), -max.y));
         // A swipe past the end stops at it.
         scroll_on(
             cx,
@@ -9330,7 +9350,7 @@ yardr.dev
             gpui::point(px(-10_000.), px(0.)),
         );
         let (end, max) = screen_stand(&view, cx);
-        assert_eq!(end, gpui::point(-max.width, -max.height));
+        assert_eq!(end, gpui::point(-max.x, -max.y));
         // Shut at its end and opened again, the screen is read from its left
         // edge: the handle outlives the card, and the last reader's stand
         // sideways is not this one's.
@@ -9342,8 +9362,8 @@ yardr.dev
             screen_of(&view, cx) == "120 lines"
         });
         let (at, max) = screen_stand(&view, cx);
-        assert!(max.width > px(0.), "the pane does not scroll sideways");
-        assert_eq!(at, gpui::point(px(0.), -max.height));
+        assert!(max.x > px(0.), "the pane does not scroll sideways");
+        assert_eq!(at, gpui::point(px(0.), -max.y));
         // A short screen after it, read from where a reader had scrolled
         // right, stands at its left and its top: it has nowhere to go.
         scroll_on(cx, "screen body assembly", gpui::point(px(-300.), px(0.)));
@@ -9614,7 +9634,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -9740,7 +9760,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -9843,7 +9863,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -9947,7 +9967,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -9991,7 +10011,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -10037,7 +10057,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decided", |cx| {
@@ -10245,7 +10265,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -10352,7 +10372,7 @@ yardr.dev
     /// held draws it this way, and lets the call go before it turns the
     /// executor. See `drawn` for what an absence says.
     fn drawn_untick(cx: &mut VisualTestContext, selector: &str) -> bool {
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         let at: &'static str = Box::leak(selector.to_string().into_boxed_str());
         cx.debug_bounds(at).is_some()
     }
@@ -10532,7 +10552,7 @@ yardr.dev
         );
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -10641,7 +10661,7 @@ yardr.dev
         old.answer_for("Bead", "bead", "bead-a", &bead_three());
         let (whole, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(old.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the history of the old yard", |cx| {
@@ -10945,7 +10965,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         cx.simulate_resize(gpui::size(px(1280.), px(2000.)));
@@ -11066,7 +11086,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         // Nothing open: the yardmaster's conversation is, with the decided
@@ -11200,7 +11220,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decided", |cx| {
@@ -11271,7 +11291,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the empty decisions", |cx| {
@@ -11326,7 +11346,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the history", |cx| {
@@ -11467,7 +11487,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decided", |cx| {
@@ -11577,7 +11597,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the unread rows", |cx| {
@@ -11728,7 +11748,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         let open = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
@@ -11803,7 +11823,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         let open = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
@@ -11896,7 +11916,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -11992,7 +12012,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -12081,7 +12101,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -12202,7 +12222,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -12233,7 +12253,7 @@ yardr.dev
         // words, exactly as Enter does. The click takes the focus, so the
         // line is focused again for the words.
         assert!(drawn(cx, "send bead-a 3"));
-        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_input("tonight");
         assert_eq!(typed(&view, cx), "tonight");
         click_on(cx, "send bead-a 3");
@@ -12284,7 +12304,7 @@ yardr.dev
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 0);
         assert!(drawn(cx, "send bead-a 3"));
-        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_input("tonight");
         click_on(cx, "send bead-a 3");
         wait(cx, "the recommendation with words", |_| {
@@ -12307,7 +12327,7 @@ yardr.dev
         });
         cx.run_until_parked();
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
-        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_input("not mine");
         assert_eq!(typed(&view, cx), "not mine");
         click_on(cx, "decline bead-a 3");
@@ -12347,7 +12367,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -12478,7 +12498,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         // The narrowest window the application opens (main.rs).
@@ -12533,7 +12553,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -12549,7 +12569,7 @@ yardr.dev
         // With a recommendation and no pick the button answers the
         // recommendation with the words, as Enter does.
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
-        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_input("some words");
         assert!(drawn(cx, "send bead-a 3"));
         click_on(cx, "send bead-a 3");
@@ -12572,7 +12592,7 @@ yardr.dev
         click_on(cx, "send bead-a 5");
         cx.run_until_parked();
         assert_eq!(yard.asked("AddNote"), Vec::<Value>::new());
-        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_input("what about the docs links?");
         click_on(cx, "send bead-a 5");
         wait(cx, "the note", |_| {
@@ -12652,7 +12672,7 @@ yardr.dev
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx)
                 .kept_in(Some(file.clone()), cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -12670,7 +12690,7 @@ yardr.dev
         click_on(cx, "send bead-w 9");
         cx.run_until_parked();
         assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
-        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&view.read(cx).line.focus_handle(cx), cx));
         cx.simulate_input("warmly");
         click_on(cx, "send bead-w 9");
         wait(cx, "the answer", |_| {
@@ -12697,7 +12717,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -12732,7 +12752,7 @@ yardr.dev
         let (client, file) = (yard.client(), file.to_path_buf());
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -13328,7 +13348,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(Client::new(&socket), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "that there is no yard", |cx| {
@@ -15361,7 +15381,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         // The row's selection, not the yard's answer: the yard may
@@ -15488,7 +15508,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         // The remembered mode, before the yard answers: the window opens
@@ -15548,7 +15568,7 @@ yardr.dev
         let (view, cx) = cx.add_window_view(|window, cx| {
             let mut view = Footplate::new(yard.client(), "jo".into(), window, cx);
             view.drafts.put_text("yardmaster", "ab".to_string());
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -15864,7 +15884,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(edge.client_with(TOKEN, SESSION), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the hosted yard's conversation", |cx| {
@@ -16105,7 +16125,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(edge.client_with(TOKEN, SESSION), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the hosted yard's conversation", |cx| {
@@ -16598,7 +16618,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(edge.client_with(TOKEN, SESSION), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the hosted yard's conversation", |cx| {
@@ -16901,7 +16921,7 @@ yardr.dev
         let edge = Router::start(&far, SESSION);
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(edge.client_with(TOKEN, SESSION), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the hosted yard's conversation", |cx| {
@@ -21757,17 +21777,28 @@ yardr.dev
         });
         // The panel's call can become unavailable on a later read too:
         // its old rows go, and the same quiet words stand in their place.
+        // The event reads the board again with the panel: the board's call
+        // is gone as well, so that the departures board says the same, and
+        // not the rows an answer of the board's racing the test would put.
         yard.answer_once_status(
             "Flows",
             200,
             r#"{"error": {"code": "error", "message": "no such method Flows"}}"#,
+        );
+        yard.answer_once_status(
+            "Arrivals",
+            200,
+            r#"{"error": {"code": "error", "message": "no such method Arrivals"}}"#,
         );
         yard.emit(r#"{"seq": 22, "kind": "noted", "actor": "yardmaster", "bead": "bead-a", "data": {"note": 2}}"#);
         // The gate holds this re-read for its second.
         wait_reread(cx, "the yard too old for flows", |cx| {
             view.read_with(cx, |v, _| {
                 v.model.as_ref().is_some_and(|m| {
-                    m.flows_too_old() && m.travelling() == 0 && m.depots().is_empty()
+                    m.flows_too_old()
+                        && m.travelling() == 0
+                        && m.depots().is_empty()
+                        && m.arrivals_too_old()
                 })
             })
         });
@@ -21869,7 +21900,7 @@ yardr.dev
         wait(cx, "the arrivals board again", |cx| {
             drawn(cx, "arrival yd-zulu")
         });
-        cx.update(|window, cx| window.focus(&view.read(cx).waits_focus.clone()));
+        cx.update(|window, cx| window.focus(&view.read(cx).waits_focus.clone(), cx));
         cx.simulate_keystrokes("enter");
         wait(cx, "the decisions mode by key", |cx| {
             rail_mode(&view, cx) == Mode::Decisions
@@ -23206,7 +23237,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -23685,7 +23716,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -32701,11 +32732,12 @@ yardr.dev
     /// and draws the frame after it.
     fn scroll_on(cx: &mut VisualTestContext, selector: &str, delta: gpui::Point<gpui::Pixels>) {
         let position = bounds_now(cx, selector).center();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(delta),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::default(),
+            source: gpui::ScrollSource::default(),
         });
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -32766,7 +32798,7 @@ yardr.dev
         // window's height.
         cx.simulate_resize(gpui::size(px(1000.), px(600.)));
         drawn(cx, "flow head footplate");
-        let over = view.read_with(cx, |v, _| v.decision.max_offset().height);
+        let over = view.read_with(cx, |v, _| v.decision.max_offset().y);
         assert!(over > px(120.), "the line fits its pane: {over:?}");
         // One column of every flow of the depot, to watch sideways.
         let columns = [
@@ -32952,7 +32984,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yard", |cx| {
@@ -33076,7 +33108,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yard", |cx| {
@@ -33368,7 +33400,7 @@ yardr.dev
         a_yard_with_long_moves(&parked_yard);
         let (parked_view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(parked_yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the beads to move", |cx| {
@@ -33775,7 +33807,7 @@ yardr.dev
             let view = Footplate::new(yard.client(), "jo".into(), window, cx)
                 .kept_in(Some(file.clone()), cx)
                 .notified_by(Box::new(told.clone()), cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -34002,7 +34034,7 @@ yardr.dev
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::opened(env, "jo".into(), Some(file.clone()), window, cx)
                 .notified_by(Box::new(told), cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "this machine's yard", |cx| {
@@ -34531,7 +34563,7 @@ yardr.dev
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::opened(env, "jo".into(), Some(file.clone()), window, cx)
                 .notified_by(Box::new(told.clone()), cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "this machine's yard", |cx| {
@@ -34659,7 +34691,7 @@ yardr.dev
                 window,
                 cx,
             );
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         })
     }
@@ -34878,7 +34910,7 @@ yardr.dev
         });
         cx.add_window_view(|window, cx| {
             let view = Footplate::opened(env, "jo".into(), Some(file), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         })
     }
@@ -34906,7 +34938,7 @@ yardr.dev
                 window,
                 cx,
             );
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         })
     }
@@ -38753,7 +38785,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -48419,7 +48451,7 @@ yardr.dev
             false => {
                 let max = v.conversation.max_offset();
                 let mut at = v.conversation.offset();
-                at.y = px(0.) - max.height;
+                at.y = px(0.) - max.y;
                 v.conversation.set_offset(at);
             }
         });
@@ -48441,7 +48473,7 @@ yardr.dev
         mails(&yard, &full);
         let (view, cx) = opened(&yard, &full, cx);
         // Thirty mails overflow the pane: there is further up to stand.
-        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().height);
+        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().y);
         assert!(over > px(40.), "the conversation does not scroll: {over:?}");
 
         // At the newest the control is nowhere.
@@ -48549,7 +48581,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &full, cx);
         frames(cx);
         // Sixty mails overflow the pane: there is further up to stand.
-        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().height);
+        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().y);
         assert!(over > px(40.), "the conversation does not scroll: {over:?}");
         assert!(at_bottom(&view, cx));
 
@@ -48667,7 +48699,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -48801,7 +48833,7 @@ yardr.dev
         assert_eq!((entries[0].seq, entries[49].seq), (451, 500));
         // A page is several views high: at its newest nothing is asked.
         let view_height = view.read_with(cx, |v, _| v.mail.viewport_bounds().size.height);
-        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().height);
+        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().y);
         assert!(over > view_height, "a page is no view high: {over:?}");
 
         // Above the top half of a view nothing is asked either. Three of the
@@ -49082,7 +49114,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &full, cx);
         // Sixty mails overflow the pane twice over: there is more than
         // a page above to stand.
-        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().height);
+        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().y);
         assert!(over > px(40.), "the conversation does not scroll: {over:?}");
         assert!(at_bottom(&view, cx));
         let in_line = view.update_in(cx, |v, window, cx| {
@@ -49211,7 +49243,7 @@ yardr.dev
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
+            window.focus(&view.line.focus_handle(cx), cx);
             view
         });
         wait(cx, "the decision", |cx| {
@@ -49232,7 +49264,7 @@ yardr.dev
         assert!(expanded_of(&view, cx, "bead-a", 3));
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        let over = view.read_with(cx, |v, _| v.decision.max_offset().height);
+        let over = view.read_with(cx, |v, _| v.decision.max_offset().y);
         assert!(
             over > px(40.),
             "the expanded card does not scroll: {over:?}"
@@ -49317,7 +49349,7 @@ yardr.dev
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         // Sixty notices overflow the pane; the row opens at its newest.
-        let over = view.read_with(cx, |v, _| v.conversation.max_offset().height);
+        let over = view.read_with(cx, |v, _| v.conversation.max_offset().y);
         assert!(over > px(40.), "the yard row does not scroll: {over:?}");
         assert!(at_bottom(&view, cx));
 
@@ -49488,7 +49520,7 @@ yardr.dev
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        let over = view.read_with(cx, |v, _| v.conversation.max_offset().height);
+        let over = view.read_with(cx, |v, _| v.conversation.max_offset().y);
         assert!(over > px(40.), "the yard row does not scroll: {over:?}");
         assert!(at_bottom(&view, cx));
         assert!(!drawn(cx, &format!("image open {held}")));
@@ -49548,7 +49580,7 @@ yardr.dev
     fn above_newest(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> gpui::Pixels {
         view.read_with(cx, |v, _| match v.mail_open() {
             true => v.mail_above_newest(),
-            false => v.conversation.max_offset().height + v.conversation.offset().y,
+            false => v.conversation.max_offset().y + v.conversation.offset().y,
         })
     }
 
@@ -51505,7 +51537,7 @@ yardr.dev
             cx.update(|window, _| window.refresh());
             texts(&view, cx) == full && above_newest(&view, cx) == px(0.)
         });
-        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().height);
+        let over = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().y);
         assert!(over > px(40.), "the conversation does not scroll: {over:?}");
         scroll_up(&view, cx);
         assert_eq!(above_newest(&view, cx), px(40.));
@@ -51599,7 +51631,7 @@ yardr.dev
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        let over = view.read_with(cx, |v, _| v.decision.max_offset().height);
+        let over = view.read_with(cx, |v, _| v.decision.max_offset().y);
         assert!(over > px(400.), "the card does not scroll: {over:?}");
         view.read_with(cx, |v, _| {
             v.decision.set_offset(gpui::point(px(0.), px(-400.)))
@@ -51692,7 +51724,7 @@ yardr.dev
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        let over = view.read_with(cx, |v, _| v.decision.max_offset().height);
+        let over = view.read_with(cx, |v, _| v.decision.max_offset().y);
         assert!(over > px(400.), "the card does not scroll: {over:?}");
         view.read_with(cx, |v, _| {
             v.decision.set_offset(gpui::point(px(0.), px(-400.)))
@@ -51814,7 +51846,7 @@ yardr.dev
         wait(cx, "the newest page", |cx| texts(&view, cx).len() == 50);
         // A page is several views high, and the view stands at its end.
         frames(cx);
-        let newest_page = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().height);
+        let newest_page = view.read_with(cx, |v, _| v.mail.max_offset_for_scrollbar().y);
         scroll_to(&view, cx, 0.);
         wait(cx, "the older page", |cx| texts(&view, cx).len() == 100);
         frames(cx);

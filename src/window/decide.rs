@@ -10,7 +10,7 @@
 //! row per depot (which filters the pane), Put aside and Answered.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Corner, Div, Focusable, FontWeight, SharedString, Window,
+    Anchor, AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, SharedString, Window,
     anchored, deferred, div, prelude::*, px, rems,
 };
 
@@ -386,7 +386,7 @@ impl Footplate {
             window.on_next_frame(move |window, cx| {
                 if let Some(view) = view.upgrade() {
                     let focus = view.read(cx).focus.clone();
-                    window.focus(&focus);
+                    window.focus(&focus, cx);
                 }
             });
         }
@@ -446,7 +446,7 @@ impl Footplate {
             _ => None,
         };
         // The thumb, only where the bands overrun the pane.
-        let max = f32::from(self.decision.max_offset().height);
+        let max = f32::from(self.decision.max_offset().y);
         let pane = self.decision.bounds();
         let thumb = (max > 0.5).then(|| {
             let view = f32::from(pane.size.height);
@@ -616,6 +616,7 @@ impl Footplate {
                     offset: gpui::point(px(0.), px(-10.)),
                     blur_radius: px(18.),
                     spread_radius: px(0.),
+                    inset: false,
                 }])
                 .children(next)
                 .child(answers),
@@ -772,7 +773,7 @@ impl Footplate {
                     .size_0()
                     .child(deferred(
                         anchored()
-                            .anchor(Corner::TopRight)
+                            .anchor(Anchor::TopRight)
                             .child(self.decide_menu(card, palette, cx)),
                     )),
             )

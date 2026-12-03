@@ -405,6 +405,7 @@ pub(crate) fn card_layer(
                     offset: gpui::point(px(0.), px(6.)),
                     blur_radius: px(20.),
                     spread_radius: px(0.),
+                    inset: false,
                 }])
                 .p_4()
                 .flex()
@@ -673,8 +674,8 @@ pub(crate) fn field(focus: gpui::FocusHandle, input: Entity<Line>, palette: Pale
         .border_1()
         .border_color(palette.line)
         .bg(palette.side)
-        .on_mouse_down(MouseButton::Left, move |_, window, _| {
-            window.focus(&focus);
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.focus(&focus, cx);
             window.prevent_default();
         })
         .child(input)
@@ -827,6 +828,7 @@ pub(crate) fn select_over(
                         offset: point(px(0.), px(10.)),
                         blur_radius: px(30.),
                         spread_radius: px(0.),
+                        inset: false,
                     }])
                     .on_mouse_down_out(move |event, window, cx| {
                         if !under.contains(&window.mouse_position()) {

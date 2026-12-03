@@ -25,7 +25,7 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Corner, Div, Focusable, FontWeight, MouseDownEvent,
+    Anchor, AnyElement, App, ClipboardItem, Context, Div, Focusable, FontWeight, MouseDownEvent,
     SharedString, Stateful, Window, anchored, canvas, deferred, div, font, prelude::*, px, rems,
 };
 
@@ -1566,7 +1566,7 @@ impl Footplate {
             Some(_) if !self.sheet_open() => self.line.focus_handle(cx),
             _ => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -2017,11 +2017,11 @@ impl Footplate {
         }
         let focus = self.focus.clone();
         match window {
-            Some(window) => window.focus(&focus),
+            Some(window) => window.focus(&focus, cx),
             None => {
                 let handle = self.handle;
                 cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                 });
             }
         }
@@ -2875,6 +2875,7 @@ pub(crate) fn float_panel(selector: String, right: f32, palette: Palette) -> Div
             offset: gpui::point(px(0.), px(10.)),
             blur_radius: px(30.),
             spread_radius: px(0.),
+            inset: false,
         }])
         .child(
             canvas(
@@ -3503,7 +3504,7 @@ pub(crate) fn hang(top: f32, panel: impl IntoElement) -> Div {
         .top(px(top))
         .right_0()
         .size_0()
-        .child(deferred(anchored().anchor(Corner::TopRight).child(panel)))
+        .child(deferred(anchored().anchor(Anchor::TopRight).child(panel)))
 }
 
 /// A band's ⋯ (look.md's floating menu's control): square, quiet, filled

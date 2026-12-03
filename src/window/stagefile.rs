@@ -694,7 +694,7 @@ impl Footplate {
             });
             let (focus, handle) = (self.focus.clone(), self.handle);
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
         } else if let Some(edit) = self.stage_edit.as_mut() {
             edit.over_digest = digest;
@@ -844,7 +844,7 @@ impl Footplate {
     ) {
         if let Some(open) = self.stage_edit.as_ref() {
             if open.at == at && !review {
-                window.focus(&open.field.focus_handle(cx));
+                window.focus(&open.field.focus_handle(cx), cx);
                 return;
             }
             if open.changed(cx) || open.sending {
@@ -1016,9 +1016,9 @@ impl Footplate {
             return;
         };
         match (edit.step, edit.at.gated() && !self.unlock_available()) {
-            (StageStep::Edit, _) => window.focus(&edit.field.focus_handle(cx)),
-            (StageStep::Review, true) => window.focus(&edit.typeback.focus_handle(cx)),
-            (StageStep::Review, false) => window.focus(&self.focus.clone()),
+            (StageStep::Edit, _) => window.focus(&edit.field.focus_handle(cx), cx),
+            (StageStep::Review, true) => window.focus(&edit.typeback.focus_handle(cx), cx),
+            (StageStep::Review, false) => window.focus(&self.focus.clone(), cx),
         }
     }
 
@@ -1066,7 +1066,7 @@ impl Footplate {
             return;
         }
         if self.stage_edit.take().is_some() {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
         }
         cx.notify();
     }
@@ -1310,7 +1310,7 @@ impl Footplate {
                             // more: esc is the window's.
                             let (focus, handle) = (this.focus.clone(), this.handle);
                             cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                             });
                         }
                         this.stage_saved = Some(StageSaved {
@@ -1398,7 +1398,7 @@ impl Footplate {
                             // more: esc is the window's.
                             let (focus, handle) = (this.focus.clone(), this.handle);
                             cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                             });
                         }
                         this.stage_saved = Some(StageSaved {
@@ -1477,7 +1477,7 @@ impl Footplate {
                             // more: esc is the window's.
                             let (focus, handle) = (this.focus.clone(), this.handle);
                             cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                             });
                         }
                         this.stage_saved = Some(StageSaved {
@@ -1527,7 +1527,7 @@ impl Footplate {
         })
         .detach();
         if !self.unlock_available() {
-            window.focus(&typeback.focus_handle(cx));
+            window.focus(&typeback.focus_handle(cx), cx);
         }
         self.stage_copy = Some(StageCopy {
             at,
@@ -1548,7 +1548,7 @@ impl Footplate {
             return;
         }
         if self.stage_copy.take().is_some() {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
         }
         cx.notify();
     }
@@ -2463,8 +2463,8 @@ impl Footplate {
                     true => field_box
                         .flex()
                         .flex_col()
-                        .flex_grow()
-                        .flex_shrink()
+                        .flex_grow(1.)
+                        .flex_shrink(1.)
                         .flex_basis(rems(3.))
                         .min_h(rems(3.))
                         .overflow_hidden(),

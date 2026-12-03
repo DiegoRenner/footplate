@@ -493,11 +493,11 @@ impl Footplate {
         }
         let focus = self.focus.clone();
         match window {
-            Some(window) => window.focus(&focus),
+            Some(window) => window.focus(&focus, cx),
             None => {
                 let handle = self.handle;
                 cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                    let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                 });
             }
         }

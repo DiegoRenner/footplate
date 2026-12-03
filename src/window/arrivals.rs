@@ -749,7 +749,7 @@ impl Footplate {
                     .gap_1()
                     .child(
                         div()
-                            .flex_shrink()
+                            .flex_shrink(1.)
                             .min_w_0()
                             .truncate()
                             .debug_selector({
@@ -2050,7 +2050,7 @@ impl Footplate {
             .track_focus(&self.waits_focus)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, _| window.focus(&this.waits_focus)),
+                cx.listener(|this, _, window, cx| window.focus(&this.waits_focus, cx)),
             )
             .on_click(
                 cx.listener(|this, _, window, cx| this.set_mode(Mode::Decisions, window, cx)),

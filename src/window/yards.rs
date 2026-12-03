@@ -99,7 +99,7 @@ impl Footplate {
                 }
                 _ => self.focus.clone(),
             };
-            return window.focus(&focus);
+            return window.focus(&focus, cx);
         }
         if self.env.yard.is_some() {
             return;
@@ -107,7 +107,7 @@ impl Footplate {
         let yards = &self.settings.yards;
         let open = yards.iter().position(|yard| yard.name == self.yard);
         self.switching = Some(open.unwrap_or(0));
-        window.focus(&self.focus.clone());
+        window.focus(&self.focus.clone(), cx);
     }
     /// A press outside the switcher's list shuts it by the path esc takes,
     /// so the focus lands where esc lands it, and is no press on what
@@ -151,7 +151,7 @@ impl Footplate {
         if self.pairing || self.env.yard.is_some() || self.settings.yard(name).is_none() {
             return;
         }
-        window.focus(&self.line.focus_handle(cx));
+        window.focus(&self.line.focus_handle(cx), cx);
         if name == self.yard && self.client.is_some() {
             return;
         }
@@ -670,7 +670,7 @@ impl Footplate {
         self.adding = Some(Adding::Again(name.unwrap_or_else(|| self.yard.clone())));
         self.yard_said = None;
         self.code.update(cx, |line, cx| line.set_text("", cx));
-        window.focus(&self.code.focus_handle(cx));
+        window.focus(&self.code.focus_handle(cx), cx);
         cx.notify();
     }
     /// Opens the member yard's pairing form for a QR the operator opened on
@@ -717,7 +717,7 @@ impl Footplate {
         self.email
             .update(cx, |line, cx| line.set_text(&account, cx));
         self.password.update(cx, |line, cx| line.set_text("", cx));
-        window.focus(&self.email.focus_handle(cx));
+        window.focus(&self.email.focus_handle(cx), cx);
         cx.notify();
     }
     /// Sends the code that is typed to the yard it is for, and opens that
@@ -1251,8 +1251,8 @@ impl Footplate {
                                 // while the sign-in's answer is still on
                                 // its way.
                                 cx.defer(move |cx| {
-                                    let _ = handle.update(cx, |_, window, _| {
-                                        window.focus(&focus)
+                                    let _ = handle.update(cx, |_, window, cx| {
+                                        window.focus(&focus, cx)
                                     });
                                 });
                             }
@@ -1833,8 +1833,8 @@ impl Footplate {
                                     .border_color(palette.line)
                                     .bg(palette.side)
                                     .debug_selector(|| "agents about".to_string())
-                                    .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                        window.focus(&focus);
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        window.focus(&focus, cx);
                                         window.prevent_default();
                                     })
                                     .child(self.agents_about.clone()),

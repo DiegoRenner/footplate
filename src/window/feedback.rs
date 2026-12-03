@@ -76,7 +76,7 @@ impl Footplate {
         .detach();
         cx.observe(&email, |_, _, cx| cx.notify()).detach();
         let back = window.focused(cx);
-        window.focus(&message.focus_handle(cx));
+        window.focus(&message.focus_handle(cx), cx);
         self.feedback = Some(Feedback {
             message,
             email,
@@ -94,8 +94,8 @@ impl Footplate {
     pub(crate) fn shut_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(form) = self.feedback.take() {
             match form.back {
-                Some(back) => window.focus(&back),
-                None => window.focus(&self.focus.clone()),
+                Some(back) => window.focus(&back, cx),
+                None => window.focus(&self.focus.clone(), cx),
             }
         }
         cx.notify();
@@ -111,7 +111,7 @@ impl Footplate {
             true => form.email.focus_handle(cx),
             false => form.message.focus_handle(cx),
         };
-        window.focus(&to);
+        window.focus(&to, cx);
     }
 
     /// Sends what is typed: off the window's thread, and once at a time. A
@@ -166,7 +166,7 @@ impl Footplate {
                         // any more: esc is the window's.
                         let (focus, handle) = (this.focus.clone(), this.handle);
                         cx.defer(move |cx| {
-                            let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                         });
                     }
                     Err(why) => form.said = Some(feedback::not_sent(&why)),
@@ -368,8 +368,8 @@ fn feedback_field(
                 .border_color(palette.line)
                 .bg(palette.ground)
                 .when(tall, |el| el.min_h(rems(6.)))
-                .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                    window.focus(&focus);
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.focus(&focus, cx);
                     window.prevent_default();
                 })
                 .child(line.clone()),

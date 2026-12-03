@@ -824,7 +824,7 @@ impl FirstRun {
         self.harness = harness;
         self.step = Step::Yard;
         self.said = None;
-        window.focus(&self.operator.focus_handle(cx));
+        window.focus(&self.operator.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -997,7 +997,7 @@ impl FirstRun {
                     // Afterwards: the window is not to be had from here.
                     let (handle, focus) = (self.handle, self.code.focus_handle(cx));
                     cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                        let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                     });
                 }
                 self.need = Some(need);
@@ -1409,8 +1409,8 @@ impl FirstRun {
                     .border_color(palette.line)
                     .bg(palette.side)
                     .debug_selector(move || format!("setup {name}"))
-                    .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                        window.focus(&focus);
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&focus, cx);
                         window.prevent_default();
                     })
                     .child(line.clone()),

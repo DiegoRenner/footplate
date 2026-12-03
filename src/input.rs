@@ -12,15 +12,16 @@
 //! nothing out.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, CursorStyle,
-    Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, Image, InspectorElementId, IntoElement, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render,
-    ScrollWheelEvent, ShapedLine, SharedString, Style, TextAlign, TextRun, TextStyle,
-    UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px,
-    relative, size,
+    Action, App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context,
+    CursorStyle, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, Image, InspectorElementId, IntoElement, KeyBinding,
+    KeyBindingContextPredicate, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
+    TextAlign, TextRun, TextStyle, TruncateFrom, UTF16Selection, UnderlineStyle, Window,
+    WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -55,6 +56,17 @@ actions!(
 const CONTEXT: &str = "Line";
 
 /// The keys of the line. `secondary` is cmd on macOS and ctrl elsewhere.
+/// A binding whose keys may say `secondary`, which gpui resolves to this
+/// system's (cmd on macOS, ctrl elsewhere) only in `KeyBinding::load`, from
+/// the app's platform: `KeyBinding::new` refuses it.
+pub fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &App) -> KeyBinding {
+    let context = context.map(|context| {
+        Rc::new(KeyBindingContextPredicate::parse(context).expect("a context footplate names"))
+    });
+    KeyBinding::load(keys, Box::new(action), context, false, None, cx)
+        .expect("keys footplate names")
+}
+
 pub fn bind_keys(cx: &mut App) {
     let on = Some(CONTEXT);
     cx.bind_keys([
@@ -68,10 +80,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", Down, on),
         KeyBinding::new("shift-up", SelectUp, on),
         KeyBinding::new("shift-down", SelectDown, on),
-        KeyBinding::new("secondary-a", SelectAll, on),
-        KeyBinding::new("secondary-v", Paste, on),
-        KeyBinding::new("secondary-c", Copy, on),
-        KeyBinding::new("secondary-x", Cut, on),
+        key("secondary-a", SelectAll, on, cx),
+        key("secondary-v", Paste, on, cx),
+        key("secondary-c", Copy, on, cx),
+        key("secondary-x", Cut, on, cx),
         KeyBinding::new("home", Home, on),
         KeyBinding::new("end", End, on),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, on),
@@ -224,7 +236,10 @@ impl Line {
     /// What the line last drew of its text, and what it says while empty.
     #[cfg(test)]
     pub fn drawn(&self) -> (String, String) {
-        let lines = self.last_layout.iter().flat_map(|layout| &layout.lines);
+        let lines = self
+            .last_layout
+            .iter()
+            .flat_map(|layout| layout.lines.iter());
         let lines: Vec<&str> = lines.map(|line| line.text.as_ref()).collect();
         (lines.join("\n"), self.placeholder.to_string())
     }
@@ -393,12 +408,7 @@ impl Line {
 
     /// The wheel moves a text that is higher than its box. One that is not
     /// leaves the wheel to what is around it.
-    fn on_scroll_wheel(
-        &mut self,
-        event: &ScrollWheelEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_scroll_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (Some(bounds), Some(layout)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
         else {
             return;
@@ -430,7 +440,7 @@ impl Line {
             self.replace_text_in_range(None, &text, window, cx);
         } else if let Some(image) = item.into_entries().find_map(|entry| match entry {
             ClipboardEntry::Image(image) => Some(image),
-            ClipboardEntry::String(_) => None,
+            ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
         }) {
             cx.emit(Pasted(image));
         }
@@ -610,9 +620,11 @@ struct Row {
 }
 
 /// The text shaped for a width: its lines, each cut into rows.
+/// The lines are shared, since gpui's `WrappedLine` is not `Clone` and
+/// paint keeps the layout it drew on the line.
 #[derive(Clone)]
 struct Layout {
-    lines: Vec<WrappedLine>,
+    lines: Rc<Vec<WrappedLine>>,
     rows: Vec<Row>,
     line_height: Pixels,
     /// Of a masked text, where each character starts in the text, and the
@@ -672,7 +684,7 @@ impl Layout {
             line_start += line.text.len() + 1;
         }
         let mut layout = Layout {
-            lines,
+            lines: Rc::new(lines),
             rows,
             line_height,
             marks,
@@ -1017,10 +1029,16 @@ fn fitted_placeholder(
     if width <= room {
         return (placeholder.clone(), run(placeholder.len()));
     }
-    let mut runs = vec![run(placeholder.len())];
-    let words = system
+    let runs = [run(placeholder.len())];
+    let (words, _) = system
         .line_wrapper(look.style.font(), look.font_size)
-        .truncate_line(placeholder.clone(), room, ELLIPSIS, &mut runs);
+        .truncate_line(
+            placeholder.clone(),
+            room,
+            ELLIPSIS,
+            &runs,
+            TruncateFrom::End,
+        );
     let len = words.len();
     (words, run(len))
 }
@@ -1039,14 +1057,6 @@ struct PrepaintState {
     cursor: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
     scroll: Pixels,
-}
-
-impl IntoElement for LineElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for LineElement {
@@ -1201,10 +1211,10 @@ impl Element for LineElement {
             }
             // A line that cannot be drawn is left out, and the window stays.
             if let Some(placeholder) = prepaint.placeholder.take() {
-                let _ = placeholder.paint(origin, line_height, window, cx);
+                let _ = placeholder.paint(origin, line_height, TextAlign::Left, None, window, cx);
             }
             let mut rows = 0;
-            for line in &layout.lines {
+            for line in layout.lines.iter() {
                 let at = point(origin.x, origin.y + line_height * rows as f32);
                 let _ = line.paint(at, line_height, TextAlign::Left, None, window, cx);
                 rows += line.wrap_boundaries().len() + 1;
@@ -1236,7 +1246,7 @@ impl Render for Line {
             // it. Where its parent has no such height (a block, or a column
             // as high as its rows) there is none to grow into, and it is as
             // high as its text, up to a third of the window.
-            .when(self.breaks, |el| el.flex_grow().min_h_0())
+            .when(self.breaks, |el| el.flex_grow(1.).min_h_0())
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
@@ -1263,7 +1273,7 @@ impl Render for Line {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .on_scroll(cx.listener(Self::on_scroll_wheel))
             .child(LineElement { input: cx.entity() })
     }
 }
@@ -1282,16 +1292,30 @@ mod tests {
     use std::rc::Rc;
 
     /// The line alone in a window 200 wide and 300 high, with the focus.
+    /// It stands in a root of its own, as it does in the window: gpui
+    /// stretches the window's root to the window, which would make the
+    /// line as high as the window.
     fn opened(cx: &mut TestAppContext) -> (Entity<Line>, &mut VisualTestContext) {
         cx.update(bind_keys);
-        let (line, cx) = cx.add_window_view(|window, cx| {
-            let line = Line::new(cx);
-            window.focus(&line.focus_handle);
-            line
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let line = cx.new(Line::new);
+            let focus = line.read(cx).focus_handle.clone();
+            window.focus(&focus, cx);
+            Alone(line)
         });
         cx.simulate_resize(size(px(200.), px(300.)));
         drawn(cx);
-        (line, cx)
+        (root.read_with(cx, |root, _| root.0.clone()), cx)
+    }
+
+    /// The root [`opened`] stands a line in: a block, so that the line is
+    /// as high as its rows.
+    struct Alone(Entity<Line>);
+
+    impl Render for Alone {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
     }
 
     fn drawn(cx: &mut VisualTestContext) {
@@ -1355,7 +1379,8 @@ mod tests {
                 true => Line::editor(cx),
                 false => Line::new(cx),
             });
-            window.focus(&line.read(cx).focus_handle);
+            let focus = line.read(cx).focus_handle.clone();
+            window.focus(&focus, cx);
             Boxed(line)
         });
         cx.simulate_resize(size(px(200.), px(300.)));
@@ -1475,13 +1500,13 @@ mod tests {
         // The wheel moves the text away from the cursor and stays within
         // it; a key brings the cursor's row back.
         let at = line.read_with(cx, |line, _| line.last_bounds.unwrap().center());
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-row))),
             ..Default::default()
         });
         assert_eq!(shown(&line, cx).3, row);
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10000.))),
             ..Default::default()
@@ -1673,7 +1698,7 @@ mod tests {
         cx.update(bind_keys);
         let (line, cx) = cx.add_window_view(|window, cx| {
             let line = Line::masked(cx);
-            window.focus(&line.focus_handle);
+            window.focus(&line.focus_handle, cx);
             line
         });
         cx.simulate_resize(size(px(200.), px(300.)));
@@ -1686,7 +1711,7 @@ mod tests {
         cx.update(bind_keys);
         let (line, cx) = cx.add_window_view(|window, cx| {
             let line = Line::editor(cx);
-            window.focus(&line.focus_handle);
+            window.focus(&line.focus_handle, cx);
             line
         });
         cx.simulate_resize(size(px(200.), px(300.)));

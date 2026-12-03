@@ -206,7 +206,7 @@ impl Footplate {
         // outlives the card, and how far the last one was read sideways
         // is not for this one. A refresh leaves the reader where they are.
         self.screen_scroll.set_offset(gpui::Point::default());
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.read_screen(cx);
         cx.notify();
     }
@@ -282,8 +282,8 @@ impl Footplate {
     pub(crate) fn shut_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.screen_open.take() {
             match open.back {
-                Some(back) => window.focus(&back),
-                None => window.focus(&self.focus.clone()),
+                Some(back) => window.focus(&back, cx),
+                None => window.focus(&self.focus.clone(), cx),
             }
         }
         cx.notify();

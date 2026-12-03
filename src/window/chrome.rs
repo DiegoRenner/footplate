@@ -2216,7 +2216,7 @@ impl Footplate {
             // that came through it is still on its way.
             cx.defer(move |cx| {
                 // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
         }
         self.turned(before_row, cx);
@@ -2267,7 +2267,7 @@ impl Footplate {
         }
         let offset = self.conversation.offset();
         let max = self.conversation.max_offset();
-        offset.y + max.height <= px(1.)
+        offset.y + max.y <= px(1.)
     }
 
     /// How far the view of the open conversation stands above its newest,
@@ -2276,7 +2276,7 @@ impl Footplate {
     /// view moved over above it is measured a view and more ahead, so the
     /// distance is exact over the ground a view has covered.
     pub(crate) fn mail_above_newest(&self) -> Pixels {
-        (self.mail.max_offset_for_scrollbar().height + self.mail.scroll_px_offset_for_scrollbar().y)
+        (self.mail.max_offset_for_scrollbar().y + self.mail.scroll_px_offset_for_scrollbar().y)
             .max(px(0.))
     }
 
@@ -2495,7 +2495,7 @@ impl Footplate {
             std::env::var("FOOTPLATE_SHOT").as_deref(),
             Ok("yardmaster") | Ok("arrivals") | Ok("arrival") | Ok("decisions-more")
         ) {
-            let max = self.rows.max_offset().height;
+            let max = self.rows.max_offset().y;
             if max > px(0.) && self.rows.offset().y == px(0.) {
                 let mut at = self.rows.offset();
                 at.y = px(0.) - max;
@@ -2510,7 +2510,7 @@ impl Footplate {
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("column-top")
             && self.at_bottom()
-            && self.mail.max_offset_for_scrollbar().height > px(0.)
+            && self.mail.max_offset_for_scrollbar().y > px(0.)
             && let Some(row) = self
                 .mail_seen
                 .borrow()
@@ -2565,7 +2565,7 @@ impl Footplate {
             // is where it stands all the same.
             Selected::Conversation(_) | Selected::Yard if self.bottom_pending => px(0.),
             Selected::Conversation(_) => self.mail_above_newest(),
-            Selected::Yard => self.conversation.max_offset().height + self.conversation.offset().y,
+            Selected::Yard => self.conversation.max_offset().y + self.conversation.offset().y,
             // The board, the lines, the flows, No line, the grants,
             // the teammates, the pairing and the bead read from the top,
             // as a card does.
@@ -2673,7 +2673,7 @@ impl Footplate {
             }
             Selected::Yard => {
                 let mut at = self.conversation.offset();
-                at.y = (off - self.conversation.max_offset().height).min(px(0.));
+                at.y = (off - self.conversation.max_offset().y).min(px(0.));
                 self.conversation.set_offset(at);
             }
             // Where the card is shorter now, the layout stops at its end.
@@ -2736,7 +2736,7 @@ impl Footplate {
     pub(crate) fn to_newest(shown: &ScrollHandle) {
         let max = shown.max_offset();
         let mut at = shown.offset();
-        at.y = px(0.) - max.height;
+        at.y = px(0.) - max.y;
         shown.set_offset(at);
     }
 
@@ -2751,7 +2751,7 @@ impl Footplate {
         self.new_below = 0;
         // The reader chose a place since the yard was opened.
         self.returning = None;
-        window.focus(&self.line.focus_handle(cx));
+        window.focus(&self.line.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -2822,7 +2822,7 @@ impl Footplate {
         } else {
             at.y += step;
         }
-        at.y = at.y.clamp(px(0.) - max.height, px(0.));
+        at.y = at.y.clamp(px(0.) - max.y, px(0.));
         shown.set_offset(at);
         // The reader chose a place since the yard was opened.
         self.returning = None;
@@ -4449,7 +4449,7 @@ impl Footplate {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     /// Opens what an ask or bead id in mail names: an open ask's card in
@@ -4537,7 +4537,7 @@ impl Footplate {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     /// Steps the rail to the mode `by` on from the open one, around the
@@ -4588,7 +4588,7 @@ impl Footplate {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     /// One key marks one notice read, on the open yard row; on a card `x`
@@ -4708,29 +4708,29 @@ impl Footplate {
             if answers {
                 self.down = None;
                 self.refresh_switch(cx);
-                window.focus(&self.line.focus_handle(cx));
+                window.focus(&self.line.focus_handle(cx), cx);
             } else {
-                window.focus(&self.focus.clone());
+                window.focus(&self.focus.clone(), cx);
             }
             cx.notify();
             return;
         }
         if self.declining.take().is_some() {
             self.shown(cx);
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             cx.notify();
             return;
         }
         // Esc in the history's filter leaves it, and what is typed stays.
         if self.filter.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         // Esc in the editor of a stage file or a prompt leaves its field, and
         // what is typed stays: Cancel is what drops it. So it does in the
         // name its review takes back and in Build's command field.
         if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         // Esc shuts Build's view of the cards a Save laid out: it holds no
@@ -4765,17 +4765,17 @@ impl Footplate {
         if self.secret.focus_handle(cx).is_focused(window) {
             self.forget_secret(cx);
             self.shown(cx);
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         // Esc in a weighty card's number field leaves it, and what is
         // typed stays: the number is no secret.
         if self.typeback.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         if self.line.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         // The window holds the keys: first the pick, then the words.
@@ -4868,7 +4868,7 @@ impl Footplate {
             Some(_) if !self.settings_open => self.line.focus_handle(cx),
             _ => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -5335,7 +5335,7 @@ impl Footplate {
             // The line has the keys, as when a yard is switched to.
             let (handle, focus) = (this.handle, this.line.focus_handle(cx));
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
             if let Ended::Talking { yardmaster } = ended {
                 this.wanted_row = Some(Selected::Conversation(yardmaster.clone()));
@@ -5344,7 +5344,7 @@ impl Footplate {
             cx.notify();
         })
         .detach();
-        window.focus(&first_run.focus_handle(cx));
+        window.focus(&first_run.focus_handle(cx), cx);
         self.first_run = Some(first_run);
         cx.notify();
     }
@@ -5560,7 +5560,7 @@ impl Footplate {
             self.socket
                 .update(cx, |line, cx| line.set_text(&socket, cx));
         }
-        window.focus(&self.yard_name.focus_handle(cx));
+        window.focus(&self.yard_name.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -5781,7 +5781,7 @@ impl Footplate {
         self.yard_said = None;
         self.yard_name
             .update(cx, |line, cx| line.set_text(name, cx));
-        window.focus(&self.yard_name.focus_handle(cx));
+        window.focus(&self.yard_name.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -5902,7 +5902,7 @@ impl Footplate {
         // Afterwards: the window is not to be had while a key or click
         // that came through it is still on its way.
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
         });
         cx.notify();
     }
@@ -6494,8 +6494,8 @@ impl Footplate {
                             .border_color(palette.line)
                             .bg(palette.side)
                             .debug_selector(|| "view address".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                window.focus(&focus);
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.focus(&focus, cx);
                                 window.prevent_default();
                             })
                             .child(self.view.clone()),
@@ -6598,8 +6598,8 @@ impl Footplate {
                         .border_color(palette.line)
                         .bg(palette.side)
                         .debug_selector(|| "run address".to_string())
-                        .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                            window.focus(&focus);
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.focus(&focus, cx);
                             window.prevent_default();
                         })
                         .child(self.run.clone()),
@@ -6711,8 +6711,8 @@ impl Footplate {
                             .border_color(palette.line)
                             .bg(palette.side)
                             .debug_selector(|| "voice key".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                window.focus(&focus);
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.focus(&focus, cx);
                                 window.prevent_default();
                             })
                             .child(self.voice_key.clone()),

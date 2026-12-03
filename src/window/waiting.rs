@@ -395,7 +395,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         if self.line.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         let mut cleared = false;

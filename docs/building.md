@@ -6,11 +6,18 @@ manual; the [README](../README.md) is the front door.
 
 ## Building
 
-Rust, stable (`rustup default stable`), and what gpui needs of the system:
+Rust 1.100.1, which `rust-toolchain.toml` at the root names, with rustfmt
+and clippy: rustup installs it on the first cargo command in the checkout.
+gpui-pre 0.3.15 calls `str::trim_prefix`, which Rust 1.99 does not have. And
+what gpui needs of the system:
 
 - macOS: the Xcode command line tools. The Metal toolchain, a separate
-  download since Xcode 26, is not needed: gpui is built with its
-  `runtime_shaders` feature, which compiles the shaders when the window opens.
+  download since Xcode 26, is not needed: gpui-pre's platform crate,
+  `gpui-pre-platform`, is built with its `runtime_shaders` feature, which
+  compiles the shaders when the window opens. Without it the crate's build
+  script compiles them with Xcode's `metal`, which the yard's Mac does not
+  have (`xcrun -sdk macosx metal` says the Metal toolchain is missing, 3 Dec
+  2026).
 - Linux: the development packages gpui builds against, which are those Zed
   lists for building from source: X11 and Wayland, xkbcommon, fontconfig and
   a Vulkan loader, and ALSA's, for a voice session's microphone and speaker
@@ -33,7 +40,8 @@ Rust, stable (`rustup default stable`), and what gpui needs of the system:
   `windows-latest` runner when a release asks, or by hand, and build the
   release's zip there (below); the gate runs on a Mac and tries no Windows.
 
-gpui is the release on crates.io, pinned exactly in `Cargo.toml`, and
+gpui is gpui-pre 0.3.15, a weekly snapshot of Zed's gpui on crates.io, named
+`gpui` in `Cargo.toml` and pinned exactly there, as gpui-kit 0.12.0 pins it;
 `Cargo.lock` is committed: the gate builds with `--locked`. `Cargo.toml`
 holds libc below 0.2.190, which footplate does not use itself: with that
 release a crate in gpui's tree no longer builds on Linux, and the gate, on

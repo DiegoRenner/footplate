@@ -1650,14 +1650,6 @@ struct CellLaid {
     align: TextAlign,
 }
 
-impl IntoElement for Text {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Text {
     /// The blocks where they are drawn: what the mouse goes by.
     fn drawn(&self, laid: &[Laid], rem: Pixels) -> Drawn {
@@ -1740,8 +1732,8 @@ impl Element for Text {
                 let natural: Vec<f32> = (0..align.len())
                     .map(|col| {
                         let mut widest = 0f32;
-                        for row in 0..shown.cells.len() {
-                            let display = &shown.cells[row][col].display;
+                        for (row, cells) in shown.cells.iter().enumerate() {
+                            let display = &cells[col].display;
                             if display.is_empty() {
                                 continue;
                             }
@@ -2014,7 +2006,14 @@ impl Element for Text {
                                 let left = text.left() - (rem * CODE_LEFT + mark.width) / 2.;
                                 for row in rows {
                                     let at = point(left, row.y);
-                                    let _ = mark.paint(at, layout.line_height(), window, cx);
+                                    let _ = mark.paint(
+                                        at,
+                                        layout.line_height(),
+                                        TextAlign::Left,
+                                        None,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             }
                         }
@@ -2029,7 +2028,14 @@ impl Element for Text {
                             );
                             let at =
                                 point(text.left() - rem * MARKER_GAP - marker.width, text.top());
-                            let _ = marker.paint(at, layout.line_height(), window, cx);
+                            let _ = marker.paint(
+                                at,
+                                layout.line_height(),
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
                         }
                         Kind::Quote => {
                             let bar = Bounds::new(
@@ -2091,7 +2097,7 @@ impl Element for Text {
                 chip.left() + (chip.size.width - shaped.width) / 2.,
                 chip.top() + (chip.size.height - height) / 2.,
             );
-            let _ = shaped.paint(at, height, window, cx);
+            let _ = shaped.paint(at, height, TextAlign::Left, None, window, cx);
         }
 
         // The link or reference under the pointer, where the text is

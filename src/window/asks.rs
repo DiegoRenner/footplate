@@ -217,9 +217,9 @@ impl Footplate {
             // that came through it is still on its way.
             cx.defer(move |cx| {
                 // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, _| {
+                let _ = handle.update(cx, |_, window, cx| {
                     if line.is_focused(window) {
-                        window.focus(&focus);
+                        window.focus(&focus, cx);
                     }
                 });
             });
@@ -241,9 +241,9 @@ impl Footplate {
             // Afterwards, as above.
             cx.defer(move |cx| {
                 // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, _| {
+                let _ = handle.update(cx, |_, window, cx| {
                     if typeback.is_focused(window) {
-                        window.focus(&focus);
+                        window.focus(&focus, cx);
                     }
                 });
             });
@@ -2543,7 +2543,7 @@ impl Footplate {
         }
         self.declining = Some((bead, ask));
         self.shown(cx);
-        window.focus(&self.line.focus_handle(cx));
+        window.focus(&self.line.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -2621,7 +2621,7 @@ impl Footplate {
         if let Some(bead) = self.waiting_card() {
             if self.waiting_moves() > 0 {
                 self.decide_note = Some(bead);
-                window.focus(&self.line.focus_handle(cx));
+                window.focus(&self.line.focus_handle(cx), cx);
                 cx.notify();
             }
             return;
@@ -2644,7 +2644,7 @@ impl Footplate {
             && matches!(self.card_approval(&bead, ask), Approval::TypeBack)
             && !self.typeback_ok(ask, cx)
         {
-            window.focus(&self.typeback.focus_handle(cx));
+            window.focus(&self.typeback.focus_handle(cx), cx);
             return;
         }
         // A run ask's card has a line only for the words of a decline.
@@ -2663,7 +2663,7 @@ impl Footplate {
             true => &self.secret,
             false => &self.line,
         };
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
     }
 
     /// `/` types in the history's filter: the folded history stands open
@@ -2686,7 +2686,7 @@ impl Footplate {
             false => m.toggle_decided(),
             true => Vec::new(),
         });
-        window.focus(&self.filter.focus_handle(cx));
+        window.focus(&self.filter.focus_handle(cx), cx);
     }
 
     /// Makes the ask the bead's current one: the keys act on it. What is
@@ -3704,7 +3704,7 @@ impl Footplate {
                 .child(
                     div()
                         .debug_selector(|| format!("asked {bead_id} {ask_seq}"))
-                        .flex_grow()
+                        .flex_grow(1.)
                         .child(ask.asker.clone()),
                 )
                 .child(
@@ -6896,8 +6896,8 @@ impl Footplate {
                             .bg(palette.side)
                             .id("pairing name")
                             .debug_selector(|| "pairing name".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                window.focus(&focus);
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.focus(&focus, cx);
                                 window.prevent_default();
                             })
                             .child(self.device_name.clone()),
@@ -6989,8 +6989,8 @@ pub(crate) fn yard_field(
                 .border_color(palette.line)
                 .bg(palette.side)
                 .debug_selector(move || format!("yard {name}"))
-                .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                    window.focus(&focus);
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.focus(&focus, cx);
                     window.prevent_default();
                 })
                 .child(line.clone()),

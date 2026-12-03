@@ -73,8 +73,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext, Application, Bounds, Focusable, KeyBinding, Menu, MenuItem, WindowBounds,
-    WindowOptions, actions, px, size,
+    App, AppContext, Bounds, Focusable, Menu, MenuItem, WindowBounds, WindowOptions, actions, px,
+    size,
 };
 
 use crate::window::Footplate;
@@ -140,7 +140,7 @@ fn main() {
     let (env, _shot) = shot::start_if_asked(env);
     let name = session::login_name();
 
-    let application = Application::new();
+    let application = gpui_platform::application();
     // The system unhides a hidden footplate by itself on a click in the
     // dock and on cmd+tab. Started again while it is hidden, it is only
     // told so, here, and shows its window itself. The window is opened
@@ -160,7 +160,7 @@ fn main() {
         dock_icon();
         input::bind_keys(cx);
         window::bind_keys(cx);
-        cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
+        cx.bind_keys([input::key("secondary-q", Quit, None, cx)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![Menu {
             name: NAME.into(),
@@ -171,11 +171,12 @@ fn main() {
                 MenuItem::separator(),
                 MenuItem::action("Quit footplate", Quit),
             ],
+            disabled: false,
         }]);
         // The one window is the application: once it has closed, footplate
         // quits. Where closing hides instead (the window asks its view,
         // Footplate::closing_hides), it never closes, and only Quit quits.
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -203,7 +204,7 @@ fn main() {
         };
         let opened = cx.open_window(options, |window, cx| {
             let view = cx.new(|cx| Footplate::opened(env, name, settings::file(), window, cx));
-            window.focus(&view.read(cx).line().focus_handle(cx));
+            window.focus(&view.read(cx).line().focus_handle(cx), cx);
             view
         });
         match opened {
@@ -332,6 +333,24 @@ mod tests {
 
     fn args(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
+    }
+
+    /// The window's tests run on gpui's test platform, which draws text
+    /// whatever the platform crate's features are, and a Mac platform is
+    /// made on the main thread alone, which a test is not on: so the two
+    /// features the Mac's window needs are held here. Without font-kit
+    /// gpui-pre draws no text on a Mac, and without runtime_shaders its build
+    /// needs Xcode's Metal toolchain.
+    #[test]
+    fn the_platform_keeps_the_mac_s_text_and_shaders() {
+        let manifest = include_str!("../Cargo.toml");
+        let line = manifest
+            .lines()
+            .find(|line| line.starts_with("gpui-pre-platform ="))
+            .expect("Cargo.toml names gpui-pre-platform");
+        for feature in ["\"font-kit\"", "\"runtime_shaders\""] {
+            assert!(line.contains(feature), "{feature} is off: {line}");
+        }
     }
 
     #[test]

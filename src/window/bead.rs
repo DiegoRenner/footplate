@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Image, ImageFormat, MouseButton,
+    Anchor, AnyElement, App, Context, Div, Focusable, FontWeight, Image, ImageFormat, MouseButton,
     MouseDownEvent, ObjectFit, Pixels, Point, ScrollHandle, SharedString, WeakEntity, Window,
     anchored, deferred, div, img, list, prelude::*, px, rems, rgba, white,
 };
@@ -1161,7 +1161,7 @@ impl Footplate {
             said: String::new(),
             back,
         });
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -1171,8 +1171,8 @@ impl Footplate {
     pub(crate) fn shut_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.image_open.take() {
             match open.back {
-                Some(back) => window.focus(&back),
-                None => window.focus(&self.focus.clone()),
+                Some(back) => window.focus(&back, cx),
+                None => window.focus(&self.focus.clone(), cx),
             }
         }
         cx.notify();
@@ -1398,7 +1398,7 @@ impl Footplate {
         deferred(
             anchored()
                 .position(menu.at)
-                .anchor(Corner::TopLeft)
+                .anchor(Anchor::TopLeft)
                 .snap_to_window_with_margin(px(8.))
                 .child(
                     div()
@@ -1419,6 +1419,7 @@ impl Footplate {
                             offset: gpui::point(px(0.), px(6.)),
                             blur_radius: px(20.),
                             spread_radius: px(0.),
+                            inset: false,
                         }])
                         .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                             this.shut_picture_menu(cx);
@@ -2343,6 +2344,7 @@ impl Footplate {
                     offset: gpui::point(px(0.), px(6.)),
                     blur_radius: px(20.),
                     spread_radius: px(0.),
+                    inset: false,
                 }])
                 .occlude()
                 .debug_selector(|| format!("react row {seq}")),
@@ -2766,8 +2768,8 @@ impl Footplate {
                             // A press anywhere in the frame is for the line. The
                             // window itself takes the focus of a press no one
                             // claimed, so this one is claimed.
-                            .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                window.focus(&focus);
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.focus(&focus, cx);
                                 window.prevent_default();
                             })
                             .children(attached)

@@ -16,13 +16,14 @@ Before changing what the window shows, and when reviewing such a change, read `.
 ## Layout
 
 Top level: `src/` the program, `build.rs` (the Windows stack size, nothing
-else), `scripts/` release, screenshot, hand-out/back and shell-test helpers,
-`assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/` the manual
-and `docs/design/` decision notes, `.yardr/` the yard's gate, `.github/` the
-Windows jobs (build and test, which the gate does not try, and the release's
-Windows zip) and the Linux job (build and test, which the gate does not try
-either), `spikes/` throwaway programs that try a provider or a dependency
-before the product takes it, each its own cargo package and its own workspace,
+else), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
+`scripts/` release, screenshot, hand-out/back and shell-test helpers,
+`assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
+the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate, and
+`.github/` the Windows jobs (build and test, which the gate does not try, and
+the release's Windows zip) and the Linux job (build and test, which the gate
+does not try either), `spikes/` throwaway programs that try a provider or a
+dependency before the product takes it, each its own cargo package and its own workspace,
 so that neither the gate nor a release sees it: `spikes/voice-harness/` is the
 GPT-Live voice session of `docs/design/2026-10-31-footplate-vqze-voice.md`, run
 by a person with a key (its `RUN.md` has the command); it is deleted when
