@@ -5244,10 +5244,50 @@ impl Model {
         }]
     }
 
-    /// The yard's answer to a step: the card it filed, or the one that
-    /// stands, is kept for the row's "in Decide" and wanted open in Decide,
-    /// and the open asks are read again where they do not hold it yet. A
-    /// refusal is said in the row in the yard's words.
+    /// Every group of `kind` stands paused (or none does) in the status
+    /// held, as an off (or an on) the yard did leaves them: the groups are
+    /// those the providers' read names for the kind.
+    fn stand_paused(&mut self, kind: &str, off: bool) {
+        let groups: Vec<String> = (self.providers.iter())
+            .flat_map(|providers| providers.kinds.iter())
+            .filter(|known| known.kind == kind)
+            .flat_map(|known| known.groups.iter().map(|group| group.name.clone()))
+            .collect();
+        let Some(status) = self.provider_status.as_mut() else {
+            return;
+        };
+        status.paused.retain(|paused| paused.kind != kind);
+        if off {
+            status
+                .paused
+                .extend(groups.into_iter().map(|group| api::PausedGroup {
+                    group,
+                    kind: kind.to_string(),
+                }));
+        }
+    }
+
+    /// Ask its limits again: the status read once more, where the window is
+    /// the operator's and the yard serves it. The status is what the yard's
+    /// store holds, so this asks the store and runs no agent.
+    pub fn ask_limits_again(&mut self) -> Vec<Effect> {
+        if !self.is_operator() || self.provider_status_unserved {
+            return Vec::new();
+        }
+        self.ask_provider_status()
+    }
+
+    /// The yard's answer to a step. Off, on and remove act at once and say
+    /// what was done: no card is kept and nothing opens in Decide. Off and
+    /// on paused or resumed every group of the kind, which the status held
+    /// is made to say at once, so that the band's switch stands as the yard
+    /// left it while the status is read again; remove signed the kind out,
+    /// which the providers say, so both are read again. Otherwise the card
+    /// it filed, or the one that stands, is kept for the row's "in Decide"
+    /// and wanted open in Decide, and the open asks are read again where
+    /// they do not hold it yet. A refusal is kept in the yard's words. Where
+    /// an immediate step's answer is lost, its status is read again instead:
+    /// the yard may have done it.
     pub fn provider_step_read(
         &mut self,
         kind: &str,
@@ -5258,6 +5298,13 @@ impl Model {
             self.provider_step_out = None;
         }
         match answered {
+            Ok(card) if !card.done.is_empty() => match step {
+                ProviderStep::Off | ProviderStep::On => {
+                    self.stand_paused(kind, step == ProviderStep::Off);
+                    self.status_changed()
+                }
+                _ => self.ask_providers(),
+            },
             Ok(card) => {
                 let card = StepCard {
                     kind: kind.to_string(),
@@ -5278,6 +5325,15 @@ impl Model {
                     false => vec![Effect::Asks(Width::Open)],
                 }
             }
+            Err(err) if answer_lost(&err) => match step {
+                ProviderStep::Off | ProviderStep::On => self.status_changed(),
+                ProviderStep::Remove => self.ask_providers(),
+                _ => {
+                    self.provider_step_refused
+                        .insert(kind.to_string(), err.to_string());
+                    Vec::new()
+                }
+            },
             Err(err) => {
                 self.provider_step_refused
                     .insert(kind.to_string(), err.to_string());
@@ -26572,6 +26628,48 @@ mod tests {
         assert_eq!(asked.len(), 1);
         m.provider_status_read(asked[0], status("new"));
         assert_eq!(paused(&m).as_deref(), Some("new"));
+    }
+
+    /// An immediate provider step whose answer was lost is reconciled from
+    /// the yard's current reads: an off/on step reads status, while removal
+    /// reads the provider list and status. Neither is called a refusal.
+    #[test]
+    fn a_lost_immediate_provider_step_reads_back_what_the_yard_did() {
+        let unanswered = || api::Error::Refused {
+            code: "no_answer".into(),
+            message: "the yard did not answer".into(),
+        };
+        let mut state = yard(&[]);
+        state.operator = "jo".into();
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        assert_eq!(
+            m.ask_providers(),
+            vec![
+                Effect::Providers { generation: 1 },
+                Effect::ProviderStatus { generation: 1 },
+            ]
+        );
+        m.provider_status_read(1, ProviderStatus::default());
+
+        assert_eq!(m.provider_step("claude", ProviderStep::Off).len(), 1);
+        assert_eq!(
+            m.provider_step_read("claude", ProviderStep::Off, Err(unanswered())),
+            vec![Effect::ProviderStatus { generation: 2 }]
+        );
+        assert_eq!(m.provider_step_out(), None);
+        assert_eq!(m.provider_step_refused("claude"), None);
+        m.provider_status_read(2, ProviderStatus::default());
+
+        assert_eq!(m.provider_step("claude", ProviderStep::Remove).len(), 1);
+        assert_eq!(
+            m.provider_step_read("claude", ProviderStep::Remove, Err(unanswered())),
+            vec![
+                Effect::Providers { generation: 2 },
+                Effect::ProviderStatus { generation: 3 },
+            ]
+        );
+        assert_eq!(m.provider_step_out(), None);
+        assert_eq!(m.provider_step_refused("claude"), None);
     }
 
     /// The groups and the routes are the operator's, asked wherever the

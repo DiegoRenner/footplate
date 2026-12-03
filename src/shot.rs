@@ -360,6 +360,9 @@ pub const STATES: &[&str] = &[
     "agents-fresh",
     "agents-unstaged",
     "agents-menu",
+    "agents-providers-menu",
+    "agents-providers-refused",
+    "agents-providers-remove",
     "reactions",
     "reactions-hover",
     "reactions-zoom",
@@ -761,6 +764,163 @@ fn provider_status_shot(state: &str) -> String {
     .to_string()
 }
 
+/// One provider of the held Providers frame: its word, its label, its
+/// harness's label, and its groups, each with whether it is paused.
+type HeldProvider = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, bool)],
+);
+
+/// The providers of yardr-design's held Providers frame (585f,
+/// `directions/6-held.png`), in its order: each one's word, its label, its
+/// harness's kind and label, and its groups with whether each is paused,
+/// so that a shot of the `agents-providers-` states compares with the
+/// frame band for band. Kimi and Muse have every group paused, and so are
+/// off; crew porter runs Codex, which is why the yard refuses to turn it off.
+const HELD_PROVIDERS: [HeldProvider; 6] = [
+    (
+        "claude",
+        "Claude",
+        "Claude Code",
+        &[
+            ("builders", false),
+            ("opus-builders", false),
+            ("security-heavy", false),
+            ("sonnet-reviewers", false),
+            ("review-security", false),
+            ("drafters", false),
+            ("critics", false),
+        ],
+    ),
+    (
+        "codex",
+        "Codex",
+        "Codex",
+        &[
+            ("reviewers", false),
+            ("codex-builders", true),
+            ("neon-reviewers", false),
+            ("codex-light", false),
+        ],
+    ),
+    (
+        "copilot",
+        "Copilot",
+        "Copilot",
+        &[("copilot-builders", false)],
+    ),
+    (
+        "agy",
+        "agy",
+        "agy",
+        &[
+            ("agy-opus-builders", false),
+            ("neon-builders", false),
+            ("agy-light", false),
+        ],
+    ),
+    (
+        "kimi",
+        "Kimi",
+        "Kimi",
+        &[("kimi-builders", true), ("kimi-security", true)],
+    ),
+    (
+        "muse",
+        "Muse",
+        "Muse Code",
+        &[
+            ("muse-builders", true),
+            ("muse-security", true),
+            ("muse-wonder", true),
+            ("muse-light", true),
+            ("muse-drafters", true),
+            ("muse-review", true),
+        ],
+    ),
+];
+
+/// What the yard answers `Providers` in the `agents-providers-` shots: the
+/// held frame's six providers, each its harness's alone, installed and
+/// signed in, with crew porter on Codex.
+fn held_providers_shot() -> String {
+    let kinds: Vec<Value> = HELD_PROVIDERS
+        .iter()
+        .map(|(kind, _, label, groups)| {
+            let groups: Vec<Value> = groups
+                .iter()
+                .map(|(name, _)| json!({"name": name, "model": "", "provider": kind, "routed": true}))
+                .collect();
+            let crew = match *kind {
+                "codex" => json!([{"name": "porter", "model": "", "provider": "codex"}]),
+                _ => json!([]),
+            };
+            json!({"kind": kind, "label": label, "provider": "", "in_use": true,
+                "installed": true, "fetch": true, "ways": [label, "API key"],
+                "signed_in": label, "groups": groups, "crew": crew, "models": [],
+                "models_unknown": ""})
+        })
+        .collect();
+    let providers: Vec<Value> = HELD_PROVIDERS
+        .iter()
+        .map(|(kind, name, ..)| json!({"name": kind, "label": name}))
+        .collect();
+    json!({"result": {"kinds": kinds, "providers": providers}}).to_string()
+}
+
+/// What the yard answers `ProviderStatus` in the same shots, as the frame
+/// has it: Claude's two weekly windows, the first over its pace; Codex's
+/// and Copilot's under theirs; no source that reads agy's or Muse's limits;
+/// Kimi read and telling of no window; and the frame's paused groups.
+fn held_status_shot() -> String {
+    let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
+    let window = |label: &str, model: &str, used: u32, target: f64, resets: i64| {
+        json!({"label": label, "model": model, "used_percent": used,
+            "target_percent": target, "resets_at": at(resets)})
+    };
+    let none = "no source of this yard says the limits of the kind (a source with a limits key whose kinds list it: yardr source --help)";
+    let paused: Vec<Value> = HELD_PROVIDERS
+        .iter()
+        .flat_map(|(kind, _, _, groups)| {
+            groups
+                .iter()
+                .filter(|(_, paused)| *paused)
+                .map(move |(name, _)| json!({"group": name, "kind": kind}))
+        })
+        .collect();
+    json!({"result": {
+        "limits": [
+            {"source": "aiquokka", "provider": "claude", "login": "ambient", "at": at(-4),
+             "plan": "Max 20x",
+             "windows": [window("Weekly", "", 57, 37.9, 60 * 52),
+                         window("Weekly", "Fable", 34, 37.9, 60 * 52)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "codex", "login": "ambient", "at": at(-2),
+             "plan": "Plus",
+             "windows": [window("5h", "", 4, 29.5, 140), window("Weekly", "", 9, 17.7, 60 * 60)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "copilot", "login": "ambient", "at": at(-31),
+             "plan": "Individual",
+             "windows": [window("Premium", "", 7, 15.1, 60 * 24 * 16),
+                         window("Chat", "", 0, 15.1, 60 * 24 * 16),
+                         window("Completions", "", 0, 15.1, 60 * 24 * 16)],
+             "unknown": ""},
+            {"source": "aiquokka", "provider": "kimi", "login": "ambient", "at": at(-60),
+             "plan": "", "windows": [], "unknown": ""}],
+        "kinds": [
+            {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
+            {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""},
+            {"kind": "copilot", "source": "aiquokka", "provider": "copilot", "unknown": ""},
+            {"kind": "agy", "source": "", "provider": "", "unknown": none},
+            {"kind": "kimi", "source": "aiquokka", "provider": "kimi", "unknown": ""},
+            {"kind": "muse", "source": "", "provider": "", "unknown": none}],
+        "paused": paused,
+        "signed_out": []}})
+    .to_string()
+}
+
 /// The agent groups of yardr-design's held frame of the Agent groups page
 /// (direction 3, `3-track-plan-groups.png`), in its order: each one's name,
 /// harness kind, model, prompt and whether it is paused, so that a shot of
@@ -1093,6 +1253,9 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-fresh"
             | "agents-unstaged"
             | "agents-menu"
+            | "agents-providers-menu"
+            | "agents-providers-refused"
+            | "agents-providers-remove"
     ) {
         let _ = POSTHOG.set(Posthog::start());
     }
@@ -2457,6 +2620,9 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-fresh"
         | "agents-unstaged"
         | "agents-menu"
+        | "agents-providers-menu"
+        | "agents-providers-refused"
+        | "agents-providers-remove"
         | "notice"
         | "screen"
         | "screen-hosted"
@@ -2554,6 +2720,9 @@ fn populate(yard: &Yard, state: &str) {
             } else if matches!(state, "agents-fresh" | "agents-unstaged" | "agents-menu") {
                 yard.answer("Providers", &providers_steps_shot(state));
                 yard.answer("ProviderStatus", &provider_status_steps_shot(state));
+            } else if state.starts_with("agents-providers-") {
+                yard.answer("Providers", &held_providers_shot());
+                yard.answer("ProviderStatus", &held_status_shot());
             } else if state.starts_with("agents-groups") {
                 yard.answer("Providers", &frame_providers_shot());
                 yard.answer("ProviderStatus", &frame_status_shot());
@@ -2564,7 +2733,11 @@ fn populate(yard: &Yard, state: &str) {
                 }
             }
             match state {
-                "agents-providers" | "agents-routing" => {
+                "agents-providers"
+                | "agents-routing"
+                | "agents-providers-menu"
+                | "agents-providers-refused"
+                | "agents-providers-remove" => {
                     yard.answer("Groups", &groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
@@ -6342,7 +6515,10 @@ mod tests {
                 | "agents-ledger"
                 | "agents-fresh"
                 | "agents-unstaged"
-                | "agents-menu" => {
+                | "agents-menu"
+                | "agents-providers-menu"
+                | "agents-providers-refused"
+                | "agents-providers-remove" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 6, "{state}");

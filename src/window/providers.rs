@@ -18,20 +18,25 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Corner, Div, FontWeight, MouseDownEvent, Rgba, SharedString, Stateful,
-    Window, anchored, deferred, div, prelude::*, px, relative, rems,
+    AnyElement, Context, Div, FontWeight, MouseDownEvent, Rgba, SharedString, Stateful, Window,
+    div, prelude::*, px, relative, rems,
 };
 
 use super::Footplate;
-use super::agents::{Tone, band_shell};
+use super::agents::{
+    AgentsEntry, DOTS, SWITCH_HIGH, SWITCH_WIDE, Tone, WHY_WIDE, band_shell, dots_button,
+    failed_edge, float_panel, group_scroll_item, hang, menu_row, menu_rule, routed,
+    routes_stage_any, switch_control, why_panel,
+};
 use super::metrics::ROW_LAMP;
 use super::rail::RailTip;
-use super::ui::{link_word, quiet_button, shorten, small_button};
+use super::ui::{link_word, shorten, small_button};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
 use crate::model::{self, FlowView, Model, Need, ProviderStep, StepCard};
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META, mix};
+use crate::select;
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
 
 /// What a group's or a crew member's model says where it names none: the
 /// harness's own default applies.
@@ -68,27 +73,13 @@ const NOT_IN_USE: &str = "Not in use";
 /// little, not a card's.
 const STEP_BUTTON: f32 = 26.;
 
-/// The "…" that opens a band's menu, in pixels: the design's control
-/// height, as wide as it is high, at the band's right end before its step.
-const MENU_BUTTON: f32 = 32.;
-
-/// The height of an item of a band's menu, in pixels: the design's target,
-/// as the picture menu's item has it.
-const MENU_ITEM: f32 = 32.;
-
-/// The least width of a band's open menu, in rems: `Remove sign-in`, or
-/// `Remove Codex sign-in` where the kind is named, at the label size.
-const MENU_WIDTH: f32 = 11.;
-
 /// A provider band's name block, in rems: the lamp, the name with its plan,
 /// and "as of" or the cause under them (the design's 200). Every band of the
 /// page has it, so that the windows begin in one place down the page. A
 /// pane with no room for it (`narrow`) lets it take what the line leaves.
 pub(crate) const WHO_WIDTH: f32 = 12.5;
 
-/// A usage window's bar, in rems (the design's 56), and the gap between two
-/// windows of a line, in pixels.
-pub(crate) const WINDOW_BAR_WIDTH: f32 = 3.5;
+/// The gap between two lamps of a band under "Not in use", in pixels.
 const WINDOW_GAP: f32 = 14.;
 
 /// How many chars of a window's label it shows before an ellipsis: enough
@@ -96,18 +87,10 @@ const WINDOW_GAP: f32 = 14.;
 /// apart; the whole is under the pointer with the reset.
 const WINDOW_LABEL_CHARS: usize = 16;
 
-/// The bar's height in pixels: a quiet measure, thinner than a line. The
-/// target's tick stands 3 pixels over it at each end.
-const WINDOW_BAR_HEIGHT: f32 = 5.;
-
-/// The words after a kind's chip (`5 groups`), in rems: the design's 56, so
-/// that the "…" and the step stand in one place down the page.
-const USES_WIDTH: f32 = 3.5;
-
-/// The least room of a band's right end, in rems: a chip with its uses, the
-/// "…" and a step. [`LEDGER_LEAST`](super::metrics::LEDGER_LEAST) adds it to
-/// the name block and a window.
-pub(crate) const END_LEAST: f32 = 16.;
+/// The least room of a band's right end, in rems: its groups' count, its ⋯
+/// and its switch with their gaps (the frame's 1fr at 1200, about 150).
+/// [`LEDGER_LEAST`](super::metrics::LEDGER_LEAST) adds it to the cells.
+pub(crate) const END_LEAST: f32 = 150. / 16.;
 
 /// The pane's head, in pixels: as high as the list column's head beside it.
 pub(crate) const PANE_HEAD: f32 = 44.;
@@ -385,20 +368,6 @@ pub(crate) fn next(kind: &str, step: ProviderStep, cards: &[StepCard]) -> Next {
     }
 }
 
-/// Whether the items of `kind`'s steps in the row of `block` name it. A step
-/// turns the whole kind off, wherever its groups burn, so a bare "Turn off"
-/// says which only where the row holds the kind alone and no other row holds
-/// it: a row of several kinds names each, and so does the row of a kind that
-/// stands in the rows of several providers, as opencode and pi do.
-pub(crate) fn names_kind(block: &Block<'_>, kind: &ProviderKind, blocks: &[Block<'_>]) -> bool {
-    block.kinds.len() > 1
-        || blocks
-            .iter()
-            .filter(|other| other.kinds.iter().any(|stands| stands.kind == kind.kind))
-            .count()
-            > 1
-}
-
 /// One crew member that runs a kind: a band of the Agent groups entry's Crew
 /// section.
 pub(crate) struct Use<'a> {
@@ -575,41 +544,6 @@ pub(crate) fn need_head<'a>(need: &Need<'a>, providers: &'a Providers) -> &'a st
         Need::UsedUp { provider, .. } => provider_label(providers, provider),
         Need::ModelsUnknown(kind) => label(kind),
     }
-}
-
-/// Whether a need is about `kind`, so that its chip in the row takes the
-/// accent: a lost sign-in or a kind that lists no models. A used-up window
-/// is the provider's, not a harness's.
-fn concerns(need: &Need, kind: &ProviderKind) -> bool {
-    match need {
-        Need::SignedOut { kind: out, .. } => *out == kind.kind,
-        Need::ModelsUnknown(silent) => silent.kind == kind.kind,
-        Need::UsedUp { .. } => false,
-    }
-}
-
-/// How many of a kind's groups and crew members burn the provider of
-/// `block`, as the chip's words beside it say: `6 groups, 3 crew`, `1 group`,
-/// `1 crew`, nothing where none does. A block of a provider word counts the
-/// uses that name it; one of a maker or of a harness alone counts the uses
-/// that name no word, which is why the kind stands there.
-pub(crate) fn uses_line(block: &Block<'_>, kind: &ProviderKind) -> String {
-    let burns = |used: &&ProviderUse| match block.key {
-        Key::Word(word) => used.provider == word,
-        Key::Maker(_) | Key::Kind(_) => used.provider.is_empty(),
-    };
-    let groups = kind.groups.iter().filter(burns).count();
-    let crew = kind.crew.iter().filter(burns).count();
-    let mut parts = Vec::new();
-    match groups {
-        0 => {}
-        1 => parts.push("1 group".to_string()),
-        n => parts.push(format!("{n} groups")),
-    }
-    if crew > 0 {
-        parts.push(format!("{crew} crew"));
-    }
-    parts.join(", ")
 }
 
 /// How the usage column names a login the yard read a provider under: the
@@ -880,14 +814,6 @@ pub(crate) fn quiet(selector: &'static str, words: String, palette: Palette) -> 
     meta_line(words, palette).debug_selector(move || selector.to_string())
 }
 
-/// The ground of a row that needs the person: the accent at a tenth over the
-/// card's raised ground, as Build's picked stage mixes the accent over the
-/// window's. The palette has no token for it, and a mix needs no value of
-/// its own in either look.
-pub(crate) fn tint(palette: Palette) -> Rgba {
-    mix(palette.accent, 0.10, palette.raised)
-}
-
 /// The edge of what is drawn in the accent's outline (the "need you" pill, a
 /// chip of a kind that needs the person): the accent short of its full
 /// strength over the raised ground, so that it is an edge and not a fill.
@@ -895,14 +821,13 @@ pub(crate) fn tint_edge(palette: Palette) -> Rgba {
     mix(palette.accent, 0.45, palette.raised)
 }
 
-/// A row's state lamp: green where nothing on the row needs the person, the
-/// accent where something does, and hollow where it is paused, the person's
-/// own doing.
+/// A row's state lamp: green where nothing on the row needs the person, red
+/// where something does or its last act failed, and hollow where it is
+/// paused or off, the person's own doing.
 pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
     let dot = div().flex_none().size(px(ROW_LAMP)).rounded_full();
     match state {
         Lamp::Ok => dot.bg(palette.ok),
-        Lamp::Needs => dot.bg(palette.accent),
         Lamp::Failed => dot.bg(palette.warn),
         Lamp::Paused | Lamp::Off => dot.border_1().border_color(palette.disabled),
         Lamp::Next => dot.border_1().border_color(palette.accent),
@@ -914,7 +839,6 @@ pub(crate) fn lamp(state: Lamp, palette: Palette) -> Div {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lamp {
     Ok,
-    Needs,
     /// The row's last act failed: red, as look.md has a failure at the row.
     Failed,
     Paused,
@@ -1004,190 +928,6 @@ pub(crate) fn window_tip(shown: &WindowRow) -> String {
     }
 }
 
-/// One usage window, as it stands inline in its band: its label, a bar of
-/// how far it is used with a tick where the yard would have it by now, and
-/// the percent; the reset is under the pointer ([`window_tip`]). The fill is
-/// quiet, in the ink past the target, and full in the accent while the
-/// window is used up; a window with no percent has an empty bar.
-fn window_line(shown: &WindowRow, selector: String, palette: Palette) -> Stateful<Div> {
-    let fill = match (shown.used_up, shown.over()) {
-        (true, _) => palette.accent,
-        (false, true) => palette.text,
-        (false, false) => palette.disabled,
-    };
-    let words = match shown.used_up {
-        true => palette.text_accent,
-        false if shown.over() => palette.text,
-        false => palette.faint,
-    };
-    let bar = {
-        let bar_selector = format!("{selector} bar");
-        let tick_selector = format!("{selector} tick");
-        div()
-            .debug_selector(move || bar_selector.clone())
-            .relative()
-            .flex_none()
-            .w(rems(WINDOW_BAR_WIDTH))
-            .h(px(WINDOW_BAR_HEIGHT))
-            .rounded_full()
-            .bg(palette.open)
-            .child(
-                div()
-                    .h_full()
-                    .rounded_full()
-                    .bg(fill)
-                    .w(relative(shown.filled())),
-            )
-            .children(shown.target.map(|target| {
-                div()
-                    .debug_selector(move || tick_selector.clone())
-                    .absolute()
-                    .top(px(-3.))
-                    .h(px(WINDOW_BAR_HEIGHT + 6.))
-                    .w(px(1.5))
-                    .left(relative(target as f32 / 100.))
-                    .bg(palette.text)
-            }))
-    };
-    let percent_selector = format!("{selector} percent");
-    let tip = window_tip(shown);
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .text_size(rems(TYPE_META))
-        .whitespace_nowrap()
-        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
-        .child(shorten(&shown.label, WINDOW_LABEL_CHARS))
-        .child(bar)
-        .child(
-            div()
-                .debug_selector(move || percent_selector.clone())
-                .flex_none()
-                .text_color(words)
-                .when(shown.used_up, |el| el.font_weight(FontWeight::MEDIUM))
-                .child(shown.amount()),
-        )
-}
-
-/// One provider's band, as the providers page has it: what it needs of the
-/// person, its answers from the yard's status, and the kinds that reach it.
-struct Ledger<'a> {
-    /// The band's name: the provider's maker, or a harness alone.
-    head: &'a str,
-    /// The block it is, where it is one; none for a need that no block
-    /// shows, which is a band of its own.
-    block: Option<&'a Block<'a>>,
-    needs: Vec<&'a Need<'a>>,
-    limits: Vec<&'a ProviderLimits>,
-    /// The kinds of the block that no source reads the limits of.
-    unread: Vec<&'a ProviderKind>,
-    /// What the band offers or says: a kind's "Sign in again", a kind no
-    /// stage uses, and what the yard said to a step.
-    extras: Vec<Extra>,
-    /// The steps its kinds can take now, at its right end.
-    steps: Steps,
-}
-
-/// A band's menu: the key the window keeps it open by, and its items.
-pub(crate) struct Menu {
-    key: String,
-    items: Vec<MenuItem>,
-}
-
-/// One item of a band's menu: a step of one kind, and the words it stands
-/// under.
-pub(crate) struct MenuItem {
-    kind: String,
-    words: String,
-    next: Next,
-}
-
-impl MenuItem {
-    /// The item for `next`, a step of `kind`, which names the kind where it
-    /// is `named`: a step turns the kind off, and a band holds several kinds
-    /// or a kind stands in the bands of several providers, so a bare "Turn
-    /// off" would not say which it turns off.
-    fn of(kind: &ProviderKind, next: Next, named: bool) -> MenuItem {
-        let words = match (named, next.step) {
-            (false, step) => step.label().to_string(),
-            (true, ProviderStep::Remove) => format!("Remove {} sign-in", label(kind)),
-            (true, step) => format!("{} {}", step.label(), label(kind)),
-        };
-        MenuItem {
-            kind: kind.kind.clone(),
-            words,
-            next,
-        }
-    }
-}
-
-/// What a band offers of the steps its kinds can take now, at its right
-/// end: nothing; the one step, as a button of its own, since a menu of one
-/// item hides it behind a press for nothing; or a "…" that opens the menu of
-/// several.
-pub(crate) enum Steps {
-    None,
-    One(MenuItem),
-    Menu(Menu),
-}
-
-impl Steps {
-    /// A band's steps from the items of the kinds it holds, under `key`, the
-    /// key its menu is kept open by.
-    fn of(key: String, mut items: Vec<MenuItem>) -> Steps {
-        match items.len() {
-            0 => Steps::None,
-            1 => Steps::One(items.remove(0)),
-            _ => Steps::Menu(Menu { key, items }),
-        }
-    }
-}
-
-/// One thing a band of the providers offers or says, for one kind of it.
-enum Extra {
-    /// The kind's sign-in was lost: its "Sign in again", or the card that
-    /// stands for it, at the band's right end.
-    Step {
-        kind: String,
-        label: String,
-        next: Next,
-    },
-    /// The kind is signed in and no stage uses it: a line and a way to
-    /// Build. `label` names it where the band has several kinds.
-    Unstaged { kind: String, label: Option<String> },
-    /// The yard refused the kind's last step, in its words.
-    Refused { kind: String, line: String },
-}
-
-impl<'a> Ledger<'a> {
-    /// The plan beside the name: the first answer's that names one.
-    fn plan(&self) -> Option<&'a str> {
-        self.limits
-            .iter()
-            .map(|row| row.plan.as_str())
-            .find(|plan| !plan.is_empty())
-    }
-
-    /// The quiet line under the name where nothing needs the person: when
-    /// the yard last told of the provider, and nothing where it has no
-    /// answer: a kind that no source reads says so once, where its windows
-    /// would be.
-    fn told<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> String
-    where
-        Tz::Offset: Display,
-    {
-        self.limits
-            .iter()
-            .map(|row| as_of_line(&row.at, now))
-            .find(|told| !told.is_empty())
-            .unwrap_or_default()
-    }
-}
-
 /// A band's name block: `WHO_WIDTH` wide where the pane has the room
 /// (`narrow` false), so that what follows begins in one place down the page,
 /// else as wide as the line leaves it.
@@ -1248,85 +988,496 @@ fn cause_lines(selector: String, words: String, palette: Palette) -> Stateful<Di
         )
 }
 
-/// The provider band's name block: the lamp, the name with the plan after
-/// it in quiet words, and under them the cause in the accent where the band
-/// needs the person, else when the yard last told of it; and the lines its
-/// kinds have to say.
-fn provider_cell<Tz: TimeZone>(
+/// The frame's measures of a provider's band, in rems where text sets them
+/// (the frame's pixels over 16): the lamp's cell, the name's, the windows'
+/// (three windows of `WINDOW_CELL` and their gaps) and the harness's.
+const LAMP_CELL: f32 = 26. / 16.;
+const NAME_CELL: f32 = 150. / 16.;
+const WINDOWS_CELL: f32 = 384. / 16.;
+const WINDOW_CELL: f32 = 116. / 16.;
+const HARNESS_CELL: f32 = 116. / 16.;
+
+/// The cells of a band's line together, in rems, for the least pane that
+/// holds it ([`LEDGER_LEAST`](super::metrics::LEDGER_LEAST)).
+pub(crate) const BAND_CELLS: f32 = LAMP_CELL + NAME_CELL + WINDOWS_CELL + HARNESS_CELL;
+
+/// A band's face, in pixels: at least as high as the frame's band inside
+/// its edge (52 with the edge), padded 12 at each side.
+const BAND_FACE: f32 = 50.;
+
+/// A caption over a value, and the value's line, in rems (the frame's 11
+/// over 14, and 17).
+const CAPTION: f32 = 11. / 16.;
+const CAPTION_LINE: f32 = 14. / 16.;
+const VALUE_LINE: f32 = 17. / 16.;
+
+/// The usage bar, in pixels: the frame's 72 by 4, its pace tick 2 wide and
+/// standing 4 over it at each end.
+const BAR_WIDE: f32 = 72.;
+const BAR_HIGH: f32 = 4.;
+const TICK_WIDE: f32 = 2.;
+const TICK_OVER: f32 = 4.;
+
+/// How many chars of the harness labels the band shows before an ellipsis;
+/// the whole, with the models each lists, is under the pointer.
+const HARNESS_CHARS: usize = 14;
+
+/// What a band's name says after its plan where a window is used past
+/// where the yard would have it by now.
+pub(crate) const OVER_PACE: &str = "over pace";
+
+/// What stands over a band's line where it has no window to draw.
+const LIMITS: &str = "Limits";
+
+/// One usage window, as it stands inline in its band (the frame's H2): its
+/// label over a grey bar of how far it is used with a tick in the ink where
+/// the yard would have it by now, and the percent after it; the reset is
+/// under the pointer ([`window_tip`]). The bar is never coloured, used up or
+/// over its pace: the band's lamp says so.
+fn window_line(
+    shown: &WindowRow,
+    selector: String,
+    mono: Option<&SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
+    let bar = {
+        let bar_selector = format!("{selector} bar");
+        let fill_selector = format!("{selector} fill");
+        let tick_selector = format!("{selector} tick");
+        div()
+            .debug_selector(move || bar_selector.clone())
+            .relative()
+            .flex_none()
+            .w(px(BAR_WIDE))
+            .h(px(BAR_HIGH))
+            .rounded(px(BAR_HIGH / 2.))
+            .bg(palette.open)
+            .child(
+                div()
+                    .debug_selector(move || fill_selector.clone())
+                    .h_full()
+                    .rounded(px(BAR_HIGH / 2.))
+                    .bg(palette.faint)
+                    .w(relative(shown.filled())),
+            )
+            .children(shown.target.map(|target| {
+                div()
+                    .debug_selector(move || tick_selector.clone())
+                    .absolute()
+                    .top(px(-TICK_OVER))
+                    .h(px(BAR_HIGH + 2. * TICK_OVER))
+                    .w(px(TICK_WIDE))
+                    .rounded(px(1.))
+                    .left(relative(target as f32 / 100.))
+                    .ml(px(-TICK_WIDE / 2.))
+                    .bg(palette.text)
+            }))
+    };
+    let percent_selector = format!("{selector} percent");
+    let tip = window_tip(shown);
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .w(rems(WINDOW_CELL))
+        .flex()
+        .flex_col()
+        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+        .child(caption(shorten(&shown.label, WINDOW_LABEL_CHARS), palette))
+        .child(
+            div().flex().items_center().gap(px(8.)).child(bar).child(
+                div()
+                    .debug_selector(move || percent_selector.clone())
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(rems(TYPE_CODE))
+                    .line_height(rems(VALUE_LINE))
+                    .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+                    .child(shown.amount()),
+            ),
+        )
+}
+
+/// A field's small caption, over its value (the frame's `cap`).
+fn caption(words: impl Into<SharedString>, palette: Palette) -> Div {
+    div()
+        .text_size(rems(CAPTION))
+        .line_height(rems(CAPTION_LINE))
+        .text_color(palette.faint)
+        .whitespace_nowrap()
+        .child(words.into())
+}
+
+/// One provider's band, as the providers page has it: what it needs of the
+/// person, its answers from the yard's status, and the kinds that reach it.
+pub(crate) struct Ledger<'a> {
+    /// The band's name: the provider's maker, or a harness alone.
+    head: &'a str,
+    /// The block it is, where it is one; none for a need that no block
+    /// shows, which is a band of its own.
+    block: Option<&'a Block<'a>>,
+    needs: Vec<&'a Need<'a>>,
+    limits: Vec<&'a ProviderLimits>,
+    /// The kinds of the block that no source reads the limits of.
+    unread: Vec<&'a ProviderKind>,
+    /// What the band offers or says: a kind's "Sign in again", and a kind
+    /// no stage uses.
+    extras: Vec<Extra>,
+}
+
+/// What the acts of a band can reach, from the reads alone: the key its
+/// menu and the keys' walk know it by, the groups of its kinds that burn
+/// its provider, its switch where it holds one kind that can be turned off
+/// or on (the kind, and whether it stands on as read), the kinds of several
+/// it can turn off or on from its menu, and the kinds whose sign-in its
+/// menu can remove, each with its label. The same for the page's drawing
+/// and its keys, so that a key does what the band offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BandActs {
+    pub key: String,
+    pub groups: Vec<String>,
+    pub switch: Option<(String, bool)>,
+    pub turns: Vec<(String, String, bool)>,
+    pub removes: Vec<(String, String)>,
+}
+
+impl BandActs {
+    /// Whether the band holds `kind`, for its switch, its turns or its
+    /// removes.
+    fn holds(&self, kind: &str) -> bool {
+        self.switch.as_ref().is_some_and(|(held, _)| held == kind)
+            || self.turns.iter().any(|(held, ..)| held == kind)
+            || self.removes.iter().any(|(held, _)| held == kind)
+    }
+}
+
+/// The groups of `kind` that burn the provider of `block`, as
+/// [`band_uses`] counts them.
+fn block_groups<'a>(block: &Block<'_>, kind: &'a ProviderKind) -> Vec<&'a str> {
+    kind.groups
+        .iter()
+        .filter(|used| match block.key {
+            Key::Word(word) => used.provider == word,
+            Key::Maker(_) | Key::Kind(_) => used.provider.is_empty(),
+        })
+        .map(|used| used.name.as_str())
+        .collect()
+}
+
+/// The acts of every band the keys walk, in the page's order: a band for
+/// each provider a kind in use reaches, then one for each kind under "Not
+/// in use". A band of one kind turns it off or on by its switch, and one of
+/// several by an item for each in its menu; a kind whose sign-in can go
+/// ([`menu_steps`]) has its Remove item.
+pub(crate) fn band_acts(providers: &Providers, status: Option<&ProviderStatus>) -> Vec<BandActs> {
+    let shown = blocks(providers);
+    let menu = |kind: &ProviderKind| match (kind.installed, status) {
+        (Some(_), Some(status)) => menu_steps(kind, status),
+        _ => Vec::new(),
+    };
+    let mut acts: Vec<BandActs> = shown
+        .iter()
+        .map(|block| {
+            let mut band = BandActs {
+                key: format!("block {}", block.id()),
+                groups: Vec::new(),
+                switch: None,
+                turns: Vec::new(),
+                removes: Vec::new(),
+            };
+            for kind in &block.kinds {
+                for name in block_groups(block, kind) {
+                    if !band.groups.iter().any(|held| held == name) {
+                        band.groups.push(name.to_string());
+                    }
+                }
+                for step in menu(kind) {
+                    let on = step == ProviderStep::Off;
+                    match step {
+                        ProviderStep::Off | ProviderStep::On if block.kinds.len() == 1 => {
+                            band.switch = Some((kind.kind.clone(), on))
+                        }
+                        ProviderStep::Off | ProviderStep::On => {
+                            band.turns
+                                .push((kind.kind.clone(), label(kind).to_string(), on))
+                        }
+                        ProviderStep::Remove => band
+                            .removes
+                            .push((kind.kind.clone(), label(kind).to_string())),
+                        _ => {}
+                    }
+                }
+            }
+            band
+        })
+        .collect();
+    acts.extend(not_in_use(providers).into_iter().map(|kind| {
+        BandActs {
+            key: format!("offer {}", kind.kind),
+            groups: Vec::new(),
+            switch: None,
+            turns: Vec::new(),
+            removes: menu(kind)
+                .into_iter()
+                .filter(|step| *step == ProviderStep::Remove)
+                .map(|_| (kind.kind.clone(), label(kind).to_string()))
+                .collect(),
+        }
+    }));
+    acts
+}
+
+/// What the popover of a refused step of a kind says first: where it went
+/// back to, as it was read (look.md's failure at the row).
+pub(crate) fn stayed(label: &str, step: ProviderStep) -> String {
+    match step {
+        ProviderStep::Off => format!("{label} stayed on"),
+        ProviderStep::On => format!("{label} stayed off"),
+        ProviderStep::Remove => format!("{label} stayed signed in"),
+        ProviderStep::Install => format!("{label} was not installed"),
+        ProviderStep::SignIn | ProviderStep::SignInAgain => format!("{label} was not signed in"),
+    }
+}
+
+/// What the popover of Remove sign-in… asks, once: it cannot be undone.
+pub(crate) fn remove_question(label: &str) -> String {
+    format!(
+        "Remove {label}'s sign-in from the yard? This deletes its key and signs it out. It cannot be undone."
+    )
+}
+
+/// The menu item that opens that popover, ending in "…" since it asks.
+pub(crate) fn remove_words(label: &str) -> String {
+    format!("Remove {label}'s sign-in\u{2026}")
+}
+
+/// A key as a menu item and the key bar spell it: ⌘ on macOS, Ctrl
+/// elsewhere (look.md).
+pub(crate) fn command_key(key: &str) -> String {
+    match cfg!(target_os = "macos") {
+        true => format!("\u{2318}{key}"),
+        false => format!("Ctrl+{key}"),
+    }
+}
+
+/// The key of Remove sign-in…: ⌘⌫, Ctrl+Backspace elsewhere.
+fn remove_key() -> String {
+    match cfg!(target_os = "macos") {
+        true => "\u{2318}\u{232b}".to_string(),
+        false => "Ctrl+Backspace".to_string(),
+    }
+}
+
+/// The fix a refused step's popover offers for a kind: the step it needs
+/// first where that is a sign-in or an install, as its band offers it (with
+/// the open card that stands for it), and the words of its button (`Sign in
+/// to Kimi…`). None where it needs neither.
+pub(crate) fn kind_fix(
+    kind: &ProviderKind,
+    needing: &[Need],
+    status: Option<&ProviderStatus>,
+    cards: &[StepCard],
+) -> Option<(String, Next, String)> {
+    let next = row_state(kind, needing, status, cards).next?;
+    let words = match next.step {
+        ProviderStep::Install => format!("Install {}\u{2026}", label(kind)),
+        ProviderStep::SignIn | ProviderStep::SignInAgain => {
+            format!("Sign in to {}\u{2026}", label(kind))
+        }
+        _ => return None,
+    };
+    Some((kind.kind.clone(), next, words))
+}
+
+/// What a band says after its groups' count: `7 groups`, `4 groups · 1
+/// paused` where some of them and not all are paused, and `1 crew` where
+/// crew alone burn it.
+pub(crate) fn band_uses(block: &Block<'_>, paused: &[&str]) -> String {
+    let groups: Vec<&str> = block
+        .kinds
+        .iter()
+        .flat_map(|kind| block_groups(block, kind))
+        .collect();
+    let crew: usize = block
+        .kinds
+        .iter()
+        .map(|kind| {
+            kind.crew
+                .iter()
+                .filter(|used| match block.key {
+                    Key::Word(word) => used.provider == word,
+                    Key::Maker(_) | Key::Kind(_) => used.provider.is_empty(),
+                })
+                .count()
+        })
+        .sum();
+    let held = groups.iter().filter(|name| paused.contains(name)).count();
+    match (groups.len(), held) {
+        (0, _) if crew > 0 => format!("{crew} crew"),
+        (0, _) => String::new(),
+        (n, held) if held > 0 && held < n => {
+            format!("{} \u{b7} {held} paused", counted(n, "group", "groups"))
+        }
+        (n, _) => counted(n, "group", "groups"),
+    }
+}
+
+/// One thing a band of the providers offers or says, for one kind of it.
+enum Extra {
+    /// The kind's sign-in was lost: its "Sign in again", or the card that
+    /// stands for it, at the band's right end.
+    Step {
+        kind: String,
+        label: String,
+        next: Next,
+    },
+    /// The kind is signed in and no stage uses it: a line and a way to
+    /// Build. `label` names it where the band has several kinds.
+    Unstaged { kind: String, label: Option<String> },
+}
+
+impl<'a> Ledger<'a> {
+    /// The plan beside the name: the first answer's that names one.
+    fn plan(&self) -> Option<&'a str> {
+        self.limits
+            .iter()
+            .map(|row| row.plan.as_str())
+            .find(|plan| !plan.is_empty())
+    }
+
+    /// When the yard last told of the provider, for the name's tooltip, and
+    /// nothing where it has no answer.
+    fn told<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> String
+    where
+        Tz::Offset: Display,
+    {
+        self.limits
+            .iter()
+            .map(|row| as_of_line(&row.at, now))
+            .find(|told| !told.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// Whether a window of the band is used past its pace.
+    fn over<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> bool
+    where
+        Tz::Offset: Display,
+    {
+        self.limits
+            .iter()
+            .flat_map(|limits| &limits.windows)
+            .any(|window| window_row(window, now).over())
+    }
+}
+
+/// A band's state lamp (the frame's H1): red where something on it needs
+/// the person, a window is over its pace or its last act failed; hollow
+/// where every kind of it is off; green otherwise.
+pub(crate) fn band_lamp(red: bool, off: bool) -> Lamp {
+    match (red, off) {
+        (true, _) => Lamp::Failed,
+        (false, true) => Lamp::Off,
+        (false, false) => Lamp::Ok,
+    }
+}
+
+/// A band's name cell: the provider's name in the code face, and under it
+/// its plan, with `over pace` in red where a window is, or the cause in red
+/// where something needs the person (the whole of it under the pointer),
+/// and the lines its kinds have to say.
+#[allow(clippy::too_many_arguments)]
+fn name_cell<Tz: TimeZone>(
     row: &Ledger<'_>,
+    over: bool,
     narrow: bool,
     providers: &Providers,
     now: &DateTime<Tz>,
     lines: Vec<AnyElement>,
+    mono: Option<&SharedString>,
     palette: Palette,
-) -> Div
+) -> Stateful<Div>
 where
     Tz::Offset: Display,
 {
     let head = row.head.to_string();
     let named = |what: &str| format!("providers {what} {head}");
-    let under = match row.needs.is_empty() {
-        true => {
-            let told = row.told(now);
-            (!told.is_empty()).then(|| {
-                let selector = named("as of");
-                meta_line(told, palette)
-                    .debug_selector(move || selector.clone())
-                    .into_any_element()
-            })
+    let why = mix(palette.warn, 0.75, palette.text);
+    let cause = (!row.needs.is_empty()).then(|| cause_line(&row.needs, providers, now));
+    let mut under = div()
+        .flex()
+        .items_baseline()
+        .gap(px(4.))
+        .text_size(rems(CAPTION))
+        .line_height(rems(CAPTION_LINE))
+        .text_color(palette.faint)
+        .whitespace_nowrap()
+        .overflow_hidden();
+    let plan = row.plan();
+    if let Some(plan) = plan {
+        let selector = named("plan");
+        under = under.child(
+            div()
+                .debug_selector(move || selector.clone())
+                .child(plan.to_string()),
+        );
+    }
+    let red = match (&cause, over) {
+        (Some(cause), _) => Some((
+            named("cause"),
+            cause_parts(cause).into_iter().next().unwrap_or_default(),
+        )),
+        (None, true) => Some((named("over"), OVER_PACE.to_string())),
+        (None, false) => None,
+    };
+    if let Some((selector, words)) = red {
+        if plan.is_some() {
+            under = under.child("\u{b7}");
         }
-        false => Some(
-            cause_lines(
-                named("cause"),
-                cause_line(&row.needs, providers, now),
-                palette,
-            )
-            .into_any_element(),
-        ),
+        under = under.child(
+            div()
+                .debug_selector(move || selector.clone())
+                .text_color(why)
+                .child(words),
+        );
+    }
+    let told = row.told(now);
+    let tip = match (&cause, told.is_empty()) {
+        (Some(cause), _) => format!("{head}: {cause}"),
+        (None, false) => format!("{head}, {told}"),
+        (None, true) => head.clone(),
     };
-    let state = match row.needs.is_empty() {
-        true => Lamp::Ok,
-        false => Lamp::Needs,
-    };
-    who(narrow)
-        // On the first line of the text beside it.
-        .child(lamp(state, palette).mt(px(5.)).debug_selector({
-            let selector = named("dot");
-            move || selector.clone()
-        }))
+    let selector = named("name");
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .map(|el| match narrow {
+            false => el.flex_none().w(rems(NAME_CELL)),
+            true => el.flex_1(),
+        })
+        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
         .child(
-            who_words(narrow)
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_baseline()
-                        .gap_x(px(4.))
-                        .child(
-                            div()
-                                .text_size(rems(TYPE_LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(head.clone()),
-                        )
-                        .children(row.plan().map(|plan| {
-                            let selector = named("plan");
-                            div()
-                                .debug_selector(move || selector.clone())
-                                .text_size(rems(TYPE_LABEL))
-                                .text_color(palette.faint)
-                                .child(plan.to_string())
-                        })),
-                )
-                .children(under)
-                .children(lines),
+            div()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_size(rems(TYPE_LABEL))
+                .line_height(rems(VALUE_LINE))
+                .font_weight(FontWeight::MEDIUM)
+                .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+                .child(head.clone()),
         )
+        .child(under)
+        .children(lines)
 }
 
 /// The control of a step: its button, or, where its card is open, "in
 /// Decide" as a link that opens the card. While a step is `out` every
 /// button is inert, since the yard is asked one at a time. `key` is what its
 /// selectors stand under: the kind, for the band's next step, and the kind
-/// and the step's word for a step of its menu.
+/// and the step's word for another. A Remove opens its popover and asks
+/// nothing yet.
 fn step_control(
     key: &str,
     kind: &str,
@@ -1335,15 +1486,14 @@ fn step_control(
     out: bool,
     palette: Palette,
     cx: &mut Context<Footplate>,
-) -> AnyElement {
+) -> Stateful<Div> {
     if let Some((bead, ask)) = next.card.clone() {
         return link_word(
             format!("providers in decide {key}"),
             IN_DECIDE.into(),
             palette,
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.open_card(bead.clone(), ask, cx)))
-        .into_any_element();
+        .on_click(cx.listener(move |this, _, _, cx| this.open_card(bead.clone(), ask, cx)));
     }
     let step = next.step;
     let named = kind.to_string();
@@ -1357,196 +1507,176 @@ fn step_control(
         .text_size(rems(TYPE_META))
         .when(out, |el| el.text_color(palette.disabled).cursor_default())
         .when(!out, |el| {
-            el.on_click(cx.listener(move |this, _, _, cx| {
-                this.change(cx, |m| m.provider_step(&named, step));
+            el.on_click(cx.listener(move |this, _, _, cx| match step {
+                ProviderStep::Remove => this.confirm_remove(&named, cx),
+                _ => {
+                    this.next_provider_act();
+                    this.change(cx, |m| m.provider_step(&named, step));
+                }
             }))
         })
-        .into_any_element()
 }
 
-/// A band's steps at its right end: the "…" with its menu floating under it
-/// where it is `open`, or the one step as a button.
-fn steps_control(
-    steps: &Steps,
-    open: Option<&str>,
-    tip: String,
-    out: bool,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Option<AnyElement> {
-    match steps {
-        Steps::None => None,
-        Steps::One(item) => Some(step_control(
-            &format!("{} {}", item.kind, item.next.step.word()),
-            &item.kind,
-            &item.next,
-            item.words.clone(),
-            out,
-            palette,
-            cx,
-        )),
-        Steps::Menu(menu) => Some(menu_control(
-            menu,
-            open == Some(menu.key.as_str()),
-            tip,
-            out,
-            palette,
-            cx,
-        )),
-    }
-}
-
-/// The "…" of a band, quiet, which opens its menu (or shuts it), and the
-/// menu while it is `open`. The menu floats over the page under the button,
-/// its right edge at the button's, held inside the window: nothing of the
-/// page moves for it. A press outside it shuts it, and does nothing more,
-/// as the picture's menu has it; esc shuts it too (the window's keys).
-fn menu_control(
-    menu: &Menu,
-    open: bool,
-    tip: String,
-    out: bool,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> AnyElement {
-    let selector = format!("providers menu {}", menu.key);
-    let key = menu.key.clone();
-    let button = quiet_button("\u{2026}".to_string(), palette)
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(MENU_BUTTON))
-        .px_0()
-        .text_size(rems(TYPE_LABEL))
-        .text_color(palette.faint)
-        .when(open, |el| el.bg(palette.hover).text_color(palette.text))
-        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
-        .on_click(cx.listener(move |this, _, _, cx| this.toggle_providers_menu(&key, cx)));
-    div()
-        .relative()
-        .flex_none()
-        .child(button)
-        .when(open, |el| {
-            // A point at the button's bottom right that the menu hangs from.
-            el.child(
-                div()
-                    .absolute()
-                    .top(px(MENU_BUTTON + 2.))
-                    .right_0()
-                    .size_0()
-                    .child(deferred(
-                        anchored()
-                            .anchor(Corner::TopRight)
-                            .child(menu_panel(menu, out, palette, cx)),
-                    )),
+/// A band's open ⋯ menu (the frame's): Show its groups, Show its routes and
+/// Ask its limits again, each with its key, then, under a rule, Turn off or
+/// Turn on each kind of a band of several, and Remove <Label>'s sign-in… in
+/// red for each kind that can. A press outside it shuts it and does nothing
+/// more; esc shuts it too.
+fn band_menu(acts: &BandActs, out: bool, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+    let key = acts.key.clone();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let band_item =
+        |word: &'static str, label: &str, shown_key: String, cx: &mut Context<Footplate>| {
+            let key = key.clone();
+            menu_row(
+                format!("providers menu item {key} {word}"),
+                label.to_string(),
+                shown_key,
+                false,
+                palette,
+                cx,
             )
-        })
-        .into_any_element()
+            .on_click(cx.listener(move |this, _, _, cx| match word {
+                "groups" => this.show_provider_groups(&key, cx),
+                "routes" => this.show_provider_routes(&key, cx),
+                _ => this.ask_limits_again(cx),
+            }))
+            .into_any_element()
+        };
+    if !acts.groups.is_empty() {
+        rows.push(band_item("groups", "Show its groups", "G".to_string(), cx));
+        rows.push(band_item("routes", "Show its routes", "R".to_string(), cx));
+    }
+    if key.starts_with("block ") {
+        rows.push(band_item(
+            "limits",
+            "Ask its limits again",
+            command_key("R"),
+            cx,
+        ));
+    }
+    let mut after: Vec<AnyElement> = Vec::new();
+    for (kind, label, on) in &acts.turns {
+        let (kind, on) = (kind.clone(), *on);
+        let step = if on {
+            ProviderStep::Off
+        } else {
+            ProviderStep::On
+        };
+        let words = format!("{} {label}", step.label());
+        after.push(
+            menu_row(
+                format!("providers menu item {kind} {}", step.word()),
+                words,
+                String::new(),
+                false,
+                palette,
+                cx,
+            )
+            .when(out, |el| el.text_color(palette.disabled))
+            .when(!out, |el| {
+                el.on_click(cx.listener(move |this, _, _, cx| this.pull_provider(&kind, !on, cx)))
+            })
+            .into_any_element(),
+        );
+    }
+    for (kind, label) in &acts.removes {
+        let kind = kind.clone();
+        after.push(
+            menu_row(
+                format!("providers menu item {kind} remove"),
+                remove_words(label),
+                remove_key(),
+                true,
+                palette,
+                cx,
+            )
+            .when(out, |el| el.text_color(palette.disabled).cursor_default())
+            .when(!out, |el| {
+                el.on_click(cx.listener(move |this, _, _, cx| this.confirm_remove(&kind, cx)))
+            })
+            .into_any_element(),
+        );
+    }
+    if !after.is_empty() {
+        if !rows.is_empty() {
+            rows.push(menu_rule(palette).into_any_element());
+        }
+        rows.extend(after);
+    }
+    float_panel(
+        format!("providers menu list {}", acts.key),
+        DOTS / 2.,
+        palette,
+    )
+    .p_1()
+    .flex()
+    .flex_col()
+    .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+        this.providers_menu = None;
+        cx.stop_propagation();
+        cx.notify();
+    }))
+    .children(rows)
 }
 
-/// A band's open menu, in the kit's popover: one item for each step its
-/// kinds can take now.
-fn menu_panel(menu: &Menu, out: bool, palette: Palette, cx: &mut Context<Footplate>) -> Div {
-    let selector = format!("providers menu list {}", menu.key);
-    div()
-        .debug_selector(move || selector.clone())
-        .occlude()
-        .min_w(rems(MENU_WIDTH))
+/// The popover of Remove <Label>'s sign-in…, at the control that opened it:
+/// the one question, with Cancel and Remove in red, which acts at once. A
+/// press outside it shuts it, asking nothing.
+fn confirm_panel(
+    kind: &str,
+    label: &str,
+    notch: f32,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    let cancel = format!("providers {kind} confirm cancel");
+    let remove = format!("providers {kind} confirm remove");
+    let removed = kind.to_string();
+    float_panel(format!("providers {kind} confirm"), notch, palette)
+        .w(px(WHY_WIDE))
+        .px(px(12.))
+        .py(px(10.))
         .flex()
         .flex_col()
-        .gap_1()
-        .p_1()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.ground)
-        .shadow(vec![gpui::BoxShadow {
-            color: palette.shadow.into(),
-            offset: gpui::point(px(0.), px(6.)),
-            blur_radius: px(20.),
-            spread_radius: px(0.),
-        }])
+        .gap(px(10.))
+        .text_size(rems(TYPE_BODY))
         .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-            this.providers_menu = None;
+            this.providers_confirm = None;
             cx.stop_propagation();
             cx.notify();
         }))
-        .children(
-            menu.items
-                .iter()
-                .map(|item| menu_item(item, out, palette, cx)),
+        .child(div().text_color(palette.text).child(remove_question(label)))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    small_button("Cancel".to_string(), palette)
+                        .id(SharedString::from(cancel.clone()))
+                        .debug_selector(move || cancel.clone())
+                        .min_h(px(28.))
+                        .py_0()
+                        .text_size(rems(TYPE_META))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.providers_confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    small_button("Remove".to_string(), palette)
+                        .id(SharedString::from(remove.clone()))
+                        .debug_selector(move || remove.clone())
+                        .min_h(px(28.))
+                        .py_0()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.warn)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.remove_sign_in(&removed, cx)),
+                        ),
+                ),
         )
-}
-
-/// One item of a band's menu. A press shuts the menu and asks the yard for
-/// the step's card, as a button of the band does; where that card stands
-/// open already the item says `in Decide →` and a press opens it, with
-/// nothing asked. While a step is `out` the item is inert, since the yard is
-/// asked one at a time.
-fn menu_item(
-    item: &MenuItem,
-    out: bool,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    let selector = format!(
-        "providers menu item {} {}",
-        item.kind,
-        item.next.step.word()
-    );
-    let row = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .min_h(px(MENU_ITEM))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .px_2()
-        .rounded_md()
-        .text_size(rems(TYPE_LABEL))
-        .whitespace_nowrap()
-        .child(item.words.clone());
-    let kind = item.kind.clone();
-    let step = item.next.step;
-    match (item.next.card.clone(), out) {
-        (Some((bead, ask)), _) => row
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.link)
-                    .child(IN_DECIDE),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.providers_menu = None;
-                this.open_card(bead.clone(), ask, cx)
-            })),
-        (None, true) => row.text_color(palette.disabled).cursor_default(),
-        (None, false) => row
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.providers_menu = None;
-                this.change(cx, |m| m.provider_step(&kind, step));
-            })),
-    }
-}
-
-/// A band's right end: what reaches its provider, then its steps; at the
-/// line's end, or on a line of its own where the band wraps.
-fn band_end(parts: Vec<AnyElement>) -> Div {
-    div()
-        .flex_none()
-        .ml_auto()
-        .flex()
-        .items_center()
-        .gap_2()
-        .children(parts)
 }
 
 /// The quiet line of a kind signed in that no stage uses, with the link
@@ -1580,14 +1710,6 @@ fn unstaged_line(
         .into_any_element()
 }
 
-/// The yard's refusal of a kind's step, quiet, in its own words.
-fn refused_line(kind: &str, line: &str, palette: Palette) -> AnyElement {
-    let selector = format!("providers refused {kind}");
-    meta_line(line.to_string(), palette)
-        .debug_selector(move || selector.clone())
-        .into_any_element()
-}
-
 /// A band's extras as drawn: each step's control, for the band's right end,
 /// and the lines, for under its name.
 fn extras_drawn(
@@ -1608,35 +1730,32 @@ fn extras_drawn(
                     1 => next.step.label().to_string(),
                     _ => format!("Sign in {label} again"),
                 };
-                buttons.push(step_control(kind, kind, next, words, out, palette, cx));
+                buttons.push(
+                    step_control(kind, kind, next, words, out, palette, cx).into_any_element(),
+                );
             }
             Extra::Unstaged { kind, label } => {
                 lines.push(unstaged_line(kind, label.as_deref(), palette, cx))
             }
-            Extra::Refused { kind, line } => lines.push(refused_line(kind, line, palette)),
         }
     }
     (buttons, lines)
 }
 
 /// A band of a kind the yard can bring in and does not run, under "Not in
-/// use": its state, what needs the person of it (a sign-in lost) and what
-/// the yard said to its last step.
+/// use": its state, and what needs the person of it (a sign-in lost).
 struct Offer<'a> {
     kind: &'a ProviderKind,
     state: RowState,
     needs: Vec<&'a Need<'a>>,
-    refused: Option<&'a str>,
-    /// What the kind can take now at the band's right end: Remove sign-in
-    /// where it is signed in, since no group runs it.
-    steps: Steps,
 }
 
-/// An offer's name block: a hollow lamp (the accent's where its sign-in was
-/// lost), the maker quiet, and under it how the kind signs in, or the cause
-/// in the accent; and what the yard said to its last step.
+/// An offer's name block: a hollow lamp (red where its sign-in was lost or
+/// its last step was refused), the maker quiet, and under it how the kind
+/// signs in, or the cause in the accent.
 fn offer_cell<Tz: TimeZone>(
     offer: &Offer<'_>,
+    failed: bool,
     narrow: bool,
     providers: &Providers,
     now: &DateTime<Tz>,
@@ -1670,30 +1789,27 @@ where
             .into_any_element(),
         ),
     };
-    let state = match offer.needs.is_empty() {
-        true => Lamp::Off,
-        false => Lamp::Needs,
-    };
-    who(narrow).child(lamp(state, palette).mt(px(5.))).child(
-        who_words(narrow)
-            .child(
-                div()
-                    .debug_selector({
-                        let word = word.clone();
-                        move || format!("providers offer name {word}")
-                    })
-                    .text_size(rems(TYPE_LABEL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.faint)
-                    .child(name),
-            )
-            .children(under)
-            .children(
-                offer
-                    .refused
-                    .map(|line| refused_line(&kind.kind, line, palette)),
-            ),
-    )
+    let state = band_lamp(failed || !offer.needs.is_empty(), true);
+    who(narrow)
+        .child(lamp(state, palette).mt(px(5.)).debug_selector({
+            let word = word.clone();
+            move || format!("providers dot {word}")
+        }))
+        .child(
+            who_words(narrow)
+                .child(
+                    div()
+                        .debug_selector({
+                            let word = word.clone();
+                            move || format!("providers offer name {word}")
+                        })
+                        .text_size(rems(TYPE_LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.faint)
+                        .child(name),
+                )
+                .children(under),
+        )
 }
 
 /// An offer's steps, where a band in use has its windows: the three lamps
@@ -1762,167 +1878,355 @@ fn offer_steps(offer: &Offer<'_>, palette: Palette, cx: &mut Context<Footplate>)
         })
 }
 
-/// A band's usage, on its line between the name and the right end: each
-/// window of each answer, a login's name before its windows where the band
-/// has several answers (in words, never the hash of a key), "usage not read"
-/// where the source could not read one (its words behind the pointer), "no
-/// limits known" where the answers tell of no window, and where the band has
-/// no answer, what no source reads. They wrap where the band is too narrow
-/// for them.
-fn usage_cell<Tz: TimeZone>(row: &Ledger<'_>, now: &DateTime<Tz>, palette: Palette) -> Div
+/// A band's usage, between the name and the harness (the frame's H2): each
+/// window of each answer, a login's name before its windows' labels where
+/// the band has several answers (in words, never the hash of a key); and
+/// where it has no window to draw, "Limits" over the line that says why:
+/// the source could not read it (its words behind the pointer), the
+/// answers tell of no window, or no source reads it. Windows past the
+/// cell's three wrap under them.
+fn usage_cell<Tz: TimeZone>(
+    row: &Ledger<'_>,
+    narrow: bool,
+    now: &DateTime<Tz>,
+    mono: Option<&SharedString>,
+    palette: Palette,
+) -> Div
 where
     Tz::Offset: Display,
 {
-    let mut line = div()
+    let mut windows = div()
         .flex()
         .flex_wrap()
-        .items_center()
-        .gap_x(px(WINDOW_GAP))
+        .gap_x(px(4.))
         .gap_y(px(4.))
         .min_w_0();
+    let mut said: Vec<(String, String, Option<String>)> = Vec::new();
     let logins = row.limits.len() > 1;
     for (at, limits) in row.limits.iter().enumerate() {
         let word = limits.provider.clone();
         let named = |what: &str| format!("providers {what} {word} {at}");
-        if logins {
-            let selector = named("login");
-            line = line.child(
-                meta_line(format!("{}:", login_words(&limits.login)), palette)
-                    .debug_selector(move || selector.clone()),
-            );
-        }
         // A failed read: the person's words, and the source's whole behind
         // the pointer, as they came. They are not read for a cause.
         if !limits.unknown.is_empty() {
-            let selector = named("unknown");
-            let words = limits.unknown.clone();
-            line = line.child(
-                div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .text_size(rems(TYPE_META))
-                    .text_color(palette.faint)
-                    .whitespace_nowrap()
-                    .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
-                    .child(USAGE_NOT_READ),
-            );
+            said.push((
+                named("unknown"),
+                USAGE_NOT_READ.to_string(),
+                Some(limits.unknown.clone()),
+            ));
         }
         for (n, window) in limits.windows.iter().enumerate() {
-            let shown = window_row(window, now);
+            let mut shown = window_row(window, now);
             if shown.label.is_empty() && shown.percent.is_none() && shown.reset.is_empty() {
                 continue;
             }
-            line = line.child(window_line(
+            if logins {
+                shown.label = format!("{} {}", login_words(&limits.login), shown.label);
+            }
+            windows = windows.child(window_line(
                 &shown,
                 format!("{} {n}", named("window")),
+                mono,
                 palette,
             ));
         }
     }
     if no_limits_known(&row.limits, now) {
-        let selector = format!("providers no limits {}", row.head);
-        line =
-            line.child(meta_line(NO_LIMITS.to_string(), palette).debug_selector(move || selector));
+        said.push((
+            format!("providers no limits {}", row.head),
+            NO_LIMITS.to_string(),
+            None,
+        ));
     }
     if row.limits.is_empty() {
         for kind in &row.unread {
-            let selector = format!("providers usage {}", kind.kind);
-            line = line
-                .child(meta_line(no_usage_line(kind), palette).debug_selector(move || selector));
+            said.push((
+                format!("providers usage {}", kind.kind),
+                no_usage_line(kind),
+                None,
+            ));
         }
     }
-    line
+    let cell = div().min_w_0().flex().flex_col().map(|el| match narrow {
+        false => el.flex_none().w(rems(WINDOWS_CELL)),
+        true => el.flex_1(),
+    });
+    let lines = (!said.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .child(caption(LIMITS, palette))
+            .children(said.into_iter().map(|(selector, words, tip)| {
+                let line = div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .text_size(rems(TYPE_CODE))
+                    .line_height(rems(VALUE_LINE))
+                    .text_color(palette.faint)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .child(words);
+                match tip {
+                    Some(tip) => line.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into()),
+                    None => line,
+                }
+            }))
+    });
+    cell.child(windows).children(lines)
 }
 
-/// A kind's chip at a band's right end, in the accent's outline where the
-/// band's need is about it, with `words` after it (how many groups and crew
-/// burn the provider by it); the models its agent lists, or why it lists
-/// none, are behind the pointer.
-fn kind_chip(kind: &ProviderKind, needs: &[&Need], words: String, palette: Palette) -> Div {
-    let name = kind.kind.clone();
-    let hot = needs.iter().any(|need| concerns(need, kind));
-    let chip = chip(
-        format!("providers chip {name}"),
-        label(kind).to_string(),
-        hot,
-        palette,
-    );
-    let models = models_line(kind).0;
-    let chip = div()
-        .id(SharedString::from(format!("providers chip tip {name}")))
-        .flex_none()
-        .tooltip(move |_, cx| cx.new(|_| RailTip(models.clone())).into())
-        .child(chip);
-    let uses = name.clone();
-    div()
-        .debug_selector(move || format!("providers kind {name}"))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(chip)
-        .child(
-            meta_line(words, palette)
-                .debug_selector(move || format!("providers uses {uses}"))
-                .flex_none()
-                .min_w(rems(USES_WIDTH))
-                .whitespace_nowrap(),
-        )
-}
-
-/// The chips of a band's kinds: each kind that reaches the provider, with
-/// how many groups and crew members burn the provider by it.
-fn harness_chips(row: &Ledger<'_>, palette: Palette) -> Vec<AnyElement> {
-    let Some(block) = row.block else {
-        return Vec::new();
-    };
-    block
+/// A band's harness cell: "Harness" over the labels of the kinds that
+/// reach the provider, in the code face; the models each lists, or why it
+/// lists none, under the pointer.
+fn harness_cell(
+    row: &Ledger<'_>,
+    mono: Option<&SharedString>,
+    palette: Palette,
+) -> Option<Stateful<Div>> {
+    let block = row.block?;
+    let labels: Vec<&str> = block.kinds.iter().map(|kind| label(kind)).collect();
+    let whole = labels.join(", ");
+    let tip = block
         .kinds
         .iter()
-        .map(|kind| kind_chip(kind, &row.needs, uses_line(block, kind), palette).into_any_element())
-        .collect()
-}
-
-/// A provider's band: the raised ground in a hairline, tinted with the
-/// accent's bar at its left edge where it needs the person.
-fn ledger_shell(row: &Ledger<'_>, palette: Palette) -> Div {
-    let selector = match (row.block, row.needs.first()) {
-        (None, Some(need)) => format!("providers need {}", need_key(need)),
-        _ => format!("providers block {}", row.head),
-    };
-    band_shell(
-        selector,
-        match row.needs.is_empty() {
-            true => Tone::Plain,
-            false => Tone::Needs,
-        },
-        palette,
+        .map(|kind| format!("{}: {}", label(kind), models_line(kind).0))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let selector = format!("providers harness {}", row.head);
+    Some(
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .w(rems(HARNESS_CELL))
+            .flex()
+            .flex_col()
+            .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+            .child(caption("Harness", palette))
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_size(rems(TYPE_CODE))
+                    .line_height(rems(VALUE_LINE))
+                    .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+                    .child(shorten(&whole, HARNESS_CHARS)),
+            ),
     )
 }
 
-/// What stands inside a provider's band: one line of its parts, in the
-/// design's padding, which wraps where the band has no room for it.
+/// What stands inside a provider's band: one line of its cells in the
+/// frame's padding, which wraps where the band has no room for it.
 fn face() -> Div {
     div()
+        .w_full()
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x(px(18.))
         .gap_y(px(6.))
-        .pl(px(16.))
-        .pr(px(12.))
-        .py(px(8.))
-        .min_h(px(46.))
+        .px(px(12.))
+        .py(px(4.))
+        .min_h(px(BAND_FACE))
+}
+
+/// The lamp's cell at a band's left (the frame's 26).
+fn lamp_cell(state: Lamp, selector: String, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .w(rems(LAMP_CELL))
+        .flex()
+        .items_center()
+        .child(lamp(state, palette).debug_selector(move || selector.clone()))
+}
+
+/// What the page keeps of its acts, for the bands it draws: the band whose
+/// menu stands open, the kind whose Remove asks, the kind whose last step
+/// failed with the step and the yard's words, the kind pulled and its way,
+/// the band the keys walked to, and whether a step is out.
+pub(crate) struct PageActs<'a> {
+    pub open: Option<&'a str>,
+    pub confirm: Option<&'a str>,
+    pub failed: Option<(&'a str, ProviderStep, &'a str)>,
+    pub pulled: Option<&'a (String, bool)>,
+    pub focused: Option<&'a str>,
+}
+
+/// How many bands of the page stand green, red and hollow, for the head's
+/// count pills (the frame's H1): they add up to the bands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LampCounts {
+    pub green: usize,
+    pub red: usize,
+    pub hollow: usize,
+}
+
+impl LampCounts {
+    fn count(&mut self, state: Lamp) {
+        match state {
+            Lamp::Ok => self.green += 1,
+            Lamp::Failed => self.red += 1,
+            Lamp::Paused | Lamp::Off | Lamp::Next => self.hollow += 1,
+        }
+    }
 }
 
 impl Footplate {
-    /// The menu of the band `key` stands open under its "…", or shuts
-    /// again: one at a time, as the yard card's does.
+    /// Each act on the Providers page ends what the last one left: a
+    /// refused step's popover, a confirm, an open menu.
+    pub(crate) fn next_provider_act(&mut self) {
+        self.agents_failed = None;
+        self.providers_failed = None;
+        self.providers_confirm = None;
+        self.providers_menu = None;
+        self.agents_group_scroll_to = None;
+    }
+
+    /// The menu of the band `key` stands open under its ⋯, or shuts again:
+    /// one at a time, as the yard card's does.
     pub(crate) fn toggle_providers_menu(&mut self, key: &str, cx: &mut Context<Self>) {
-        match self.providers_menu.as_deref() == Some(key) {
-            true => self.providers_menu = None,
-            false => self.providers_menu = Some(key.to_string()),
+        let open = self.providers_menu.as_deref() == Some(key);
+        self.next_provider_act();
+        if !open {
+            self.providers_menu = Some(key.to_string());
         }
+        cx.notify();
+    }
+
+    /// A pull of a band's switch, or a band of several kinds' Turn off or
+    /// Turn on: the switch stands as pulled at once, and the yard is asked
+    /// to turn the kind off or on, with no card and no question. Nothing
+    /// while a step is out, or where the model asks nothing.
+    pub(crate) fn pull_provider(&mut self, kind: &str, on: bool, cx: &mut Context<Self>) {
+        self.next_provider_act();
+        if self.providers_pulled.is_some() {
+            cx.notify();
+            return;
+        }
+        let step = match on {
+            true => ProviderStep::On,
+            false => ProviderStep::Off,
+        };
+        let effects = (self.model.as_mut()).map_or_else(Vec::new, |m| m.provider_step(kind, step));
+        if !effects.is_empty() {
+            self.providers_pulled = Some((kind.to_string(), on));
+            self.change(cx, move |_| effects);
+        }
+        cx.notify();
+    }
+
+    /// The yard's answer to a step of the open yard's: a pull's switch
+    /// stands as the status now says; a refusal leaves it as it was read,
+    /// with the band red and the popover saying why, until the next act.
+    pub(crate) fn provider_stepped(
+        &mut self,
+        session: u64,
+        kind: &str,
+        step: ProviderStep,
+        refused: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if session != self.session {
+            return;
+        }
+        if self
+            .providers_pulled
+            .as_ref()
+            .is_some_and(|(out, _)| out == kind)
+        {
+            self.providers_pulled = None;
+        }
+        if refused {
+            self.providers_failed = Some((kind.to_string(), step));
+        }
+        cx.notify();
+    }
+
+    /// Remove <Label>'s sign-in…: its popover stands at the band's ⋯,
+    /// asking nothing of the yard yet.
+    pub(crate) fn confirm_remove(&mut self, kind: &str, cx: &mut Context<Self>) {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.provider_step_out().is_some())
+        {
+            return;
+        }
+        self.next_provider_act();
+        self.providers_confirm = Some(kind.to_string());
+        cx.notify();
+    }
+
+    /// The popover's Remove: the yard removes the kind's sign-in at once.
+    pub(crate) fn remove_sign_in(&mut self, kind: &str, cx: &mut Context<Self>) {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.provider_step_out().is_some())
+        {
+            return;
+        }
+        self.next_provider_act();
+        let kind = kind.to_string();
+        self.change(cx, move |m| m.provider_step(&kind, ProviderStep::Remove));
+        cx.notify();
+    }
+
+    /// The acts of the page's bands, as the yard was read.
+    pub(crate) fn provider_band_acts(&self) -> Vec<BandActs> {
+        let Some(model) = self.model.as_ref() else {
+            return Vec::new();
+        };
+        match model.providers() {
+            Some(providers) => band_acts(providers, model.provider_status()),
+            None => Vec::new(),
+        }
+    }
+
+    /// Show its groups: Agent groups, with the first of the band's groups
+    /// walked to.
+    pub(crate) fn show_provider_groups(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.next_provider_act();
+        let acts = self.provider_band_acts();
+        let Some(band) = acts.iter().find(|band| band.key == key) else {
+            return;
+        };
+        let group = band.groups.first().cloned();
+        self.agents_entry = AgentsEntry::Groups;
+        self.agents_band = group.clone();
+        self.agents_group_scroll_to = group.clone();
+        if let Some(index) = self.model.as_ref().and_then(|model| {
+            group
+                .as_deref()
+                .and_then(|name| group_scroll_item(model, name))
+        }) {
+            self.agents_group_scroll_to = None;
+            self.agents_groups_scroll.scroll_to_top_of_item(index);
+        }
+        cx.notify();
+    }
+
+    /// Show its routes: Routing, at the stage of the first route whose links
+    /// name one of the band's groups.
+    pub(crate) fn show_provider_routes(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.next_provider_act();
+        let acts = self.provider_band_acts();
+        let Some(band) = acts.iter().find(|band| band.key == key) else {
+            return;
+        };
+        let names: Vec<&str> = band.groups.iter().map(String::as_str).collect();
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        self.agents_stage = routes_stage_any(&routed(model), &names).map(str::to_string);
+        self.agents_entry = AgentsEntry::Routing;
+        self.agents_band = None;
+        cx.notify();
+    }
+
+    /// Ask its limits again: the status read once more.
+    pub(crate) fn ask_limits_again(&mut self, cx: &mut Context<Self>) {
+        self.next_provider_act();
+        self.change(cx, Model::ask_limits_again);
         cx.notify();
     }
 
@@ -1939,16 +2243,117 @@ impl Footplate {
     }
 }
 
-/// The "Providers" entry's bands: one for each thing that needs the person
-/// and stands in no provider's band, then one for each provider that a kind
-/// in use reaches, on one line: its name, its usage windows and at its right
-/// end the kinds that reach it and its steps; then, under "Not in use", a
-/// band for each kind the yard can bring in, with its three lamps and its
-/// next step; and the kinds it cannot on a quiet line under them. Before the
-/// read of `Providers`, the page holds those bands of their own alone, which
-/// the status says. Where the pane is `narrow` the name block takes what the
-/// line leaves, and a band wraps. `open` is the key of the band whose "…"
-/// menu stands open, if one does.
+/// A band's right end: its uses, then what it offers (its steps' buttons,
+/// its ⋯ with the menu or the confirm floating under it, its switch with a
+/// refused step's popover floating under it), each control holding what
+/// floats from it.
+#[allow(clippy::too_many_arguments)]
+fn band_end(
+    uses: Option<(String, String)>,
+    buttons: Vec<AnyElement>,
+    acts: Option<&BandActs>,
+    on: Option<bool>,
+    page: &PageActs<'_>,
+    why: Option<AnyElement>,
+    out: bool,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    let mut end = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(10.));
+    if let Some((selector, words)) = uses {
+        end = end.child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(caption("\u{a0}", palette))
+                .child(
+                    div()
+                        .debug_selector(move || selector.clone())
+                        .text_size(rems(TYPE_CODE))
+                        .line_height(rems(VALUE_LINE))
+                        .text_color(palette.faint)
+                        .whitespace_nowrap()
+                        .child(words),
+                ),
+        );
+    }
+    end = end.children(buttons);
+    let mut why = why;
+    if let Some(acts) = acts {
+        let key = acts.key.clone();
+        let open = page.open == Some(acts.key.as_str());
+        let confirm = page.confirm.and_then(|kind| {
+            acts.removes
+                .iter()
+                .find(|(held, _)| held == kind)
+                .map(|(kind, label)| (kind.clone(), label.clone()))
+        });
+        let dots =
+            dots_button(format!("providers menu {key}"), open, palette).on_click(cx.listener({
+                let key = key.clone();
+                move |this, _, _, cx| this.toggle_providers_menu(&key, cx)
+            }));
+        let switch_why = on.is_some().then(|| why.take()).flatten();
+        end = end.child(
+            div()
+                .relative()
+                .flex_none()
+                .child(dots)
+                .when(open, |el| {
+                    el.child(hang(DOTS, band_menu(acts, out, palette, cx)))
+                })
+                .when_some(confirm, |el, (kind, label)| {
+                    el.child(hang(
+                        DOTS,
+                        confirm_panel(&kind, &label, DOTS / 2., palette, cx),
+                    ))
+                })
+                .when_some(why.take(), |el, why| el.child(hang(DOTS, why))),
+        );
+        if let (Some(on), Some((kind, _))) = (on, acts.switch.as_ref()) {
+            let kind = kind.clone();
+            let tip = match on {
+                true => "on: pull to turn it off".to_string(),
+                false => "off: pull to turn it on".to_string(),
+            };
+            let switch = switch_control(format!("providers switch {kind}"), on, tip, palette).when(
+                !out,
+                |el| {
+                    el.on_click(
+                        cx.listener(move |this, _, _, cx| this.pull_provider(&kind, !on, cx)),
+                    )
+                },
+            );
+            end = end.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(switch)
+                    .when_some(switch_why, |el, why| el.child(hang(SWITCH_HIGH, why))),
+            );
+        }
+    }
+    end.when_some(why, |el, why| el.relative().child(hang(0., why).top_full()))
+}
+
+/// The "Providers" entry's bands: one for each provider that a kind in use
+/// reaches, in one row of the frame's cells: its lamp, its name with its
+/// plan, its usage windows, its harness, and at its right end its groups,
+/// its ⋯ and its switch; then a band for each thing that needs the person
+/// and stands in no provider's band; then, under "Not in use", a band for
+/// each kind the yard can bring in, with its three lamps and its next step;
+/// and the kinds it cannot on a quiet line under them. Before the read of
+/// `Providers`, the page holds the bands of the needs alone, which the
+/// status says. Where the pane is `narrow` the cells take what the line
+/// leaves, and a band wraps. `page` is what the window keeps of the page's
+/// acts. It answers the bands' lamps counted, for the head's pills.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn providers_available(
     body: Stateful<Div>,
@@ -1957,47 +2362,44 @@ pub(crate) fn providers_available(
     providers: Option<&Providers>,
     status: Option<&ProviderStatus>,
     narrow: bool,
-    open: Option<&str>,
+    page: PageActs<'_>,
     palette: Palette,
     cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
+) -> (Stateful<Div>, LampCounts) {
     let now = chrono::Local::now();
+    let mono = select::mono(cx);
     let none = Providers::default();
     let known = providers.unwrap_or(&none);
     let blocks = blocks(known);
+    let acts = band_acts(known, status);
     let cards = model.step_cards();
     let out = model.provider_step_out().is_some();
+    let paused: Vec<&str> = status
+        .map(|status| status.paused.iter().map(|p| p.group.as_str()).collect())
+        .unwrap_or_default();
+    let mut counts = LampCounts::default();
     let offers: Vec<Offer> = not_in_use(known)
         .into_iter()
-        .map(|kind| {
-            let state = row_state(kind, needing, status, &cards);
-            // No group runs a kind that has a band here, and it is the
-            // band's alone: its items need not name it.
-            let items = (state.menu.iter().cloned())
-                .map(|next| MenuItem::of(kind, next, false))
-                .collect();
-            Offer {
-                kind,
-                steps: Steps::of(format!("offer {}", kind.kind), items),
-                state,
-                needs: needing
-                    .iter()
-                    .filter(
-                        |need| matches!(need, Need::SignedOut { kind: out, .. } if *out == kind.kind),
-                    )
-                    .collect(),
-                refused: model.provider_step_refused(&kind.kind),
-            }
+        .map(|kind| Offer {
+            kind,
+            state: row_state(kind, needing, status, &cards),
+            needs: needing
+                .iter()
+                .filter(
+                    |need| matches!(need, Need::SignedOut { kind: out, .. } if *out == kind.kind),
+                )
+                .collect(),
         })
         .collect();
     let (by_block, alone) = needs_by_block(&blocks, needing, known, status);
     // A sign-in lost of a kind that has a band under "Not in use" stands in
     // that band, and not in one of its own as well.
-    let alone = alone.into_iter().filter(|need| {
-        !matches!(need, Need::SignedOut { kind, .. }
-            if offers.iter().any(|offer| offer.kind.kind == *kind))
-    });
-    let mut rows: Vec<Ledger> = alone
+    let alone: Vec<Ledger> = alone
+        .into_iter()
+        .filter(|need| {
+            !matches!(need, Need::SignedOut { kind, .. }
+                if offers.iter().any(|offer| offer.kind.kind == *kind))
+        })
         .map(|need| {
             let mut extras = Vec::new();
             if let Need::SignedOut { kind, .. } = need {
@@ -2006,12 +2408,6 @@ pub(crate) fn providers_available(
                     label: need_head(need, known).to_string(),
                     next: next(kind, ProviderStep::SignInAgain, &cards),
                 });
-                if let Some(line) = model.provider_step_refused(kind) {
-                    extras.push(Extra::Refused {
-                        kind: kind.to_string(),
-                        line: line.to_string(),
-                    });
-                }
             }
             Ledger {
                 head: need_head(need, known),
@@ -2020,27 +2416,18 @@ pub(crate) fn providers_available(
                 limits: Vec::new(),
                 unread: Vec::new(),
                 extras,
-                steps: Steps::None,
             }
         })
         .collect();
-    for (block, needs) in blocks.iter().zip(by_block) {
+    let mut rows: Vec<(Ledger, Option<&BandActs>)> = Vec::new();
+    for ((block, needs), band) in blocks.iter().zip(by_block).zip(&acts) {
         // What the band offers of its kinds: "Sign in again" for each whose
-        // sign-in was lost, the line of each signed in that no stage uses,
-        // what the yard said to a kind's last step, and at its end what each
-        // can take now.
+        // sign-in was lost, and the line of each signed in that no stage
+        // uses.
         let several = block.kinds.len() > 1;
         let mut extras = Vec::new();
-        let mut items = Vec::new();
         for kind in &block.kinds {
             let state = row_state(kind, needing, status, &cards);
-            let named = names_kind(block, kind, &blocks);
-            items.extend(
-                state
-                    .menu
-                    .into_iter()
-                    .map(|next| MenuItem::of(kind, next, named)),
-            );
             if let Some(next) = state
                 .next
                 .filter(|next| next.step == ProviderStep::SignInAgain)
@@ -2057,53 +2444,133 @@ pub(crate) fn providers_available(
                     label: several.then(|| label(kind).to_string()),
                 });
             }
-            if let Some(line) = model.provider_step_refused(&kind.kind) {
-                extras.push(Extra::Refused {
-                    kind: kind.kind.clone(),
-                    line: line.to_string(),
-                });
-            }
         }
-        rows.push(Ledger {
-            head: block.head(),
-            block: Some(block),
-            needs,
-            limits: status
-                .map(|status| block_limits(block, status))
-                .unwrap_or_default(),
-            unread: block
-                .kinds
-                .iter()
-                .copied()
-                .filter(|kind| status.is_some_and(|status| unread_by_sources(status, kind)))
-                .collect(),
-            extras,
-            steps: Steps::of(format!("block {}", block.id()), items),
-        });
+        rows.push((
+            Ledger {
+                head: block.head(),
+                block: Some(block),
+                needs,
+                limits: status
+                    .map(|status| block_limits(block, status))
+                    .unwrap_or_default(),
+                unread: block
+                    .kinds
+                    .iter()
+                    .copied()
+                    .filter(|kind| status.is_some_and(|status| unread_by_sources(status, kind)))
+                    .collect(),
+                extras,
+            },
+            Some(band),
+        ));
     }
+    rows.extend(alone.into_iter().map(|row| (row, None)));
+    // The popover of a refused step, for the band that holds its kind.
+    let why_for =
+        |kinds: &[&ProviderKind], notch: f32, cx: &mut Context<Footplate>| -> Option<AnyElement> {
+            let (kind, step, words) = page.failed?;
+            let held = kinds.iter().find(|held| held.kind == kind)?;
+            Some(
+                why_panel(
+                    format!("providers {kind}"),
+                    stayed(label(held), step),
+                    words,
+                    kind_fix(held, needing, status, &cards),
+                    notch,
+                    palette,
+                    cx,
+                )
+                .into_any_element(),
+            )
+        };
     let mut body = body;
     if !rows.is_empty() {
         let mut bands = div().flex_none().flex().flex_col().gap(px(6.));
-        for row in &rows {
+        for (row, band) in &rows {
+            let kinds: Vec<&ProviderKind> = match row.block {
+                Some(block) => block.kinds.clone(),
+                None => row
+                    .needs
+                    .iter()
+                    .filter_map(|need| match need {
+                        Need::SignedOut { kind, .. } => {
+                            known.kinds.iter().find(|known| known.kind == *kind)
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+            };
+            let failed = page
+                .failed
+                .is_some_and(|(kind, ..)| kinds.iter().any(|held| held.kind == kind));
+            let on = band.and_then(|band| {
+                let (kind, read) = band.switch.as_ref()?;
+                Some(match page.pulled {
+                    Some((pulled, on)) if pulled == kind => *on,
+                    _ => *read,
+                })
+            });
+            // Off where every kind of it is turned off: its switch, or each
+            // of its menu's turns, stands off.
+            let off = band.is_some_and(|band| {
+                (on.is_some() || !band.turns.is_empty())
+                    && on != Some(true)
+                    && band.turns.iter().all(|(.., on)| !on)
+            });
+            let over = row.over(&now);
+            let state = band_lamp(failed || over || !row.needs.is_empty(), off);
+            counts.count(state);
             let (buttons, lines) = extras_drawn(&row.extras, out, palette, cx);
-            let cell = provider_cell(row, narrow, known, &now, lines, palette);
-            let mut end = harness_chips(row, palette);
-            end.extend(steps_control(
-                &row.steps,
-                open,
-                format!("Steps for {}", row.head),
-                out,
+            let notch = match on {
+                Some(_) => SWITCH_WIDE / 2.,
+                None => DOTS / 2.,
+            };
+            let why = why_for(&kinds, notch, cx);
+            let focused = band.is_some_and(|band| page.focused == Some(band.key.as_str()));
+            let head = row.head.to_string();
+            let selector = match (row.block, row.needs.first()) {
+                (None, Some(need)) => format!("providers need {}", need_key(need)),
+                _ => format!("providers block {head}"),
+            };
+            let shell = band_shell(
+                selector,
+                match off {
+                    true => Tone::Quiet,
+                    false => Tone::Plain,
+                },
                 palette,
-                cx,
+            )
+            .map(|shell| match (failed, focused) {
+                (true, _) => shell.border_color(failed_edge(palette)),
+                (false, true) => shell.border_color(palette.accent),
+                (false, false) => shell,
+            });
+            let uses = row
+                .block
+                .map(|block| (format!("providers uses {head}"), band_uses(block, &paused)));
+            let mut line = face()
+                .child(lamp_cell(state, format!("providers dot {head}"), palette))
+                .child(name_cell(
+                    row,
+                    over,
+                    narrow,
+                    known,
+                    &now,
+                    lines,
+                    mono.as_ref(),
+                    palette,
+                ))
+                .child(usage_cell(row, narrow, &now, mono.as_ref(), palette));
+            if let Some(harness) = harness_cell(row, mono.as_ref(), palette) {
+                line = line.child(harness);
+            }
+            line = line.child(band_end(
+                uses, buttons, *band, on, &page, why, out, palette, cx,
             ));
-            end.extend(buttons);
             bands = bands.child(
-                ledger_shell(row, palette).child(
-                    face()
-                        .child(cell)
-                        .child(usage_cell(row, &now, palette).flex_1())
-                        .child(band_end(end)),
-                ),
+                shell
+                    .when(off, |el| el.text_color(palette.faint))
+                    .child(line),
             );
         }
         body = body.child(bands);
@@ -2122,15 +2589,18 @@ pub(crate) fn providers_available(
         let mut bands = div().flex_none().flex().flex_col().gap(px(6.));
         for offer in &offers {
             let word = offer.kind.kind.clone();
+            let failed = page.failed.is_some_and(|(kind, ..)| kind == word);
             let needs = !offer.needs.is_empty();
-            let shell = band_shell(
-                format!("providers offer {word}"),
-                match needs {
-                    true => Tone::Needs,
-                    false => Tone::Spare,
-                },
-                palette,
-            );
+            counts.count(band_lamp(failed || needs, true));
+            let focused = page.focused == Some(format!("offer {word}").as_str());
+            let shell =
+                band_shell(format!("providers offer {word}"), Tone::Spare, palette).map(|shell| {
+                    match (failed || needs, focused) {
+                        (true, _) => shell.border_color(failed_edge(palette)),
+                        (false, true) => shell.border_color(palette.accent),
+                        (false, false) => shell,
+                    }
+                });
             let mut end = vec![
                 chip(
                     format!("providers chip {word}"),
@@ -2140,14 +2610,37 @@ pub(crate) fn providers_available(
                 )
                 .into_any_element(),
             ];
-            end.extend(steps_control(
-                &offer.steps,
-                open,
-                format!("Steps for {}", label(offer.kind)),
-                out,
-                palette,
-                cx,
-            ));
+            // Remove sign-in…, the one step of a kind no group runs, as a
+            // button of its own, with its popover under it.
+            let removes = acts
+                .iter()
+                .find(|band| band.key == format!("offer {word}"))
+                .is_some_and(|band| band.holds(&word));
+            if removes {
+                let confirm = page.confirm == Some(word.as_str());
+                let next = next(&word, ProviderStep::Remove, &cards);
+                end.push(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(step_control(
+                            &format!("{word} remove"),
+                            &word,
+                            &next,
+                            "Remove sign-in\u{2026}".to_string(),
+                            out,
+                            palette,
+                            cx,
+                        ))
+                        .when(confirm, |el| {
+                            el.child(hang(
+                                STEP_BUTTON,
+                                confirm_panel(&word, label(offer.kind), 24., palette, cx),
+                            ))
+                        })
+                        .into_any_element(),
+                );
+            }
             end.extend(offer.state.next.as_ref().map(|next| {
                 step_control(
                     &word,
@@ -2158,13 +2651,26 @@ pub(crate) fn providers_available(
                     palette,
                     cx,
                 )
+                .into_any_element()
             }));
+            let why = why_for(&[offer.kind], 24., cx);
             bands = bands.child(
                 shell.child(
                     face()
-                        .child(offer_cell(offer, narrow, known, &now, palette))
+                        .gap_x(px(18.))
+                        .child(offer_cell(offer, failed, narrow, known, &now, palette))
                         .child(offer_steps(offer, palette, cx).flex_1())
-                        .child(band_end(end)),
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .ml_auto()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .children(end)
+                                .when_some(why, |el, why| el.child(hang(0., why).top_full())),
+                        ),
                 ),
             );
         }
@@ -2183,7 +2689,7 @@ pub(crate) fn providers_available(
             ));
         }
     }
-    body
+    (body, counts)
 }
 
 #[cfg(test)]
@@ -2455,78 +2961,102 @@ mod tests {
             [Off, On, Remove].map(ProviderStep::label),
             ["Turn off", "Turn on", "Remove sign-in"]
         );
-        // At the band's end: no step is nothing, one step is its button,
-        // and only several are a "…" with a menu.
-        let codex = kind("codex", "Codex", "OpenAI", true);
-        let items = |steps: &[ProviderStep]| {
-            steps
-                .iter()
-                .map(|&step| MenuItem::of(&codex, Next { step, card: None }, false))
-                .collect::<Vec<_>>()
-        };
-        assert!(matches!(
-            Steps::of("block codex".into(), items(&[])),
-            Steps::None
-        ));
-        match Steps::of("block codex".into(), items(&[Off])) {
-            Steps::One(item) => assert_eq!(item.words, "Turn off"),
-            _ => panic!("one step is not its button"),
-        }
-        match Steps::of("block codex".into(), items(&[On, Remove])) {
-            Steps::Menu(menu) => {
-                assert_eq!(menu.key, "block codex");
-                assert_eq!(menu.items.len(), 2);
-            }
-            _ => panic!("two steps are not a menu"),
-        }
     }
 
-    /// A step turns the whole kind off, so its item names the kind where a
-    /// bare one would not say which: in a row of several kinds, and in each
-    /// row of a kind that stands in several; alone in the one row it stands
-    /// in, it is bare.
+    /// A band of one kind turns it off and on by its switch, which stands
+    /// as the status reads it; a band of several by an item for each kind in
+    /// its menu, named; a kind whose groups are all paused and that is
+    /// signed in can have its sign-in removed. The bands under "Not in use"
+    /// follow, with Remove alone. The words a refusal and a confirm say.
     #[test]
-    fn a_menu_names_the_kind_where_a_bare_step_would_not_say_which() {
+    fn a_band_of_one_kind_has_a_switch_and_one_of_several_names_each_in_its_menu() {
         let burning = |name: &str, harness: &str, word: &str| {
-            let mut run = kind(harness, harness, "", true);
+            let mut run = bringable(true, true, "key");
+            run.kind = harness.into();
+            run.label = harness.into();
+            run.provider = String::new();
+            run.in_use = true;
             run.groups = vec![used(name, "", word)];
             run
         };
-        let mut opencode = burning("a", "opencode", "claude");
-        opencode.groups.push(used("b", "", "codex"));
-        let mut pi = burning("c", "pi", "kimi");
-        pi.groups.push(used("d", "", "glm"));
+        let opencode = burning("a", "opencode", "claude");
+        let spare = bringable(true, true, "ChatGPT");
         let providers = Providers {
             kinds: vec![
                 burning("e", "claude", "claude"),
                 burning("f", "codex", "codex"),
                 opencode,
-                pi,
                 burning("g", "grok", "grok"),
+                ProviderKind {
+                    kind: "spare".into(),
+                    label: "Spare".into(),
+                    ..spare
+                },
             ],
             ..Default::default()
         };
-        let shown = blocks(&providers);
-        let named = |head: &str, kind: &str| {
-            let block = shown.iter().find(|block| block.head() == head).unwrap();
-            let kind = providers.kinds.iter().find(|k| k.kind == kind).unwrap();
-            names_kind(block, kind, &shown)
+        let status = ProviderStatus {
+            paused: vec![PausedGroup {
+                group: "g".into(),
+                kind: "grok".into(),
+            }],
+            ..Default::default()
         };
-        // Two kinds in one row: each named, claude and opencode alike.
-        assert!(named("claude", "claude") && named("claude", "opencode"));
-        assert!(named("codex", "codex") && named("codex", "opencode"));
-        // One kind in two rows: named in each.
-        assert!(named("kimi", "pi") && named("glm", "pi"));
-        // Alone in one row: bare.
-        assert!(!named("grok", "grok"));
-        // The words of an item, bare and named.
-        let codex = bringable(true, true, "key");
-        let item = |step, named| MenuItem::of(&codex, Next { step, card: None }, named).words;
-        assert_eq!(item(ProviderStep::Off, false), "Turn off");
-        assert_eq!(item(ProviderStep::Off, true), "Turn off Codex");
-        assert_eq!(item(ProviderStep::On, true), "Turn on Codex");
-        assert_eq!(item(ProviderStep::Remove, false), "Remove sign-in");
-        assert_eq!(item(ProviderStep::Remove, true), "Remove Codex sign-in");
+        let acts = band_acts(&providers, Some(&status));
+        let keys: Vec<&str> = acts.iter().map(|band| band.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "block word claude",
+                "block word codex",
+                "block word grok",
+                "offer spare"
+            ]
+        );
+        // Two kinds in a band: no switch, each kind's turn named, on.
+        assert_eq!(acts[0].switch, None);
+        assert_eq!(
+            acts[0].turns,
+            [
+                ("claude".to_string(), "claude".to_string(), true),
+                ("opencode".to_string(), "opencode".to_string(), true)
+            ]
+        );
+        assert_eq!(acts[0].groups, ["e", "a"]);
+        // One kind, working: its switch on, nothing to remove.
+        assert_eq!(acts[1].switch, Some(("codex".to_string(), true)));
+        assert!(acts[1].removes.is_empty());
+        // One kind, its group paused: its switch off, and its sign-in can go.
+        assert_eq!(acts[2].switch, Some(("grok".to_string(), false)));
+        assert_eq!(acts[2].removes, [("grok".to_string(), "grok".to_string())]);
+        // A kind no group runs is off as the yard counts it: Remove alone.
+        assert_eq!(
+            acts[3].removes,
+            [("spare".to_string(), "Spare".to_string())]
+        );
+        assert!(acts[3].switch.is_none() && acts[3].groups.is_empty());
+        // Before the status, nothing to switch or remove.
+        assert!(
+            band_acts(&providers, None)
+                .iter()
+                .all(|band| band.switch.is_none() && band.removes.is_empty())
+        );
+        // The words.
+        assert_eq!(stayed("Codex", ProviderStep::Off), "Codex stayed on");
+        assert_eq!(stayed("Kimi", ProviderStep::On), "Kimi stayed off");
+        assert_eq!(
+            stayed("Kimi", ProviderStep::Remove),
+            "Kimi stayed signed in"
+        );
+        assert_eq!(remove_words("Kimi"), "Remove Kimi's sign-in\u{2026}");
+        assert_eq!(
+            remove_question("Kimi"),
+            "Remove Kimi's sign-in from the yard? This deletes its key and signs it out. It cannot be undone."
+        );
+        // A band's lamp: red over all, hollow where off, green otherwise.
+        assert_eq!(band_lamp(true, true), Lamp::Failed);
+        assert_eq!(band_lamp(false, true), Lamp::Off);
+        assert_eq!(band_lamp(false, false), Lamp::Ok);
     }
 
     /// A kind signed in that no route names a group of is unstaged: no group
@@ -3318,21 +3848,15 @@ mod tests {
             "5h used up until 14:21 \u{b7} opencode lists no models"
         );
         assert_eq!(cause_line(&[], &providers, &now), "");
-
-        // A chip is lit by a cause about its own kind, never by a window.
-        assert!(concerns(&needing[0], &providers.kinds[0]));
-        assert!(!concerns(&needing[0], &providers.kinds[1]));
-        assert!(concerns(&needing[6], &opencode));
-        assert!(!concerns(&needing[3], &providers.kinds[1]));
     }
 
-    /// A chip's words count the kind's groups and crew members that burn
-    /// the row's provider: by its word for a block of a word, and those
-    /// that name none for a block of a maker or of a harness alone; one
-    /// group is one, crew is crew however many, and none is nothing. The
-    /// models are behind the chip's pointer, not beside it.
+    /// A band's words count the groups of its kinds that burn its
+    /// provider: by its word for a block of a word, and those that name none
+    /// for a block of a maker or of a harness alone; crew alone are crew,
+    /// none is nothing, and the paused among them are counted where some
+    /// and not all are.
     #[test]
-    fn a_chip_counts_the_groups_and_crew_that_burn_the_row_s_provider_by_its_kind() {
+    fn a_band_counts_the_groups_that_burn_its_provider_and_the_paused_among_them() {
         let mut claude = kind("claude", "Claude Code", "Anthropic", true);
         claude.groups = (0..6)
             .map(|n| used(&format!("g{n}"), "", "claude"))
@@ -3357,30 +3881,30 @@ mod tests {
             kinds: vec![claude, codex, opencode, lone, unused],
             providers: vec![maker("claude", "Anthropic"), maker("codex", "OpenAI")],
         };
-        let shown: Vec<(&str, Vec<String>)> = blocks(&providers)
-            .iter()
-            .map(|block| {
-                (
-                    block.head(),
-                    block
-                        .kinds
-                        .iter()
-                        .map(|kind| uses_line(block, kind))
-                        .collect(),
-                )
-            })
-            .collect();
-        let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let shown = |paused: &[&str]| -> Vec<(String, String)> {
+            blocks(&providers)
+                .iter()
+                .map(|block| (block.head().to_string(), band_uses(block, paused)))
+                .collect()
+        };
+        let words = |list: &[(&str, &str)]| {
+            list.iter()
+                .map(|(head, words)| (head.to_string(), words.to_string()))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            shown,
-            [
-                ("Anthropic", words(&["6 groups, 3 crew", "1 group"])),
-                ("OpenAI", words(&["1 group, 1 crew", "2 groups"])),
-                ("opencode", words(&["1 group"])),
-                ("pi", words(&["1 crew"])),
-                ("Google", words(&[""])),
-            ]
+            shown(&[]),
+            words(&[
+                ("Anthropic", "7 groups"),
+                ("OpenAI", "3 groups"),
+                ("opencode", "1 group"),
+                ("pi", "1 crew"),
+                ("Google", ""),
+            ])
         );
+        // Some paused: counted; all paused: the lamp says it, not the words.
+        assert_eq!(shown(&["g0", "a"])[0].1, "7 groups \u{b7} 2 paused");
+        assert_eq!(shown(&["workers", "b", "c"])[1].1, "3 groups");
 
         assert_eq!(counted(1, "group", "groups"), "1 group");
         assert_eq!(counted(9, "group", "groups"), "9 groups");
@@ -3400,7 +3924,6 @@ mod tests {
             limits: Vec::new(),
             unread: vec![&agy],
             extras: Vec::new(),
-            steps: Steps::None,
         };
         assert_eq!(unread.told(&now), "");
         let mut told = row("claude", "ambient");
@@ -3412,7 +3935,6 @@ mod tests {
             limits: vec![&told],
             unread: Vec::new(),
             extras: Vec::new(),
-            steps: Steps::None,
         };
         assert_eq!(read.told(&now), as_of_line(&told.at, &now));
         assert!(!read.told(&now).is_empty());

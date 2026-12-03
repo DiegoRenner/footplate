@@ -1258,12 +1258,18 @@ fn yes() -> bool {
     true
 }
 
-/// What `ProviderStep` answers: the bead and the seq of the card the yard
-/// filed for the step, or the one that stands for it already.
+/// What `ProviderStep` answers: for `install` and `sign_in`, the bead and
+/// the seq of the card the yard filed for the step, or the one that stands
+/// for it already; for `off`, `on` and `remove`, which act at once, what
+/// the yard did (`done`), with no bead and no ask.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ProviderCard {
+    #[serde(default)]
     pub bead: String,
+    #[serde(default)]
     pub ask: u64,
+    #[serde(default)]
+    pub done: String,
 }
 
 /// What `ProviderStatus` answers: what the yard's store holds of its
@@ -5764,22 +5770,30 @@ impl Client {
         self.list("Routes", json!({}))
     }
 
-    /// Asks the yard for the card of one step of a harness kind: `install`,
-    /// `sign_in`, `off`, `on` or `remove`, never `use`, which made a group,
-    /// and groups are made in Build. The yard files the card on its
-    /// providers journal, or answers the one that stands for the step
+    /// Asks the yard for one step of a harness kind: `install`, `sign_in`,
+    /// `off`, `on` or `remove`, never `use`, which made a group, and groups
+    /// are made in Build. `install` and `sign_in` file a card on the
+    /// providers journal, or answer the one that stands for the step
     /// already (and, for `sign_in` while a login of the kind is led, that
     /// login's own ask), and the card is the person's to answer in Decide.
-    /// `off` pauses every group of the kind, `on` gives them their limit
-    /// back, and `remove` drops the key and signs the harness out; each is
-    /// refused in one line where it does not apply (`Codex is off already`).
+    /// `off`, `on` and `remove` act at once and answer `done`: `off` pauses
+    /// every group of the kind, `on` gives them their limit back, and
+    /// `remove` drops the key and signs the harness out, which the yard
+    /// refuses without `weighed` (the person confirmed it). Each is refused
+    /// in one line where it does not apply (`Codex is off already`).
     /// `actor` is the operator, which the socket takes and the listener
-    /// reads from the device. Not a read: a timeout may have filed it, and
-    /// the next press is answered with the same card.
-    pub fn provider_step(&self, kind: &str, step: &str, actor: &str) -> Result<ProviderCard> {
+    /// reads from the device. Not a read: a timeout may have filed it or
+    /// done it.
+    pub fn provider_step(
+        &self,
+        kind: &str,
+        step: &str,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<ProviderCard> {
         self.answer(
             "ProviderStep",
-            json!({ "kind": kind, "step": step, "actor": actor }),
+            json!({ "kind": kind, "step": step, "actor": actor, "weighed": weighed }),
         )
     }
 
@@ -11523,18 +11537,19 @@ mod tests {
         );
         let card = yard
             .client()
-            .provider_step("codex", "install", "jo")
+            .provider_step("codex", "install", "jo", false)
             .unwrap();
         assert_eq!(
             card,
             ProviderCard {
                 bead: "yard-providers".into(),
-                ask: 100
+                ask: 100,
+                done: String::new(),
             }
         );
         assert_eq!(
             yard.asked("ProviderStep"),
-            vec![json!({"kind": "codex", "step": "install", "actor": "jo"})]
+            vec![json!({"kind": "codex", "step": "install", "actor": "jo", "weighed": false})]
         );
         // It files: a timeout on it does not say it did nothing.
         assert!(!reads("ProviderStep"));
@@ -11543,9 +11558,27 @@ mod tests {
             r#"{"error": {"code": "error", "message": "Codex is installed already"}}"#,
         );
         assert!(matches!(
-            yard.client().provider_step("codex", "install", "jo"),
+            yard.client().provider_step("codex", "install", "jo", false),
             Err(Error::Refused { message, .. }) if message == "Codex is installed already"
         ));
+        // Off, on and remove act at once: the yard says what it did, with
+        // no card; remove goes weighed.
+        yard.answer(
+            "ProviderStep",
+            r#"{"result": {"done": "Codex removed: its key is gone and it is signed out"}}"#,
+        );
+        let done = yard
+            .client()
+            .provider_step("codex", "remove", "jo", true)
+            .unwrap();
+        assert_eq!(
+            (done.bead.as_str(), done.ask, done.done.as_str()),
+            ("", 0, "Codex removed: its key is gone and it is signed out")
+        );
+        assert_eq!(
+            yard.asked("ProviderStep").last(),
+            Some(&json!({"kind": "codex", "step": "remove", "actor": "jo", "weighed": true}))
+        );
     }
 
     /// What the yard documents for `ProviderStatus` (docs/api.md), as its

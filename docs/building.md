@@ -588,8 +588,8 @@ that a group or crew member burns, named by its maker, with each kind's chip
 and its uses, and the kinds not in use on a line),
 `agents-providers` (the "Providers" entry as this yard runs its providers,
 with the yard's groups and routes read as well, so that the list counts them:
-five providers in use, the sign-in and the window that need you tinted in
-their bands and counted in the head's `2 need you`),
+five providers in use, the sign-in and the window that need you red in
+their bands and counted in the head's red pill),
 `agents-groups` (the same view on its "Agent groups" entry, on the eleven
 agent groups of yardr-design's held frame (direction 3,
 `3-track-plan-groups.png`) in its order: each band with its harness, model and
@@ -612,8 +612,8 @@ nothing needing the person: each provider's plan, age and usage windows in
 its band on one line, with their target ticks, Moonshot's failed answer, and no
 source reading Muse Code; the design's state 1), `agents-needs` (that entry
 with Claude Code's sign-in lost in crew shaper's session and Codex's 5h window
-used up, each in its provider's tinted band and counted in the head's
-`2 need you`; the design's state 2, and at `SHOT_SIZE=624x800` its state 4,
+used up, each in its provider's band, its lamp red, and counted in the head's
+red pill; the design's state 2, and at `SHOT_SIZE=624x800` its state 4,
 each band wrapped), `agents-ledger` (that entry as this yard stood on
 2 Dec 2026: Anthropic read under the machine's login and a group's own, each
 named in words before its windows, OpenAI under one, Moonshot's answer telling
@@ -626,9 +626,15 @@ line under the bands; the yard has no group and no route, which the other two
 entries say in a line each), `agents-unstaged` (Anthropic in use, and Codex
 installed and signed in with no group a route names: `no stage uses it yet ·
 Build →`; `agents-needs` shows `Sign in again` in Anthropic's band),
-`agents-menu` (Anthropic in use, with its "…" shut, and OpenAI's Codex
-signed in with both its groups paused, its band's menu open over the page:
-Turn on and Remove sign-in; `SHOT_SIZE=624x800` shoots it wrapped),
+`agents-menu` (Anthropic in use, and OpenAI's Codex signed in with both its
+groups paused, its band's menu open over the page with Remove sign-in…;
+`SHOT_SIZE=624x800` shoots it wrapped), `agents-providers-menu`,
+`agents-providers-refused` and `agents-providers-remove` (the six providers of
+yardr-design's held Providers frame, 585f's `6-held.png`, with Claude over its
+pace and Kimi and Muse off: Muse's ⋯ menu open; Codex's off refused, its
+popover at the switch in the yard's words for a kind crew porter runs; and
+Kimi's Remove sign-in… popover; shoot them at `SHOT_SIZE=1200x800` beside the
+frame),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one

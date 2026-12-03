@@ -69,7 +69,7 @@ The window, its state and the yard:
     groups", "Routing"); Tab moves between them (`next`, `previous`), in
     `step_agents`, which `step` calls ahead of Build's check, since Build may
     stand under the view; on Agent groups it walks the bands first (`walk`,
-    `Footplate::agents_band`) and goes on past either end. While the view
+    `Footplate::agents_band`) and goes on past either end; on Providers it walks the bands by their menu key (`walked_names`). While the view
     shows the window's keys answer in `keys::AGENTS_CONTEXT`, where space
     (`Pull`), `r` (`ShowRoutes`) and Copy act on the band walked to.
     Every page draws its pieces as bands, as the design's direction 2
@@ -427,75 +427,50 @@ The window, its state and the yard:
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/providers.rs`: the Providers page of the Agents view
-    (`agents.rs`), which changes nothing itself: its steps ask the yard for a
-    card. The page is "Providers" (what is available, `providers_available`:
-    a `Ledger` row for each provider that a group or crew member burns, each
-    drawn as a band (`agents.rs`'s `band_shell`, by `ledger_shell`: the
-    accent's tint and left bar where the row needs the person) whose `face`
-    is one line that wraps where the band has no room: `provider_cell` (lamp,
-    name, plan, and "as of" under them, or the cause as `cause_lines`, a line
-    for each of its `cause_parts`, none wrapped, since a cause wrapped in the
-    block was measured a line taller than it drew), in a `who` block
-    `WHO_WIDTH` wide, then `usage_cell` (a `window_line` per usage window,
-    inline: label, bar with its target tick and percent, the reset under the
-    pointer, `window_tip`), then `band_end` (`harness_chips`, a `kind_chip`
-    per kind with its `uses_line`, the models under the pointer, then the
-    band's steps); a band of its own above them for a need no provider's band
-    shows, and the kinds not in use on one line under the bands; where the
-    pane is narrower than `metrics::LEDGER_LEAST` (`ledger_fits`), as at the
-    window's floor, the name block takes what the line leaves), drawn as the
-    design's direction 2, ladder-bands.
-    The provider is the use's own, since a harness may reach several:
-    `blocks` stands a kind in the block of each provider its uses burn, and
-    `provider_label` is the one place a provider word is shown, by the maker
-    the yard's table names for it. The rows, words and dot are plain
-    functions of the read (`blocks`, `crew`, `provider_label`, `models_line`,
-    `idle_line`), tested with no screen; the crew are the Agent groups entry's
-    Crew section. The windows and the causes that need the person are the
-    same: `block_limits` (which rows of the yard's `ProviderStatus` a block
-    shows: a provider word's block those of the word, a maker's or a
-    harness's those of the words its kinds map to through the status's own
-    table, each once), `window_row` (a window's line: its label, percent,
-    target, whether it is used up or `over` its target, and its reset or
-    `until 14:30`), `as_of_line` (`as of 5m ago`: `at` is when the answer
-    last changed, not when it was read), `no_usage_line` and
-    `unread_by_sources` (a kind no source reads), `needs_by_block` (which
-    needs stand in which provider's band and which in none), `need_words` and
-    `cause_line` (a band's causes, by a middle dot), `need_head` (the name of
-    a need's own band) and `uses_line` (`6 groups, 3 crew`).
-    Times are `model::clock_time` for today and after `model::decided_day`
-    (Decide's day words, `4 Dec`) for another day (`when`, which the
-    Routing page's "used up until" uses too), ages `model::waits`. What
-    needs the person stands from the status alone, in bands of their own,
-    before `Providers` has answered. Opening the view asks `Providers` again,
-    and with it the status; the other asks are the model's. Under a "Not in
-    use" heading the page has a dashed band for each kind the yard can bring
-    in (`offered`, `not_in_use`; the rest stay in `idle_line`), whose three
-    lamps and next step are `row_state` (`RowState`, `Next`: Sign in again,
-    Install or Sign in, or "in Decide →" where `Model::step_cards` knows the
-    step's open card), drawn by `offer_cell`, `offer_steps` (the lamps, where
-    a band in use has its windows) and its chip and step at the band's end; a
-    band in use carries its kinds' `Extra`s (`extras_drawn`: Sign in again at
-    its end, and under its cause `unstaged_line`'s "no stage uses it yet ·
-    Build →" and a refusal). A button calls `Model::provider_step`
-    (`Effect::ProviderStep`), whose card `Footplate::step_card_in` opens in
-    Decide (`open_card`) once the queue holds it; `Footplate::providers_build`
-    opens Build on `Model::providers_build`'s flow. A band's other steps are
-    `Steps` (`Steps::of`): none, the one as a button of its own
-    (`Steps::One`, selector `providers step <kind> <word>`), or several behind
-    a quiet "…" (`Steps::Menu`, `steps_control`, `menu_control`) whose menu
-    floats over the page under it, `deferred(anchored())` from the button's
-    bottom right as the picture's menu floats (`menu_panel`, `menu_item`; a
-    press outside shuts it, and does nothing more), so that nothing of the
-    page moves for it: `Footplate::providers_menu`, the band's key
-    (`Block::id`, or `offer <kind>`), one at a time and shut with the other
-    menus (`shut_menu`). Its steps are `RowState::menu`, which `row_state` makes
-    from the status's paused groups by `menu_steps`: Turn off, Turn on and
-    Remove sign-in (`ProviderStep::{Off, On, Remove}`, the yard's `off`, `on`
-    and `remove`), each a `Next` that says "in Decide →" where its card
-    stands, and each naming its kind where `names_kind` says a bare one would
-    not say which. A refusal stands in the band's `Extra::Refused` line, as a
-    button's does.
+    (`agents.rs`), drawn as yardr-design's held Providers frame (585f,
+    `6-held.png`). "Providers" (`providers_available`) is a `Ledger` band for
+    each provider that a group or crew member burns, on `agents.rs`'s
+    `band_shell`, in the frame's cells: `lamp_cell` (`band_lamp`: red for a
+    need, a window over its pace or a refused step, hollow where every kind is
+    off, green otherwise; the only colour a band carries), `name_cell` (the
+    name in the code face, the plan under it with `over pace` or the first
+    cause in red, the whole cause or `as of` under the pointer), `usage_cell`
+    (a `window_line` per window: its label over a 72 by 4 grey bar with a 2 px
+    tick in the ink at its pace and the percent, never coloured; or "Limits"
+    over `usage not read`, `no limits known` or `no_usage_line`),
+    `harness_cell` ("Harness" over the labels, the models under the pointer)
+    and `band_end` (`band_uses`, the ⋯ with its menu, and the switch). The
+    head's three count pills come back from `providers_available` as
+    `LampCounts` and add up to the bands. A need no provider's band shows is a
+    red band of its own after them; a kind not in use that the yard can bring
+    in is a dashed band under "Not in use" (`offer_cell`, `offer_steps`: three
+    lamps by `row_state` and its next step) with Remove sign-in… as its one
+    button where it applies; the kinds it cannot are `idle_line`. What a
+    band's acts reach is `band_acts` (`BandActs`: its key, its groups, its
+    switch where it holds one kind that turns off or on, the turns of a band
+    of several kinds, the kinds whose sign-in can go, by `menu_steps`), which
+    the drawing and the keys (`agents.rs`'s walk) share. The switch
+    (`pull_provider`, `ProviderStep::{Off, On}` at once, no card; stood as
+    pulled in `Footplate::providers_pulled` until `provider_stepped`) and the
+    menu (`band_menu`: Show its groups, Show its routes, Ask its limits again,
+    then the turns and `remove_words` in red, each with its key) are drawn
+    through `agents.rs`'s `switch_control`, `dots_button`, `menu_row`,
+    `float_panel` and `hang`, as Agent groups draws them. A refused step
+    (`Footplate::providers_failed`, the yard's words the model's
+    `provider_step_refused`) is `agents.rs`'s `why_panel` at the switch, the ⋯
+    or the band's end: `stayed`, the words, and `kind_fix`. Remove sign-in…
+    asks first: `confirm_remove` stands `confirm_panel` at the ⋯
+    (`Footplate::providers_confirm`, `remove_question`), whose Remove is
+    `remove_sign_in` (weighed). Install and Sign in still file a card
+    (`step_control`, `Model::provider_step`), which `Footplate::step_card_in`
+    opens in Decide; `in Decide →` stands for an open one. `provider_label`
+    is the one place a provider word is shown, by its maker. The rows, words
+    and lamps are plain functions of the reads (`blocks`, `band_acts`,
+    `band_uses`, `crew`, `block_limits`, `window_row`, `needs_by_block`,
+    `need_words`, `cause_line`, `need_head`, `models_line`, `idle_line`,
+    `stayed`), tested with no screen; the crew are the Agent groups entry's
+    Crew section. Times are `model::clock_time` for today and after
+    `model::decided_day` for another day (`when`), ages `model::waits`.
   - `src/window/rail.rs`: the images a mail names, the tooltips under the
     pointer, the web view's probes, and what leaves the window: the calls
     that post a draft or a note (`post`, `post_note`). `post` carries the

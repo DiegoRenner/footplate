@@ -1296,14 +1296,16 @@ inert, with no dot, as the modes do. The item's tile takes 29 pixels of the
 rail's foot, so the window's least height is 389 pixels where it was 360.
 
 "Providers" is what is available, as the yard last answered `Providers` and
-`ProviderStatus`. Its head has the pills `5 in use` (with the green lamp: the
-providers a group or a crew member burns; `none in use` where there are none)
-and `2 need you` in the accent where anything needs you. Under the head, with
-no line of words, key or names of columns over them, stands one band for each
-provider that a group or a crew member burns, each on one line: its name
-block, its usage windows, and at its right end the kinds that reach it and its
-steps. A band wraps its parts to lines of their own only where the pane has
-no room for the line, as at the window's least size.
+`ProviderStatus`, drawn as yardr-design's held Providers frame (585f,
+`directions/6-held.png`). Its head has three count pills, each a lamp and a
+number: the bands whose lamp is green, red and hollow, in that order, which
+add up to the bands. Under the head, with no line of words, key or names of
+columns over them, stands one band for each provider that a group or a crew
+member burns, each one line of the frame's cells: a lamp; the name in the
+code face with its plan under it; the usage windows; "Harness" over the
+harness; how many groups burn it; its ⋯ and its switch. A band wraps its
+cells to lines of their own only where the pane has no room for the line, as
+at the window's least size.
 
 - The bands come in the order the provider's first such kind comes, each named
   by the provider's maker (Anthropic for `claude`, as the yard's own table of
@@ -1313,122 +1315,92 @@ no room for the line, as at the window's least size.
   stands in the band of each provider its groups and crew members burn. A
   group or crew member that names no provider leaves its kind where it stood
   before the yard named any: under the harness's own maker, or, for a harness
-  with none of its own, in a band of its own under its label. A yard from
-  before the call named providers leaves every use without one, and its kinds
-  all stand so.
-- The name block, 200 pixels wide in every band so that the windows begin in
-  one place down the page: a lamp, green where nothing on the band needs you;
-  the name with the plan after it in quiet words (`Anthropic Max`); and under
-  them `as of 5m ago`, when the yard last told of the answer, which is when it
-  last changed, so for a provider that stays quiet it is long ago and is not
-  when the yard last read it. A band that needs you has its lamp in the
-  accent, its ground tinted with the accent and a bar of it at its left edge,
-  and in place of the age its causes in the accent, a line each part, the
-  whole under the pointer: `Claude Code sign-in lost 2h ago` over `crew
-  shaper` (the kind's label, how long ago its harness stopped at its login
-  screen, and whose session it was, the crew member's else the group's),
-  `5h used up until 02:21` (the window's label, and the model after it where
-  it counts for one alone, and when it resets), `opencode lists no models`. A
-  sign-in lost and a kind that lists no models stand in each band the kind
-  stands in, a window used up in the band of its provider. What stands in no
-  provider's band (a kind not in use, or that the read has not, a provider no
-  use burns) is a tinted band of its own at the top, named by the kind's label
-  or the provider.
-- The usage windows, inline after the name block, as the yard last told them:
-  each its label, a bar of how far it is used with a thin tick in the ink
-  where the yard would have it by now (the share of the window that has
-  passed, where the provider says), and the percent. When it resets is under
-  the pointer, with the whole label, as a time of day for today and after its
-  day for another, in the words Decide's history heads a day with (`weekly:
-  resets 4 Dec 01:53`, `5h: used up until 02:21`). The bar's fill is quiet, in
-  the ink where the window is used further than its tick, and full in the
-  accent where it is used up, which reads `used up`. What a provider leaves
-  out is left out: a window with no percent has an empty bar, and one with no
-  target no tick. A band of two answers (two logins of one word) names each
-  login before its windows. A provider whose usage the source could not read
-  says `usage not read`, with the source's own words, whole, under the
-  pointer; a band with no answer whose kinds no source reads says `no source
-  of this yard reads Muse Code's limits`, which is no reason to need you. A
-  band of a provider word shows the answers of that word; one of a maker or of
-  a harness alone, those of the words its kinds map to in the yard's own table
-  of which source reads which kind. The yard maps by kind and provider word
-  alone, so a group's own login is not told apart from the machine's.
-- At the right end: a chip for each kind that reaches the provider, in the
-  accent's outline where the band's sign-in or models are about it, with how
-  many of its groups and crew members burn the provider after it (`6 groups,
-  3 crew`), and the models its agent lists under the pointer, joined by a
-  middle dot (`fable · opus · sonnet`), or "not listed" with the yard's words,
-  or "none listed"; then the band's steps (below).
+  with none of its own, in a band of its own under its label.
+- The lamp is the only colour a band carries. It is red where something on
+  the band needs you, where a window is used past its pace, or where its last
+  act was refused; hollow where every kind of it is off, its words then quiet;
+  green otherwise. Under the name the plan the yard gives stands (nothing where
+  it gives none), and after it in red `over pace`, or the first of the causes
+  that need you: `Claude Code sign-in lost 2h ago`, `5h used up until 02:21`,
+  `opencode lists no models`; the whole, or when the yard last told of the
+  provider (`as of 5m ago`), is under the pointer on the name. A sign-in lost
+  and a kind that lists no models stand in each band the kind stands in, a
+  window used up in the band of its provider. What stands in no provider's
+  band (a kind not in use, or that the read has not, a provider no use burns)
+  is a red band of its own after the providers' bands: no list of needs stands
+  above them.
+- The usage windows, after the name, each its label over a grey bar 72 pixels
+  long with a 2-pixel tick in the ink where the yard would have it by now (the
+  share of the window that has passed, where the provider says), and the
+  percent after the bar. The bar is never coloured, used up or over its pace:
+  the lamp says so. When it resets is under the pointer, with the whole label
+  (`weekly: resets 4 Dec 01:53`, `5h: used up until 02:21`). What a provider
+  leaves out is left out. A band of two answers (two logins of one word) names
+  each window by its login. Where a band has no window to draw, "Limits"
+  stands over why: `usage not read` (the source's own words under the
+  pointer), `no limits known`, or `no source of this yard reads Muse Code's
+  limits`, none of which needs you.
+- "Harness" over the labels of the kinds that reach the provider, the models
+  each agent lists under the pointer; then `7 groups`, or `4 groups · 1
+  paused` where some of them are paused and not all; `1 crew` where crew alone
+  burn it.
 
 Under the bands in use, a "Not in use" heading stands over a band for each
 kind the yard can bring in and does not run: one installed on the yard's
-machine, or with a file the yard can fetch for it, that has a way to sign in
-(today Claude Code and Codex, on a Mac). Each is quieter, in a dashed edge on
-the window's ground, and laid out as a band in use is, on one line. A fresh
-yard shows only these bands:
+machine, or with a file the yard can fetch for it, that has a way to sign in.
+Each is quieter, in a dashed edge on the window's ground, with a hollow lamp
+(red where its sign-in was lost), the maker in faint words and how the kind
+signs in; three lamps, `installed`, `signed in` and `in use`; and at its right
+end its chip and at most one button, the next step: `Sign in again`,
+`Install` or `Sign in`. There is no step that makes a group.
 
-- The name block: a hollow lamp and the maker in faint words, and under it how
-  the kind signs in, `subscription or key`, `subscription` or `key`, from the
-  ways the yard names. Where its sign-in was lost the band is tinted and says
-  so in the accent, as a band in use does.
-- Where a band in use has its windows: three lamps with their words,
-  `installed`, `signed in` and `in use`, each green where it is so, the lamp
-  of the next step in the accent's outline and the rest hollow; and where it
-  is not installed, `the yard can install it on this machine`.
-- At the right end: the kind's chip, then at most one button, the next step:
-  `Sign in again` where the kind's sign-in was lost, `Install` where it is not
-  installed and the yard has its file, `Sign in` where it is installed, has a
-  way and is not signed in. There is no step that makes a group.
+Install and Sign in ask the yard for their card (`ProviderStep`), which it
+files on its providers journal, or answers with the one that stands for the
+step already. The card is opened in Decide, current, as soon as the queue
+holds it; the view shuts as for any band opened. While a step's card is open
+its button reads `in Decide →`, and a press opens that card again and asks
+nothing. While the yard is asked, every step is inert.
 
-A press on a button asks the yard for that step's card (`ProviderStep`), which
-it files on its providers journal, or answers with the one that stands for
-the step already. The card is opened in Decide, current, as soon as the queue
-holds it and while the view still shows; the view shuts as for any band
-opened. While a step's card is open its button reads `in Decide →`, and a
-press opens that card again and asks nothing. While the yard is asked, every
-step button is inert. A refusal stands under the band's name in the yard's
-words, quietly, until the next press or the next read of the providers.
+A band that holds one kind has a switch at its right end, on while the kind
+is in use and off while every group of it is paused. A pull turns the kind
+off or on at once (`ProviderStep` `off` or `on`): the yard pauses every group
+of the kind, or gives each its earlier limit back. No card, no Decide, no
+question, no Undo: pulling it back is the undo. The switch stands as pulled
+until the yard answers, and the status is read again. A band of several kinds
+has no switch; its ⋯ menu has `Turn off <kind>` or `Turn on <kind>` for each,
+acting at once the same way.
 
-Besides its next step, a band has the steps its kind can take now. Where it
-has one, it is a button of its own at the right end. Where it has several, a
-quiet "…" stands there instead, its tooltip `Steps for Anthropic`, and a press
-opens the band's menu: it floats over the page under the "…", at its right
-edge and held inside the window, and nothing under it moves. A press outside
-it, or a second press on the "…", shuts it and does nothing more; one menu
-stands open at a time, and `esc`, an item, the other entry and the view shut
-it too. The steps, in the order they stand:
+A refused step springs the switch back: the band's lamp and edge turn red and
+a popover stands at the switch (or the ⋯, or the band's end) with where it
+went back to in red (`Codex stayed on`, `stayed off`, `stayed signed in`),
+the yard's words under it (`Codex is run by crew porter: move them to another
+harness first`), and a button for the sign-in or install the kind needs where
+it needs one. It stands until the next act, `esc`, or the view shut.
 
-- **Turn off**, where the kind is in use and not every group of it is paused:
-  the yard's card pauses each group of the kind.
-- **Turn on**, where every group of the kind is paused, as `ProviderStatus`
-  lists them: the card gives each its earlier limit back, or 1 where the yard
-  remembers none, and says so.
-- **Remove sign-in**, where the kind is signed in and off, which is to say
-  every group of it paused, or no group running it (a band under "Not in use"
-  has this step alone, once it is signed in): the card drops the yard's key of
-  the kind and signs the harness out. Turn on and Remove sign-in stand
-  together where both apply, in the menu.
+A band's ⋯ floats its menu over the page under it, nothing under it moving,
+each item with its key: `Show its groups` (G: Agent groups, walked to the
+first of its groups), `Show its routes` (R: Routing at the first stage with a
+route naming one of its groups), `Ask its limits again` (⌘R, Ctrl+R
+elsewhere: the status read again), then under a rule the turns of a band of
+several kinds and, in red, `Remove Kimi's sign-in…` (⌘⌫, Ctrl+Backspace
+elsewhere) where the kind is signed in and off (every group of it paused, or
+none running it; a band under "Not in use" has it as its one button). That
+asks first, in a popover at the ⋯: `Remove Kimi's sign-in from the yard? This
+deletes its key and signs it out. It cannot be undone.` with Cancel and
+Remove in red, which acts at once (`ProviderStep` `remove`, weighed). Cancel,
+`esc` and a press outside shut it, asking nothing; the band neither grows nor
+moves. A press outside a menu, a second press on the ⋯, `esc`, an item, the
+other entry and the view shut it.
 
-A step turns the whole kind off, wherever its groups burn, so where a band
-holds several kinds, or a kind stands in the bands of several providers (as
-opencode and pi do), each step names its kind (`Turn off opencode`, `Remove
-Codex sign-in`); alone in the one band it stands in, a step is bare. A crew
-member that runs the kind hides neither Turn off nor Remove sign-in: the yard
-refuses both while one does, in a line that says which member to move first,
-and the band says it. Until the yard has said which groups are paused the band
-has none of these steps, and a yard from before these calls offers none.
-
-A press on a step, a button or an item, shuts the menu and asks the yard for
-that step's card (`ProviderStep` with `off`, `on` or `remove`), which opens in
-Decide as the next step's does. While the card stands open the step reads `in
-Decide →` and a press opens it again and asks nothing; while the yard is asked
-every step is inert; and a refusal stands under the band's name in the yard's
-words.
+The page's foot is the key hint bar: `tab switch`, `space pull`, `. menu`,
+`G its groups`, `R its routes`. Tab walks the bands (and past either end
+goes on to the next or the previous entry), space pulls the walked band's
+switch, `.` opens its menu, and G, R, ⌘R and ⌘⌫ do its menu's items.
 
 A kind signed in that no stage uses (no group of it, or none a route names)
 says `no stage uses it yet · Build →`: under "Not in use" after its lamps, in
-place of a button, and in a band in use under its cause or age (with the
-kind's label before it where the band has several kinds). `Build →` opens
+place of a button, and in a band in use under its name (with the kind's
+label before it where the band has several kinds). `Build →` opens
 Build on the flow a bead was last opened from, else on the first line's first
 flow, and Build's own depot picker moves it from there; it asks the yard
 nothing, and a group is made there, with its "+". A band in use whose kind's
@@ -1438,10 +1410,9 @@ yard from before these fields offers no step and no band under "Not in use".
 
 Under the bands one quiet line names the kinds not in use that the yard cannot
 bring in, by label: `Not brought in by this yard: Grok, Kiro, pi.` Where the
-pane has no room for a band's line (about 750 pixels wide at the usual text
-size, and the window's least size beside the list), the name block takes what
-the line leaves, and the windows and the right end wrap to lines of their
-own.
+pane has no room for a band's line (about 900 pixels wide at the usual text
+size, as at the window's least size), the name and the windows take what the
+line leaves, and the rest wraps to lines of their own.
 
 "Agent groups" is what works the yard's stages, as the yard last answered
 `Groups`: one band for each group an agent runs in (its runner `herdr`), in

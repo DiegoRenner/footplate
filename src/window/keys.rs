@@ -17,10 +17,12 @@ pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 /// anything.
 pub(crate) const SETUP_SECRET_CONTEXT: &str = "FootplateSetupSecret";
 
-/// Where the Agents view stands: no field takes text there, so space, `r`
-/// and Copy are the Agent groups page's (space pulls the band walked to,
-/// `r` shows its routes, Copy copies its command), with the keys every
-/// sheet has besides.
+/// Where the Agents view stands: no field takes text there, so space, `.`,
+/// `r` and Copy are the Agent groups and Providers pages' (space pulls the
+/// band walked to, `.` opens its menu, `r` shows its routes, Copy copies a
+/// group's command), and `g`, ⌘R and ⌘⌫ a Providers band's (its groups, its
+/// limits asked again, its sign-in's Remove…), with the keys every sheet
+/// has besides.
 pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
 /// Where the switcher's list is open: the arrows move in it, Enter opens
@@ -100,10 +102,20 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         KeysView::Agents => vec![
             (
                 "tab · shift+tab".into(),
-                "the next, the previous entry; on Agent groups, band".into(),
+                "the next, the previous band, then entry".into(),
             ),
-            ("space".into(), "pulls the band's switch, on Agent groups".into()),
-            ("r".into(), "the band's routes, on Agent groups".into()),
+            ("space".into(), "pulls the band's switch".into()),
+            (".".into(), "opens the band's menu".into()),
+            ("r".into(), "the band's routes".into()),
+            ("g".into(), "a provider's groups".into()),
+            (
+                format!("{SECONDARY}+r"),
+                "asks the providers' limits again".into(),
+            ),
+            (
+                format!("{SECONDARY}+backspace"),
+                "removes a provider's sign-in, after asking".into(),
+            ),
             (
                 format!("{SECONDARY}+c"),
                 "copies the band's command, on Agent groups".into(),

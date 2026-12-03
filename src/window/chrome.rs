@@ -1669,6 +1669,32 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Groups;
                         }
+                        // The held Providers frame's three states: Muse's ⋯
+                        // menu open, as a press leaves it; Codex's off
+                        // refused, as the yard's answer leaves it (its words
+                        // the yard's own for a kind crew runs); and Kimi's
+                        // Remove sign-in… asking. A shot has no pointer.
+                        Ok("agents-providers-menu") => {
+                            self.agents_open = true;
+                            self.providers_menu = Some("block word muse".to_string());
+                        }
+                        Ok("agents-providers-refused") => {
+                            self.agents_open = true;
+                            let _ = model.provider_step_read(
+                                "codex",
+                                crate::model::ProviderStep::Off,
+                                Err(crate::api::Error::Refused {
+                                    code: "error".into(),
+                                    message: "Codex is run by crew porter: move them to another harness first".into(),
+                                }),
+                            );
+                            self.providers_failed =
+                                Some(("codex".to_string(), crate::model::ProviderStep::Off));
+                        }
+                        Ok("agents-providers-remove") => {
+                            self.agents_open = true;
+                            self.providers_confirm = Some("kimi".to_string());
+                        }
                         // The frame's two states: reviewers' ⋯ menu open, as
                         // a press would leave it, and kimi-builders' resume
                         // refused, as the yard's answer leaves it, since a
@@ -4061,20 +4087,42 @@ impl Footplate {
                         }
                     },
                 ),
-                // A press on a Providers row's button. The card it names is
-                // opened in Decide once the open asks hold it, which the
-                // model reads again where they do not.
+                // A press on a Providers row's button, or a pull of its
+                // switch. A card it names is opened in Decide once the open
+                // asks hold it, which the model reads again where they do
+                // not; off, on and remove act at once and name none. Remove
+                // goes weighed: the person confirmed it in its popover.
                 Effect::ProviderStep { kind, step } => self.ask_in(
                     session,
                     cx,
                     {
                         let kind = kind.clone();
-                        move |client, me| client.provider_step(&kind, step.word(), me)
+                        move |client, me| {
+                            client.provider_step(
+                                &kind,
+                                step.word(),
+                                me,
+                                step == crate::model::ProviderStep::Remove,
+                            )
+                        }
                     },
                     move |this, answered, cx| {
+                        let refused = answered
+                            .as_ref()
+                            .err()
+                            .filter(|err| {
+                                !matches!(
+                                    step,
+                                    crate::model::ProviderStep::Off
+                                        | crate::model::ProviderStep::On
+                                        | crate::model::ProviderStep::Remove
+                                ) || !crate::model::answer_lost(err)
+                            })
+                            .map(ToString::to_string);
                         this.change_in(session, cx, |m| {
                             m.provider_step_read(&kind, step, answered)
                         });
+                        this.provider_stepped(session, &kind, step, refused.is_some(), cx);
                         this.step_card_in(session, cx);
                     },
                 ),
@@ -4536,9 +4584,16 @@ impl Footplate {
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
         }
-        // A refused pull's popover shuts first, and the view stays.
-        if self.agents_failed.is_some() && self.agents_shown() {
+        // A refused pull's popover shuts first, and the view stays; so
+        // does a confirm's.
+        if (self.agents_failed.is_some()
+            || self.providers_failed.is_some()
+            || self.providers_confirm.is_some())
+            && self.agents_shown()
+        {
             self.agents_failed = None;
+            self.providers_failed = None;
+            self.providers_confirm = None;
             cx.notify();
             return;
         }

@@ -627,6 +627,9 @@ impl Footplate {
         // answer can arrive after another yard is shown, where its group
         // name might be the same.
         self.agents_pulled = None;
+        // The Providers switch is scoped to that yard too; its late answer
+        // is ignored with the old session, so do not carry its pulled state.
+        self.providers_pulled = None;
     }
 
     /// The open yard is another: what Telemetry said of the last is gone
