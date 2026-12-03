@@ -18,15 +18,14 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseDownEvent, Rgba, SharedString, Stateful, Window,
-    div, prelude::*, px, relative, rems,
+    AnyElement, Context, Div, FontWeight, MouseDownEvent, Rgba, SharedString, Stateful, div,
+    prelude::*, px, relative, rems,
 };
 
 use super::Footplate;
 use super::agents::{
     AgentsEntry, DOTS, SWITCH_HIGH, SWITCH_WIDE, Tone, band_shell, confirm_popover, dots_button,
-    failed_edge, float_panel, hang, menu_row, menu_rule, routed, routes_stage_any, switch_control,
-    why_panel,
+    failed_edge, float_panel, hang, menu_row, menu_rule, switch_control, why_panel,
 };
 use super::metrics::ROW_LAMP;
 use super::rail::RailTip;
@@ -34,7 +33,7 @@ use super::ui::{link_word, shorten, small_button};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
-use crate::model::{self, FlowView, Model, Need, ProviderStep, StepCard};
+use crate::model::{self, Model, Need, ProviderStep, StepCard};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
 
@@ -53,11 +52,8 @@ const USAGE_NOT_READ: &str = "usage not read";
 /// tells of a window: the source read it, and the provider knows of no limit.
 const NO_LIMITS: &str = "no limits known";
 
-/// What a row signed in that no stage uses says, before its link to Build.
+/// What a row signed in and on that no stage uses says.
 const UNSTAGED: &str = "no stage uses it yet";
-
-/// The link that opens Build, where a group is made and a stage routed.
-const BUILD_LINK: &str = "Build \u{2192}";
 
 /// What stands for a step whose card is open: a press opens it.
 const IN_DECIDE: &str = "in Decide \u{2192}";
@@ -265,8 +261,9 @@ pub(crate) struct RowState {
     /// The steps of the row's menu, in the order they stand: what the kind
     /// can take now, which is none until the yard has said what is paused.
     pub menu: Vec<Next>,
-    /// Signed in, and no group of it is named by a route: no stage's bead
-    /// reaches it, which Build changes.
+    /// Signed in and on, and no group of it is named by a route: no stage's
+    /// bead reaches it. A kind turned off says nothing of it: no bead reaches
+    /// it either way.
     pub unstaged: bool,
 }
 
@@ -315,6 +312,10 @@ pub(crate) fn row_state(
         (Some(_), Some(status)) => menu_steps(kind, status),
         _ => Vec::new(),
     };
+    // On where the menu offers no Turn on; a yard from before the menu's
+    // fields offers none, so its kind reads as on, as it did.
+    let on = !menu.contains(&ProviderStep::On);
+    let routed = kind.groups.iter().any(|group| group.routed);
     RowState {
         installed,
         signed_in,
@@ -324,7 +325,7 @@ pub(crate) fn row_state(
             .into_iter()
             .map(|step| next(&kind.kind, step, cards))
             .collect(),
-        unstaged: signed_in && !kind.groups.iter().any(|group| group.routed),
+        unstaged: signed_in && on && !routed,
     }
 }
 
@@ -1517,8 +1518,8 @@ fn step_control(
         })
 }
 
-/// A band's open ⋯ menu (the frame's): Show its groups, Show its routes and
-/// Ask its limits again, each with its key, then, under a rule, Turn off or
+/// A band's open ⋯ menu (the frame's): Show its groups and Ask its limits
+/// again, each with its key, then, under a rule, Turn off or
 /// Turn on each kind of a band of several, and Remove <Label>'s sign-in… in
 /// red for each kind that can. A press outside it shuts it and does nothing
 /// more; esc shuts it too.
@@ -1538,14 +1539,12 @@ fn band_menu(acts: &BandActs, out: bool, palette: Palette, cx: &mut Context<Foot
             )
             .on_click(cx.listener(move |this, _, _, cx| match word {
                 "groups" => this.show_provider_groups(&key, cx),
-                "routes" => this.show_provider_routes(&key, cx),
                 _ => this.ask_limits_again(cx),
             }))
             .into_any_element()
         };
     if !acts.groups.is_empty() {
         rows.push(band_item("groups", "Show its groups", "G".to_string(), cx));
-        rows.push(band_item("routes", "Show its routes", "R".to_string(), cx));
     }
     if key.starts_with("block ") {
         rows.push(band_item(
@@ -1647,34 +1646,17 @@ fn confirm_panel(
     )
 }
 
-/// The quiet line of a kind signed in that no stage uses, with the link
-/// that opens Build: `no stage uses it yet · Build →`.
-fn unstaged_line(
-    kind: &str,
-    label: Option<&str>,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> AnyElement {
+/// The quiet line of a kind signed in and on that no stage uses:
+/// `no stage uses it yet`, plain words with nowhere to go.
+fn unstaged_line(kind: &str, label: Option<&str>, palette: Palette) -> AnyElement {
     let words = match label {
-        Some(label) => format!("{label}: {UNSTAGED} \u{b7}"),
-        None => format!("{UNSTAGED} \u{b7}"),
+        Some(label) => format!("{label}: {UNSTAGED}"),
+        None => UNSTAGED.to_string(),
     };
     let selector = format!("providers unstaged {kind}");
     div()
         .debug_selector(move || selector.clone())
-        .flex()
-        .flex_wrap()
-        .items_baseline()
-        .gap_x(px(4.))
         .child(meta_line(words, palette))
-        .child(
-            link_word(
-                format!("providers build {kind}"),
-                BUILD_LINK.into(),
-                palette,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.providers_build(window, cx))),
-        )
         .into_any_element()
 }
 
@@ -1703,7 +1685,7 @@ fn extras_drawn(
                 );
             }
             Extra::Unstaged { kind, label } => {
-                lines.push(unstaged_line(kind, label.as_deref(), palette, cx))
+                lines.push(unstaged_line(kind, label.as_deref(), palette))
             }
         }
     }
@@ -1784,8 +1766,8 @@ where
 /// with their words, installed, signed in and in use, each green where it is
 /// so, the next step's in the accent's outline and the rest hollow; that
 /// the yard can install it here, where it is not installed; and where the
-/// kind is signed in and no stage uses it, that line with its way to Build.
-fn offer_steps(offer: &Offer<'_>, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+/// kind is signed in and on and no stage uses it, that line.
+fn offer_steps(offer: &Offer<'_>, palette: Palette) -> Div {
     let kind = &offer.kind.kind;
     let state = &offer.state;
     let next_lamp = state.next.as_ref().and_then(|next| match next.step {
@@ -1842,7 +1824,7 @@ fn offer_steps(offer: &Offer<'_>, palette: Palette, cx: &mut Context<Footplate>)
             )
         })
         .when(state.next.is_none() && state.unstaged, |el| {
-            el.child(unstaged_line(kind, None, palette, cx))
+            el.child(unstaged_line(kind, None, palette))
         })
 }
 
@@ -2173,41 +2155,11 @@ impl Footplate {
         }
     }
 
-    /// Show its routes: Routing, at the stage of the first route whose links
-    /// name one of the band's groups.
-    pub(crate) fn show_provider_routes(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.next_provider_act();
-        let acts = self.provider_band_acts();
-        let Some(band) = acts.iter().find(|band| band.key == key) else {
-            return;
-        };
-        let names: Vec<&str> = band.groups.iter().map(String::as_str).collect();
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        self.agents_stage = routes_stage_any(&routed(model), &names).map(str::to_string);
-        self.agents_entry = AgentsEntry::Routing;
-        self.agents_band = None;
-        cx.notify();
-    }
-
     /// Ask its limits again: the status read once more.
     pub(crate) fn ask_limits_again(&mut self, cx: &mut Context<Self>) {
         self.next_provider_act();
         self.change(cx, Model::ask_limits_again);
         cx.notify();
-    }
-
-    /// A band's "Build →": Build opens on the flow a bead was last opened
-    /// from, else on the first line's first flow, and its own depot picker
-    /// moves it from there. Nothing is asked of the yard but what Build
-    /// reads.
-    pub(crate) fn providers_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(flow) = self.model.as_ref().and_then(Model::providers_build) else {
-            return;
-        };
-        self.select(flow, window, cx);
-        self.set_flow_view(FlowView::Build, cx);
     }
 }
 
@@ -2627,7 +2579,7 @@ pub(crate) fn providers_available(
                     face()
                         .gap_x(px(18.))
                         .child(offer_cell(offer, failed, narrow, known, &now, palette))
-                        .child(offer_steps(offer, palette, cx).flex_1())
+                        .child(offer_steps(offer, palette).flex_1())
                         .child(
                             div()
                                 .relative()
@@ -3027,8 +2979,9 @@ mod tests {
         assert_eq!(band_lamp(false, false), Lamp::Ok);
     }
 
-    /// A kind signed in that no route names a group of is unstaged: no group
-    /// at all, or groups no route names. One not signed in is not.
+    /// A kind signed in and on that no route names a group of is unstaged:
+    /// no group at all, or groups no route names. One not signed in is not,
+    /// nor one turned off.
     #[test]
     fn a_kind_signed_in_that_no_route_reaches_is_unstaged() {
         let none: [Need; 0] = [];
@@ -3044,6 +2997,14 @@ mod tests {
         };
         let state = row_state(&unrouted, &none, None, &[]);
         assert!(state.unstaged && state.in_use);
+        // On as the status reads it: its menu offers Turn off.
+        let working = status_pausing(&[]);
+        assert!(row_state(&unrouted, &none, Some(&working), &[]).unstaged);
+        // Off: every group of it paused, so the menu offers Turn on, and no
+        // bead would reach it either way.
+        let paused = status_pausing(&["codex-workers"]);
+        let state = row_state(&unrouted, &none, Some(&paused), &[]);
+        assert!(state.signed_in && !state.unstaged);
         let routed = ProviderKind {
             groups: vec![
                 ProviderUse {

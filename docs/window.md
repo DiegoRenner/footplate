@@ -1382,8 +1382,7 @@ it needs one. It stands until the next act, `esc`, or the view shut.
 
 A band's ⋯ floats its menu over the page under it, nothing under it moving,
 each item with its key: `Show its groups` (G: Agent groups, walked to the
-first of its groups), `Show its routes` (R: Routing at the first stage with a
-route naming one of its groups), `Ask its limits again` (⌘R, Ctrl+R
+first of its groups), `Ask its limits again` (⌘R, Ctrl+R
 elsewhere: the status read again), then under a rule the turns of a band of
 several kinds and, in red, `Remove Kimi's sign-in…` (⌘⌫, Ctrl+Backspace
 elsewhere) where the kind is signed in and off (every group of it paused, or
@@ -1396,17 +1395,16 @@ moves. A press outside a menu, a second press on the ⋯, `esc`, an item, the
 other entry and the view shut it.
 
 The page's foot is the key hint bar: `tab switch`, `space pull`, `. menu`,
-`G its groups`, `R its routes`. Tab walks the bands (and past either end
-goes on to the next or the previous entry), space pulls the walked band's
-switch, `.` opens its menu, and G, R, ⌘R and ⌘⌫ do its menu's items.
+`G its groups`. Tab walks the bands (and past either end goes on to the next
+or the previous entry), space pulls the walked band's switch, `.` opens its
+menu, and G, ⌘R and ⌘⌫ do its menu's items.
 
-A kind signed in that no stage uses (no group of it, or none a route names)
-says `no stage uses it yet · Build →`: under "Not in use" after its lamps, in
-place of a button, and in a band in use under its name (with the kind's
-label before it where the band has several kinds). `Build →` opens
-Build on the flow a bead was last opened from, else on the first line's first
-flow, and Build's own depot picker moves it from there; it asks the yard
-nothing, and a group is made there, with its "+". A band in use whose kind's
+A kind signed in and on that no stage uses (no group of it, or none a route
+names) says `no stage uses it yet`, in quiet words that go nowhere: under "Not
+in use" after its lamps, in place of a button, and in a band in use under its
+name (with the kind's label before it where the band has several kinds). A
+kind turned off (every group of it paused) says nothing of it, since no bead
+would reach it either way. A band in use whose kind's
 sign-in was lost carries the same `Sign in again` at its right end, which asks
 for the same step, whether the session was a crew member's or a group's. A
 yard from before these fields offers no step and no band under "Not in use".
@@ -1468,9 +1466,8 @@ was sent) and a connect that gave up (which sent nothing) are refusals too:
 the popover says where the group went back to, and nothing is read again.
 
 The ⋯ opens a menu that floats over the page under it, nothing under it
-moving, with each item's key at its right: Edit… (`⏎`, below), Show its routes (`r`) opens
-"Routing" at the stage of the first default route whose links name the
-group, its first stage where none does, and Copy command (`⌘C`, `Ctrl+C` on
+moving, with each item's key at its right: Edit… (`⏎`, below) and Copy
+command (`⌘C`, `Ctrl+C` on
 Linux and Windows) puts `yardr group show <name>` on the clipboard. A press
 outside it, a second press on the ⋯ or `esc` shuts it.
 
@@ -1506,8 +1503,8 @@ answer reads the groups again.
 The keys: `tab` and `shift+tab` walk the bands in order, the band walked to
 edged in the accent, and past the last or the first go on to the next or the
 previous entry; coming to "Agent groups" by `tab` the walk stands on the first
-band, by `shift+tab` on the last. `space` pulls the walked band's switch, `r`
-shows its routes, `⌘C` copies its command and `⏎` opens its Edit, as the
+band, by `shift+tab` on the last. `space` pulls the walked band's switch,
+`⌘C` copies its command and `⏎` opens its Edit, as the
 menu's items do. The page's foot is a key hint bar, `tab switch  space pull
 ⏎ edit`, with `⌘Z undo <group>` after a save. A value longer than its column
 ends in an ellipsis, and the whole is under the pointer. Where the pane has no

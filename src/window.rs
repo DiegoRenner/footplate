@@ -130,7 +130,6 @@ actions!(
         AwayDetails,
         ShowKeys,
         Pull,
-        ShowRoutes,
         OpenMenu,
         TakeBack,
         ShowGroups,
@@ -227,7 +226,6 @@ pub fn bind_keys(cx: &mut App) {
     // walked band's switch, its menu and its menu's items.
     cx.bind_keys([
         KeyBinding::new("space", Pull, Some(AGENTS_CONTEXT)),
-        KeyBinding::new("r", ShowRoutes, Some(AGENTS_CONTEXT)),
         KeyBinding::new("g", ShowGroups, Some(AGENTS_CONTEXT)),
         KeyBinding::new(".", ShowMenu, Some(AGENTS_CONTEXT)),
         KeyBinding::new("secondary-r", AskLimits, Some(AGENTS_CONTEXT)),
@@ -1625,11 +1623,6 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pull, _, cx| {
                 if this.agents_shown() {
                     this.pull_walked(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ShowRoutes, _, cx| {
-                if this.agents_shown() {
-                    this.show_walked_routes(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowGroups, _, cx| {
@@ -23884,7 +23877,7 @@ yardr.dev
         });
         assert_eq!(menu(cx).as_deref(), Some("block word claude"));
         assert!(drawn(cx, "providers menu item block word claude groups"));
-        assert!(drawn(cx, "providers menu item block word claude routes"));
+        assert!(!drawn(cx, "providers menu item block word claude routes"));
         assert!(drawn(cx, "providers menu item block word claude limits"));
         assert_eq!(bounds_of(cx, "providers offer codex"), under);
         let (button, list) = (
@@ -24114,10 +24107,11 @@ yardr.dev
         assert!(drawn(cx, "providers switch claude off"));
     }
 
-    /// Codex signed in with no group a route names says no stage uses it,
-    /// and its "Build →" opens Build on a flow, asking the yard no step.
+    /// Codex signed in with no group a route names says no stage uses it, in
+    /// plain words with no link, asking the yard no step; turned off, it says
+    /// nothing of it.
     #[gpui::test]
-    fn a_kind_no_stage_uses_opens_build_from_its_row(cx: &mut TestAppContext) {
+    fn a_kind_no_stage_uses_says_so_while_it_is_on(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &flows_board());
@@ -24132,20 +24126,40 @@ yardr.dev
         click_on(cx, "agents tile");
         wait(cx, "the line", |cx| drawn(cx, "providers unstaged codex"));
         assert!(!drawn(cx, "providers step codex"));
-        click_on(cx, "providers build codex");
-        wait(cx, "Build open", |cx| {
-            view.read_with(cx, |v, _| v.model.as_ref().unwrap().building())
-        });
-        assert_eq!(
-            view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
-            Some(Selected::Flow(
-                "yardr".into(),
-                "default".into(),
-                String::new()
-            ))
-        );
-        assert!(!agents_open(&view, cx));
+        assert!(!drawn(cx, "providers build codex"));
         assert!(yard.asked("ProviderStep").is_empty());
+
+        // Codex in use by a group no route names, which the status says is
+        // paused: the kind is off, and no bead would reach it either way,
+        // so its band says nothing of a stage.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Providers",
+            &steps_answer(
+                json!({"installed": true, "signed_in": "ChatGPT", "in_use": true,
+                "groups": [{"name": "workers", "model": "", "provider": "codex",
+                            "routed": false}]}),
+            ),
+        );
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(
+                json!([]),
+                status_kinds(),
+                json!([{"group": "workers", "kind": "codex"}]),
+                json!([]),
+            ),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        wait(cx, "the band off", |cx| {
+            drawn(cx, "providers switch codex off")
+        });
+        assert!(!drawn(cx, "providers unstaged codex"));
     }
 
     /// What the yard answers `Providers` in the tests of the rail's item and
@@ -25181,9 +25195,9 @@ yardr.dev
     /// before the answer; a refusal leaves it as read with the lamp red and a
     /// popover of the yard's words and the sign-in its harness needs, which
     /// takes the Providers step, and esc shuts it; its ⋯ floats a menu of
-    /// Show its routes (R) and Copy command over the page with nothing under
-    /// it moved; and tab walks the bands, space pulls the one walked to, R
-    /// shows its routes and Copy copies its command. Another pull cannot
+    /// Edit… (⏎) and Copy command over the page with nothing under it moved;
+    /// and tab walks the bands, space pulls the one walked to and Copy copies
+    /// its command. Another pull cannot
     /// replace the pending switch, and a yard switch clears it. A pull the
     /// edge sent and heard nothing back from (`no_answer`) may have run: the
     /// popover keeps the edge's words and the groups are read again, which
@@ -25250,7 +25264,7 @@ yardr.dev
         let under = bounds_of(cx, "agents group gpt-reviewers");
         click_on(cx, "agents group builders menu");
         assert!(drawn(cx, "agents group builders menu edit"));
-        assert!(drawn(cx, "agents group builders menu routes"));
+        assert!(!drawn(cx, "agents group builders menu routes"));
         assert!(drawn(cx, "agents group builders menu copy"));
         assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
         let keys: Vec<String> = agents::menu_items()
@@ -25258,9 +25272,9 @@ yardr.dev
             .map(|(_, _, key)| key)
             .collect();
         assert_eq!(keys[0], "\u{23ce}");
-        assert_eq!(keys[1], "R");
+        assert_eq!(keys.len(), 2);
         assert_eq!(
-            keys[2],
+            keys[1],
             if cfg!(target_os = "macos") {
                 "\u{2318}C"
             } else {
@@ -25416,19 +25430,16 @@ yardr.dev
             cx.read_from_clipboard().and_then(|item| item.text()),
             Some("yardr group show builders".to_string())
         );
-        // R opens Routing at the stage of the first route naming the band's
-        // group: workers is first named at `new`, which is not the first
-        // stage (`alpha`).
+        // R is no key of the page: the walk stands where it stood, on
+        // Agent groups.
         cx.simulate_keystrokes("tab tab tab");
         assert_eq!(band(cx).as_deref(), Some("workers"));
         cx.simulate_keystrokes("r");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Routing);
-        assert_eq!(
-            view.read_with(cx, |v, _| v.agents_stage.clone()).as_deref(),
-            Some("new")
-        );
-        // Back from Routing, past its routes, the walk stands on the last
-        // band.
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(band(cx).as_deref(), Some("workers"));
+        // Past the last band to Routing, and back from it, the walk stands
+        // on the last band.
+        assert_eq!(step_entry(&view, cx, "tab"), AgentsEntry::Routing);
         assert_eq!(step_entry(&view, cx, "shift-tab"), AgentsEntry::Groups);
         assert_eq!(
             band(cx).as_deref(),

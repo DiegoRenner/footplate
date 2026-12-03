@@ -5391,24 +5391,6 @@ impl Model {
         self.provider_card_wanted = None;
     }
 
-    /// Where a row's "Build →" opens Build: the flow a bead was last opened
-    /// from, as [`Model::bead_back`] finds it, else the first flow of the
-    /// first line that has one. None where the yard has no flow.
-    pub fn providers_build(&self) -> Option<Selected> {
-        if let back @ Selected::Flow(..) = self.bead_back() {
-            return Some(back);
-        }
-        self.flows.depots.iter().find_map(|depot| {
-            depot.flows.first().map(|flow| {
-                Selected::Flow(
-                    depot.name.clone(),
-                    flow.name.clone(),
-                    flow.flow_type.clone(),
-                )
-            })
-        })
-    }
-
     /// Whether the yard is asked for a member's prime: the window runs as
     /// the yard's operator, on the yard's own machine, and the yard has
     /// not said it has no such call. A yard at an address is asked

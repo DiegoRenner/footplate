@@ -391,31 +391,6 @@ pub(crate) fn group_fix(
     kind_fix(group_kind(group, providers?)?, needing, status, cards)
 }
 
-/// The stage Show its routes opens Routing at: that of the first route
-/// whose links name the group, in the order the page lists them; the first
-/// stage where none does.
-pub(crate) fn routes_stage<'a>(stages: &[(&'a str, Vec<&Route>)], group: &str) -> Option<&'a str> {
-    routes_stage_any(stages, &[group])
-}
-
-/// The stage a provider's Show its routes opens Routing at: that of the
-/// first route whose links name any of `groups`, its groups; the first
-/// stage where none does.
-pub(crate) fn routes_stage_any<'a>(
-    stages: &[(&'a str, Vec<&Route>)],
-    groups: &[&str],
-) -> Option<&'a str> {
-    stages
-        .iter()
-        .find(|(_, routes)| {
-            routes
-                .iter()
-                .any(|route| route.links().any(|(name, _)| groups.contains(&name)))
-        })
-        .or(stages.first())
-        .map(|(stage, _)| *stage)
-}
-
 /// Where a step of the keys goes from the band `at` of the bands `names`,
 /// `by` one way or the other: the next or the previous band; the first (or
 /// the last) where none is walked to; and none past either end, where the
@@ -435,14 +410,13 @@ pub(crate) fn walk<'a>(names: &[&'a str], at: Option<&str>, by: isize) -> Option
 /// The menu's items, each with its key (look.md: a key written ⌘ on macOS
 /// reads Ctrl elsewhere): Edit… first, which Enter opens on the band walked
 /// to.
-pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 3] {
+pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 2] {
     let copy = match cfg!(target_os = "macos") {
         true => "\u{2318}C".to_string(),
         false => "Ctrl+C".to_string(),
     };
     [
         ("edit", "Edit\u{2026}", EDIT_KEY.to_string()),
-        ("routes", "Show its routes", "R".to_string()),
         ("copy", "Copy command", copy),
     ]
 }
@@ -1795,16 +1769,6 @@ impl Footplate {
         self.pull_group(&name, !on, cx);
     }
 
-    /// R: the walked band's routes, as its menu's item.
-    pub(crate) fn show_walked_routes(&mut self, cx: &mut Context<Self>) {
-        if let Some(name) = self.acted_band() {
-            match self.agents_entry {
-                AgentsEntry::Providers => self.show_provider_routes(&name, cx),
-                _ => self.show_group_routes(&name, cx),
-            }
-        }
-    }
-
     /// G: on Providers the walked band's groups, on Routing the walked
     /// route's group, as each menu's item.
     pub(crate) fn show_walked_groups(&mut self, cx: &mut Context<Self>) {
@@ -2228,19 +2192,6 @@ impl Footplate {
         }
         self.edit_group("builders", cx);
         self.pick_setting(Pick::Model, "claude-opus-5-5".to_string(), cx);
-    }
-
-    /// Show its routes: Routing, at the stage of the first route whose links
-    /// name the group (its first stage where none does).
-    pub(crate) fn show_group_routes(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.next_act();
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        self.agents_stage = routes_stage(&routed(model), name).map(str::to_string);
-        self.agents_entry = AgentsEntry::Routing;
-        self.agents_band = None;
-        cx.notify();
     }
 
     /// Copy command: `yardr group show <name>` on the clipboard.
@@ -2702,7 +2653,6 @@ impl Footplate {
                         ("space", "pull"),
                         (".", "menu"),
                         ("G", "its groups"),
-                        ("R", "its routes"),
                     ],
                     narrow,
                     palette,
@@ -3733,8 +3683,8 @@ pub(crate) fn menu_list(
     list
 }
 
-/// A group's open ⋯ menu: Edit…, Show its routes and Copy command, each with its
-/// key at the right. A press outside it shuts it and does nothing more, as
+/// A group's open ⋯ menu: Edit… and Copy command, each with its key at the
+/// right. A press outside it shuts it and does nothing more, as
 /// the Providers bands' menus do; esc shuts it too.
 fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footplate>) -> Div {
     let items = menu_items()
@@ -3756,7 +3706,6 @@ fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footpla
         cx,
         move |this, word, cx| match word {
             "edit" => this.edit_group(&group, cx),
-            "routes" => this.show_group_routes(&group, cx),
             _ => this.copy_group_command(&group, cx),
         },
     )
@@ -4565,21 +4514,9 @@ mod tests {
         assert_eq!(group_fix(&defaults, None, &[], None, &[]), None);
     }
 
-    /// Show its routes opens the stage of the first route that names the
-    /// group, in the page's order, and the first stage where none does; the
-    /// keys walk the bands and step past their ends.
+    /// The keys walk the bands and step past their ends.
     #[test]
-    fn a_groups_routes_are_at_the_first_stage_naming_it_and_the_walk_goes_round() {
-        let first = route("r-1", "alpha", "builders");
-        let named = Route {
-            otherwise: vec![link("workers", "")],
-            ..route("r-2", "new", "builders")
-        };
-        let stages = vec![("alpha", vec![&first]), ("new", vec![&named])];
-        assert_eq!(routes_stage(&stages, "workers"), Some("new"));
-        assert_eq!(routes_stage(&stages, "builders"), Some("alpha"));
-        assert_eq!(routes_stage(&stages, "nobody"), Some("alpha"));
-        assert_eq!(routes_stage(&[], "nobody"), None);
+    fn the_walk_goes_round() {
         let names = ["a", "b", "c"];
         assert_eq!(walk(&names, None, 1), Some("a"));
         assert_eq!(walk(&names, None, -1), Some("c"));

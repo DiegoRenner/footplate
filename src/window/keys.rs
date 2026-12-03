@@ -17,10 +17,9 @@ pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 /// anything.
 pub(crate) const SETUP_SECRET_CONTEXT: &str = "FootplateSetupSecret";
 
-/// Where the Agents view stands: no field takes text there, so space, `.`,
-/// `r` and Copy are the Agent groups and Providers pages' (space pulls the
-/// band walked to, `.` opens its menu, `r` shows its routes, Copy copies a
-/// group's command), Enter and ⌘Z an agent group's or a route's (its Edit,
+/// Where the Agents view stands: no field takes text there, so space, `.`
+/// and Copy are the Agent groups and Providers pages' (space pulls the band
+/// walked to, `.` opens its menu, Copy copies a group's command), Enter and ⌘Z an agent group's or a route's (its Edit,
 /// or the Save of the one open, a route's Delete in its popover, and the
 /// undo of the last change), `n` Routing's New route…, and `g`, ⌘R and ⌘⌫ a
 /// Providers band's (its groups, its limits asked again, its sign-in's

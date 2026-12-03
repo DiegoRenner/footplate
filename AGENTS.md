@@ -71,7 +71,7 @@ The window, its state and the yard:
     stand under the view; on Agent groups it walks the bands first (`walk`,
     `Footplate::agents_band`) and goes on past either end; on Providers it walks the bands by their menu key (`walked_names`). While the view
     shows the window's keys answer in `keys::AGENTS_CONTEXT`, where space
-    (`Pull`), `r` (`ShowRoutes`) and Copy act on the band walked to.
+    (`Pull`) and Copy act on the band walked to.
     Every page draws its pieces as bands, as the design's direction 2
     (ladder-bands, yardr-design-8c80) draws them: `piece_band` over
     `band_shell` and a `Tone` (plain; the accent's tint and left bar where it
@@ -117,8 +117,8 @@ The window, its state and the yard:
     read; the edge's `away` and `busy`, answered before the call was sent,
     and the yard's own refusals stay refusals). Its ⋯ floats
     `group_menu` as `providers.rs`'s menus float, kept in
-    `Footplate::providers_menu` by `menu_key` (`menu_items`: Edit…, Show its
-    routes, `routes_stage`, and Copy command, `group_command`). Edit… (and
+    `Footplate::providers_menu` by `menu_key` (`menu_items`: Edit… and Copy
+    command, `group_command`). Edit… (and
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
     edited, the Effort being the window's field `Footplate::agents_effort`);
@@ -493,7 +493,7 @@ The window, its state and the yard:
     the drawing and the keys (`agents.rs`'s walk) share. The switch
     (`pull_provider`, `ProviderStep::{Off, On}` at once, no card; stood as
     pulled in `Footplate::providers_pulled` until `provider_stepped`) and the
-    menu (`band_menu`: Show its groups, Show its routes, Ask its limits again,
+    menu (`band_menu`: Show its groups, Ask its limits again,
     then the turns and `remove_words` in red, each with its key) are drawn
     through `agents.rs`'s `switch_control`, `dots_button`, `menu_row`,
     `float_panel` and `hang`, as Agent groups draws them. A refused step

@@ -502,8 +502,10 @@ fn providers_shot() -> String {
 /// nothing, Claude Code installed and not signed in, Codex not installed
 /// with a file to fetch, and the kinds the yard cannot bring in. Unstaged:
 /// Claude Code in use by two groups and the yardmaster, every group routed,
-/// and Codex installed and signed in by its subscription with no group a
-/// route names. Menu: the same Claude Code, and Codex signed in and run by
+/// Codex installed and signed in by its subscription with no group a route
+/// names, and Kimi signed in and run by one group no route names, which the
+/// status says is paused, so that the off kind's band shows no "no stage
+/// uses it yet". Menu: the same Claude Code, and Codex signed in and run by
 /// two groups, which the status says are paused, over a Grok offer band to
 /// show the menu over the row below without moving it.
 fn providers_steps_shot(state: &str) -> String {
@@ -550,6 +552,22 @@ fn providers_steps_shot(state: &str) -> String {
             "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT", "groups": [],
             "crew": [], "models": [], "models_unknown": "not in use"}),
     };
+    let unstaged = state == "agents-unstaged";
+    let kimi = match unstaged {
+        true => json!({"kind": "kimi", "label": "Kimi", "provider": "Moonshot",
+            "in_use": true, "installed": true, "fetch": true, "ways": ["Moonshot API key"],
+            "signed_in": "Moonshot API key",
+            "groups": [used("kimi-builders", "kimi-k2", "kimi", false)],
+            "crew": [], "models": ["kimi-k2"], "models_unknown": ""}),
+        false => idle("kimi", "Kimi", "Moonshot"),
+    };
+    let mut makers = vec![
+        json!({"name": "claude", "label": "Anthropic"}),
+        json!({"name": "codex", "label": "OpenAI"}),
+    ];
+    if unstaged {
+        makers.push(json!({"name": "kimi", "label": "Moonshot"}));
+    }
     let grok = if state == "agents-menu" {
         json!({"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
             "installed": false, "fetch": true, "ways": ["xAI API key"], "signed_in": "",
@@ -562,20 +580,18 @@ fn providers_steps_shot(state: &str) -> String {
         codex,
         idle("copilot", "Copilot", "GitHub"),
         grok,
-        idle("kimi", "Kimi", "Moonshot"),
+        kimi,
         idle("agy", "Antigravity", "Google"),
         idle("opencode", "opencode", ""),
         idle("pi", "pi", "")],
-        "providers": [
-            {"name": "claude", "label": "Anthropic"},
-            {"name": "codex", "label": "OpenAI"}]}})
+        "providers": makers}})
     .to_string()
 }
 
 /// What the yard answers `ProviderStatus` in the same shots: nothing for a
 /// fresh yard, and Anthropic's plan and windows for the others, with
-/// OpenAI's and both Codex groups paused in the menu's. Nothing needs the
-/// person.
+/// OpenAI's and both Codex groups paused in the menu's, and Kimi's one
+/// group paused in the unstaged one's. Nothing needs the person.
 fn provider_status_steps_shot(state: &str) -> String {
     let at = |minutes: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes)).to_rfc3339();
     let window = |label: &str, used: u32, target: u32, resets: i64| {
@@ -602,11 +618,16 @@ fn provider_status_steps_shot(state: &str) -> String {
             {"group": "workers", "kind": "codex"},
             {"group": "codex-reviewers", "kind": "codex"}]);
     }
+    if state == "agents-unstaged" {
+        paused = json!([{"group": "kimi-builders", "kind": "kimi"}]);
+    }
     json!({"result": {
         "limits": limits,
         "kinds": [
             {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
-            {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""}],
+            {"kind": "codex", "source": "aiquokka", "provider": "codex", "unknown": ""},
+            {"kind": "kimi", "source": "", "provider": "",
+             "unknown": "no source of this yard says the limits of the kind"}],
         "paused": paused,
         "signed_out": []}})
     .to_string()

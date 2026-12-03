@@ -596,8 +596,8 @@ agent groups of yardr-design's held frame (direction 3,
 prompt, its ⋯ and its switch, four paused with quiet words and the switch off,
 the head's `● 7  ○ 4` and the key hint bar at the foot; `SHOT_SIZE=624x800`
 shoots it with the fields wrapped), `agents-groups-menu` (that page with
-reviewers' ⋯ menu open over the band under it: Show its routes `R` and Copy
-command `⌘C`), `agents-groups-failed` (that page with kimi-builders' resume
+reviewers' ⋯ menu open over the band under it: Edit… `⏎` and Copy command
+`⌘C`), `agents-groups-failed` (that page with kimi-builders' resume
 refused: its lamp and edge red and the popover at its switch, `kimi-builders
 went back to paused`, the yard's `Kimi is not signed in on this machine.` and
 `Sign in to Kimi…`; shoot both at `SHOT_SIZE=1200x800` beside the frame),
@@ -639,8 +639,9 @@ Code installed and not signed in, with its Sign in, and Codex not installed,
 with its Install, under "Not in use"; the kinds the yard cannot bring in on the
 line under the bands; the yard has no group and no route, which the other two
 entries say in a line each), `agents-unstaged` (Anthropic in use, and Codex
-installed and signed in with no group a route names: `no stage uses it yet ·
-Build →`; `agents-needs` shows `Sign in again` in Anthropic's band),
+installed and signed in with no group a route names: `no stage uses it yet`,
+in quiet words, and Kimi signed in with its one group paused, which says
+nothing of it; `agents-needs` shows `Sign in again` in Anthropic's band),
 `agents-menu` (Anthropic in use, and OpenAI's Codex signed in with both its
 groups paused, its band's menu open over the page with Remove sign-in…;
 `SHOT_SIZE=624x800` shoots it wrapped), `agents-providers-menu`,
