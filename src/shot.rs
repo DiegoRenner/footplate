@@ -1033,11 +1033,16 @@ fn frame_providers_shot() -> String {
                 json!({"name": name, "model": model, "provider": kind, "routed": true})
             })
             .collect();
-        let models: Vec<&str> = FRAME_GROUPS
-            .iter()
-            .filter(|group| group.1 == kind)
-            .map(|group| group.2)
-            .collect();
+        // The agent's own list, which names each model once, in the order
+        // the frame's groups first run them: two Claude groups run
+        // claude-opus-5-5, and the Edit panel's Model list shows what the
+        // yard lists.
+        let mut models: Vec<&str> = Vec::new();
+        for group in FRAME_GROUPS.iter().filter(|group| group.1 == kind) {
+            if !models.contains(&group.2) {
+                models.push(group.2);
+            }
+        }
         json!({"kind": kind, "label": label, "provider": label, "in_use": true,
             "installed": true, "fetch": true, "ways": [label, "API key"],
             "signed_in": signed_in, "groups": groups, "crew": [], "models": models,
@@ -6693,6 +6698,21 @@ mod tests {
                         assert!(bytes.len().div_ceil(3) * 4 > 1 << 20, "{state}");
                         assert_eq!(crate::model::size(bytes.len() as u64), "2.9 MiB", "{state}");
                         assert!(crate::model::image_type(&bytes).is_some(), "{state}");
+                    }
+                    // The frame's kinds list the agent's own models, which
+                    // repeat none, though two of its Claude groups run
+                    // claude-opus-5-5: the Edit panel's Model list, which
+                    // shows what the yard lists, has each row once.
+                    if state.starts_with("agents-groups") {
+                        let providers = yard.client().providers().unwrap();
+                        let claude = (providers.kinds.iter())
+                            .find(|kind| kind.kind == "claude")
+                            .unwrap();
+                        assert_eq!(
+                            claude.models,
+                            ["claude-sonnet-5-5", "claude-opus-5-5"],
+                            "{state}"
+                        );
                     }
                 }
                 "arrivals" | "departures" | "arrival" | "flow" => {
