@@ -699,6 +699,9 @@ pub struct Footplate {
     providers_menu: Option<String>,
     /// Which of Decide's column sections the pane shows.
     decide_section: decide::DecideSection,
+    /// Whether Decide's pane draws every parked bead, past the fold: set by
+    /// a press on its "N more" row, cleared as the Waiting section is shown.
+    decide_parked_all: bool,
     /// The card whose band was last opened in Decide's pane, by its key:
     /// a card opened since is scrolled to the pane's top.
     decide_opened: std::cell::Cell<Option<String>>,
@@ -1298,6 +1301,7 @@ impl Footplate {
             agents_stage: None,
             providers_menu: None,
             decide_section: decide::DecideSection::default(),
+            decide_parked_all: false,
             decide_opened: std::cell::Cell::new(None),
             decide_aligned: std::cell::Cell::new(false),
             decide_note: None,
@@ -49404,13 +49408,13 @@ yardr.dev
         );
     }
 
-    /// Decide stands the beads parked for the person's move as bands among
-    /// the open asks, oldest first, above the dealt with in the column's
-    /// history; a bead the person has a question on stands among the asks
-    /// alone. A press on a parked bead's band opens it and reads the bead
-    /// whole. The column says what waits, by depot.
+    /// Decide stands the beads parked for the person's move as bands after
+    /// the open asks, under their head, each oldest first, above the dealt
+    /// with in the column's history; a bead the person has a question on
+    /// stands among the asks alone. A press on a parked bead's band opens it
+    /// and reads the bead whole. The column says what waits, by depot.
     #[gpui::test]
-    fn the_parked_beads_stand_as_bands_among_the_asks(cx: &mut TestAppContext) {
+    fn the_parked_beads_stand_as_bands_after_the_asks(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
         let mut asks: Value = serde_json::from_str(&asks_three()).unwrap();
@@ -49423,10 +49427,14 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        // The oldest card stands open, the next closed under it.
+        // The first ask stands open, though the parked beads are older, and
+        // they stand closed under their head after the asks.
         wait(cx, "the bands", |cx| {
-            drawn(cx, "decide open bead-p") && drawn(cx, "decide band bead-q")
+            drawn(cx, "decide open bead-a 3")
+                && drawn(cx, "decide band bead-p")
+                && drawn(cx, "decide band bead-q")
         });
+        assert!(drawn(cx, "decide parked count 2"));
         assert!(drawn(cx, "decide waiting count"));
         // The bead with a question stands once, among the asks, though the
         // queue lists it too.
@@ -49437,10 +49445,14 @@ yardr.dev
             let cards = m.decide_cards();
             assert_eq!(cards.iter().filter(|c| c.ask.is_none()).count(), 2);
         });
-        let (first, second) = (
-            bounds_of(cx, "decide open bead-p"),
+        let (ask, head, first, second) = (
+            bounds_of(cx, "decide band bead-a 5"),
+            bounds_of(cx, "decide parked head"),
+            bounds_of(cx, "decide band bead-p"),
             bounds_of(cx, "decide band bead-q"),
         );
+        assert!(ask.bottom() <= head.top(), "{ask:?} {head:?}");
+        assert!(head.bottom() <= first.top(), "{head:?} {first:?}");
         assert!(first.bottom() <= second.top(), "{first:?} {second:?}");
 
         // Opening one reads the bead whole, and its band stands open.
@@ -49473,6 +49485,86 @@ yardr.dev
             }
         }
         json!({"result": rows}).to_string()
+    }
+
+    /// A yard whose jo has the first seven issues of `triage_board` parked,
+    /// and no questions, opened on Decide: the pane stands folded.
+    fn opened_on_seven_parked<'a>(
+        yard: &Yard,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+        let mut board: Value = serde_json::from_str(&triage_board()).unwrap();
+        board["result"].as_array_mut().unwrap().truncate(7);
+        yard.answer("Waiting", &board.to_string());
+        let (view, cx) = opened(yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        to_decisions(&view, cx);
+        wait(cx, "the parked head", |cx| drawn(cx, "decide parked head"));
+        assert!(drawn(cx, "decide parked count 7"));
+        wait(cx, "the first open", |cx| {
+            drawn(cx, "decide open signalbox-t000")
+        });
+        for i in 1..5 {
+            assert!(drawn(cx, &format!("decide band signalbox-t{i:03}")));
+        }
+        assert!(!drawn(cx, "decide band signalbox-t005"));
+        assert!(!drawn(cx, "decide band signalbox-t006"));
+        assert!(drawn(cx, "decide parked more"));
+        let head = bounds_of(cx, "decide parked head");
+        let first = bounds_of(cx, "decide open signalbox-t000");
+        assert!(head.bottom() <= first.top(), "{head:?} {first:?}");
+        (view, cx)
+    }
+
+    /// Decide stands the parked beads under a quiet head with their count,
+    /// and past five folds them behind an "N more" row: ↓ past the fifth
+    /// opens the sixth and draws them all, and showing the section again
+    /// folds them.
+    #[gpui::test]
+    fn decide_folds_the_parked_beads_past_five_and_down_walks_into_the_fold(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_seven_parked(&yard, cx);
+        for _ in 0..5 {
+            cx.simulate_keystrokes("down");
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Waiting("signalbox-t005".into()))
+        );
+        wait(cx, "the sixth open", |cx| {
+            drawn(cx, "decide open signalbox-t005")
+        });
+        wait(cx, "the seventh drawn", |cx| {
+            drawn(cx, "decide band signalbox-t006")
+        });
+        view.read_with(cx, |v, _| assert!(!v.decide_parked_all));
+    }
+
+    /// A press on the parked beads' "N more" row draws them all, until the
+    /// section is shown again.
+    #[gpui::test]
+    fn decide_unfolds_the_parked_beads_on_a_press_of_n_more(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_seven_parked(&yard, cx);
+        click_on(cx, "decide parked more");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.decide_parked_all));
+        wait(cx, "all seven", |cx| {
+            drawn(cx, "decide band signalbox-t005") && drawn(cx, "decide band signalbox-t006")
+        });
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Waiting("signalbox-t000".into()))
+        );
+        view.update(cx, |v, cx| {
+            v.show_decide(decide::DecideSection::Waiting, cx)
+        });
+        view.read_with(cx, |v, _| assert!(!v.decide_parked_all));
     }
 
     /// Decide counts the waiting cards by depot in its column and by kind in

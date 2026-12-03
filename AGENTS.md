@@ -352,8 +352,12 @@ The window, its state and the yard:
   - `src/window/decide.rs`: Decide's pane and column, the held frame of
     yardr-design-585f with the space as yardr-design-b95y's pick B. Every
     card that waits on the person is a band (`Model::decide_cards`, a
-    `model::DecideCard` for each open ask and each parked bead, oldest
-    first, `CardKind` by what it asks), the open one (`Model::open_card`:
+    `model::DecideCard` for each open ask, oldest first, then each parked
+    bead, oldest first, `CardKind` by what it asks; the parked beads stand
+    under a quiet head, `parked_head`, with their count, and fold past
+    `PARKED_FOLD` (five) behind a "▸ N more" row unless
+    `Footplate::decide_parked_all` or the open card is past the fold, so
+    a band is the scroller's child `band_item`), the open one (`Model::open_card`:
     the open bead's current ask, or the open parked bead) drawn in place by
     `open_band` (`head_left`, `head_right`, then `asks.rs`'s `decision_card`
     and the bead's thread, or a parked bead's title, first paragraph and

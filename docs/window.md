@@ -7,10 +7,13 @@ Feedback, closing it, and notifications. Part of footplate's manual; the
 ## The window
 
 Decide is one pane of bands (yardr-design-585f's held frame). Every card
-that waits on you is a band, oldest first: each open question addressed to
-you, and each bead parked for your move (open in a stage a manual group
+that waits on you is a band: each open question addressed to you first,
+oldest first, then each bead parked for your move under a quiet "Parked
+beads" head with their count, oldest first (open in a stage a manual group
 works, you one of its members or the group listing none, and no question of
 yours open on it; a bead stands there or among the questions, never both).
+Past five the parked beads fold behind a "▸ N more" row, which a press
+unfolds, as ↓ does on walking past the fifth.
 A closed band is one line: the bead's id, the question or title, how long it
 waits, and its ⋯. The card you are on stands open in place: a head line
 (`yd-p1js · question · the yard`, `18 of 36 · waiting 14d`), the question,

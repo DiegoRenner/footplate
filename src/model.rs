@@ -873,35 +873,6 @@ pub fn decide_line(cards: &[DecideCard]) -> String {
     }
 }
 
-/// Two lists of cards, each oldest first, as one: a parked card goes before
-/// an ask that began to wait after it, and each list keeps its own order. A
-/// time that does not read stands after every time that does.
-fn merge_oldest(asks: Vec<DecideCard>, parked: Vec<DecideCard>) -> Vec<DecideCard> {
-    let at = |card: &DecideCard| {
-        DateTime::parse_from_rfc3339(&card.since)
-            .map(|t| t.timestamp())
-            .unwrap_or(i64::MAX)
-    };
-    let mut out = Vec::with_capacity(asks.len() + parked.len());
-    let mut asks = asks.into_iter().peekable();
-    let mut parked = parked.into_iter().peekable();
-    loop {
-        let take_parked = match (asks.peek(), parked.peek()) {
-            (Some(ask), Some(row)) => at(row) < at(ask),
-            (None, Some(_)) => true,
-            (_, None) => false,
-        };
-        match take_parked {
-            true => out.extend(parked.next()),
-            false => match asks.next() {
-                Some(ask) => out.push(ask),
-                None => break,
-            },
-        }
-    }
-    out
-}
-
 /// The depot a bead is of, by its id: what stands before its last `-`
 /// (another yard's `<id>@<peer>` read without the peer), the yard's own
 /// `yd` as "the yard".
@@ -3768,8 +3739,9 @@ impl Model {
         effects
     }
 
-    /// Every card that waits on the person, oldest first: each open ask,
-    /// and each bead parked for the person's move. A card's depot is the
+    /// Every card that waits on the person: each open ask first, oldest
+    /// first, then each bead parked for the person's move, oldest first,
+    /// so that no question stands behind the parked beads. A card's depot is the
     /// parked bead's own, or an ask's bead's by its id.
     pub fn decide_all(&self) -> Vec<DecideCard> {
         let asks = self.open.iter().map(|ask| {
@@ -3804,9 +3776,8 @@ impl Model {
             },
             since: row.since.clone(),
         });
-        // The yard serves each queue oldest first: the two are merged by
-        // when each card began to wait, each kept in the yard's order.
-        merge_oldest(asks.collect(), parked.collect())
+        // The yard serves each queue oldest first, and each keeps that order.
+        asks.chain(parked).collect()
     }
 
     /// The cards Decide's pane shows: every waiting card, or the depot's
@@ -21097,13 +21068,13 @@ mod tests {
         }
     }
 
-    /// Decide's pane stands every waiting card oldest first, an ask and a
-    /// parked bead alike, each with its kind and depot; the column counts
+    /// Decide's pane stands every open ask first, oldest first, then every
+    /// parked bead, oldest first, each with its kind and depot; the column counts
     /// them by depot, the head's pills by kind add up to what is shown, a
     /// depot's row filters the pane (and a press on it again shows all),
     /// and the arrows step the open card through them, stopping at the ends.
     #[test]
-    fn decide_stands_every_waiting_card_oldest_first_by_depot_and_kind() {
+    fn decide_stands_the_asks_then_the_parked_beads_oldest_first_by_depot_and_kind() {
         let mut state = yard(&[]);
         let mut triage = parked("signalbox-cw5t", "Wish: rings", "2026-11-19T09:00:00Z");
         triage.stage = "triage".into();
@@ -21145,10 +21116,10 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "footplate-s5b9",
-                "signalbox-cw5t",
                 "yd-p1js",
                 "yardr-qbhp",
+                "footplate-s5b9",
+                "signalbox-cw5t",
                 "yardr-26fw"
             ]
         );
@@ -21156,15 +21127,15 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                CardKind::Triage,
-                CardKind::Triage,
                 CardKind::Question,
                 CardKind::Run,
+                CardKind::Triage,
+                CardKind::Triage,
                 CardKind::Move
             ]
         );
-        assert_eq!(cards[2].depot, "the yard");
-        assert_eq!(cards[3].depot, "yardr");
+        assert_eq!(cards[0].depot, "the yard");
+        assert_eq!(cards[1].depot, "yardr");
         assert_eq!(
             decide_kinds(&cards),
             [
@@ -21191,20 +21162,17 @@ mod tests {
                 ("the yard".to_string(), 1)
             ]
         );
-        // The rows of the list follow the cards.
+        // The rows of the list follow the cards: the first ask opens.
+        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
+
+        // The arrows step the open card and stop at the ends.
+        let _ = m.step_card(1);
+        assert_eq!(m.current_ask(), Some(("yardr-qbhp".into(), 31081)));
+        let _ = m.step_card(1);
         assert_eq!(
             m.selected(),
             Some(&Selected::Waiting("footplate-s5b9".into()))
         );
-
-        // The arrows step the open card and stop at the ends.
-        let _ = m.step_card(1);
-        assert_eq!(
-            m.selected(),
-            Some(&Selected::Waiting("signalbox-cw5t".into()))
-        );
-        let _ = m.step_card(1);
-        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
         let _ = m.step_card(-5);
         assert_eq!(m.open_card(&m.decide_cards()), Some(0));
         let _ = m.step_card(9);
@@ -21230,6 +21198,33 @@ mod tests {
         assert_eq!(bead_depot("yd-p1js"), "the yard");
         assert_eq!(bead_depot("yardr-design-585f"), "yardr-design");
         assert_eq!(bead_depot("north-a1@north"), "north");
+    }
+
+    /// An ask stands before every parked bead however new it is, and
+    /// opens first: a question never waits behind the parked beads.
+    #[test]
+    fn decide_stands_an_ask_newer_than_every_parked_bead_first() {
+        let mut state = yard(&[]);
+        let mut triage = parked("signalbox-cw5t", "Wish: rings", "2026-11-01T09:00:00Z");
+        triage.stage = "triage".into();
+        state.parked = vec![
+            triage,
+            parked("yardr-26fw", "Keep what was asked", "2026-11-02T09:00:00Z"),
+        ];
+        state.asks.open = vec![open_ask(
+            "yd-p1js",
+            "The core",
+            "",
+            31590,
+            "Cut it out in place?",
+            "yardmaster",
+            "2026-12-02T09:00:00Z",
+        )];
+        let (m, _) = Model::new(state, Mode::Decisions, None);
+        let ids: Vec<_> = m.decide_cards().into_iter().map(|c| c.bead).collect();
+        assert_eq!(ids, ["yd-p1js", "signalbox-cw5t", "yardr-26fw"]);
+        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
+        assert_eq!(m.open_card(&m.decide_cards()), Some(0));
     }
 
     /// The beads parked for the reader's move are held beside the asks and

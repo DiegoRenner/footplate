@@ -1,6 +1,8 @@
 //! Decide's pane and column (yardr-design-585f's held frame, the space as
 //! yardr-design-b95y's pick B): every card that waits on the person is a
-//! band, oldest first, and the one the person is on opens in place to its
+//! band, the asks first, oldest first, then the parked beads under a quiet
+//! head of their own, oldest first, folded past five behind a "▸ N more" row,
+//! and the one the person is on opens in place to its
 //! whole card with its answer row at its foot. The pane is the one scroller
 //! (`Footplate::decision`); while the open band's foot is below the fold its
 //! answer row is drawn again, pinned to the pane's foot, with the next card's
@@ -40,6 +42,10 @@ const THUMB: f32 = 4.;
 /// The chars a closed band's question shows before an ellipsis, and the
 /// next card's line's.
 const HEAD_CHARS: usize = 120;
+/// The parked beads the pane draws before their "N more" row, while the
+/// open card is not one past them: a long triage queue folds, so that the
+/// asks above it are not lost in it.
+pub(crate) const PARKED_FOLD: usize = 5;
 
 /// Which of the column's sections the pane shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -271,6 +277,7 @@ impl Footplate {
     pub(crate) fn show_decide(&mut self, section: DecideSection, cx: &mut Context<Self>) {
         self.decide_section = section;
         self.providers_menu = None;
+        self.decide_parked_all = false;
         self.decide_opened.set(None);
         if section == DecideSection::Waiting {
             self.change(cx, |m| {
@@ -301,6 +308,7 @@ impl Footplate {
         }
         let cards = model.decide_cards();
         let open = model.open_card(&cards);
+        let asks = asks_in(&cards);
         // Opening a card stands its band's top at the pane's top. Until the card's bead is read
         // the band is short and the pane may have nothing to scroll, so the
         // band is stood there again once it is read.
@@ -314,7 +322,8 @@ impl Footplate {
         {
             // In place of the window's own scroll to the row's first item,
             // which would stand a long first band at its foot.
-            self.decision.scroll_to_top_of_item(shot_lead(at));
+            self.decision
+                .scroll_to_top_of_item(band_item(shot_lead(at), asks));
             self.decide_aligned.set(model.has_bead(&cards[at].bead));
         }
         self.decide_opened.set(opened);
@@ -381,11 +390,42 @@ impl Footplate {
                 }
             });
         }
-        for (at, card) in cards.iter().enumerate() {
+        // The parked beads stand after the asks, under their head, and fold
+        // past `PARKED_FOLD` unless the person unfolded them or the open card
+        // is one past the fold (↓ walks into it).
+        let parked_n = cards.len() - asks;
+        let unfolded = self.decide_parked_all || open.is_some_and(|at| at >= asks + PARKED_FOLD);
+        let drawn = match unfolded {
+            true => cards.len(),
+            false => cards.len().min(asks + PARKED_FOLD),
+        };
+        for (at, card) in cards.iter().enumerate().take(drawn) {
+            if at == asks {
+                bands = bands.child(parked_head(parked_n, palette));
+            }
             bands = bands.child(match Some(at) == open {
                 true => self.open_band(model, card, (at, cards.len()), noting, palette, cx),
                 false => self.closed_band(card, &now, palette, cx),
             });
+        }
+        if drawn < cards.len() {
+            bands = bands.child(
+                div()
+                    .id("decide parked more")
+                    .debug_selector(|| "decide parked more".to_string())
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .cursor_pointer()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .hover(|style| style.text_color(palette.text))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.decide_parked_all = true;
+                        cx.notify();
+                    }))
+                    .child(format!("▸ {} more", cards.len() - drawn)),
+            );
         }
         if cards.is_empty() {
             bands = bands.child(
@@ -480,7 +520,10 @@ impl Footplate {
         let Some(at) = model.open_card(&cards) else {
             return false;
         };
-        let Some(band) = self.decision.bounds_for_item(at) else {
+        let Some(band) = self
+            .decision
+            .bounds_for_item(band_item(at, asks_in(&cards)))
+        else {
             return false;
         };
         foot_below(
@@ -1211,6 +1254,42 @@ fn shot_lead(at: usize) -> usize {
         return at.saturating_sub(5);
     }
     at
+}
+
+/// How many of `cards` are asks: they stand first, the parked beads after.
+fn asks_in(cards: &[DecideCard]) -> usize {
+    cards.iter().take_while(|card| card.ask.is_some()).count()
+}
+
+/// The scroller's child that is card `at`'s band, of cards whose first
+/// `asks` are asks: the parked beads' head stands before the first parked
+/// band, so each of those is one child on.
+fn band_item(at: usize, asks: usize) -> usize {
+    match at < asks {
+        true => at,
+        false => at + 1,
+    }
+}
+
+/// The quiet head over the parked beads, with how many the pane holds.
+fn parked_head(n: usize, palette: Palette) -> Div {
+    div()
+        .debug_selector(|| "decide parked head".to_string())
+        .flex_none()
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .px_3()
+        .pt_2()
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.faint)
+        .child("Parked beads")
+        .child(
+            div()
+                .debug_selector(move || format!("decide parked count {n}"))
+                .child(n.to_string()),
+        )
 }
 
 /// The quiet line of a card whose bead is not read yet.
