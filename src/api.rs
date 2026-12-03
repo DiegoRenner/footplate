@@ -1509,6 +1509,30 @@ pub struct Route {
     /// Why the route is there, in words; it takes no part in matching.
     #[serde(default, deserialize_with = "or_default")]
     pub note: String,
+    /// What each link of the chain would do with a bead were the yard to
+    /// judge it now, in chain order, up to the link that takes it, the first
+    /// it cannot judge, or the `wait`. One entry stands for the link at its
+    /// place, not for the group it names, which may stand twice. A yard from
+    /// before it sends none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub now: Vec<LinkNow>,
+}
+
+/// What the yard says one link of a route would do now: its group (or
+/// [`WAIT`]), its state as the yard words it (`takes`, `held`, `paused`,
+/// `used_up`, `unknown`, `waits`), kept as a string so that a state a later
+/// yard adds is read too, why where the yard says, and when the window that
+/// holds it resets (RFC 3339) where the provider said.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LinkNow {
+    #[serde(default, deserialize_with = "or_default")]
+    pub group: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub state: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub why: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub resets_at: String,
 }
 
 /// One group of a route's chain after the first, under its condition.
@@ -11797,7 +11821,12 @@ mod tests {
                  "label": "eyes", "bead_priority": 1, "originator": "any",
                  "group": "line-builder"},
                 {"id": "r-3", "stage": "draft", "group": "line-builder", "when": "Weekly<80",
-                 "else": [{"name": "line-missing", "when": "5h<90"}, {"name": "wait"}]},
+                 "else": [{"name": "line-missing", "when": "5h<90"}, {"name": "wait"}],
+                 "now": [{"group": "line-builder", "state": "held",
+                          "why": "claude's Weekly window is 91% used, the route asks under 80",
+                          "resets_at": "2026-10-08T09:30:00Z"},
+                         {"group": "line-missing", "state": "used_up"},
+                         {"group": "wait", "state": "waits"}]},
                 {"id": "r-6", "stage": "new", "label": "docs", "and_labels": ["eyes"],
                  "originator": "sam", "group": "sam-workers", "note": "sam's docs beads",
                  "depot": ""}]}"#,
@@ -11830,6 +11859,24 @@ mod tests {
             ]
         );
         assert_eq!(routes[1].bead_type, None);
+        // What each link would do now, by its place in the chain; a yard
+        // from before it says nothing.
+        assert!(routes[0].now.is_empty());
+        assert_eq!(
+            routes[1]
+                .now
+                .iter()
+                .map(|link| (link.group.as_str(), link.state.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("line-builder", "held"),
+                ("line-missing", "used_up"),
+                (WAIT, "waits")
+            ]
+        );
+        assert_eq!(routes[1].now[0].resets_at, "2026-10-08T09:30:00Z");
+        assert!(routes[1].now[0].why.starts_with("claude's Weekly window"));
+        assert!(routes[1].now[1].why.is_empty() && routes[1].now[1].resets_at.is_empty());
         assert_eq!(routes[2].and_labels, ["eyes"]);
         assert_eq!(routes[2].note, "sam's docs beads");
         yard.answer("Routes", r#"{"result": null}"#);

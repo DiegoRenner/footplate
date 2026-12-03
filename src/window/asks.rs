@@ -2477,6 +2477,10 @@ impl Footplate {
             self.switching = Some(at.saturating_add_signed(by).min(last));
             return cx.notify();
         }
+        // On the Agents view's Routing the arrows walk the stage's routes.
+        if self.routes_walked() {
+            return self.step_routes(by, cx);
+        }
         // In Decide the arrows open the next card and the one before it,
         // from anywhere in a long card: they never scroll inside it.
         if self.decide_steps() {

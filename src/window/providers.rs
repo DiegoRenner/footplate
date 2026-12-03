@@ -25,8 +25,8 @@ use gpui::{
 use super::Footplate;
 use super::agents::{
     AgentsEntry, DOTS, SWITCH_HIGH, SWITCH_WIDE, Tone, WHY_WIDE, band_shell, dots_button,
-    failed_edge, float_panel, group_scroll_item, hang, menu_row, menu_rule, routed,
-    routes_stage_any, switch_control, why_panel,
+    failed_edge, float_panel, hang, menu_row, menu_rule, routed, routes_stage_any, switch_control,
+    why_panel,
 };
 use super::metrics::ROW_LAMP;
 use super::rail::RailTip;
@@ -2190,19 +2190,14 @@ impl Footplate {
         let Some(band) = acts.iter().find(|band| band.key == key) else {
             return;
         };
-        let group = band.groups.first().cloned();
-        self.agents_entry = AgentsEntry::Groups;
-        self.agents_band = group.clone();
-        self.agents_group_scroll_to = group.clone();
-        if let Some(index) = self.model.as_ref().and_then(|model| {
-            group
-                .as_deref()
-                .and_then(|name| group_scroll_item(model, name))
-        }) {
-            self.agents_group_scroll_to = None;
-            self.agents_groups_scroll.scroll_to_top_of_item(index);
+        match band.groups.first().cloned() {
+            Some(group) => self.show_group(&group, cx),
+            None => {
+                self.agents_entry = AgentsEntry::Groups;
+                self.agents_band = None;
+                cx.notify();
+            }
         }
-        cx.notify();
     }
 
     /// Show its routes: Routing, at the stage of the first route whose links

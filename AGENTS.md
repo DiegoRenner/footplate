@@ -122,17 +122,28 @@ The window, its state and the yard:
     name an agent group (`agent_route`), by stage (`by_stage`, the stages in
     the order `Flows` serves them, `stage_order`, then the ones no flow has by
     name). The stages stand under the entry in the list column while it
-    shows (`stage_row`, selector `agents stage <stage>`), and the page is the
-    one `Footplate::agents_stage` picks, kept for the run of the window, or
-    the first (`shown_stage`), under one line (`stage_words`); each route a
-    `route_band`: its `filters_words` in the yard's own words (`originator
-    any` left out), and its `ladder` (the first group and each of the others,
-    up to the yard's `wait` link, which is no row), each link's `link_state`
-    drawn by `rung`, the group in the green of what works
-    (`LinkState::Paused`, or `UsedUp` where a window of the group's provider
-    is used up that counts for every model or for the group's own, from
-    `Model::providers_needing`). The words, the counts, the fields, the
-    ladder, the names' column and the link states are plain functions of the
+    shows (`stage_row`, selector `agents stage <stage>`, with the lamp of
+    its `plain_task`), and the page is the one `Footplate::agents_stage`
+    picks, kept for the run of the window, or the first (`shown_stage`),
+    named in the pane's head with `answer_pill` (`plain_task`, `PlainTask`:
+    who takes a bead the stage's first route that sets no filter takes, from
+    that route's `now`) and its count of routes; each route a `route_band`
+    (the frame's H3): its number, "Takes" over `takes_words` (its
+    `filters_words` in the yard's own words, `originator any` left out, a
+    route that sets none `a plain task`, in a column `takes_column` sizes
+    for the stage), its `ladder` left to right (the first group and each of
+    the others, up to the yard's `wait` link, which is no link), each a
+    `route_link` with `›` between: its `LinkState` from the route's `now` at
+    its place (`link_state`; `held_words` shortens a held link's why to
+    `Weekly over pace` or `5h 95%`; quiet past the last link `now` judges,
+    unread from a yard before `now`), its lamp and state line, and
+    `link_tip`'s condition and `now: <why>` under the pointer (`LinkTip`);
+    and its ⋯, whose `route_menu` (`menu_list`, kept by `route_menu_key`)
+    holds Show its group (`route_group`, `Footplate::show_group`, G) and
+    Copy command (`route_command`, ⌘C). ↑↓ walk the routes
+    (`Footplate::step_routes`, from `choice`), as Tab does by `walked_names`.
+    The words, the counts, the fields, the ladder, the plain task, the
+    names' column and the link states are plain functions of the
     reads, tested with no screen, as are the tip, `marked` and `asking` of
     the sheet. What an entry reads that failed or is too old
     for is said by `read_lines`, quiet and in no red.
@@ -694,7 +705,9 @@ The window, its state and the yard:
   generation in one `Listed` holder), which the yard answers from its store,
   so they are read again on the events that change them
   (`Model::groups_changed`: `group_set`, `group_removed`, `group_renamed`,
-  `route_added`, `route_set`, `route_removed`; one read at once, one more
+  `route_added`, `route_set`, `route_removed`, and for the routes alone,
+  whose `now` moves with them, `limits_read` and `source_read` as well, a
+  group's set reading both; one read at once, one more
   when it is back if events came meanwhile) and `Model::resumed` carries them
   over a yard lost and found as it does the providers;
   an answer of an older ask than the newest is dropped by its generation,
@@ -735,7 +748,9 @@ The window, its state and the yard:
   limit, a manual group's members: `Group`) and of every route (`Route`: its
   filters, its first group and the others after it, `RouteLink`, where the
   name `WAIT` ends the chain; `Route::links` yields the chain, and a route
-  with no depot is a yard default), both of the store and cheap.
+  with no depot is a yard default; `now`, a `LinkNow` for each link up to
+  the one that takes, cannot be judged or waits, its state a string, empty
+  from a yard before it), both of the store and cheap.
   `Client::provider_step` asks the yard for the card of a harness kind's
   step (`install` or `sign_in`, never `use`) and answers its bead and ask
   (`ProviderCard`). `Client::put_group_settings` changes a group at once

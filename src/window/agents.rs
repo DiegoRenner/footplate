@@ -16,9 +16,10 @@
 //! `Routes` (the routes with no depot) that name an agent group, by stage in
 //! the order `Flows` serves its stages: the stages are rows under the entry
 //! in the list column, and the page is the one picked, each route a band
-//! whose links are read top to bottom. A link whose group is paused, or
-//! whose provider is used up, says so. The rules are plain functions of the
-//! reads, tested with no screen.
+//! whose links are read left to right, each saying what the yard says it
+//! would do with a bead now (`Routes`' `now`), and the head says who takes a
+//! plain task. The rules are plain functions of the reads, tested with no
+//! screen.
 
 use std::fmt::Display;
 
@@ -37,11 +38,11 @@ use super::metrics::{
 };
 use super::providers::{
     ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
-    counted, crew, kind_fix, label, lamp, meta_line, pill, providers_available, quiet, when,
+    counted, crew, kind_fix, label, lamp, meta_line, providers_available, quiet, when,
 };
 use super::rail::RailTip;
 use super::ui::{shorten, small_button};
-use crate::api::{FlowDepot, Group, ProviderKind, ProviderStatus, Providers, Route, WAIT};
+use crate::api::{FlowDepot, Group, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT};
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
@@ -62,10 +63,6 @@ const CREW: &str = "Crew";
 /// Agent groups entry lists. A script's (`exec`), a person's (`manual`) and
 /// a peer's are not listed there.
 pub(crate) const AGENT_RUNNER: &str = "herdr";
-
-/// What the routing page says after its stage's count of routes, once:
-/// how a route is read.
-const READ_WORDS: &str = "each read top to bottom: the first link that holds takes the bead";
 
 /// The chars a route's name, its filters in the yard's words, shows before
 /// an ellipsis; the whole is under the pointer. A group's name is never cut:
@@ -126,11 +123,6 @@ const HANG: f32 = 10.;
 /// The key hint bar at the page's foot, in pixels (look.md's 32).
 const FOOT_HIGH: f32 = 32.;
 
-/// A route's band, in pixels: its head at least this high, with this much
-/// above and under it (the design's 34 and 3).
-const ROUTE_FACE: f32 = 34.;
-const ROUTE_PAD: f32 = 3.;
-
 /// The columns of a band's fields, in order, each by the label that names
 /// it: its width in rems and the chars its value shows before an ellipsis.
 /// Every value is typed as the yard has it, in the code face at one size, so
@@ -168,12 +160,6 @@ impl Field {
         }
     }
 }
-
-/// A route's ladder: the width of the word that says which link a row is
-/// (`first`, `else`), and of the group's name, in rems (the design's 44 and
-/// 210).
-const RUNG_KIND: f32 = 2.75;
-const RUNG_GROUP: f32 = 13.125;
 
 /// The view's three entries: the providers, the groups and the routes. Which
 /// one shows is the window's, kept while it runs.
@@ -350,15 +336,21 @@ pub(crate) fn went_back(name: &str, on: bool) -> String {
 /// anything but letters, digits and `._-` is single-quoted (and one that
 /// begins with `-` is, so it is never taken as a flag).
 pub(crate) fn group_command(name: &str) -> String {
+    format!("yardr group show {}", shell_word(name))
+}
+
+/// A name of the yard's as a word of a command pasted into a shell: as it
+/// is where it has nothing but letters, digits and `._-` (and does not
+/// begin with `-`, so it is never taken as a flag), else single-quoted.
+fn shell_word(name: &str) -> String {
     let plain = !name.is_empty()
         && !name.starts_with('-')
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-    if plain {
-        format!("yardr group show {name}")
-    } else {
-        format!("yardr group show '{}'", name.replace('\'', "'\\''"))
+    match plain {
+        true => name.to_string(),
+        false => format!("'{}'", name.replace('\'', "'\\''")),
     }
 }
 
@@ -611,11 +603,6 @@ pub(crate) fn agent_counts(groups: &[Group], status: Option<&ProviderStatus>) ->
     (agents.len(), paused)
 }
 
-/// The line over a stage's routes: its count, and how each is read.
-pub(crate) fn stage_words(routes: usize) -> String {
-    format!("{} \u{b7} {READ_WORDS}", counted(routes, "route", "routes"))
-}
-
 /// What a route takes, in the yard's words (`yardr route list`'s and
 /// `group show`'s): the bead type, the labels, the priorities, whose beads,
 /// each as the route sets it and joined by a middle dot; "any bead" where it
@@ -641,8 +628,8 @@ pub(crate) fn filters_words(route: &Route) -> String {
         many => parts.push(format!("labels {}", many.join(", "))),
     }
     match route.bead_priority {
-        Some(0) => parts.push("beads P0".to_string()),
-        Some(urgent) => parts.push(format!("beads P0-P{urgent}")),
+        Some(0) => parts.push("P0 beads".to_string()),
+        Some(urgent) => parts.push(format!("P0-P{urgent} beads")),
         None => {}
     }
     if let Some(who) = (route.originator.as_deref()).filter(|who| !who.is_empty() && *who != "any")
@@ -650,112 +637,264 @@ pub(crate) fn filters_words(route: &Route) -> String {
         parts.push(format!("originator {who}"));
     }
     match parts.is_empty() {
-        true => "any bead".to_string(),
+        true => ANY_BEAD.to_string(),
         false => parts.join(" \u{b7} "),
     }
 }
 
-/// One row of a route's ladder: which link it is, and the group and the
-/// condition it is taken under as typed.
+/// One link of a route as its band draws it: the group, the condition it is
+/// taken under as typed, what the yard says it would do now, and the yard's
+/// why, which only its tooltip says.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Rung<'a> {
-    /// `first` or `else`.
-    pub kind: &'static str,
     pub group: &'a str,
     /// The condition as typed; empty where the link always holds.
     pub when: &'a str,
+    pub state: LinkState,
+    /// Why the yard says the link is held, used up or not known; empty
+    /// where it says nothing.
+    pub why: &'a str,
 }
 
-/// A route's ladder, top to bottom: the first group and each group tried
-/// after it. The chain ends at a `wait` link where the route has one, and
-/// links after it are never tried, so they are not drawn; nor is the wait
-/// itself, which is what the yard does where no link holds, as the page's
-/// head line says.
-pub(crate) fn ladder(route: &Route) -> Vec<Rung<'_>> {
+/// A route's links left to right, in the order the yard tries them: the
+/// first group and each group tried after it, each with what the yard's
+/// `now` says of the link at its place (not of the group by name, which may
+/// stand twice). The chain ends at a `wait` link where the route has one,
+/// and links after it are never tried, so they are not drawn; nor is the
+/// wait itself. A link past the last one `now` judges is quiet, and every
+/// link of a route the yard says nothing of now (one from before `now`) is
+/// unread.
+pub(crate) fn ladder<'a, Tz: TimeZone>(route: &'a Route, at: &DateTime<Tz>) -> Vec<Rung<'a>>
+where
+    Tz::Offset: Display,
+{
     route
         .links()
         .take_while(|(group, _)| *group != WAIT)
         .enumerate()
-        .map(|(at, (group, when))| Rung {
-            kind: if at == 0 { "first" } else { "else" },
-            group,
-            when,
+        .map(|(place, (group, when))| {
+            let judged = route.now.get(place);
+            Rung {
+                group,
+                when,
+                state: match (route.now.is_empty(), judged) {
+                    (true, _) => LinkState::Unread,
+                    (false, None) => LinkState::Quiet,
+                    (false, Some(link)) => link_state(link, at),
+                },
+                why: judged.map_or("", |link| link.why.as_str()),
+            }
         })
         .collect()
 }
 
-/// What the yard does with a link of a ladder as it stands now.
+/// What the yard says a link of a route would do with a bead now.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LinkState {
-    /// Nothing says the link is passed over.
-    Open,
-    /// The group is paused: it takes no bead, and the chain goes on.
+    /// Its condition holds: the link takes the bead.
+    Takes,
+    /// Its condition fails, in the drawing's short words ([`held_words`]).
+    Held(String),
+    /// The group is paused: its condition is not read, and the chain goes
+    /// on.
     Paused,
-    /// The provider the group burns has a window used up until the time
-    /// (empty where the yard gives none).
+    /// A window of the group's provider is used up until the time (empty
+    /// where the provider said none).
     UsedUp(String),
+    /// The yard holds no answer it can judge by, or says a state this
+    /// window does not know.
+    Unknown,
+    /// Past the last link the yard judges: the chain never reaches it now.
+    Quiet,
+    /// The yard says nothing of now (one from before `now`).
+    Unread,
 }
 
 impl LinkState {
-    /// The words the link says of itself, in the Providers page's own.
+    /// The line under the link's group; none for a link the yard does not
+    /// judge.
     pub fn words(&self) -> Option<String> {
         match self {
-            LinkState::Open => None,
-            LinkState::Paused => Some("paused \u{b7} skipped".to_string()),
+            LinkState::Takes => Some("takes now".to_string()),
+            LinkState::Held(words) if words.is_empty() => Some("held".to_string()),
+            LinkState::Held(words) => Some(format!("held \u{b7} {words}")),
+            LinkState::Paused => Some("paused".to_string()),
             LinkState::UsedUp(until) if until.is_empty() => Some("used up".to_string()),
             LinkState::UsedUp(until) => Some(format!("used up until {until}")),
+            LinkState::Unknown => Some("not known now".to_string()),
+            LinkState::Quiet | LinkState::Unread => None,
+        }
+    }
+
+    /// The link's lamp (the frame's T1: a lamp is state, and the only
+    /// colour a link carries): green where it takes, red where it is held
+    /// or used up, hollow where it is paused or not known, none where the
+    /// yard does not judge it.
+    pub fn lamp(&self) -> Option<Lamp> {
+        match self {
+            LinkState::Takes => Some(Lamp::Ok),
+            LinkState::Held(_) | LinkState::UsedUp(_) => Some(Lamp::Failed),
+            LinkState::Paused => Some(Lamp::Paused),
+            LinkState::Unknown => Some(Lamp::Off),
+            LinkState::Quiet | LinkState::Unread => None,
         }
     }
 }
 
-/// What stands of the group a link names: paused, or its provider used up,
-/// or neither. The provider is the one the group's own uses burn (`Providers`
-/// lists each group under its kind with the provider word it burns), and a
-/// window of it counts where it counts for every model or for the group's
-/// own. A group the yard has no record of says nothing.
-pub(crate) fn link_state<Tz: TimeZone>(
-    name: &str,
-    groups: &[Group],
-    providers: Option<&Providers>,
-    status: Option<&ProviderStatus>,
-    needing: &[Need<'_>],
-    now: &DateTime<Tz>,
-) -> LinkState
+/// What one entry of a route's `now` says of its link: a used-up window's
+/// reset in the window's local time (`at` is now, in that zone).
+pub(crate) fn link_state<Tz: TimeZone>(link: &LinkNow, at: &DateTime<Tz>) -> LinkState
 where
     Tz::Offset: Display,
 {
-    let Some(group) = groups.iter().find(|group| group.name == name) else {
-        return LinkState::Open;
-    };
-    if group_paused(group, status) {
-        return LinkState::Paused;
+    match link.state.as_str() {
+        "takes" => LinkState::Takes,
+        "held" => LinkState::Held(held_words(&link.why)),
+        "paused" => LinkState::Paused,
+        "used_up" => LinkState::UsedUp(when(&link.resets_at, at)),
+        _ => LinkState::Unknown,
     }
-    let burns = providers
-        .iter()
-        .flat_map(|providers| &providers.kinds)
-        .flat_map(|kind| &kind.groups)
-        .find(|used| used.name == group.name)
-        .map(|used| used.provider.as_str())
-        .filter(|word| !word.is_empty());
-    let Some(burns) = burns else {
-        return LinkState::Open;
-    };
-    needing
-        .iter()
-        .find_map(|need| match need {
-            Need::UsedUp {
-                provider,
-                model,
-                resets_at,
-                ..
-            } if *provider == burns
-                && (model.is_empty() || model.eq_ignore_ascii_case(&group.config.model)) =>
-            {
-                Some(LinkState::UsedUp(when(resets_at, now)))
-            }
-            _ => None,
+}
+
+/// A held link's condition in the drawing's words (the frame's H5), from
+/// the dispatcher's own sentence: `<who>'s <window> window is N% used, the
+/// route asks under <want>`. A comparison against the window's target reads
+/// `<window> over pace` (`Weekly over pace`), a plain one `<window> N%`
+/// (`5h 95%`); a window of the machine's is named with it, since `load`
+/// alone says nothing (`machine load 82%`). Of several failed comparisons,
+/// joined by `; `, the first. Any other sentence is shown as the yard gives
+/// it.
+pub(crate) fn held_words(why: &str) -> String {
+    let first = why.split("; ").next().unwrap_or_default();
+    let shortened = first.split_once(" window is ").and_then(|(head, rest)| {
+        let window = match head.split_once("'s ") {
+            Some(("machine", window)) => format!("machine {window}"),
+            Some((_, window)) => window.to_string(),
+            None => head.to_string(),
+        };
+        let (used, want) = rest.split_once("% used, the route asks under ")?;
+        used.parse::<f64>().ok()?;
+        (!window.is_empty()).then(|| match want.starts_with("target") {
+            true => format!("{window} over pace"),
+            false => format!("{window} {used}%"),
         })
-        .unwrap_or(LinkState::Open)
+    });
+    shortened.unwrap_or_else(|| why.to_string())
+}
+
+/// What stands under the pointer on a link: the condition as typed, then
+/// what the yard said of it now; none where it has neither.
+pub(crate) fn link_tip(when: &str, why: &str) -> Option<(String, String)> {
+    let now = match why.is_empty() {
+        true => String::new(),
+        false => format!("now: {why}"),
+    };
+    (!when.is_empty() || !now.is_empty()).then(|| (when.to_string(), now))
+}
+
+/// The yard's words of a route that sets no filter ([`filters_words`]).
+const ANY_BEAD: &str = "any bead";
+
+/// What a route takes as its band says it: the yard's words, with a route
+/// that sets nothing read as the drawing reads it.
+pub(crate) fn takes_words(route: &Route) -> String {
+    match filters_words(route) {
+        words if words == ANY_BEAD => "a plain task".to_string(),
+        words => words,
+    }
+}
+
+/// Who takes a plain task in a stage now: the answer of the Routing page's
+/// head (the frame's H4) and the lamp of the stage's row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PlainTask {
+    /// The group of the link that takes it.
+    Takes(String),
+    /// The chain ends at a link the yard cannot judge.
+    NotKnown,
+    /// The chain ends at its `wait`, or runs out with none taking.
+    Waits,
+    /// No route of the stage sets no filter.
+    NoRoute,
+}
+
+impl PlainTask {
+    /// The head's pill.
+    pub fn words(&self) -> String {
+        match self {
+            PlainTask::Takes(group) => format!("a plain task: \u{2192} {group}"),
+            PlainTask::NotKnown => "a plain task: not known".to_string(),
+            PlainTask::Waits => "a plain task: waits".to_string(),
+            PlainTask::NoRoute => "a plain task: no route".to_string(),
+        }
+    }
+
+    /// The pill's lamp and the stage row's: green where a group takes it,
+    /// red where it waits, hollow where that is not known or no route
+    /// takes it.
+    pub fn lamp(&self) -> Lamp {
+        match self {
+            PlainTask::Takes(_) => Lamp::Ok,
+            PlainTask::Waits => Lamp::Failed,
+            PlainTask::NotKnown | PlainTask::NoRoute => Lamp::Off,
+        }
+    }
+}
+
+/// Who takes a plain task among a stage's `routes`, in the order the yard
+/// tries them: the first route that sets no filter, as the yard picks it,
+/// and what its `now` ends at. None where the yard says nothing of now (one
+/// from before `now`), so that the head draws no pill.
+pub(crate) fn plain_task(routes: &[&Route]) -> Option<PlainTask> {
+    if routes.iter().all(|route| route.now.is_empty()) {
+        return None;
+    }
+    let Some(route) = routes.iter().find(|route| filters_words(route) == ANY_BEAD) else {
+        return Some(PlainTask::NoRoute);
+    };
+    if let Some(link) = route.now.iter().find(|link| link.state == "takes") {
+        return Some(PlainTask::Takes(link.group.clone()));
+    }
+    match route.now.last().map(|link| link.state.as_str()) {
+        None => None,
+        Some("waits" | "held" | "paused" | "used_up") => Some(PlainTask::Waits),
+        Some(_) => Some(PlainTask::NotKnown),
+    }
+}
+
+/// The group a route's Show its group opens Agent groups at: the first of
+/// its links that is one of `agents`, the bands Agent groups draws, else
+/// its first group.
+pub(crate) fn route_group<'a>(route: &'a Route, agents: &[String]) -> &'a str {
+    route
+        .links()
+        .map(|(group, _)| group)
+        .find(|group| agents.iter().any(|agent| agent == group))
+        .unwrap_or(&route.group)
+}
+
+/// The command a route's Copy command puts on the clipboard: the stage's
+/// routes as the yard lists them.
+pub(crate) fn route_command(stage: &str) -> String {
+    format!("yardr route list --stage {}", shell_word(stage))
+}
+
+/// The key a route's ⋯ menu is kept open by, among the Agents view's
+/// menus.
+pub(crate) fn route_menu_key(route: &str) -> String {
+    format!("route {route}")
+}
+
+/// The route menu's two items, each with its key.
+pub(crate) fn route_menu_items() -> [(&'static str, &'static str, String); 2] {
+    let copy = match cfg!(target_os = "macos") {
+        true => "\u{2318}C".to_string(),
+        false => "Ctrl+C".to_string(),
+    };
+    [
+        ("group", "Show its group", "G".to_string()),
+        ("copy", "Copy command", copy),
+    ]
 }
 
 /// How a band stands among the others.
@@ -883,15 +1022,7 @@ pub(crate) fn name_column<'a>(
         .map(|name| name.chars().count())
         .max()
         .unwrap_or(0);
-    let system = cx.text_system();
-    let face = font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
-    let rem = px(16.);
-    // The advance of one char at a rem, as a share of it; a face that cannot
-    // say has the common share of a mono face.
-    let share = system
-        .em_advance(system.resolve_font(&face), rem)
-        .map_or(0.6, |advance| f32::from(advance) / f32::from(rem));
-    fit_names(longest, share, room)
+    fit_names(longest, mono_share(mono, cx), room)
 }
 
 /// A field of a band: its caption over its value, in a cell `width` rems
@@ -1247,8 +1378,90 @@ impl Footplate {
             AgentsEntry::Providers => (self.provider_band_acts().into_iter())
                 .map(|band| band.key)
                 .collect(),
-            AgentsEntry::Routing => Vec::new(),
+            AgentsEntry::Routing => self.route_ids(),
         }
+    }
+
+    /// The routes of the stage the Routing entry shows, by id, in the
+    /// page's order: the bands its keys walk.
+    fn route_ids(&self) -> Vec<String> {
+        let Some(model) = self.model.as_ref() else {
+            return Vec::new();
+        };
+        let stages = routed(model);
+        let shown = shown_stage(&stages, self.agents_stage.as_deref());
+        (stages.iter())
+            .find(|(stage, _)| Some(*stage) == shown)
+            .map(|(_, routes)| routes.iter().map(|route| route.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The route walked to, or whose menu stands open, on Routing, with the
+    /// stage it stands in.
+    fn acted_route(&self) -> Option<(Route, String)> {
+        if self.agents_entry != AgentsEntry::Routing {
+            return None;
+        }
+        let id = self.acted_band()?;
+        let model = self.model.as_ref()?;
+        let stages = routed(model);
+        let shown = shown_stage(&stages, self.agents_stage.as_deref())?;
+        let (stage, routes) = stages.iter().find(|(stage, _)| *stage == shown)?;
+        let route = routes.iter().find(|route| route.id == id)?;
+        Some(((*route).clone(), stage.to_string()))
+    }
+
+    /// ↑ and ↓ on Routing: the route before or after the one walked to,
+    /// the first or the last where none is, and no further past either end.
+    pub(crate) fn step_routes(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.next_act();
+        let names = self.route_ids();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        if let Some(band) = walk(&names, self.agents_band.as_deref(), by) {
+            self.agents_band = Some(band.to_string());
+        }
+        cx.notify();
+    }
+
+    /// Whether the arrows walk the Routing entry's routes: it shows.
+    pub(crate) fn routes_walked(&self) -> bool {
+        self.agents_shown() && self.agents_entry == AgentsEntry::Routing
+    }
+
+    /// A route's ⋯ menu stands open, or shuts again: one at a time, with
+    /// every other menu of the view.
+    pub(crate) fn toggle_route_menu(&mut self, id: &str, cx: &mut Context<Self>) {
+        let key = route_menu_key(id);
+        let open = self.providers_menu.as_deref() == Some(key.as_str());
+        self.next_act();
+        if !open {
+            self.providers_menu = Some(key);
+        }
+        cx.notify();
+    }
+
+    /// Copy command on a route: `yardr route list --stage <stage>` on the
+    /// clipboard.
+    pub(crate) fn copy_route_command(&mut self, stage: &str, cx: &mut Context<Self>) {
+        self.next_act();
+        cx.write_to_clipboard(ClipboardItem::new_string(route_command(stage)));
+        cx.notify();
+    }
+
+    /// Agent groups, standing at the band of the group `name`, walked to
+    /// and scrolled into view: Show its groups on a provider and Show its
+    /// group on a route.
+    pub(crate) fn show_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.next_act();
+        self.agents_entry = AgentsEntry::Groups;
+        self.agents_band = Some(name.to_string());
+        self.agents_group_scroll_to = Some(name.to_string());
+        if let Some(index) = (self.model.as_ref()).and_then(|model| group_scroll_item(model, name))
+        {
+            self.agents_group_scroll_to = None;
+            self.agents_groups_scroll.scroll_to_top_of_item(index);
+        }
+        cx.notify();
     }
 
     /// Tab and shift-tab in the view: on Agent groups and Providers the next
@@ -1286,6 +1499,9 @@ impl Footplate {
             .or_else(|| match self.agents_entry {
                 AgentsEntry::Groups => (self.providers_menu.as_deref())
                     .and_then(|key| key.strip_prefix("group "))
+                    .map(str::to_string),
+                AgentsEntry::Routing => (self.providers_menu.as_deref())
+                    .and_then(|key| key.strip_prefix("route "))
                     .map(str::to_string),
                 _ => self.providers_menu.clone(),
             })
@@ -1336,13 +1552,22 @@ impl Footplate {
         }
     }
 
-    /// G on Providers: the walked band's groups, as its menu's item.
+    /// G: on Providers the walked band's groups, on Routing the walked
+    /// route's group, as each menu's item.
     pub(crate) fn show_walked_groups(&mut self, cx: &mut Context<Self>) {
-        if self.agents_entry != AgentsEntry::Providers {
-            return;
-        }
-        if let Some(key) = self.acted_band() {
-            self.show_provider_groups(&key, cx);
+        match self.agents_entry {
+            AgentsEntry::Providers => {
+                if let Some(key) = self.acted_band() {
+                    self.show_provider_groups(&key, cx);
+                }
+            }
+            AgentsEntry::Routing => {
+                if let Some((route, _)) = self.acted_route() {
+                    let group = route_group(&route, &self.agent_group_names()).to_string();
+                    self.show_group(&group, cx);
+                }
+            }
+            AgentsEntry::Groups => {}
         }
     }
 
@@ -1357,7 +1582,7 @@ impl Footplate {
         match self.agents_entry {
             AgentsEntry::Providers => self.toggle_providers_menu(&name, cx),
             AgentsEntry::Groups => self.toggle_group_menu(&name, cx),
-            AgentsEntry::Routing => {}
+            AgentsEntry::Routing => self.toggle_route_menu(&name, cx),
         }
     }
 
@@ -1388,10 +1613,16 @@ impl Footplate {
         }
     }
 
-    /// Copy (⌘C, Ctrl+C) on the Agent groups entry: the walked band's
-    /// command, as its menu's item; false where no band is walked to, and
-    /// the window's own copy goes on.
+    /// Copy (⌘C, Ctrl+C) on the Agent groups and Routing entries: the
+    /// walked band's command, as its menu's item; false where no band is
+    /// walked to, and the window's own copy goes on.
     pub(crate) fn copy_walked(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.agents_shown()
+            && let Some((_, stage)) = self.acted_route()
+        {
+            self.copy_route_command(&stage, cx);
+            return true;
+        }
         match self
             .agent_groups_shown()
             .then(|| self.acted_band())
@@ -1628,15 +1859,8 @@ impl Footplate {
                 let mono = select::mono(cx);
                 for (stage, routes) in &stages {
                     rows.push(
-                        self.stage_row(
-                            stage,
-                            routes.len(),
-                            Some(*stage) == shown,
-                            &mono,
-                            palette,
-                            cx,
-                        )
-                        .into_any_element(),
+                        self.stage_row(stage, routes, Some(*stage) == shown, &mono, palette, cx)
+                            .into_any_element(),
                     );
                 }
             }
@@ -1652,12 +1876,13 @@ impl Footplate {
     }
 
     /// A stage's row under "Routing": its name as the flows have it, in the
-    /// code face, and its count of routes at the right; filled where it is
-    /// the stage shown, and a press shows it.
+    /// code face after the lamp of who takes a plain task there now (none
+    /// from a yard before `now`), and its count of routes at the right;
+    /// filled where it is the stage shown, and a press shows it.
     fn stage_row(
         &self,
         stage: &str,
-        routes: usize,
+        routes: &[&Route],
         shown: bool,
         mono: &Option<SharedString>,
         palette: Palette,
@@ -1665,6 +1890,8 @@ impl Footplate {
     ) -> Stateful<Div> {
         let id = format!("agents stage {stage}");
         let count_selector = format!("{id} count");
+        let lamp_selector = format!("{id} lamp");
+        let state = plain_task(routes).map(|answer| answer.lamp());
         let picked = stage.to_string();
         div()
             .id(SharedString::from(id.clone()))
@@ -1690,21 +1917,36 @@ impl Footplate {
             .when(!shown, |el| el.hover(|style| style.bg(palette.hover)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agents_stage = Some(picked.clone());
+                // A menu or the walk stands on a band of the stage left.
+                this.next_provider_act();
+                this.agents_band = None;
                 cx.notify();
             }))
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(shorten(stage, 24)),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(state.map(|state| {
+                        let selector = format!("{lamp_selector} {state:?}");
+                        lamp(state, palette).debug_selector(move || selector.clone())
+                    }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(shorten(stage, 24)),
+                    ),
             )
             .child(
                 div()
                     .debug_selector(move || count_selector.clone())
                     .flex_none()
                     .text_color(palette.faint)
-                    .child(routes.to_string()),
+                    .child(routes.len().to_string()),
             )
     }
 
@@ -1757,16 +1999,36 @@ impl Footplate {
                     ));
                 }
             }
-            AgentsEntry::Routing => {
-                if model.routes().is_some() {
-                    pills.push(pill(
-                        "agents pill routes",
-                        routes_count(routed(model).iter().map(|(_, routes)| routes.len()).sum()),
-                        false,
-                        false,
-                        palette,
-                    ));
+            AgentsEntry::Routing => {}
+        }
+        // Beside the title, on Routing: the stage shown in the code face and
+        // who takes a plain task in it now (the frame's H4); at the right,
+        // how many routes it has.
+        let mut beside: Vec<Div> = Vec::new();
+        if self.agents_entry == AgentsEntry::Routing {
+            let stages = routed(model);
+            let shown = shown_stage(&stages, self.agents_stage.as_deref());
+            if let Some((stage, routes)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) {
+                beside.push(
+                    div()
+                        .debug_selector(|| "agents head stage".to_string())
+                        .flex_none()
+                        .text_size(rems(TYPE_TITLE))
+                        .text_color(palette.faint)
+                        .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+                        .child(stage.to_string()),
+                );
+                if let Some(answer) = plain_task(routes) {
+                    beside.push(answer_pill(&answer, palette).ml(px(6.)));
                 }
+                pills.push(
+                    div()
+                        .debug_selector(|| "agents routes count".to_string())
+                        .flex_none()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(counted(routes.len(), "route", "routes")),
+                );
             }
         }
         // Each entry's body has an id of its own, so that a scroll in one is
@@ -1786,7 +2048,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_4()
-            .when(self.agents_entry == AgentsEntry::Groups, |el| {
+            .when(self.agents_entry != AgentsEntry::Providers, |el| {
                 el.gap(px(BANDS_GAP))
             });
         let body = match self.agents_entry {
@@ -1857,14 +2119,7 @@ impl Footplate {
                 body
             }
             AgentsEntry::Groups => self.groups_page(body, model, pane / rem, palette, cx),
-            AgentsEntry::Routing => routing_page(
-                body,
-                model,
-                self.agents_stage.as_deref(),
-                &needing,
-                palette,
-                cx,
-            ),
+            AgentsEntry::Routing => self.routing_page(body, model, palette, cx),
         };
         let head = div()
             .h(px(PANE_HEAD))
@@ -1884,6 +2139,7 @@ impl Footplate {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.agents_entry.name()),
             )
+            .children(beside)
             .child(div().flex_1())
             .children(pills);
         // The key hint bar: the keys that act on the page, where any does.
@@ -1905,7 +2161,20 @@ impl Footplate {
                     cx,
                 )
             }),
-            AgentsEntry::Routing => None,
+            AgentsEntry::Routing => {
+                (!self.walked_names(AgentsEntry::Routing).is_empty()).then(|| {
+                    key_bar(
+                        &[
+                            ("\u{2191}\u{2193}", "route"),
+                            (".", "menu"),
+                            ("G", "its group"),
+                        ],
+                        narrow,
+                        palette,
+                        cx,
+                    )
+                })
+            }
         };
         div()
             .debug_selector(|| "agents content".to_string())
@@ -2583,217 +2852,391 @@ pub(crate) fn why_panel(
         .children(fix.map(|button| div().pt(px(4.)).child(button)))
 }
 
-/// One link of a route's ladder: which link it is, the group in the green
-/// of what works and its condition as typed, and what the yard does with it
-/// now: a link whose group is paused stands dashed and quiet, one whose
-/// provider is used up in the accent's outline.
-fn rung(
-    selector: String,
-    rung: &Rung<'_>,
-    state: &LinkState,
-    mono: Option<&SharedString>,
-    palette: Palette,
-) -> Div {
-    let words = state.words();
-    let group = div()
-        .flex_none()
-        .w(rems(RUNG_GROUP))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_size(rems(TYPE_CODE))
-        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        .text_color(match state {
-            LinkState::UsedUp(_) => palette.text_accent,
-            LinkState::Paused => palette.faint,
-            LinkState::Open => palette.ok,
-        })
-        .child(shorten(rung.group, 28));
-    let when_words = div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_size(rems(TYPE_CODE))
-        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        .text_color(palette.faint)
-        .child(rung.when.to_string());
-    div()
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .px(px(10.))
-        .py(px(3.))
-        .rounded_md()
-        .border_1()
-        .border_color(match state {
-            LinkState::UsedUp(_) => palette.accent,
-            LinkState::Open | LinkState::Paused => palette.strong,
-        })
-        .bg(palette.ground)
-        .when(*state == LinkState::Paused, |el| el.border_dashed())
-        .child(
-            div()
-                .flex_none()
-                .w(rems(RUNG_KIND))
-                .text_size(rems(CAPTION))
-                .text_color(palette.faint)
-                .child(rung.kind),
-        )
-        .child(group)
-        .child(when_words)
-        .children(words.map(|words| {
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .text_size(rems(TYPE_META))
-                .text_color(match state {
-                    LinkState::UsedUp(_) => palette.text_accent,
-                    _ => palette.faint,
-                })
-                .child(words)
-        }))
+/// What a route band's number stands in, and its "Takes" column at the
+/// least and at the most, in pixels (the frame's 26 and 150): the column is
+/// as wide as the stage's longest words need between the two, so that the
+/// links stand in one place in every band of the page.
+const ROUTE_NUM: f32 = 26.;
+const TAKES_LEAST: f32 = 150.;
+const TAKES_MOST: f32 = 260.;
+
+/// The gap between a route's links, either side of the `›` (the frame's
+/// 10), and between a link's lamp and its group (9).
+const LINKS_GAP: f32 = 10.;
+const LINK_LAMP_GAP: f32 = 9.;
+
+/// A route band's right end, in pixels: its ⋯ in the frame's 40.
+const ROUTE_END: f32 = 40.;
+
+/// The advance of one char of the code face at a rem, as a share of it; a
+/// face that cannot say has the common share of a mono face.
+fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
+    let system = cx.text_system();
+    let face = font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
+    let rem = px(16.);
+    system
+        .em_advance(system.resolve_font(&face), rem)
+        .map_or(0.6, |advance| f32::from(advance) / f32::from(rem))
 }
 
-/// A route as its band: what it takes, in the yard's words, with why the
-/// route is there under it where the yard says; and its ladder, each link a
-/// row joined to the next by a short rule.
-fn route_band(
-    route: &Route,
-    groups: &[Group],
-    providers: Option<&Providers>,
-    status: Option<&ProviderStatus>,
-    needing: &[Need<'_>],
-    mono: Option<&SharedString>,
-    palette: Palette,
-) -> Div {
-    let now = chrono::Local::now();
-    let id = route.id.clone();
-    let band = piece_band(
-        Piece {
-            selector: format!("agents route {id}"),
-            name: &filters_words(route),
-            width: None,
-            lamp: None,
-            under: Some(route.note.clone()).filter(|note| !note.is_empty()),
-            tone: Tone::Plain,
-            fields: Vec::new(),
-            height: (ROUTE_FACE, ROUTE_PAD),
-            right: Some(end_room()),
-            edge: None,
-        },
-        mono,
-        palette,
-    );
-    let mut rungs = div().flex().flex_col().pl(px(16.)).pr(px(12.)).pb(px(8.));
-    let ladder = ladder(route);
-    let last = ladder.len();
-    for (at, row) in ladder.iter().enumerate() {
-        let state = link_state(row.group, groups, providers, status, needing, &now);
-        rungs = rungs.child(rung(
-            format!("agents route {id} link {at}"),
-            row,
-            &state,
-            mono,
-            palette,
-        ));
-        if at + 1 < last {
-            rungs = rungs.child(
-                div()
-                    .h(px(5.))
-                    .ml(px(31.))
-                    .border_l_1()
-                    .border_color(palette.strong),
-            );
-        }
-    }
-    band.child(rungs)
+/// The "Takes" column of a stage whose longest words are `longest` chars,
+/// each `share` of a rem at the code size: its width in pixels, between the
+/// least and the most, and the chars it shows before an ellipsis.
+pub(crate) fn takes_column(longest: usize, share: f32) -> (f32, usize) {
+    let char_width = share * TYPE_CODE * 16.;
+    let width = (longest as f32 * char_width + 12.).clamp(TAKES_LEAST, TAKES_MOST);
+    (width, ((width - 12.) / char_width).floor().max(1.) as usize)
 }
 
-/// The "Routing" entry: one stage's routes, the stage picked under the entry
-/// in the list column (`picked`, else the first), under one line that names
-/// the stage, counts its routes and says how a route is read; each route a
-/// band with its ladder. The routes are the yard's own that name an agent
-/// group, by stage in the order the flows serve their stages. Where the yard
-/// has none, a line says so.
-fn routing_page(
-    body: Stateful<Div>,
-    model: &Model,
-    picked: Option<&str>,
-    needing: &[Need<'_>],
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    let mono = select::mono(cx);
-    let mut body = read_lines(
-        body,
-        "agents asking",
-        model::ROUTES_TOO_OLD,
-        Read {
-            out: model.routes_asking(),
-            read: model.routes().is_some(),
-            notice: model.routes_notice(),
-            unserved: model.routes_unserved(),
-        },
-        palette,
-        0.,
-    );
-    let stages = routed(model);
-    if model.routes().is_some() && stages.is_empty() {
-        body = body.child(quiet("agents routes none", NO_ROUTES.to_string(), palette));
-    }
-    let shown = shown_stage(&stages, picked);
-    let Some((stage, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
-        return body;
-    };
-    let groups = model.groups().unwrap_or_default();
-    let head = div()
-        .debug_selector({
-            let selector = format!("agents page {stage}");
-            move || selector.clone()
-        })
-        .flex()
-        .items_baseline()
-        .gap(px(10.))
-        .child(
-            div()
-                .flex_none()
-                .text_size(rems(TYPE_LABEL))
-                .font_weight(FontWeight::SEMIBOLD)
-                .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                .child(stage.to_string()),
-        )
-        .child(
-            meta_line(stage_words(rows.len()), palette)
-                .debug_selector(|| "agents routes read".to_string()),
-        );
-    body.child(
+/// What stands under the pointer on a route's link: the condition as
+/// typed, in the code face, and what the yard said of it now under it.
+struct LinkTip {
+    condition: String,
+    now: String,
+}
+
+impl Render for LinkTip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::now(window, cx);
+        let mono = select::mono(cx);
         div()
-            .flex_none()
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.hover)
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(head.mb(px(4.)))
-            .children(rows.iter().map(|route| {
-                route_band(
-                    route,
-                    groups,
-                    model.providers(),
-                    model.provider_status(),
-                    needing,
-                    mono.as_ref(),
-                    palette,
+            .gap(px(3.))
+            .when(!self.condition.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_color(palette.text)
+                        .when_some(mono, |el, mono| el.font_family(mono))
+                        .child(self.condition.clone()),
                 )
-            })),
+            })
+            .when(!self.now.is_empty(), |el| el.child(self.now.clone()))
+    }
+}
+
+/// One link of a route's band: its lamp, its group in the code face and
+/// the line of what the yard says it would do now under it, in red where
+/// it is held or used up; a link past the last one the yard judges stands
+/// quiet with neither lamp nor line. Under the pointer, its condition and
+/// the yard's why.
+fn route_link(
+    selector: String,
+    rung: &Rung<'_>,
+    mono: Option<&SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
+    let why_ink = mix(palette.warn, 0.75, palette.text);
+    let state_selector = format!("{selector} state");
+    let tip = link_tip(rung.when, rung.why);
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(LINK_LAMP_GAP))
+        .children(rung.state.lamp().map(|state| lamp(state, palette)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(rems(TYPE_LABEL))
+                        .line_height(rems(VALUE_LINE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(match rung.state {
+                            LinkState::Quiet => palette.faint,
+                            _ => palette.text,
+                        })
+                        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+                        .child(rung.group.to_string()),
+                )
+                .children(rung.state.words().map(|words| {
+                    let says = format!("{state_selector}: {words}");
+                    div()
+                        .debug_selector(move || state_selector.clone())
+                        .child(div().debug_selector(move || says.clone()).child(words))
+                        .whitespace_nowrap()
+                        .text_size(rems(CAPTION))
+                        .line_height(rems(CAPTION_LINE))
+                        .text_color(match rung.state {
+                            LinkState::Held(_) | LinkState::UsedUp(_) => why_ink,
+                            _ => palette.faint,
+                        })
+                })),
+        )
+        .when_some(tip, |el, (condition, now)| {
+            el.tooltip(move |_, cx| {
+                cx.new(|_| LinkTip {
+                    condition: condition.clone(),
+                    now: now.clone(),
+                })
+                .into()
+            })
+        })
+}
+
+/// The pill of the Routing page's head (the frame's H4): who takes a plain
+/// task in the stage now, its lamp first.
+fn answer_pill(answer: &PlainTask, palette: Palette) -> Div {
+    div()
+        .debug_selector(|| "agents plain".to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .h(px(24.))
+        .px(px(10.))
+        .rounded_full()
+        .border_1()
+        .border_color(palette.strong)
+        .bg(palette.raised)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.text)
+        .whitespace_nowrap()
+        .child(lamp(answer.lamp(), palette))
+        .child(
+            div()
+                .debug_selector({
+                    let words = format!("agents plain {}", answer.words());
+                    move || words.clone()
+                })
+                .child(answer.words()),
+        )
+}
+
+/// A route's open ⋯ menu: Show its group and Copy command, each with its
+/// key, through the one menu every page's ⋯ opens.
+fn route_menu(
+    id: &str,
+    group: &str,
+    stage: &str,
+    notch: f32,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    let items = route_menu_items()
+        .into_iter()
+        .map(|(word, label, key)| MenuItem {
+            word,
+            label: label.to_string(),
+            key,
+            separated: false,
+        })
+        .collect();
+    let (group, stage) = (group.to_string(), stage.to_string());
+    menu_list(
+        format!("agents route {id} menu"),
+        items,
+        notch,
+        palette,
+        cx,
+        move |this, word, cx| match word {
+            "group" => this.show_group(&group, cx),
+            _ => this.copy_route_command(&stage, cx),
+        },
     )
+}
+
+impl Footplate {
+    /// A route as its band (the frame's H3): its number in the order the
+    /// yard tries it, "Takes" over what it takes, its links left to right
+    /// with a `›` between, and its ⋯ at the right end with its menu
+    /// floating under it while it stands open. The keys' edge is the
+    /// accent's.
+    #[allow(clippy::too_many_arguments)]
+    fn route_band(
+        &self,
+        place: usize,
+        route: &Route,
+        stage: &str,
+        takes: (f32, usize),
+        mono: Option<&SharedString>,
+        palette: Palette,
+        cx: &mut Context<Footplate>,
+    ) -> Div {
+        let id = route.id.clone();
+        let selector = format!("agents route {id}");
+        let open = self.providers_menu.as_deref() == Some(route_menu_key(&id).as_str());
+        let focused = self.agents_band.as_deref() == Some(id.as_str());
+        let at = chrono::Local::now();
+        let rungs = ladder(route, &at);
+        let mut links = div()
+            .debug_selector({
+                let selector = format!("{selector} links");
+                move || selector.clone()
+            })
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_y(px(4.));
+        for (at, rung) in rungs.iter().enumerate() {
+            if at > 0 {
+                links = links.child(
+                    div()
+                        .flex_none()
+                        .mx(px(LINKS_GAP))
+                        .text_size(rems(TYPE_LABEL))
+                        .text_color(palette.faint)
+                        .child("\u{203a}"),
+                );
+            }
+            links = links.child(route_link(
+                format!("{selector} link {at}"),
+                rung,
+                mono,
+                palette,
+            ));
+        }
+        let words = takes_words(route);
+        let (width, chars) = takes;
+        let shown = shorten(&words, chars);
+        let whole = (shown != words).then(|| words.clone());
+        let takes_cell = div()
+            .id(SharedString::from(format!("{selector} takes")))
+            .debug_selector({
+                let selector = format!("{selector} takes");
+                move || selector.clone()
+            })
+            .flex_none()
+            .w(px(width))
+            .pr(px(12.))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .text_size(rems(CAPTION))
+                    .line_height(rems(CAPTION_LINE))
+                    .text_color(palette.faint)
+                    .child("Takes"),
+            )
+            .child(
+                div()
+                    .debug_selector({
+                        let selector = format!("{selector} takes value");
+                        move || selector.clone()
+                    })
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_size(rems(TYPE_CODE))
+                    .line_height(rems(VALUE_LINE))
+                    .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+                    .child(shown),
+            )
+            .when_some(whole, |el, whole| {
+                el.tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into())
+            });
+        let group = route_group(route, &self.agent_group_names()).to_string();
+        let dots = dots_button(format!("{selector} menu"), open, palette).on_click(cx.listener({
+            let id = id.clone();
+            move |this, _, _, cx| this.toggle_route_menu(&id, cx)
+        }));
+        let end = div()
+            .flex_none()
+            .w(px(ROUTE_END))
+            .flex()
+            .justify_end()
+            .child(div().relative().flex_none().child(dots).when(open, |el| {
+                el.child(hang(
+                    DOTS,
+                    route_menu(&id, &group, stage, DOTS / 2., palette, cx),
+                ))
+            }));
+        band_shell(selector.clone(), Tone::Plain, palette)
+            .when(open, |el| el.bg(palette.hover).border_color(palette.strong))
+            .when(focused, |el| el.border_color(palette.accent))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .min_h(px(GROUP_FACE))
+                    .py(px(4.))
+                    .px(px(12.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(ROUTE_NUM))
+                            .text_size(rems(CAPTION))
+                            .text_color(palette.faint)
+                            .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+                            .child((place + 1).to_string()),
+                    )
+                    .child(takes_cell)
+                    .child(links)
+                    .child(end),
+            )
+    }
+
+    /// The "Routing" entry: one stage's routes, the stage picked under the
+    /// entry in the list column (`picked`, else the first), each a band, in
+    /// the order the yard tries them. The routes are the yard's own that
+    /// name an agent group, by stage in the order the flows serve their
+    /// stages. Where the yard has none, a line says so. The stage and who
+    /// takes a plain task in it stand in the pane's head.
+    fn routing_page(
+        &self,
+        body: Stateful<Div>,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Footplate>,
+    ) -> Stateful<Div> {
+        let mono = select::mono(cx);
+        let mut body = read_lines(
+            body,
+            "agents asking",
+            model::ROUTES_TOO_OLD,
+            Read {
+                out: model.routes_asking(),
+                read: model.routes().is_some(),
+                notice: model.routes_notice(),
+                unserved: model.routes_unserved(),
+            },
+            palette,
+            0.,
+        );
+        let stages = routed(model);
+        if model.routes().is_some() && stages.is_empty() {
+            body = body.child(quiet("agents routes none", NO_ROUTES.to_string(), palette));
+        }
+        let shown = shown_stage(&stages, self.agents_stage.as_deref());
+        let Some((stage, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
+            return body;
+        };
+        let longest = rows
+            .iter()
+            .map(|route| takes_words(route).chars().count())
+            .max()
+            .unwrap_or(0);
+        let takes = takes_column(longest, mono_share(mono.as_ref(), cx));
+        let bands: Vec<Div> = rows
+            .iter()
+            .enumerate()
+            .map(|(place, route)| {
+                self.route_band(place, route, stage, takes, mono.as_ref(), palette, cx)
+            })
+            .collect();
+        body.children(bands)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{
-        GroupConfig, LimitWindow, PausedGroup, ProviderKind, ProviderLimits, ProviderUse, RouteLink,
-    };
+    use crate::api::{GroupConfig, PausedGroup, ProviderKind, ProviderUse, RouteLink};
 
     fn pairs(fields: &[Field]) -> Vec<(&'static str, &str)> {
         fields
@@ -2935,11 +3378,6 @@ mod tests {
         assert_eq!(routes_count(0), "the yard default \u{b7} none");
         assert_eq!(routes_count(1), "the yard default \u{b7} 1 route");
         assert_eq!(routes_count(13), "the yard default \u{b7} 13 routes");
-        assert_eq!(
-            stage_words(5),
-            "5 routes \u{b7} each read top to bottom: the first link that holds takes the bead"
-        );
-        assert!(stage_words(1).starts_with("1 route \u{b7} "));
     }
 
     /// An agent group is paused by its limit of 0 alone, remembered or not
@@ -3200,20 +3638,26 @@ mod tests {
         r.originator = Some("sam".into());
         assert_eq!(
             filters_words(&r),
-            "type task \u{b7} labels difficulty:3, size:large \u{b7} beads P0-P1 \u{b7} originator sam"
+            "type task \u{b7} labels difficulty:3, size:large \u{b7} P0-P1 beads \u{b7} originator sam"
         );
         // Any originator is every bead the route could see: said as none.
         r.originator = Some("any".into());
         assert_eq!(
             filters_words(&r),
-            "type task \u{b7} labels difficulty:3, size:large \u{b7} beads P0-P1"
+            "type task \u{b7} labels difficulty:3, size:large \u{b7} P0-P1 beads"
         );
         // The most urgent alone, and labels with no first one.
         let urgent = Route {
             bead_priority: Some(0),
             ..route("r-2", "new", "builders")
         };
-        assert_eq!(filters_words(&urgent), "beads P0");
+        assert_eq!(filters_words(&urgent), "P0 beads");
+        // The band says a route that sets nothing as the drawing does.
+        assert_eq!(takes_words(&urgent), "P0 beads");
+        assert_eq!(
+            takes_words(&route("r-0", "new", "builders")),
+            "a plain task"
+        );
         let only_and = Route {
             and_labels: vec!["eyes".into()],
             ..route("r-3", "new", "builders")
@@ -3228,45 +3672,111 @@ mod tests {
         assert_eq!(filters_words(&empty), "any bead");
     }
 
-    /// A ladder is the first group and each of the others: the route's own
-    /// `wait` ends it and is no row, and links after it are not tried.
+    fn now(group: &str, state: &str, why: &str) -> LinkNow {
+        LinkNow {
+            group: group.into(),
+            state: state.into(),
+            why: why.into(),
+            resets_at: String::new(),
+        }
+    }
+
+    /// A route's links are the first group and each of the others, left to
+    /// right: the route's own `wait` ends them and is no link, and links
+    /// after it are not tried. Each takes what the yard's `now` says of the
+    /// link at its place, by place and not by name; one past the last the
+    /// yard judges is quiet, and a route the yard says nothing of now is
+    /// unread.
     #[test]
-    fn a_ladder_is_the_links_in_order_up_to_a_wait() {
-        fn rungs(route: &Route) -> Vec<(&'static str, &str, &str)> {
-            ladder(route)
+    fn a_ladder_is_the_links_in_order_up_to_a_wait_each_with_what_now_says_at_its_place() {
+        let at = Utc::now();
+        fn rungs<'a>(route: &'a Route, at: &DateTime<Utc>) -> Vec<(&'a str, &'a str, LinkState)> {
+            ladder(route, at)
                 .into_iter()
-                .map(|rung| (rung.kind, rung.group, rung.when))
+                .map(|rung| (rung.group, rung.when, rung.state))
                 .collect()
         }
         let one = route("r-1", "new", "builders");
-        assert_eq!(rungs(&one), [("first", "builders", "")]);
+        assert_eq!(rungs(&one, &at), [("builders", "", LinkState::Unread)]);
+        // The frame's band 7: a paused group, one held on its Weekly window,
+        // and another paused.
+        let weekly = "Claude's Weekly window is 57% used, the route asks under target 37.9% + 10";
         let chain = Route {
-            when: "Weekly<80".into(),
-            otherwise: vec![link("opus-builders", "Weekly<target+10"), link("muse", "")],
-            ..route("r-2", "new", "muse-wonder")
+            otherwise: vec![
+                link("opus-builders", "Weekly<target+10,machine.load<80"),
+                link("muse-builders", ""),
+            ],
+            now: vec![
+                now("muse-wonder", "paused", ""),
+                now("opus-builders", "held", weekly),
+                now("muse-builders", "paused", ""),
+                now(WAIT, "waits", ""),
+            ],
+            ..route("r-7", "new", "muse-wonder")
         };
+        let drawn = ladder(&chain, &at);
         assert_eq!(
-            rungs(&chain),
+            drawn
+                .iter()
+                .map(|rung| rung.state.words())
+                .collect::<Vec<_>>(),
             [
-                ("first", "muse-wonder", "Weekly<80"),
-                ("else", "opus-builders", "Weekly<target+10"),
-                ("else", "muse", ""),
+                Some("paused".to_string()),
+                Some("held \u{b7} Weekly over pace".to_string()),
+                Some("paused".to_string()),
             ]
         );
+        assert_eq!(drawn[1].why, weekly);
+        assert_eq!(drawn[1].when, "Weekly<target+10,machine.load<80");
         // The yard's wait ends the chain; what stands after is never tried.
+        // A link the yard cannot judge stops `now` there: the links after it
+        // are quiet, with no lamp and no line.
+        let unknown = "the limits of builders were not known: the yard keeps no answer of source machine to judge by";
         let waits = Route {
+            when: "machine.load<80".into(),
             otherwise: vec![
                 link("opus-builders", "5h<90"),
                 link(WAIT, ""),
                 link("never", ""),
             ],
-            ..route("r-3", "new", "muse-wonder")
+            now: vec![now("builders", "unknown", unknown)],
+            ..route("r-3", "new", "builders")
+        };
+        let drawn = rungs(&waits, &at);
+        assert_eq!(
+            drawn,
+            [
+                ("builders", "machine.load<80", LinkState::Unknown),
+                ("opus-builders", "5h<90", LinkState::Quiet),
+            ]
+        );
+        assert_eq!(drawn[0].2.words().as_deref(), Some("not known now"));
+        assert_eq!(drawn[0].2.lamp(), Some(Lamp::Off));
+        assert_eq!((drawn[1].2.words(), drawn[1].2.lamp()), (None, None));
+        assert_eq!(ladder(&waits, &at)[0].why, unknown);
+        // A group twice in one chain: each link is judged at its place.
+        let twice = Route {
+            otherwise: vec![link("muse", ""), link("builders", "")],
+            now: vec![
+                now(
+                    "builders",
+                    "held",
+                    "Claude's 5h window is 95% used, the route asks under 90",
+                ),
+                now("muse", "paused", ""),
+                now("builders", "takes", ""),
+            ],
+            ..route("r-4", "new", "builders")
         };
         assert_eq!(
-            rungs(&waits),
+            rungs(&twice, &at)
+                .into_iter()
+                .map(|(_, _, state)| state)
+                .collect::<Vec<_>>(),
             [
-                ("first", "muse-wonder", ""),
-                ("else", "opus-builders", "5h<90"),
+                LinkState::Held("5h 95%".into()),
+                LinkState::Paused,
+                LinkState::Takes,
             ]
         );
     }
@@ -3396,108 +3906,228 @@ mod tests {
         assert!(agent_route(&chain("line-script", &[]), &[]));
     }
 
-    /// A link is passed over where its group is paused, and where the
-    /// provider its group burns has a window used up that counts for every
-    /// model or for the group's own; the time is the window's reset.
+    /// Each state the yard says reads in the drawing's words with its lamp:
+    /// green where it takes, red where it is held or used up (with the
+    /// reset in local time), hollow where it is paused or not known; a state
+    /// this window does not know reads as not known.
     #[test]
-    fn a_link_says_paused_or_used_up_until_the_time_from_what_the_yard_told() {
-        let now = Utc::now();
-        let resets = (now + chrono::TimeDelta::minutes(90)).to_rfc3339();
-        let window = |model: &str| LimitWindow {
-            label: "weekly".into(),
-            model: model.into(),
-            used_percent: Some(100.),
-            resets_at: resets.clone(),
-            ..Default::default()
-        };
-        let status = |model: &str| ProviderStatus {
-            limits: vec![ProviderLimits {
-                provider: "claude".into(),
-                login: "ambient".into(),
-                windows: vec![window(model)],
-                ..Default::default()
-            }],
-            paused: vec![PausedGroup {
-                group: "reviewers".into(),
-                kind: "codex".into(),
-            }],
-            ..Default::default()
-        };
-        let groups = vec![
-            herdr("builders", "claude", "opus", "", 2),
-            herdr("defaults", "claude", "", "", 2),
-            herdr("reviewers", "codex", "gpt-6", "", 0),
-            herdr("lone", "claude", "opus", "", 2),
-        ];
-        let providers = providers();
-        let state = |name: &str, status: &ProviderStatus| {
-            let needing = needs(status);
+    fn a_link_says_what_the_yard_says_it_would_do_now_with_its_lamp() {
+        let at = Utc::now();
+        let resets = (at + chrono::TimeDelta::minutes(90)).to_rfc3339();
+        let state = |state: &str, why: &str, resets_at: &str| {
             link_state(
-                name,
-                &groups,
-                Some(&providers),
-                Some(status),
-                &needing,
-                &now,
+                &LinkNow {
+                    group: "builders".into(),
+                    state: state.into(),
+                    why: why.into(),
+                    resets_at: resets_at.into(),
+                },
+                &at,
             )
         };
-        let until = when(&resets, &now);
+        let takes = state("takes", "", "");
+        assert_eq!(
+            (takes.words().as_deref(), takes.lamp()),
+            (Some("takes now"), Some(Lamp::Ok))
+        );
+        let held = state(
+            "held",
+            "Claude's Weekly window is 38% used, the route asks under target 17% + 10",
+            &resets,
+        );
+        assert_eq!(
+            (held.words().as_deref(), held.lamp()),
+            (Some("held \u{b7} Weekly over pace"), Some(Lamp::Failed))
+        );
+        assert_eq!(state("held", "", "").words().as_deref(), Some("held"));
+        let paused = state("paused", "", "");
+        assert_eq!(
+            (paused.words().as_deref(), paused.lamp()),
+            (Some("paused"), Some(Lamp::Paused))
+        );
+        let until = when(&resets, &at);
         assert!(!until.is_empty());
-        // A window of every model: every group on the provider is passed.
-        let all = status("");
-        assert_eq!(state("builders", &all), LinkState::UsedUp(until.clone()));
-        assert_eq!(state("defaults", &all), LinkState::UsedUp(until.clone()));
+        let used = state("used_up", "Claude's 5h window is 100% used", &resets);
+        assert_eq!(used, LinkState::UsedUp(until.clone()));
         assert_eq!(
-            state("builders", &all).words(),
-            Some(format!("used up until {until}"))
+            (used.words(), used.lamp()),
+            (Some(format!("used up until {until}")), Some(Lamp::Failed))
         );
-        // A window of one model passes the groups on that model alone: a
-        // group with no model of its own is not known to burn it.
-        let fable = status("Fable");
-        assert_eq!(state("builders", &fable), LinkState::Open);
-        assert_eq!(state("defaults", &fable), LinkState::Open);
-        let opus = status("OPUS");
-        assert_eq!(state("builders", &opus), LinkState::UsedUp(until.clone()));
-        // A paused group says so, whatever its provider has used.
-        assert_eq!(state("reviewers", &all), LinkState::Paused);
+        assert_eq!(state("used_up", "", "").words().as_deref(), Some("used up"));
+        let unknown = state("unknown", "the limits of builders were not known", "");
         assert_eq!(
-            state("reviewers", &all).words().as_deref(),
-            Some("paused \u{b7} skipped")
+            (unknown.words().as_deref(), unknown.lamp()),
+            (Some("not known now"), Some(Lamp::Off))
         );
-        // A group the yard has no record of, or lists under no kind, says
-        // nothing.
-        assert_eq!(state("ghost", &all), LinkState::Open);
-        assert_eq!(state("lone", &all), LinkState::Open);
-        assert_eq!(LinkState::Open.words(), None);
-        assert_eq!(
-            LinkState::UsedUp(String::new()).words().as_deref(),
-            Some("used up")
-        );
-        // Without the yard's answers nothing is passed over but a paused
-        // group the groups themselves say is.
-        assert_eq!(
-            link_state("builders", &groups, None, None, &[], &now),
-            LinkState::Open
-        );
+        assert_eq!(state("rerouted", "", ""), LinkState::Unknown);
     }
 
-    /// What needs the person of a status, as the model decides it.
-    fn needs(status: &ProviderStatus) -> Vec<Need<'_>> {
-        let now = Utc::now();
-        let mut needing = Vec::new();
-        for limits in &status.limits {
-            for window in &limits.windows {
-                if window.used_percent.is_some_and(|used| used >= 100.) {
-                    needing.push(Need::UsedUp {
-                        provider: &limits.provider,
-                        window: &window.label,
-                        model: &window.model,
-                        resets_at: &window.resets_at,
-                    });
-                }
-            }
+    /// A held link's words are the drawing's: a comparison against the
+    /// window's target is over pace, a plain one its window and the percent
+    /// used, the first of several; any other sentence as the yard gives it.
+    #[test]
+    fn a_held_condition_reads_over_pace_or_its_percent_from_the_yard_s_why() {
+        assert_eq!(
+            held_words("Claude's Weekly window is 38% used, the route asks under target 17% + 10"),
+            "Weekly over pace"
+        );
+        assert_eq!(
+            held_words("Claude's 5h window is 95% used, the route asks under 90"),
+            "5h 95%"
+        );
+        assert_eq!(
+            held_words("machine's load window is 82.2% used, the route asks under 80"),
+            "machine load 82.2%"
+        );
+        assert_eq!(
+            held_words(
+                "its provider's Weekly Fable window is 91% used, the route asks under target 40%"
+            ),
+            "Weekly Fable over pace"
+        );
+        // Several failed comparisons: the first.
+        assert_eq!(
+            held_words(
+                "Claude's Weekly window is 57% used, the route asks under target 37.9% + 10; \
+                 machine's load window is 82% used, the route asks under 80"
+            ),
+            "Weekly over pace"
+        );
+        // Anything else is the yard's own words.
+        for why in [
+            "Weekly 95% but resets in 20m",
+            "the machine's report failed: timeout",
+            "Claude's report does not say how far the 5h window is used",
+            "",
+        ] {
+            assert_eq!(held_words(why), why);
         }
-        let _ = now;
-        needing
+    }
+
+    /// A link's tooltip is its condition as typed and the yard's why after
+    /// `now:`; a link that takes has no why, and one with neither no tip.
+    #[test]
+    fn a_link_s_tooltip_holds_the_raw_condition_and_now() {
+        assert_eq!(
+            link_tip(
+                "Weekly<target+10",
+                "Claude's Weekly window is 57% used, the route asks under target 37.9% + 10"
+            ),
+            Some((
+                "Weekly<target+10".to_string(),
+                "now: Claude's Weekly window is 57% used, the route asks under target 37.9% + 10"
+                    .to_string()
+            ))
+        );
+        assert_eq!(
+            link_tip("5h<90", ""),
+            Some(("5h<90".to_string(), String::new()))
+        );
+        assert_eq!(
+            link_tip("", "the limits of builders were not known"),
+            Some((
+                String::new(),
+                "now: the limits of builders were not known".to_string()
+            ))
+        );
+        assert_eq!(link_tip("", ""), None);
+    }
+
+    /// Who takes a plain task: the first route of the stage that sets no
+    /// filter, by its `now`: the group of the link that takes, not known
+    /// where it ends at a link the yard cannot judge, waits where it ends at
+    /// its wait or runs out; no route where none sets no filter, and nothing
+    /// where the yard says nothing of now.
+    #[test]
+    fn the_head_says_who_takes_a_plain_task_from_the_plain_route_s_now() {
+        let urgent = Route {
+            bead_priority: Some(0),
+            now: vec![now("opus-builders", "takes", "")],
+            ..route("r-1", "new", "opus-builders")
+        };
+        let plain = |links: Vec<LinkNow>| Route {
+            otherwise: vec![link("muse-builders", "")],
+            now: links,
+            ..route("r-10", "new", "builders")
+        };
+        let held = now(
+            "builders",
+            "held",
+            "Claude's Weekly window is 57% used, the route asks under target 37.9% + 10",
+        );
+        let waits = plain(vec![
+            held.clone(),
+            now("muse-builders", "paused", ""),
+            now(WAIT, "waits", ""),
+        ]);
+        assert_eq!(plain_task(&[&urgent, &waits]), Some(PlainTask::Waits));
+        assert_eq!(PlainTask::Waits.words(), "a plain task: waits");
+        assert_eq!(PlainTask::Waits.lamp(), Lamp::Failed);
+        // A chain that runs out with none taking waits too.
+        let ran_out = plain(vec![held.clone(), now("muse-builders", "paused", "")]);
+        assert_eq!(plain_task(&[&ran_out]), Some(PlainTask::Waits));
+        let takes = plain(vec![now("builders", "takes", "")]);
+        let answer = plain_task(&[&urgent, &takes]).unwrap();
+        assert_eq!(answer, PlainTask::Takes("builders".into()));
+        assert_eq!(answer.words(), "a plain task: \u{2192} builders");
+        assert_eq!(answer.lamp(), Lamp::Ok);
+        let unknown = plain(vec![now(
+            "builders",
+            "unknown",
+            "the limits of builders were not known",
+        )]);
+        let answer = plain_task(&[&unknown]).unwrap();
+        assert_eq!(
+            (answer.words().as_str(), answer.lamp()),
+            ("a plain task: not known", Lamp::Off)
+        );
+        // The first plain route is the one the yard picks.
+        assert_eq!(
+            plain_task(&[&takes, &waits]),
+            Some(PlainTask::Takes("builders".into()))
+        );
+        let answer = plain_task(&[&urgent]).unwrap();
+        assert_eq!(
+            (answer.words().as_str(), answer.lamp()),
+            ("a plain task: no route", Lamp::Off)
+        );
+        // A yard from before `now`: no answer at all.
+        let old = route("r-old", "new", "builders");
+        assert_eq!(plain_task(&[&old]), None);
+        assert_eq!(plain_task(&[]), None);
+    }
+
+    /// A route's menu opens Agent groups at the first of its groups that
+    /// band draws, and copies the stage's routes as the yard lists them,
+    /// the stage quoted for a shell where it needs it.
+    #[test]
+    fn a_route_s_menu_shows_its_group_and_copies_its_stage_s_list() {
+        let agents = vec!["builders".to_string(), "muse-builders".to_string()];
+        let chain = Route {
+            otherwise: vec![link("builders", ""), link("muse-builders", "")],
+            ..route("r-1", "new", "elders")
+        };
+        assert_eq!(route_group(&chain, &agents), "builders");
+        assert_eq!(route_group(&route("r-2", "new", "ghost"), &agents), "ghost");
+        assert_eq!(route_command("new"), "yardr route list --stage new");
+        assert_eq!(
+            route_command("it's new"),
+            "yardr route list --stage 'it'\\''s new'"
+        );
+        assert_eq!(
+            route_menu_items().map(|(word, label, _)| (word, label)),
+            [("group", "Show its group"), ("copy", "Copy command")]
+        );
+        assert_eq!(route_menu_items()[0].2, "G");
+        // The Takes column holds the frame's 150 at the least, the stage's
+        // longest words where they need more, and no more than its most.
+        let (width, chars) = takes_column(10, 0.6);
+        assert!(width == TAKES_LEAST && chars > 10, "{width} {chars}");
+        let (width, chars) = takes_column(30, 0.6);
+        assert!(
+            width > TAKES_LEAST && width < TAKES_MOST && chars == 30,
+            "{width} {chars}"
+        );
+        assert_eq!(takes_column(80, 0.6).0, TAKES_MOST);
     }
 }

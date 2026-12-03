@@ -1721,6 +1721,20 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Routing;
                         }
+                        // The Routing frame: stage new, the third band's
+                        // ⋯ open, as a press would leave it.
+                        Ok("agents-routing-new") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                            self.agents_stage = Some("new".to_string());
+                            // The shot's yard is a unix one's alone.
+                            #[cfg(unix)]
+                            {
+                                self.providers_menu = Some(super::agents::route_menu_key(
+                                    crate::shot::FRAME_ROUTE_MENU,
+                                ));
+                            }
+                        }
                         _ => {}
                     }
                     // The decisions shots stand with the history open; the

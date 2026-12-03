@@ -604,9 +604,15 @@ went back to paused`, the yard's `Kimi is not signed in on this machine.` and
 `agents-routing` (the same view on its "Routing" entry: the stages of the
 yard's default routes under the entry in the list column, `new`, `review`,
 `draft` and `review-security`, each with its count, and the page of `new`,
-each route a band with its links top to bottom, two links passed over as
-`paused · skipped`; the route of the depot `web`'s own and the two to a
-person's group or a script alone are not drawn),
+each route a numbered band with its links left to right, from a yard that
+says nothing of now, so no lamp, no state line and no answer in the head; the
+route of the depot `web`'s own and the two to a person's group or a script
+alone are not drawn), `agents-routing-new` (yardr-design's held Routing frame,
+585f's `6-held-routing.png`: stage new's ten routes with what the yard says
+each link would do now, the label routes held on the machine's load at 82%,
+the difficulty routes on Claude's Weekly window, the head's `a plain task:
+waits`, and the third band's ⋯ menu open; a lamp on each stage of the column;
+shoot it at `SHOT_SIZE=1200x800` beside the frame),
 `agents-windows` (the "Providers" entry with the yard's status,
 nothing needing the person: each provider's plan, age and usage windows in
 its band on one line, with their target ticks, Moonshot's failed answer, and no

@@ -354,6 +354,7 @@ pub const STATES: &[&str] = &[
     "agents-groups-menu",
     "agents-groups-failed",
     "agents-routing",
+    "agents-routing-new",
     "agents-windows",
     "agents-needs",
     "agents-ledger",
@@ -1120,6 +1121,90 @@ fn routes_shot() -> String {
     .to_string()
 }
 
+/// The machine's conditions of the frame's routes, as the yard keeps them.
+const MACHINE: &str = "machine.load<80,machine.mem<90,machine.swap<80";
+
+/// What the yard's dispatcher says of a link held by the machine's load in
+/// the frame's data (82%, 585f-data's README), and of one held by Claude's
+/// Weekly window against its pace (57% used, a pace of 37.9).
+const LOAD_HELD: &str = "machine's load window is 82% used, the route asks under 80";
+const WEEKLY_HELD: &str =
+    "Claude's Weekly window is 57% used, the route asks under target 37.9% + 10";
+const WEEKLY_AT_PACE: &str =
+    "Claude's Weekly window is 57% used, the route asks under target 37.9%";
+
+/// The id of the route whose ⋯ menu stands open in `agents-routing-new`:
+/// the frame's third band.
+pub(crate) const FRAME_ROUTE_MENU: &str = "jhbs7nzq0fwrx0tbfmwz";
+
+/// What the yard answers `Routes` in `agents-routing-new`: stage new as the
+/// frame draws it (yardr-design 523084c, `directions/585f-data/`), its ten
+/// yard defaults in the frame's order with what the yard says each link
+/// would do now, as yardr answers it since it judges the machine's load:
+/// the P0 route taken by opus-builders, the label routes held on the load
+/// at 82% or paused, the difficulty routes held on Claude's Weekly window,
+/// and the plain route held, its second group paused, so that a plain task
+/// waits. A few more stages stand under the column, each with its plain
+/// route taken or waiting.
+fn frame_routes_shot() -> String {
+    let link = |group: &str, state: &str, why: &str| match why.is_empty() {
+        true => json!({"group": group, "state": state}),
+        false => json!({"group": group, "state": state, "why": why}),
+    };
+    let waits = || json!({"group": "wait", "state": "waits"});
+    let held_on_load = |id: &str, label: &str, group: &str| {
+        json!({"id": id, "stage": "new", "label": label, "group": group, "when": MACHINE,
+            "else": [{"name": "wait"}],
+            "now": [link(group, "held", LOAD_HELD), waits()]})
+    };
+    let plain = |id: &str, stage: &str, group: &str, takes: bool| {
+        let state = if takes { "takes" } else { "held" };
+        let why = if takes { "" } else { WEEKLY_HELD };
+        json!({"id": id, "stage": stage, "group": group, "when": "Weekly<target+10",
+            "now": [link(group, state, why)]})
+    };
+    json!({"result": [
+        {"id": "2dev93361x2kxa2zsvkv", "stage": "new", "bead_priority": 0, "originator": "any",
+         "group": "opus-builders", "now": [link("opus-builders", "takes", "")]},
+        held_on_load("0dmyzkegd42qe20cw625", "claude", "builders"),
+        held_on_load(FRAME_ROUTE_MENU, "agy-opus", "agy-opus-builders"),
+        held_on_load("w2errs8vhp6k1v17ff7d", "copilot", "copilot-builders"),
+        held_on_load("zz57cwvw4z26hkr5awek", "neon", "neon-builders"),
+        {"id": "0dp4m8z9h10fvkckbar7", "stage": "new", "label": "muse", "group": "muse-light",
+         "when": MACHINE, "else": [{"name": "wait"}],
+         "now": [link("muse-light", "paused", ""), waits()]},
+        {"id": "5qkytjh1rn5s5wp4ya0g", "stage": "new", "label": "difficulty:3",
+         "group": "muse-wonder", "when": MACHINE,
+         "else": [{"name": "opus-builders", "when": format!("Weekly<target+10,{MACHINE}")},
+                  {"name": "muse-builders", "when": MACHINE}, {"name": "wait"}],
+         "now": [link("muse-wonder", "paused", ""),
+                 link("opus-builders", "held", &format!("{WEEKLY_HELD}; {LOAD_HELD}")),
+                 link("muse-builders", "paused", ""), waits()]},
+        {"id": "kdap2mbqr6321crqsbkk", "stage": "new", "label": "difficulty:2", "group": "builders",
+         "when": format!("Weekly<target,{MACHINE}"),
+         "else": [{"name": "muse-builders", "when": MACHINE}],
+         "now": [link("builders", "held", &format!("{WEEKLY_AT_PACE}; {LOAD_HELD}")),
+                 link("muse-builders", "paused", "")]},
+        {"id": "kda29j3vt5pevynvs6db", "stage": "new", "label": "difficulty:1", "group": "builders",
+         "when": format!("Weekly<target,{MACHINE}"),
+         "else": [{"name": "muse-builders", "when": MACHINE}],
+         "now": [link("builders", "held", &format!("{WEEKLY_AT_PACE}; {LOAD_HELD}")),
+                 link("muse-builders", "paused", "")]},
+        {"id": "0dkjgrxm4sva5hnxxthv", "stage": "new", "group": "builders",
+         "when": "Weekly<target+10", "else": [{"name": "muse-builders"}],
+         "now": [link("builders", "held", WEEKLY_HELD), link("muse-builders", "paused", "")]},
+        {"id": "r-rev-p0", "stage": "review", "bead_priority": 0, "group": "security-heavy",
+         "now": [link("security-heavy", "takes", "")]},
+        {"id": "r-rev", "stage": "review", "group": "reviewers",
+         "now": [link("reviewers", "takes", "")]},
+        plain("r-sec", "review-security", "security-heavy", true),
+        plain("r-draft", "draft", "opus-builders", false),
+        plain("r-critique", "critique", "reviewers", true),
+        plain("r-brainstorm", "brainstorm", "builders", false),
+        plain("r-fix", "fix", "opus-builders", true)]})
+    .to_string()
+}
+
 /// What the yard says to a screen asked of it in plain HTTP from another
 /// machine, as it words it: the `screen-refused` state's answer, a refusal
 /// of many words that stays red and has to wrap inside the card.
@@ -1247,6 +1332,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups-menu"
             | "agents-groups-failed"
             | "agents-routing"
+            | "agents-routing-new"
             | "agents-windows"
             | "agents-needs"
             | "agents-ledger"
@@ -2614,6 +2700,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups-menu"
         | "agents-groups-failed"
         | "agents-routing"
+        | "agents-routing-new"
         | "agents-windows"
         | "agents-needs"
         | "agents-ledger"
@@ -2723,7 +2810,7 @@ fn populate(yard: &Yard, state: &str) {
             } else if state.starts_with("agents-providers-") {
                 yard.answer("Providers", &held_providers_shot());
                 yard.answer("ProviderStatus", &held_status_shot());
-            } else if state.starts_with("agents-groups") {
+            } else if state.starts_with("agents-groups") || state == "agents-routing-new" {
                 yard.answer("Providers", &frame_providers_shot());
                 yard.answer("ProviderStatus", &frame_status_shot());
             } else if state.starts_with("agents") {
@@ -2744,6 +2831,10 @@ fn populate(yard: &Yard, state: &str) {
                 "agents-groups" | "agents-groups-menu" | "agents-groups-failed" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
+                }
+                "agents-routing-new" => {
+                    yard.answer("Groups", &frame_groups_shot());
+                    yard.answer("Routes", &frame_routes_shot());
                 }
                 "agents-fresh" => {
                     yard.answer("Groups", r#"{"result": []}"#);
@@ -6510,6 +6601,7 @@ mod tests {
                 | "agents-groups-menu"
                 | "agents-groups-failed"
                 | "agents-routing"
+                | "agents-routing-new"
                 | "agents-windows"
                 | "agents-needs"
                 | "agents-ledger"

@@ -5070,18 +5070,22 @@ impl Model {
 
     /// An event of the yard changed groups or routes: a group set, removed
     /// or renamed, which also changes the routes that name it, or a route
-    /// added, set or removed. The event carries less than what changed, so
-    /// the list is read again, where the window is the operator's and the
-    /// yard serves the call; a burst reads once and once more
-    /// ([`Listed::changed`]).
+    /// added, set or removed. What the routes say each link would do now
+    /// moves with a group's limit (a pause is a limit of 0) and with what a
+    /// provider or a source last told of its windows (`limits_read`,
+    /// `source_read`), so those read the routes again too. The event carries
+    /// less than what changed, so the list is read again, where the window
+    /// is the operator's and the yard serves the call; a burst reads once
+    /// and once more ([`Listed::changed`]).
     fn groups_changed(&mut self, kind: &str) -> Vec<Effect> {
         if !self.is_operator() {
             return Vec::new();
         }
         let (groups, routes) = match kind {
-            "group_set" => (true, false),
-            "group_removed" | "group_renamed" => (true, true),
-            "route_added" | "route_set" | "route_removed" => (false, true),
+            "group_set" | "group_removed" | "group_renamed" => (true, true),
+            "route_added" | "route_set" | "route_removed" | "limits_read" | "source_read" => {
+                (false, true)
+            }
             _ => (false, false),
         };
         let mut effects = Vec::new();
@@ -26756,28 +26760,39 @@ mod tests {
         assert_eq!(names(&m), Some(vec!["builders".to_string()]));
         assert_eq!(m.routes().map(<[api::Route]>::len), Some(1));
 
-        // Each event asks what it changes and nothing else.
-        assert_eq!(on(&mut m, 30, "group_set"), (vec![2], vec![]));
+        // Each event asks what it changes and nothing else. A group set
+        // changes the routes too: what they say each link would do now
+        // moves with its limit.
+        assert_eq!(on(&mut m, 30, "group_set"), (vec![2], vec![2]));
         assert!(
             m.groups_read(2, vec![group("builders"), group("elders")])
                 .is_empty()
         );
-        assert_eq!(on(&mut m, 31, "group_removed"), (vec![3], vec![2]));
+        assert!(m.routes_read(2, vec![route("r-1")]).is_empty());
+        assert_eq!(on(&mut m, 31, "group_removed"), (vec![3], vec![3]));
         assert!(m.groups_read(3, vec![group("elders")]).is_empty());
-        assert!(m.routes_read(2, vec![]).is_empty());
-        assert_eq!(on(&mut m, 32, "group_renamed"), (vec![4], vec![3]));
+        assert!(m.routes_read(3, vec![]).is_empty());
+        assert_eq!(on(&mut m, 32, "group_renamed"), (vec![4], vec![4]));
         assert!(m.groups_read(4, vec![]).is_empty());
-        assert!(m.routes_read(3, vec![route("r-2")]).is_empty());
-        for (n, kind) in ["route_added", "route_set", "route_removed"]
-            .into_iter()
-            .enumerate()
+        assert!(m.routes_read(4, vec![route("r-2")]).is_empty());
+        // A route added, set or removed, and a provider's or a source's
+        // windows told, which move what the routes say of now.
+        for (n, kind) in [
+            "route_added",
+            "route_set",
+            "route_removed",
+            "limits_read",
+            "source_read",
+        ]
+        .into_iter()
+        .enumerate()
         {
             let (groups, routes) = on(&mut m, 40 + n as u64, kind);
             assert!(groups.is_empty() && routes.len() == 1, "{kind}");
             assert!(m.routes_read(routes[0], vec![route("r-3")]).is_empty());
         }
         // The yard's other events change neither.
-        for kind in ["limits_read", "login_led", "noted", "setting_changed"] {
+        for kind in ["login_led", "noted", "setting_changed"] {
             assert_eq!(on(&mut m, 50, kind), (vec![], vec![]), "{kind}");
         }
 

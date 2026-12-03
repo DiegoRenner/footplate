@@ -1487,35 +1487,56 @@ drawn: they belong to the Line window. While the entry shows, its stages stand
 under it in the list column, in the code face, each with its count of routes
 at the right: in the order the flows serve them (`Flows`: the depots in their
 order, each flow's stages in travel order, each stage once) and then the
-stages no flow has, by name. The page shows one stage's routes, the first
-stage's until another is pressed, which the window keeps for its run and
-writes nowhere. One line opens the page: the stage's name in the code face,
-then `5 routes · each read top to bottom: the first link that holds takes the
-bead`; then its routes in the order the yard tries them, each a band:
+stages no flow has, by name, each with a lamp before its name: who takes a
+plain task there now, as the page's head says it below (green where a group
+takes it, red where it waits, hollow where that is not known or no route
+takes it; no lamp from a yard that says nothing of now). The page shows one
+stage's routes, the first stage's until another is pressed, which the window
+keeps for its run and writes nowhere. The pane's head names the entry, the
+stage in the code face and, in one pill, who takes a plain task in the stage
+now (a bead the stage's first route that sets no filter takes): `a plain
+task: → builders` with a green lamp, `a plain task: waits` with a red one
+where the route's chain ends at its `wait` or runs out with no group taking,
+`a plain task: not known` where it ends at a link the yard cannot judge, and
+`a plain task: no route` where no route of the stage sets no filter, both
+hollow. At the head's right, `10 routes`. Then the routes, in the order the
+yard tries them, each a band:
 
-- Its name is what it takes, in the yard's own words (those of `route list`
-  and `group show`), in the code face, joined by a middle dot: `type task`,
-  `label eyes` or `labels difficulty:3, size:large`, `beads P0-P1` for a bead
-  priority of 1 and `beads P0` for 0, `originator sam`; `any bead` where it
-  sets none. A route that names no originator takes the operator's beads
-  alone, as every such route does, and one that takes `any` originator takes
-  every bead it could see; neither says anything of it. The note the yard
-  keeps with the route, why it is there, stands under the name.
-- Its links, one compact row each, top to bottom: `first` and the route's
-  group, `else` and each of the groups tried after it, each group in the green
-  of what works and its condition as typed (`machine.load<80`,
-  `Weekly<target+10`; none where it always holds). The yard's own `wait` ends a
-  chain, anything after it is never tried, and it is no row of its own: the
-  page's line says what a bead no link takes does.
-- A link whose group is paused stands dashed and quiet and says `paused ·
-  skipped`. One whose group's provider has a usage window used up (a window of
-  every model, or of the group's own, from the same windows the Providers
-  entry's causes come from) stands in the accent's outline and says `used up
-  until 02:21`, with the time as that entry says it. A group the yard has no
-  record of, or lists under no provider, says nothing.
+- Its number in that order, then "Takes" over what it takes, in the yard's own
+  words (those of `route list` and `group show`), in the code face, joined by
+  a middle dot: `type task`, `label eyes` or `labels difficulty:3,
+  size:large`, `P0-P1 beads` for a bead priority of 1 and `P0 beads` for 0,
+  `originator sam`; `a plain task` where it sets none. A route that names no
+  originator takes the operator's beads alone, as every such route does, and
+  one that takes `any` originator takes every bead it could see; neither
+  says anything of it. The column is as wide as the stage's longest words
+  need, from 150 to 260 pixels, and words longer than that end in an ellipsis
+  with the whole under the pointer. The route's note is not drawn.
+- Its links, left to right with a `›` between: the route's group and each of
+  the groups tried after it, each the group in the code face with a lamp and
+  what the yard says it would do with a bead now under it (`Routes`' `now`,
+  matched to the links by place): `takes now` (green), `held · Weekly over
+  pace`, `held · 5h 95%` or `held · machine load 82%` (red; the condition
+  that failed in short words, the first where several did), `paused`
+  (hollow), `used up until 02:21`
+  (red, the time as the Providers entry says it) and `not known now`
+  (hollow). The links after the last the yard judges stand quiet, with no
+  lamp and no line. Under the pointer a link says its condition as typed
+  (`Weekly<target+10`) and what the yard said of it now (`now: Claude's
+  Weekly window is 57% used, the route asks under target 37.9% + 10`). The
+  yard's own `wait` ends a chain, anything after it is never tried, and it
+  is no link of its own. A yard from before `now` draws the links with no
+  lamp and no line, and the head with no pill.
+- At its right end its ⋯, whose menu floats as Agent groups' does: Show its
+  group (`G`: "Agent groups" at the band of the route's first group that is
+  an agent group's, walked to) and Copy command (`⌘C`: `yardr route list
+  --stage <stage>`).
 
-The head has one pill, `the yard default · 9 routes`. A yard with no default
-route says so in one line.
+The keys: `↑` and `↓` walk the stage's routes, the one walked to edged in the
+accent, and stop at either end; `tab` walks them too and goes on to the next
+entry past the last. `.` opens the walked route's menu, `G` shows its group
+and `⌘C` copies its command. The page's foot is a key hint bar, `↑↓ route  .
+menu  G its group`. A yard with no default route says so in one line.
 
 It is read in four calls, and writes in two, `ProviderStep` and an agent
 group's `PutGroupSettings`, above. `Providers`

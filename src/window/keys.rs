@@ -104,10 +104,11 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
                 "tab · shift+tab".into(),
                 "the next, the previous band, then entry".into(),
             ),
+            ("↑↓".into(), "the route before, after, on Routing".into()),
             ("space".into(), "pulls the band's switch".into()),
             (".".into(), "opens the band's menu".into()),
             ("r".into(), "the band's routes".into()),
-            ("g".into(), "a provider's groups".into()),
+            ("g".into(), "a provider's groups, a route's group".into()),
             (
                 format!("{SECONDARY}+r"),
                 "asks the providers' limits again".into(),
@@ -118,7 +119,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ),
             (
                 format!("{SECONDARY}+c"),
-                "copies the band's command, on Agent groups".into(),
+                "copies the band's command, on Agent groups and Routing".into(),
             ),
             ("esc".into(), "back to what was open".into()),
         ],

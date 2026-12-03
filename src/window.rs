@@ -25300,9 +25300,9 @@ yardr.dev
             view.read_with(cx, |v, _| v.agents_stage.clone()).as_deref(),
             Some("new")
         );
-        // Back from Routing, the walk stands on the last band.
-        cx.simulate_keystrokes("shift-tab");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        // Back from Routing, past its routes, the walk stands on the last
+        // band.
+        assert_eq!(step_entry(&view, cx, "shift-tab"), AgentsEntry::Groups);
         assert_eq!(
             band(cx).as_deref(),
             Some("yardr-design-visual-designers-of-the-west-yard")
@@ -25561,11 +25561,13 @@ yardr.dev
     /// name an agent group: their stages stand under the entry in the list
     /// column, in the order the flows serve them and then the stages no flow
     /// has, each with its count, and the page is one stage's routes, the
-    /// first's until another is picked, under one line that names it and
-    /// says how a route is read. Each route is a band that says what it takes
-    /// and holds its links top to bottom up to a `wait`, with no row of its
-    /// own for the wait. A route of a depot's own is not drawn, nor one to a
-    /// person's group alone, and no line says more under the bands.
+    /// first's until another is picked, the stage named in the pane's head
+    /// with its count of routes. Each route is a band that says what it
+    /// takes and holds its links left to right up to a `wait`, with no link
+    /// of its own for the wait. A route of a depot's own is not drawn, nor
+    /// one to a person's group alone, and no line says more under the bands.
+    /// A yard that says nothing of now (one from before `now`, as this one)
+    /// draws no lamp, no state line and no answer in the head.
     #[gpui::test]
     fn the_routing_entry_lists_its_stages_in_the_column_and_shows_one_stage_s_routes(
         cx: &mut TestAppContext,
@@ -25596,7 +25598,7 @@ yardr.dev
         click_on(cx, "agents entry routing");
         assert_eq!(agents_entry(&view, cx), AgentsEntry::Routing);
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-1"));
-        assert!(drawn(cx, "agents pill routes"));
+        assert!(drawn(cx, "agents routes count"));
         assert!(drawn(cx, "agents entry routing count"));
         // The stages under the entry, in the flows' order, `new` then
         // `review`, then the one no flow has, each with its count: `review`
@@ -25643,11 +25645,10 @@ yardr.dev
                 ("alpha".to_string(), ids(&["r-5"])),
             ]
         );
-        // The first stage shows: its line, then its routes in the order the
-        // yard tries them; no other stage's route is drawn, in a window that
-        // never drew one.
-        let line = bounds_of(cx, "agents page new");
-        assert!(drawn(cx, "agents routes read"));
+        // The first stage shows: named in the head, then its routes in the
+        // order the yard tries them; no other stage's route is drawn, in a
+        // window that never drew one.
+        let line = bounds_of(cx, "agents head stage");
         let mut last = line.bottom();
         for id in ["r-1", "r-2", "r-3"] {
             let band = bounds_of(cx, &format!("agents route {id}"));
@@ -25665,7 +25666,7 @@ yardr.dev
         assert!(!drawn(cx, "agents route r-1 link 1"));
         assert!(!drawn(cx, "agents route r-1 end"));
         // A chain of the first group and two others, its own `wait` last:
-        // three links in order, and no fourth for the wait.
+        // three links in order left to right, and no fourth for the wait.
         let links: Vec<_> = (0..3)
             .map(|at| bounds_of(cx, &format!("agents route r-2 link {at}")))
             .collect();
@@ -25673,13 +25674,21 @@ yardr.dev
         assert!(
             links
                 .windows(2)
-                .all(|pair| pair[0].bottom() <= pair[1].top())
-                && band.top() <= links[0].top()
-                && links[2].bottom() <= band.bottom() + px(1.),
+                .all(|pair| pair[0].right() <= pair[1].left())
+                && links.iter().all(|link| band.top() <= link.top()
+                    && link.bottom() <= band.bottom() + px(1.)),
             "the links are out of order: {links:?} in {band:?}"
         );
         assert!(!drawn(cx, "agents route r-2 link 3"));
         assert!(!drawn(cx, "agents routes lines"));
+        // No route of this yard says what it would do now: no lamp in the
+        // column, no state under a link, and no answer in the head.
+        assert!(!drawn(cx, "agents plain"));
+        assert!(!drawn(cx, "agents route r-2 link 0 state"));
+        assert!(!drawn(cx, "agents stage new lamp Ok"));
+        assert!(!drawn(cx, "agents stage new lamp Failed"));
+        // Nor a route's note: r-3 has one.
+        assert!(!drawn(cx, "agents route r-3 under"));
 
         // A press on a stage shows its routes alone.
         click_on(cx, "agents stage review");
@@ -25688,11 +25697,10 @@ yardr.dev
             Some("review")
         );
         wait(cx, "review's routes", |cx| drawn(cx, "agents route r-6"));
-        assert!(drawn(cx, "agents page review"));
         assert!(!drawn(cx, "agents route r-4"));
         assert!(!drawn(cx, "agents route r-5"));
         let (line, band) = (
-            bounds_of(cx, "agents page review"),
+            bounds_of(cx, "agents head stage"),
             bounds_of(cx, "agents route r-6"),
         );
         assert!(line.bottom() <= band.top() + px(1.));
@@ -25713,6 +25721,249 @@ yardr.dev
         assert!(drawn(cx, "agents routes none"));
         assert!(!drawn(cx, "agents route r-own"));
         assert!(!drawn(cx, "agents stage new"));
+
+        // Keep the current-yard state and the unknown-link case on this
+        // Routing page test path too, using the same frame data as the shot.
+        routing_page_draws_who_takes_a_plain_task_and_each_link_now(cx);
+        routing_page_unknown_now_leaves_the_rest_quiet(cx);
+    }
+
+    /// The groups of the Routing frame's stage new, as the yard keeps them:
+    /// the muse groups paused at a limit of 0.
+    fn frame_groups_answer() -> String {
+        let group = |name: &str, kind: &str, limit: u32| json!({"name": name, "runner": "herdr", "config": {"kind": kind}, "limit": limit});
+        json!({"result": [
+            group("agy-opus-builders", "agy", 1),
+            group("builders", "claude", 3),
+            group("copilot-builders", "copilot", 1),
+            group("muse-builders", "muse", 0),
+            group("muse-light", "muse", 0),
+            group("muse-wonder", "muse", 0),
+            group("neon-builders", "agy", 1),
+            group("opus-builders", "claude", 2)]})
+        .to_string()
+    }
+
+    /// What the yard answers `Routes` of the Routing frame's stage new
+    /// (yardr-design 523084c, `directions/585f-data/`), as the yard words
+    /// `now` since it judges the machine's load: its ten yard defaults in
+    /// the frame's order, r-1 to r-10, the label routes held on the load at
+    /// 82% or paused, the difficulty routes held on Claude's Weekly window,
+    /// and the plain route r-10, whose `now` is `plain`; and one route at
+    /// `review`, which a plain task is taken at.
+    fn frame_routes_answer(plain: Value) -> String {
+        let machine = "machine.load<80,machine.mem<90,machine.swap<80";
+        let load = "machine's load window is 82% used, the route asks under 80";
+        let weekly = "Claude's Weekly window is 57% used, the route asks under target 37.9% + 10";
+        let pace = "Claude's Weekly window is 57% used, the route asks under target 37.9%";
+        let link = |group: &str, state: &str, why: &str| json!({"group": group, "state": state, "why": why});
+        let waits = json!({"group": "wait", "state": "waits"});
+        let on_load = |id: &str, label: &str, group: &str| {
+            json!({"id": id, "stage": "new", "label": label, "group": group, "when": machine,
+                "else": [{"name": "wait"}], "now": [link(group, "held", load), waits.clone()]})
+        };
+        let difficulty = |id: &str, label: &str| {
+            json!({"id": id, "stage": "new", "label": label, "group": "builders",
+                "when": format!("Weekly<target,{machine}"),
+                "else": [{"name": "muse-builders", "when": machine}],
+                "now": [link("builders", "held", &format!("{pace}; {load}")),
+                        link("muse-builders", "paused", "")]})
+        };
+        json!({"result": [
+            {"id": "r-1", "stage": "new", "bead_priority": 0, "originator": "any",
+             "group": "opus-builders", "now": [link("opus-builders", "takes", "")]},
+            on_load("r-2", "claude", "builders"),
+            on_load("r-3", "agy-opus", "agy-opus-builders"),
+            on_load("r-4", "copilot", "copilot-builders"),
+            on_load("r-5", "neon", "neon-builders"),
+            {"id": "r-6", "stage": "new", "label": "muse", "group": "muse-light",
+             "when": machine, "else": [{"name": "wait"}],
+             "now": [link("muse-light", "paused", ""), waits.clone()]},
+            {"id": "r-7", "stage": "new", "label": "difficulty:3", "group": "muse-wonder",
+             "when": machine,
+             "else": [{"name": "opus-builders", "when": format!("Weekly<target+10,{machine}")},
+                      {"name": "muse-builders", "when": machine}, {"name": "wait"}],
+             "now": [link("muse-wonder", "paused", ""),
+                     link("opus-builders", "held", &format!("{weekly}; {load}")),
+                     link("muse-builders", "paused", ""), waits.clone()]},
+            difficulty("r-8", "difficulty:2"),
+            difficulty("r-9", "difficulty:1"),
+            {"id": "r-10", "stage": "new", "group": "builders", "when": "Weekly<target+10",
+             "else": [{"name": "muse-builders"}], "now": plain},
+            {"id": "r-11", "stage": "review", "group": "opus-builders",
+             "now": [link("opus-builders", "takes", "")]}]})
+        .to_string()
+    }
+
+    /// The Routing page draws the frame's stage new from what the yard
+    /// says each link would do now: the head answers who takes a plain task
+    /// (it waits: builders is held on its Weekly window, muse-builders is
+    /// paused) and counts the routes, the column's rows carry the same
+    /// answer as a lamp, and each route is a numbered band whose links say
+    /// takes now, held with the condition in words, or paused. The arrows
+    /// walk the routes, `.` opens the walked route's menu, G opens Agent
+    /// groups at its group and Copy copies the stage's list. Once builders
+    /// takes, the head says so.
+    fn routing_page_draws_who_takes_a_plain_task_and_each_link_now(cx: &mut TestAppContext) {
+        let held = json!([
+            {"group": "builders", "state": "held",
+             "why": "Claude's Weekly window is 57% used, the route asks under target 37.9% + 10"},
+            {"group": "muse-builders", "state": "paused"}]);
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer("Groups", &frame_groups_answer());
+        yard.answer("Routes", &frame_routes_answer(held));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
+        click_on(cx, "agents entry routing");
+        wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
+        // The head: the stage, the answer for a plain task, ten routes.
+        assert!(drawn(cx, "agents head stage"));
+        assert!(drawn(cx, "agents plain a plain task: waits"));
+        let (title, stage, plain, count) = (
+            bounds_of(cx, "agents head"),
+            bounds_of(cx, "agents head stage"),
+            bounds_of(cx, "agents plain"),
+            bounds_of(cx, "agents routes count"),
+        );
+        assert!(
+            title.right() <= stage.left()
+                && stage.right() <= plain.left()
+                && plain.right() < count.left(),
+            "the head is out of order: {title:?} {stage:?} {plain:?} {count:?}"
+        );
+        // The column's rows: a plain task waits at new, is taken at review.
+        assert!(drawn(cx, "agents stage new lamp Failed"));
+        assert!(drawn(cx, "agents stage review lamp Ok"));
+        // Every band is numbered in the order the yard tries it.
+        let mut last = plain.bottom();
+        for at in 1..=10 {
+            let band = bounds_of(cx, &format!("agents route r-{at}"));
+            assert!(
+                last <= band.top() + px(1.),
+                "r-{at}: {band:?} under {last:?}"
+            );
+            last = band.bottom();
+        }
+        // P0 beads are taken now; a label route is held on the load.
+        assert!(drawn(cx, "agents route r-1 link 0 state: takes now"));
+        assert!(drawn(
+            cx,
+            "agents route r-2 link 0 state: held \u{b7} machine load 82%"
+        ));
+        // Band 7: paused, held on its Weekly window, paused; no link for its
+        // wait.
+        assert!(drawn(cx, "agents route r-7 link 0 state: paused"));
+        assert!(drawn(
+            cx,
+            "agents route r-7 link 1 state: held \u{b7} Weekly over pace"
+        ));
+        assert!(drawn(cx, "agents route r-7 link 2 state: paused"));
+        assert!(!drawn(cx, "agents route r-7 link 3"));
+        assert!(drawn(
+            cx,
+            "agents route r-10 link 0 state: held \u{b7} Weekly over pace"
+        ));
+        // No route note, no track: the band holds its number, what it takes,
+        // its links and its ⋯ alone.
+        assert!(!drawn(cx, "agents route r-1 under"));
+        assert!(drawn(cx, "agents route r-1 takes value"));
+        // The key hint bar.
+        for key in ["\u{2191}\u{2193}", ".", "G"] {
+            assert!(drawn(cx, &format!("agents key {key}")), "{key}");
+        }
+
+        // The arrows walk the routes and stop at the ends; `.` opens the
+        // walked route's menu, which floats: the bands under it stay put.
+        let band = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.agents_band.clone());
+        cx.simulate_keystrokes("down");
+        assert_eq!(band(cx).as_deref(), Some("r-1"));
+        cx.simulate_keystrokes("up");
+        assert_eq!(band(cx).as_deref(), Some("r-1"));
+        cx.simulate_keystrokes("down down");
+        assert_eq!(band(cx).as_deref(), Some("r-3"));
+        let under = bounds_of(cx, "agents route r-4");
+        cx.simulate_keystrokes(".");
+        wait(cx, "the menu", |cx| drawn(cx, "agents route r-3 menu list"));
+        assert!(drawn(cx, "agents route r-3 menu group"));
+        assert!(drawn(cx, "agents route r-3 menu copy"));
+        assert_eq!(bounds_of(cx, "agents route r-4"), under);
+        // Copy copies the stage's routes as the yard lists them.
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("yardr route list --stage new".to_string())
+        );
+        // G opens Agent groups at the walked route's group.
+        cx.simulate_keystrokes("down down down down");
+        assert_eq!(band(cx).as_deref(), Some("r-7"));
+        cx.simulate_keystrokes("g");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(band(cx).as_deref(), Some("muse-wonder"));
+        // The menu's item does the same, by a press.
+        click_on(cx, "agents entry routing");
+        click_on(cx, "agents route r-2 menu");
+        click_on(cx, "agents route r-2 menu group");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(band(cx).as_deref(), Some("builders"));
+
+        // Once builders takes a plain task, the head says so.
+        yard.answer(
+            "Routes",
+            &frame_routes_answer(json!([{"group": "builders", "state": "takes"}])),
+        );
+        click_on(cx, "agents entry routing");
+        click_on(cx, "agents tile");
+        click_on(cx, "agents tile");
+        wait(cx, "builders takes", |cx| {
+            drawn(cx, "agents plain a plain task: \u{2192} builders")
+        });
+        assert!(drawn(cx, "agents stage new lamp Ok"));
+    }
+
+    /// A plain route whose `now` ends at a link the yard cannot judge reads
+    /// not known now there, the links after it quiet with no state line,
+    /// and the head says a plain task is not known; a used-up link says
+    /// until when.
+    fn routing_page_unknown_now_leaves_the_rest_quiet(cx: &mut TestAppContext) {
+        let unknown = json!([{"group": "builders", "state": "unknown",
+            "why": "the limits of builders were not known: the yard keeps no answer of source machine to judge by"}]);
+        let mut routes: Value = serde_json::from_str(&frame_routes_answer(unknown)).unwrap();
+        let resets = (chrono::Utc::now() + chrono::TimeDelta::minutes(90)).to_rfc3339();
+        routes["result"][1]["now"] = json!([{"group": "builders", "state": "used_up",
+            "why": "Claude's 5h window is 100% used", "resets_at": resets}]);
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer("Groups", &frame_groups_answer());
+        yard.answer("Routes", &routes.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| routes_of(&view, cx).is_some());
+        click_on(cx, "agents tile");
+        wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
+        click_on(cx, "agents entry routing");
+        wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
+        assert!(drawn(cx, "agents plain a plain task: not known"));
+        assert!(drawn(cx, "agents route r-10 link 0 state: not known now"));
+        assert!(drawn(cx, "agents route r-10 link 1"));
+        assert!(!drawn(cx, "agents route r-10 link 1 state"));
+        let until = agents::link_state(
+            &view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().routes().unwrap()[1].now[0].clone()
+            }),
+            &chrono::Local::now(),
+        );
+        let words = until.words().unwrap();
+        assert!(words.starts_with("used up until "), "{words}");
+        assert!(drawn(
+            cx,
+            &format!("agents route r-2 link 0 state: {words}")
+        ));
     }
 
     /// While the yard is asked, the pane shows the last read with one
