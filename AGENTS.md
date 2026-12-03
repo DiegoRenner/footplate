@@ -11,6 +11,8 @@ protocol (`docs/api.md`, `docs/setup.md`, `docs/doctor.md`) lives in the
 yardr repository, not here. `.yardr/depot.md` holds the yard's rules for
 builders.
 
+Before changing what the window shows, and when reviewing such a change, read `.claude/skills/footplate-screen/SKILL.md`.
+
 ## Layout
 
 Top level: `src/` the program, `build.rs` (the Windows stack size, nothing
