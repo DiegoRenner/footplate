@@ -37,6 +37,8 @@ command); it is deleted once that decision is made.
 The window, its state and the yard:
 
 - `src/main.rs`: opens the one window, owns the app lifecycle; draws nothing.
+  It puts gpui-kit in (`theme::kit_init`) and opens the window through the
+  kit's `Root` (`gpui_kit::open_window`), over the `Footplate` view.
   `--version` is answered before any of it, on Windows once it has attached
   to the prompt's console (a release has none of its own); the Windows
   build's smoke test runs it.
@@ -935,7 +937,11 @@ Text and drawing helpers:
   lists, headings to h3, tables, quotes, rules, bold/italic, named links);
   the rest stays as written.
 - `src/theme.rs`: the light and dark palettes, and the two mixes of them
-  Build draws with (`Palette::curve`, `Palette::picked`).
+  Build draws with (`Palette::curve`, `Palette::picked`); and gpui-kit's
+  theme built from a palette in code (`kit_theme`, at the rem of the text
+  size), which `kit_follow` switches the kit to as the window is drawn,
+  where the look, the desktop's under Auto, or the text size changed. It is
+  for the kit's components alone; footplate's views draw with the palette.
 
 Platform surface:
 

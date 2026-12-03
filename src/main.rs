@@ -158,6 +158,9 @@ fn main() {
     });
     application.run(move |cx: &mut App| {
         dock_icon();
+        // The kit first: its own keys are bound there, and footplate's,
+        // bound after, win where both bind one.
+        theme::kit_init(cx);
         input::bind_keys(cx);
         window::bind_keys(cx);
         cx.bind_keys([input::key("secondary-q", Quit, None, cx)]);
@@ -202,14 +205,19 @@ fn main() {
             app_id: Some(NAME.into()),
             ..Default::default()
         };
-        let opened = cx.open_window(options, |window, cx| {
+        // The window's root is the kit's Root, over footplate's view: the
+        // kit's popovers, dialogs and menus float from it. Its surface sets
+        // the kit's face, ground and text colour, and the rem to the kit's
+        // base size, which is the text size's own; footplate's view sets
+        // its own ground, colour, size and rem over them as it draws.
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
             let view = cx.new(|cx| Footplate::opened(env, name, settings::file(), window, cx));
             window.focus(&view.read(cx).line().focus_handle(cx), cx);
             view
         });
         match opened {
-            Ok(window) => {
-                opened_window.set(Some(window.into()));
+            Ok((window, _)) => {
+                opened_window.set(Some(window));
                 cx.activate(true);
             }
             Err(err) => {

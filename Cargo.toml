@@ -21,6 +21,17 @@ gpui = { package = "gpui-pre", version = "=0.3.15" }
 # (a no-op text system, and one line in the log), as gpui-kit's own
 # features know.
 gpui-pre-platform = { version = "=0.3.15", features = ["runtime_shaders", "font-kit"] }
+# The kit of components footplate moves its controls to
+# (docs/design/2026-12-03-gpui-kit-spike.md). Pinned exactly: each release
+# is built on one gpui-pre snapshot, the one above. Its features, weighed:
+# gpui-pre, the engine footplate is on (the other, gpui-fast, would be a
+# third gpui); component, the components with their theme and the window
+# state their popovers, dialogs and menus float from; assets, the icons
+# those components draw (a Select's chevron, a menu's check); x11, Linux's
+# X backend, which its default turns on beside the Wayland one its own
+# platform line always has. Left out: web-threads, which makes the web
+# target's platform multithreaded and does nothing for a desktop build.
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # An image goes to the yard in base64, in the JSON of the call. footplate's

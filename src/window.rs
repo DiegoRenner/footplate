@@ -64,7 +64,7 @@ use keys::{
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 // The window's floor, which main.rs sets as the window's minimum.
-pub(crate) use metrics::{WINDOW_MIN, WINDOW_MIN_H};
+pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
 use rail::{ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
@@ -1494,6 +1494,9 @@ impl Render for Footplate {
         // text is in rems, and the text itself is seven eighths of one.
         window.set_rem_size(self.settings.rem());
         let palette = Palette::now(window, cx);
+        // The kit's theme follows the look and the text size from here,
+        // since every change of either draws the window again.
+        crate::theme::kit_follow(palette, self.settings.rem(), cx);
         // On a card the window holds the keys to pick with, and the line to
         // type words in: with the focus in the line those keys are text.
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
@@ -12848,13 +12851,46 @@ yardr.dev
         cx.update(|window, cx| Palette::now(window, cx))
     }
 
+    /// That the kit's theme is the one the window is drawn in: its look's
+    /// ground, text and button, at the window's rem.
+    fn kit_follows(cx: &mut VisualTestContext) {
+        use gpui_kit::component::theme::Theme as Kit;
+        let palette = palette(cx);
+        let (kit, rem) = cx.update(|window, cx| {
+            let kit = Kit::global(cx);
+            (
+                (
+                    kit.is_dark(),
+                    kit.background,
+                    kit.foreground,
+                    kit.primary,
+                    kit.font_size,
+                ),
+                window.rem_size(),
+            )
+        });
+        assert_eq!(
+            kit,
+            (
+                palette.dark,
+                palette.ground.into(),
+                palette.text.into(),
+                palette.button.into(),
+                rem
+            )
+        );
+    }
+
     #[gpui::test]
     fn the_settings_change_the_window_at_once_and_are_kept(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        // The kit is in, as main puts it in, so that its theme is seen to
+        // follow the look and the text size.
         cx.update(|cx| {
+            crate::theme::kit_init(cx);
             input::bind_keys(cx);
             bind_keys(cx);
         });
@@ -12869,6 +12905,7 @@ yardr.dev
         let desktop = cx.update(|window, _| window.appearance());
         assert_eq!(palette(cx), Palette::of(Look::Auto, desktop));
         assert_eq!(cx.update(|window, _| window.rem_size()), px(16.));
+        kit_follows(cx);
         assert_eq!(Settings::read(&file), today);
 
         // One key shows the settings where the conversation was. What is
@@ -12899,6 +12936,7 @@ yardr.dev
             cx.update(|window, _| window.rem_size()),
             px(16. * 16. / 14.)
         );
+        kit_follows(cx);
         assert_eq!(Settings::read(&file).text, 16);
         cx.simulate_keystrokes("secondary--");
         assert_eq!(settings_of(&view, cx).text, 15);
@@ -12928,22 +12966,26 @@ yardr.dev
         cx.simulate_keystrokes("secondary-shift-l");
         assert_eq!(settings_of(&view, cx).look, Look::Light);
         assert_eq!(palette(cx), Palette::of(Look::Light, desktop));
+        kit_follows(cx);
         cx.simulate_keystrokes("secondary-shift-l");
         assert_eq!(settings_of(&view, cx).look, Look::Dark);
         assert_eq!(
             palette(cx),
             Palette::of(Look::Dark, WindowAppearance::Light)
         );
+        kit_follows(cx);
         cx.simulate_keystrokes("secondary-shift-l");
         assert_eq!(settings_of(&view, cx).look, Look::Auto);
         click_on(cx, "settings section appearance");
         click_on(cx, "look light");
         assert_eq!(settings_of(&view, cx).look, Look::Light);
+        kit_follows(cx);
         click_on(cx, "look dark");
         assert_eq!(
             palette(cx),
             Palette::of(Look::Dark, WindowAppearance::Light)
         );
+        kit_follows(cx);
         click_on(cx, "settings section this window");
         let set = Settings {
             text: settings::TEXT_MIN,

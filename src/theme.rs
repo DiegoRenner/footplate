@@ -4,10 +4,15 @@
 //! primary text stands a shade off the token's ink, as the settlement left
 //! it.
 
-use gpui::{App, Global, Rgba, Window, WindowAppearance, rgb, rgba};
+use std::rc::Rc;
+
+use gpui::{App, Global, Pixels, Rgba, SharedString, Window, WindowAppearance, rgb, rgba};
+use gpui_kit::component::theme::{Theme as KitTheme, ThemeConfig, ThemeMode};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Dot;
+use crate::select::mono;
+use crate::window::{RADIUS_CARD, RADIUS_CONTROL};
 
 /// Which of the two a person wants: the desktop's, as it is now and as it
 /// changes, or one of them whatever the desktop has.
@@ -306,6 +311,124 @@ impl Palette {
             }
         }
     }
+}
+
+/// The kit's theme for `palette`, at the window's rem `rem`, with code in
+/// `mono` where the machine has one of footplate's faces (the kit's own
+/// default where not). Each of the kit's slots that has a token of
+/// `docs/look.md` takes it, as the spike's section 2 found them
+/// (`docs/design/2026-12-03-gpui-kit-spike.md`); the rest stay the kit's.
+/// The colours are the palette's own, written as the kit reads them.
+/// It is for the kit's components alone: footplate's views draw with the
+/// palette as they did.
+pub fn kit_theme(palette: Palette, rem: Pixels, mono: Option<SharedString>) -> ThemeConfig {
+    let mut config = ThemeConfig::default();
+    config.name = if palette.dark {
+        "footplate dark"
+    } else {
+        "footplate light"
+    }
+    .into();
+    config.mode = if palette.dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    // The kit's base size is the rem, which the text size setting moves;
+    // code is its role of the type scale.
+    config.font_size = Some(f32::from(rem));
+    config.mono_font_family = mono;
+    config.mono_font_size = Some(f32::from(rem) * TYPE_CODE);
+    config.radius = Some(RADIUS_CONTROL as usize);
+    config.radius_lg = Some(RADIUS_CARD as usize);
+    let hex = |colour: Rgba| Some(SharedString::from(hex(colour)));
+    let colours = &mut config.colors;
+    colours.background = hex(palette.ground);
+    colours.list = hex(palette.ground);
+    colours.title_bar = hex(palette.ground);
+    colours.muted = hex(palette.side);
+    colours.sidebar = hex(palette.side);
+    colours.popover = hex(palette.raised);
+    colours.secondary = hex(palette.raised);
+    colours.border = hex(palette.line);
+    colours.input = hex(palette.line);
+    colours.sidebar_border = hex(palette.line);
+    colours.secondary_active = hex(palette.strong);
+    colours.switch = hex(palette.strong);
+    colours.scrollbar_thumb = hex(palette.strong);
+    colours.accent = hex(palette.open);
+    colours.list_active = hex(palette.open);
+    colours.foreground = hex(palette.text);
+    colours.popover_foreground = hex(palette.text);
+    colours.secondary_foreground = hex(palette.text);
+    colours.muted_foreground = hex(palette.faint);
+    colours.primary = hex(palette.button);
+    colours.primary_hover = hex(palette.button_hover);
+    colours.primary_active = hex(palette.button_pressed);
+    colours.primary_foreground = hex(palette.on_button);
+    colours.ring = hex(palette.accent);
+    colours.list_active_border = hex(palette.accent);
+    colours.link = hex(palette.link);
+    colours.link_hover = hex(palette.link);
+    colours.link_active = hex(palette.link);
+    colours.success = hex(palette.ok);
+    colours.danger = hex(palette.warn);
+    config
+}
+
+/// `colour` as the kit's theme takes one: `#rrggbbaa`.
+fn hex(colour: Rgba) -> String {
+    let byte = |part: f32| (part.clamp(0., 1.) * 255.).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        byte(colour.r),
+        byte(colour.g),
+        byte(colour.b),
+        byte(colour.a)
+    )
+}
+
+/// What the kit's theme was last built from: the palette and the rem. It is
+/// there only once `kit_init` has put the kit in.
+struct KitBuilt(Option<(Palette, Pixels)>);
+
+impl Global for KitBuilt {}
+
+/// Puts the kit in, before any window opens: its components, its theme
+/// and the window state its popovers float from. footplate draws no focus
+/// ring of its own, so the kit draws none either; the controls' beads
+/// decide where one comes back.
+pub fn kit_init(cx: &mut App) {
+    gpui_kit::init(cx);
+    KitTheme::update(cx, |theme| theme.focus_ring = false);
+    cx.set_global(KitBuilt(None));
+}
+
+/// Builds the kit's theme again from `palette` and `rem` where they are not
+/// what it was last built from, and switches the kit to it. The window
+/// calls it as it is drawn, so it follows the look chosen, the desktop's
+/// under Auto and the text size, each wherever it changes. Without the kit
+/// (a window a test opens bare) there is nothing to follow.
+pub fn kit_follow(palette: Palette, rem: Pixels, cx: &mut App) {
+    let Some(built) = cx.try_global::<KitBuilt>() else {
+        return;
+    };
+    if built.0 == Some((palette, rem)) {
+        return;
+    }
+    let config = Rc::new(kit_theme(palette, rem, mono(cx)));
+    let mode = config.mode;
+    // The kit loads the mode's theme on `change`, not on `update`: set it,
+    // then switch to it.
+    KitTheme::update(cx, |theme| {
+        if palette.dark {
+            theme.dark_theme = config;
+        } else {
+            theme.light_theme = config;
+        }
+    });
+    KitTheme::change(mode, None, cx);
+    cx.set_global(KitBuilt(Some((palette, rem))));
 }
 
 #[cfg(test)]
@@ -644,6 +767,64 @@ mod tests {
             ),
             (22., 15., 13., 13., 13., 12., 12.)
         );
+    }
+
+    #[test]
+    fn the_kit_s_theme_carries_the_palette_in_either_look() {
+        use gpui::{Hsla, px};
+        for look in [Look::Light, Look::Dark] {
+            let palette = Palette::of(look, WindowAppearance::Light);
+            let mut theme = KitTheme::default();
+            theme.apply_config(&Rc::new(kit_theme(palette, px(18.), Some("Menlo".into()))));
+            let kit = |colour: Rgba| Hsla::from(colour);
+            assert_eq!(theme.mode.is_dark(), palette.dark, "{look:?}");
+            assert_eq!(
+                (theme.background, theme.colors.list, theme.title_bar),
+                (
+                    kit(palette.ground),
+                    kit(palette.ground),
+                    kit(palette.ground)
+                ),
+                "{look:?}: ground"
+            );
+            assert_eq!(
+                (theme.foreground, theme.popover_foreground),
+                (kit(palette.text), kit(palette.text)),
+                "{look:?}: text"
+            );
+            assert_eq!(
+                (
+                    theme.primary,
+                    theme.primary_hover,
+                    theme.primary_active,
+                    theme.primary_foreground
+                ),
+                (
+                    kit(palette.button),
+                    kit(palette.button_hover),
+                    kit(palette.button_pressed),
+                    kit(palette.on_button)
+                ),
+                "{look:?}: button"
+            );
+            assert_eq!(
+                (theme.ring, theme.list_active_border),
+                (kit(palette.accent), kit(palette.accent)),
+                "{look:?}: accent"
+            );
+            assert_eq!(
+                (theme.popover, theme.border, theme.muted_foreground),
+                (kit(palette.raised), kit(palette.line), kit(palette.faint)),
+                "{look:?}: raised, line, faint"
+            );
+            // The rem and the code role at it; the faces footplate's own.
+            assert_eq!(theme.font_size, px(18.));
+            assert_eq!(theme.mono_font_size, px(18. * 12. / 16.));
+            assert_eq!(theme.mono_font_family, SharedString::from("Menlo"));
+            assert_eq!((theme.radius, theme.radius_lg), (px(6.), px(8.)));
+        }
+        // A colour with its own alpha keeps it.
+        assert_eq!(hex(rgba(0xd3602f55)), "#d3602f55");
     }
 
     #[test]
