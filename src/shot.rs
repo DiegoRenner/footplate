@@ -356,6 +356,8 @@ pub const STATES: &[&str] = &[
     "agents-groups-edit",
     "agents-routing",
     "agents-routing-new",
+    "agents-routing-edit",
+    "agents-routing-delete",
     "agents-windows",
     "agents-needs",
     "agents-ledger",
@@ -1138,6 +1140,11 @@ const WEEKLY_AT_PACE: &str =
 /// the frame's third band.
 pub(crate) const FRAME_ROUTE_MENU: &str = "jhbs7nzq0fwrx0tbfmwz";
 
+/// The id of the route whose Edit links… panel stands open in
+/// `agents-routing-edit`, and whose Delete route… popover in
+/// `agents-routing-delete`: the frame's seventh band, its longest chain.
+pub(crate) const FRAME_ROUTE_EDIT: &str = "5qkytjh1rn5s5wp4ya0g";
+
 /// What the yard answers `Routes` in `agents-routing-new`: stage new as the
 /// frame draws it (yardr-design 523084c, `directions/585f-data/`), its ten
 /// yard defaults in the frame's order with what the yard says each link
@@ -1174,7 +1181,7 @@ fn frame_routes_shot() -> String {
         {"id": "0dp4m8z9h10fvkckbar7", "stage": "new", "label": "muse", "group": "muse-light",
          "when": MACHINE, "else": [{"name": "wait"}],
          "now": [link("muse-light", "paused", ""), waits()]},
-        {"id": "5qkytjh1rn5s5wp4ya0g", "stage": "new", "label": "difficulty:3",
+        {"id": FRAME_ROUTE_EDIT, "stage": "new", "label": "difficulty:3",
          "group": "muse-wonder", "when": MACHINE,
          "else": [{"name": "opus-builders", "when": format!("Weekly<target+10,{MACHINE}")},
                   {"name": "muse-builders", "when": MACHINE}, {"name": "wait"}],
@@ -1335,6 +1342,8 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups-edit"
             | "agents-routing"
             | "agents-routing-new"
+            | "agents-routing-edit"
+            | "agents-routing-delete"
             | "agents-windows"
             | "agents-needs"
             | "agents-ledger"
@@ -2704,6 +2713,8 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups-edit"
         | "agents-routing"
         | "agents-routing-new"
+        | "agents-routing-edit"
+        | "agents-routing-delete"
         | "agents-windows"
         | "agents-needs"
         | "agents-ledger"
@@ -2813,7 +2824,12 @@ fn populate(yard: &Yard, state: &str) {
             } else if state.starts_with("agents-providers-") {
                 yard.answer("Providers", &held_providers_shot());
                 yard.answer("ProviderStatus", &held_status_shot());
-            } else if state.starts_with("agents-groups") || state == "agents-routing-new" {
+            } else if state.starts_with("agents-groups")
+                || matches!(
+                    state,
+                    "agents-routing-new" | "agents-routing-edit" | "agents-routing-delete"
+                )
+            {
                 yard.answer("Providers", &frame_providers_shot());
                 yard.answer("ProviderStatus", &frame_status_shot());
             } else if state.starts_with("agents") {
@@ -2838,7 +2854,7 @@ fn populate(yard: &Yard, state: &str) {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
-                "agents-routing-new" => {
+                "agents-routing-new" | "agents-routing-edit" | "agents-routing-delete" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &frame_routes_shot());
                 }
@@ -6609,6 +6625,8 @@ mod tests {
                 | "agents-groups-edit"
                 | "agents-routing"
                 | "agents-routing-new"
+                | "agents-routing-edit"
+                | "agents-routing-delete"
                 | "agents-windows"
                 | "agents-needs"
                 | "agents-ledger"

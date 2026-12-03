@@ -1730,6 +1730,13 @@ impl Footplate {
                         }
                         // The Routing frame: stage new, the third band's
                         // ⋯ open, as a press would leave it.
+                        // The route edit's shots: stage new, posed once
+                        // the routes are read (`shot_route_edit`).
+                        Ok("agents-routing-edit" | "agents-routing-delete") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                            self.agents_stage = Some("new".to_string());
+                        }
                         Ok("agents-routing-new") => {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Routing;
@@ -4108,7 +4115,14 @@ impl Footplate {
                     |client, _| client.routes(),
                     move |this, answered, cx| match answered {
                         Ok(routes) => {
-                            this.change_in(session, cx, |m| m.routes_read(generation, routes))
+                            this.change_in(session, cx, |m| m.routes_read(generation, routes));
+                            // The undo of the last change of a route stands
+                            // while the routes read as it left them.
+                            if session == this.session {
+                                this.drop_stale_route_undo();
+                                #[cfg(debug_assertions)]
+                                this.shot_route_edit(cx);
+                            }
                         }
                         Err(err) => {
                             this.change_in(session, cx, |m| m.routes_failed(generation, &err))
@@ -4617,16 +4631,25 @@ impl Footplate {
         if self.agents_editing.is_some() && self.agents_shown() {
             return self.shut_group_edit(Some(window), cx);
         }
+        // So does a route's, and its Delete popover, sending nothing.
+        if self.agents_route_editing.is_some() && self.agents_shown() {
+            return self.shut_route_edit(Some(window), cx);
+        }
+        if self.agents_route_confirm.is_some() && self.agents_shown() {
+            return self.cancel_delete_route(cx);
+        }
         // A refused pull's popover shuts first, and the view stays; so
         // does a confirm's.
         if (self.agents_failed.is_some()
             || self.agents_undo_failed.is_some()
+            || self.agents_route_failed.is_some()
             || self.providers_failed.is_some()
             || self.providers_confirm.is_some())
             && self.agents_shown()
         {
             self.agents_failed = None;
             self.agents_undo_failed = None;
+            self.agents_route_failed = None;
             self.providers_failed = None;
             self.providers_confirm = None;
             cx.notify();

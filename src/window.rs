@@ -45,6 +45,7 @@ mod metrics;
 mod panel;
 mod providers;
 mod rail;
+mod route_edit;
 mod screen;
 mod stagefile;
 mod state;
@@ -136,7 +137,8 @@ actions!(
         ShowMenu,
         AskLimits,
         RemoveSignIn,
-        EditGroup
+        EditGroup,
+        NewRoute
     ]
 );
 
@@ -235,6 +237,8 @@ pub fn bind_keys(cx: &mut App) {
         // undo of its last save is the window's own key for taking back.
         KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
         KeyBinding::new("secondary-z", TakeBack, Some(AGENTS_CONTEXT)),
+        // New route… on Routing.
+        KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
     ]);
     cx.bind_keys([
         KeyBinding::new("up", ChoiceUp, Some(SWITCH_CONTEXT)),
@@ -734,6 +738,24 @@ pub struct Footplate {
     /// The Edit panel's Effort: a level of the group's kind, or empty for
     /// the harness's own. Enter in it saves.
     agents_effort: Entity<Line>,
+    /// A route's panel while it stands open, Edit links… under its band or
+    /// New route… under the head's button: shut by Cancel, esc, a press
+    /// outside, a save the yard took, any other act on the page and the
+    /// view shut.
+    agents_route_editing: Option<route_edit::RouteDraft>,
+    /// New route…'s filters: a bead type, a label and a priority.
+    agents_route_filters: route_edit::RouteFilters,
+    /// The route whose Delete route… popover stands at its ⋯, asking.
+    agents_route_confirm: Option<String>,
+    /// Routing's one step of undo, beside Agent groups' `agents_saved`: the
+    /// op of the last save, add or delete and the yard's answer to it,
+    /// which ⌘Z (Ctrl+Z) puts back once; a newer change replaces it, and a
+    /// read of the routes that differs from what it left drops it.
+    agents_route_saved: Option<(crate::api::RouteOp, crate::api::RouteChange)>,
+    /// A delete or an undo on Routing that the yard refused or did not
+    /// answer: the band it is said at (by route id), what did not happen,
+    /// and the yard's words, until the next act on the page.
+    agents_route_failed: Option<(String, String, String)>,
     /// The agent group's band that tab walked to, whose switch space pulls:
     /// its edge in the accent, by the group's name on Agent groups and by
     /// the band's menu key on Providers. Kept while the view stands.
@@ -996,6 +1018,7 @@ impl Footplate {
         })
         .detach();
         cx.observe(&agents_effort, |_, _, cx| cx.notify()).detach();
+        let agents_route_filters = route_edit::RouteFilters::new(cx);
         // Enter in a field of a yard adds it, or sends the pairing's code.
         let field = |hint: &'static str, cx: &mut Context<Self>| {
             let field = cx.new(|cx| {
@@ -1286,6 +1309,11 @@ impl Footplate {
             agents_edit_generation: 0,
             agents_saved: None,
             agents_effort,
+            agents_route_editing: None,
+            agents_route_filters,
+            agents_route_confirm: None,
+            agents_route_saved: None,
+            agents_route_failed: None,
             agents_band: None,
             agents_group_scroll_to: None,
             agents_groups_scroll: ScrollHandle::new(),
@@ -1441,8 +1469,9 @@ impl Render for Footplate {
             // But for the Edit panel's Effort, a field: with the focus in
             // it, a space or an `r` is its text.
             _ if self.agents_shown()
-                && self.agents_editing.is_some()
-                && self.agents_effort.focus_handle(cx).is_focused(window) =>
+                && ((self.agents_editing.is_some()
+                    && self.agents_effort.focus_handle(cx).is_focused(window))
+                    || self.route_field_focused(window, cx)) =>
             {
                 CONTEXT
             }
@@ -1546,12 +1575,13 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pick8, _, cx| this.pick(8, cx)))
             .on_action(cx.listener(|this, _: &Pick9, _, cx| this.pick(9, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, _, cx| this.open_decide_menu(cx)))
-            .on_action(
-                cx.listener(|this, _: &TakeBack, _, cx| match this.agents_shown() {
-                    true => this.undo_group_save(cx),
-                    false => this.answer_back(cx),
-                }),
-            )
+            .on_action(cx.listener(|this, _: &TakeBack, _, cx| {
+                match (this.agents_shown(), this.routes_walked()) {
+                    (true, true) => this.undo_route_save(cx),
+                    (true, false) => this.undo_group_save(cx),
+                    _ => this.answer_back(cx),
+                }
+            }))
             .on_action(cx.listener(|this, _: &ChoiceUp, _, cx| this.choice(-1, cx)))
             .on_action(cx.listener(|this, _: &ChoiceDown, _, cx| this.choice(1, cx)))
             .on_action(
@@ -1609,8 +1639,15 @@ impl Render for Footplate {
                 }
             }))
             .on_action(cx.listener(|this, _: &EditGroup, _, cx| {
-                if this.agents_shown() {
-                    this.edit_walked(cx);
+                match (this.agents_shown(), this.routes_walked()) {
+                    (true, true) => this.route_enter(cx),
+                    (true, false) => this.edit_walked(cx),
+                    _ => {}
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NewRoute, _, cx| {
+                if this.routes_walked() {
+                    this.new_route(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &RemoveSignIn, _, cx| {
@@ -26088,6 +26125,7 @@ yardr.dev
         // Routing page test path too, using the same frame data as the shot.
         routing_page_draws_who_takes_a_plain_task_and_each_link_now(cx);
         routing_page_unknown_now_leaves_the_rest_quiet(cx);
+        routing_edits_write_at_once_and_undo_once(cx);
     }
 
     /// The groups of the Routing frame's stage new, as the yard keeps them:
@@ -26286,6 +26324,309 @@ yardr.dev
             drawn(cx, "agents plain a plain task: \u{2192} builders")
         });
         assert!(drawn(cx, "agents stage new lamp Ok"));
+    }
+
+    /// Routing's key hint bar as it reads, each key with its word.
+    fn route_bar_words(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<String> {
+        view.read_with(cx, |v, cx| {
+            (v.route_bar_keys(cx).into_iter())
+                .map(|(key, word)| format!("{key} {word}"))
+                .collect()
+        })
+    }
+
+    /// A route's Edit links… (its menu's item, or Enter on the route walked
+    /// to) floats the Edit panel under its band with nothing under it moved,
+    /// and Save writes the new chain at once by `PutRoute`'s `set`, held to
+    /// the chain read and weighed, with no card and no gate; New route…
+    /// adds one for the stage shown with the filters typed, whose band
+    /// stands where the yard's next read puts it; Delete route… asks in a
+    /// popover and sends nothing until Delete, then an `rm` held to the
+    /// chain read, and Cancel and esc send nothing. After each, ⌘Z makes
+    /// the one call that puts it back, once, and its hint goes. A refused
+    /// save keeps the panel open with the yard's words.
+    fn routing_edits_write_at_once_and_undo_once(cx: &mut TestAppContext) {
+        let machine = "machine.load<80,machine.mem<90,machine.swap<80";
+        let undo = format!("{} undo", agents::undo_key());
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer("Groups", &frame_groups_answer());
+        yard.answer("Routes", &frame_routes_answer(json!([])));
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
+        click_on(cx, "agents entry routing");
+        wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
+        let editing = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                (v.agents_route_editing.as_ref()).map(|d| d.id().unwrap_or("new").to_string())
+            })
+        };
+        let route = |cx: &mut VisualTestContext, id: &str| {
+            routes_of(&view, cx)
+                .unwrap()
+                .into_iter()
+                .find(|route| route.id == id)
+        };
+        let asked = || yard.asked("PutRoute");
+        assert!(drawn(cx, &format!("agents key {}", agents::EDIT_KEY)));
+        assert!(drawn(cx, "agents new route"));
+
+        // The menu gains Edit links… and, over a separator, Delete route… in
+        // red, each with its key.
+        click_on(cx, "agents route r-2 menu");
+        assert!(drawn(cx, "agents route r-2 menu edit"));
+        assert!(drawn(cx, "agents route r-2 menu delete"));
+        let keys: Vec<(&str, String, bool)> = agents::route_menu_items()
+            .into_iter()
+            .map(|(word, _, key, separated)| (word, key, separated))
+            .collect();
+        assert_eq!(keys[2], ("edit", agents::EDIT_KEY.to_string(), false));
+        assert_eq!(
+            keys[3],
+            ("delete", route_edit::delete_key().to_string(), true)
+        );
+
+        // Edit links… floats the panel under the band; the bands under it
+        // stand where they stood, its ⋯ stands filled, and the bar holds
+        // the panel's keys alone: esc, and no save while nothing changed.
+        let under = bounds_of(cx, "agents route r-3");
+        click_on(cx, "agents route r-2 menu edit");
+        assert_eq!(editing(cx).as_deref(), Some("r-2"));
+        assert!(drawn(cx, "agents route r-2 edit"));
+        assert!(drawn(cx, "agents route r-2 menu open"));
+        assert_eq!(bounds_of(cx, "agents route r-3"), under);
+        assert_eq!(route_bar_words(&view, cx), vec!["esc cancel"]);
+        cx.simulate_keystrokes("enter");
+        assert!(asked().is_empty());
+        // Cancel and esc shut it with nothing sent.
+        click_on(cx, "agents edit cancel");
+        assert_eq!(editing(cx), None);
+        cx.simulate_keystrokes("down down enter");
+        assert_eq!(editing(cx).as_deref(), Some("r-2"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(editing(cx), None);
+        assert!(agents_open(&view, cx));
+        assert!(asked().is_empty());
+
+        // muse-builders after builders: `+ else`, its group picked, Save.
+        // The new chain goes as a `set`, held to the chain read, weighed;
+        // the panel shuts and the band shows the new link.
+        cx.simulate_keystrokes("enter");
+        click_on(cx, "agents edit else");
+        click_on(cx, "agents edit link 1 pick muse-builders");
+        assert!(drawn_untick(cx, "agents edit change Links"));
+        assert!(drawn_untick(cx, "agents edit weight"));
+        assert_eq!(
+            route_bar_words(&view, cx),
+            vec![
+                "esc cancel".to_string(),
+                format!("{} save", agents::EDIT_KEY)
+            ]
+        );
+        click_on(cx, "agents edit save");
+        wait(cx, "the save", |cx| editing(cx).is_none());
+        assert_eq!(
+            asked(),
+            vec![json!({"op": "set", "id": "r-2",
+                "edit": {"group": {"name": "builders", "when": machine},
+                         "else": [{"name": "muse-builders"}, {"name": "wait"}]},
+                "expect": {"group": "builders", "when": machine, "else": [{"name": "wait"}]},
+                "actor": "jo", "weighed": true})]
+        );
+        wait(cx, "the band", |cx| {
+            route(cx, "r-2").is_some_and(|route| route.otherwise.len() == 2)
+        });
+        assert!(drawn(cx, "agents route r-2 link 1"));
+        assert!(yard.asked("ProviderStep").is_empty());
+        assert_eq!(route_bar_words(&view, cx).last(), Some(&undo));
+
+        // ⌘Z puts it back once: the chain it was, over the one it is.
+        cx.simulate_keystrokes("secondary-z");
+        wait(cx, "the undo", |_| asked().len() == 2);
+        assert_eq!(
+            asked()[1],
+            json!({"op": "set", "id": "r-2",
+                "edit": {"group": {"name": "builders", "when": machine},
+                         "else": [{"name": "wait"}], "note": ""},
+                "expect": {"group": "builders", "when": machine,
+                           "else": [{"name": "muse-builders"}, {"name": "wait"}]},
+                "actor": "jo", "weighed": true})
+        );
+        wait(cx, "put back", |cx| {
+            route(cx, "r-2").is_some_and(|route| route.otherwise.len() == 1)
+        });
+        assert!(!route_bar_words(&view, cx).contains(&undo));
+        cx.simulate_keystrokes("secondary-z");
+        cx.run_until_parked();
+        assert_eq!(asked().len(), 2);
+
+        // New route… for the stage shown: the filters typed over the links,
+        // an `add`; its band stands where the yard's read puts it, after
+        // the stage's last route.
+        click_on(cx, "agents new route");
+        assert_eq!(editing(cx).as_deref(), Some("new"));
+        assert!(drawn(cx, "agents route new edit"));
+        assert_eq!(route_bar_words(&view, cx), vec!["esc cancel"]);
+        click_on(cx, "agents edit label");
+        cx.simulate_input("eyes");
+        click_on(cx, "agents edit priority");
+        cx.simulate_input("1");
+        click_on(cx, "agents edit link 0");
+        click_on(cx, "agents edit link 0 pick builders");
+        click_on(cx, "agents edit save");
+        wait(cx, "the add", |cx| editing(cx).is_none());
+        assert_eq!(
+            asked()[2],
+            json!({"op": "add", "route": {"stage": "new", "label": "eyes",
+                "bead_priority": 1, "group": "builders"}, "actor": "jo", "weighed": true})
+        );
+        wait(cx, "its band", |cx| drawn(cx, "agents route r-put-12"));
+        assert!(
+            bounds_of(cx, "agents route r-10").bottom()
+                <= bounds_of(cx, "agents route r-put-12").top()
+        );
+        // ⌘Z takes it out again: an `rm` of what the add made.
+        assert_eq!(route_bar_words(&view, cx).last(), Some(&undo));
+        cx.simulate_keystrokes("secondary-z");
+        wait(cx, "the undo", |_| asked().len() == 4);
+        assert_eq!(
+            asked()[3],
+            json!({"op": "rm", "id": "r-put-12", "expect": {"group": "builders"},
+                "actor": "jo", "weighed": true})
+        );
+        wait(cx, "gone", |cx| route(cx, "r-put-12").is_none());
+        assert!(!route_bar_words(&view, cx).contains(&undo));
+
+        // Delete route… asks first: nothing is sent while the popover
+        // stands, nor on Cancel or esc.
+        click_on(cx, "agents route r-3 menu");
+        click_on(cx, "agents route r-3 menu delete");
+        assert!(drawn(cx, "agents route r-3 confirm"));
+        assert!(drawn(cx, "agents route r-3 menu open"));
+        assert_eq!(
+            route_bar_words(&view, cx),
+            vec![
+                "esc cancel".to_string(),
+                format!("{} delete", agents::EDIT_KEY)
+            ]
+        );
+        assert_eq!(asked().len(), 4);
+        click_on(cx, "agents route r-3 confirm cancel");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_route_confirm.clone()),
+            None
+        );
+        cx.simulate_keystrokes("up up up up up up up up up up up up up down down");
+        cx.simulate_keystrokes("secondary-backspace");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_route_confirm.clone())
+                .as_deref(),
+            Some("r-3")
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_route_confirm.clone()),
+            None
+        );
+        assert!(agents_open(&view, cx));
+        assert_eq!(asked().len(), 4);
+        // Delete: an `rm` held to the chain read; the band goes.
+        click_on(cx, "agents route r-3 menu");
+        click_on(cx, "agents route r-3 menu delete");
+        click_on(cx, "agents route r-3 confirm delete");
+        wait(cx, "the delete", |_| asked().len() == 5);
+        assert_eq!(
+            asked()[4],
+            json!({"op": "rm", "id": "r-3", "expect": {"group": "agy-opus-builders",
+                "when": machine, "else": [{"name": "wait"}]}, "actor": "jo", "weighed": true})
+        );
+        wait(cx, "gone", |cx| route(cx, "r-3").is_none());
+        // ⌘Z adds it back, as it was, under the id the yard gives it.
+        assert_eq!(route_bar_words(&view, cx).last(), Some(&undo));
+        cx.simulate_keystrokes("secondary-z");
+        wait(cx, "the undo", |_| asked().len() == 6);
+        assert_eq!(
+            asked()[5],
+            json!({"op": "add", "route": {"stage": "new", "label": "agy-opus",
+                "group": "agy-opus-builders", "when": machine, "else": [{"name": "wait"}]},
+                "actor": "jo", "weighed": true})
+        );
+        wait(cx, "back", |cx| {
+            routes_of(&view, cx)
+                .unwrap()
+                .iter()
+                .any(|route| route.label.as_deref() == Some("agy-opus"))
+        });
+        assert!(!route_bar_words(&view, cx).contains(&undo));
+
+        // A save the yard refuses keeps the panel open, its words at the
+        // foot in red.
+        let refusal = "route r-2 is builders, not workers: it changed since it was read. Nothing was written.";
+        yard.answer(
+            "PutRoute",
+            &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+        );
+        click_on(cx, "agents route r-2 menu");
+        click_on(cx, "agents route r-2 menu edit");
+        click_on(cx, "agents edit end nothing");
+        click_on(cx, "agents edit save");
+        wait(cx, "the refusal", |cx| {
+            view.read_with(cx, |v, _| {
+                (v.agents_route_editing.as_ref()).is_some_and(|d| d.said.is_some())
+            })
+        });
+        assert_eq!(editing(cx).as_deref(), Some("r-2"));
+        assert!(drawn(cx, "agents edit said"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .agents_route_editing
+                .as_ref()
+                .unwrap()
+                .said
+                .clone()),
+            Some((refusal.to_string(), true))
+        );
+
+        // Deleting the last route leaves one action on this page: undo.
+        // Keep its hint visible even though there is no band left to walk.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer("Groups", &frame_groups_answer());
+        yard.answer(
+            "Routes",
+            &json!({"result": [{"id": "r-only", "stage": "new", "label": "eyes",
+                "group": "builders"}]})
+            .to_string(),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
+        click_on(cx, "agents entry routing");
+        wait(cx, "the only route", |cx| drawn(cx, "agents route r-only"));
+        click_on(cx, "agents route r-only menu");
+        click_on(cx, "agents route r-only menu delete");
+        click_on(cx, "agents route r-only confirm delete");
+        wait(cx, "the deletion", |_| yard.asked("PutRoute").len() == 1);
+        wait(cx, "no route", |cx| {
+            routes_of(&view, cx).is_some_and(|routes| routes.is_empty())
+        });
+        assert_eq!(route_bar_words(&view, cx), vec![undo.clone()]);
+        assert!(drawn(cx, &format!("agents key {}", agents::undo_key())));
+        cx.simulate_keystrokes("secondary-z");
+        wait(cx, "the undo", |_| yard.asked("PutRoute").len() == 2);
+        wait(cx, "the restored route", |cx| {
+            drawn(cx, "agents route r-put-1")
+        });
+        assert!(!route_bar_words(&view, cx).contains(&undo));
     }
 
     /// A plain route whose `now` ends at a link the yard cannot judge reads

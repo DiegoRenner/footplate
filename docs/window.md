@@ -1557,17 +1557,65 @@ yard tries them, each a band:
   lamp and no line, and the head with no pill.
 - At its right end its ⋯, whose menu floats as Agent groups' does: Show its
   group (`G`: "Agent groups" at the band of the route's first group that is
-  an agent group's, walked to) and Copy command (`⌘C`: `yardr route list
-  --stage <stage>`).
+  an agent group's, walked to), Copy command (`⌘C`: `yardr route list
+  --stage <stage>`), Edit links… (`⏎`) and, over a separator, Delete route…
+  (`⌘⌫`, in red).
+
+A route is changed at once, as a group's Edit… changes a group, with no card
+and no unlock: every change of a route moves where the stage's beads go and
+what they cost, so each goes `weighed`, the panel or the popover being the
+person's gate, and each is held to the route as the page read it.
+
+- Edit links… (or `⏎` on the route walked to) floats the Edit panel under the
+  band's ⋯, 600 pixels wide, nothing under it moving: each link of the chain
+  a line of its own, its group a Select of the yard's groups ("Group" for the
+  first, "Else" for each after it), its condition a field in the code face
+  (`always` where it has none), and its remove mark (`×`; the first link
+  stays while it is the only one). Under them the chain's end, `wait` or
+  `nothing` (a bead no link takes then goes to the next route that matches),
+  with `+ else` beside it, which adds a link before the end with its picker
+  open. The foot says the chain as it was and as it will be (`Links
+  builders › wait → builders › muse-builders › wait`), the weight line
+  `code: changes where the stage's beads go`, and Cancel and Save, which
+  stands disabled while nothing changed or a link has no group. Save sends
+  `PutRoute`'s `set` with the new chain, the chain read as `expect`; the
+  panel shuts on the answer and the band shows the new links. A refusal (the
+  route changed since it was read) stays at the foot in the yard's words, in
+  red, with the panel open; a call with no answer says it may or may not
+  have saved, and the routes are read again. A route's filters are not
+  changed here: the yard refuses that, and Delete and New route… do it.
+- New route… (the button at the head's right, or `n`) floats the same panel
+  under it for the stage shown, with Type, Label and Priority fields over the
+  links (each empty for none; the priority a number, `1` taking P0 and P1).
+  Save sends `add`; the band stands where the yard's next read of the routes
+  puts it.
+- Delete route… (or `⌘⌫` on the route walked to) floats the popover that asks
+  before what cannot be undone, at the ⋯: "Delete this route? Beads it takes
+  go to the next route that matches.", with Cancel and Delete in red. Nothing
+  is sent until Delete, which sends `rm` with the chain read as `expect`;
+  Cancel, esc and a press outside send nothing. A refusal stands at the ⋯ in
+  the yard's words until the next act.
+
+While the panel or the popover stands, its band's ⋯ stands filled and the key
+hint bar holds only what acts there: `esc cancel`, and `⏎ save` once Save
+takes a press (or `⏎ delete` in the popover). After a save, an add or a
+delete the bar adds `⌘Z undo` (Ctrl+Z on Linux and Windows), and ⌘Z makes the
+one call that puts it back, once, from the yard's answer: a `set` of the chain
+it was over the one it is, an `rm` of the route an add made, an `add` of the
+route a delete took (under a new id). The undo is Routing's own, beside Agent
+groups' one: a newer change replaces it, and a read of the routes that differs
+from what it left drops it, with its hint.
 
 The keys: `↑` and `↓` walk the stage's routes, the one walked to edged in the
 accent, and stop at either end; `tab` walks them too and goes on to the next
-entry past the last. `.` opens the walked route's menu, `G` shows its group
-and `⌘C` copies its command. The page's foot is a key hint bar, `↑↓ route  .
-menu  G its group`. A yard with no default route says so in one line.
+entry past the last. `.` opens the walked route's menu, `G` shows its group,
+`⌘C` copies its command, `⏎` edits its links, `⌘⌫` deletes it after asking and
+`n` opens New route…. The page's foot is a key hint bar, `↑↓ route  . menu  G
+its group  ⏎ edit links  N new route`, and `⌘Z undo` while a change can be put
+back. A yard with no default route says so in one line.
 
-It is read in four calls, and writes in two, `ProviderStep` and an agent
-group's `PutGroupSettings`, above. `Providers`
+It is read in four calls, and writes in three, `ProviderStep`, an agent
+group's `PutGroupSettings`, above, and a route's `PutRoute`. `Providers`
 is read when the window becomes the operator's, when the yard is read whole,
 and each time the view opens, and never otherwise: each answer runs the yard's
 agents, for up to 20 seconds, so no event, clock or refresh asks for it, and

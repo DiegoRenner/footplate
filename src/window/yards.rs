@@ -631,6 +631,11 @@ impl Footplate {
         self.agents_editing = None;
         self.agents_saved = None;
         self.agents_undo_failed = None;
+        // And a route's panel, popover and undo.
+        self.agents_route_editing = None;
+        self.agents_route_confirm = None;
+        self.agents_route_saved = None;
+        self.agents_route_failed = None;
         // The Providers switch is scoped to that yard too; its late answer
         // is ignored with the old session, so do not carry its pulled state.
         self.providers_pulled = None;

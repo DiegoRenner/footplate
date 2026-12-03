@@ -746,12 +746,14 @@ impl Footplate {
                 label: "Show the bead".into(),
                 key: "\u{23ce}".into(),
                 separated: false,
+                red: false,
             },
             MenuItem {
                 word: "copy",
                 label: "Copy its id".into(),
                 key: format!("{}C", secondary()),
                 separated: false,
+                red: false,
             },
         ];
         if card.ask.is_some() {
@@ -760,6 +762,7 @@ impl Footplate {
                 label: "Put aside".into(),
                 key: "X".into(),
                 separated: true,
+                red: false,
             });
         }
         let card = card.clone();

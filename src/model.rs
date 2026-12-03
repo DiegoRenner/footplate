@@ -5202,6 +5202,49 @@ impl Model {
         effects
     }
 
+    /// The yard's answer to a write of a route (`PutRoute`): a route set
+    /// stands as the yard now has it, and one removed goes, at once, so that
+    /// the band shows what was saved; the routes are read again in any case,
+    /// since an added route's place, and what each link would do now, are
+    /// the yard's to say. An answer that is a refusal changes nothing here:
+    /// the window says it where the act was made. One that never came may or
+    /// may not have written, so it reads the routes again as well.
+    pub fn route_put_read(
+        &mut self,
+        answered: &Result<api::RouteChange, api::Error>,
+    ) -> Vec<Effect> {
+        match answered {
+            Ok(change) => {
+                if let Some(routes) = self.routes.rows.as_mut() {
+                    match change.is.id.is_empty() {
+                        true => routes.retain(|route| route.id != change.was.id),
+                        false => {
+                            if let Some(route) =
+                                routes.iter_mut().find(|route| route.id == change.is.id)
+                            {
+                                *route = change.is.clone();
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err)
+                if matches!(
+                    err,
+                    api::Error::Refused { .. }
+                        | api::Error::Slow {
+                            idempotent: false,
+                            sent: false,
+                        }
+                ) && !err.may_have_run() =>
+            {
+                return Vec::new();
+            }
+            Err(_) => {}
+        }
+        self.groups_changed("route_set")
+    }
+
     /// The cards that stand open for a step of a harness kind: each open
     /// ask whose bead the window read and whose context carries the
     /// `provider_step:` line the yard writes, and each card a step's answer
@@ -26698,7 +26741,8 @@ mod tests {
     /// routes. A burst asks once while a read is out and once more after it;
     /// an answer of an older ask says nothing; a yard that has no such call
     /// is not asked on an event and says so, in no notice; any other failure
-    /// is said over what was read.
+    /// is said over what was read. An unanswered route write reads the
+    /// routes again, and a refusal does not.
     #[test]
     fn the_groups_and_routes_are_read_with_the_providers_and_again_on_the_events_that_change_them()
     {
@@ -26927,6 +26971,22 @@ mod tests {
         assert_eq!((groups.len(), routes.len()), (1, 1));
         m.groups_read(groups[0], vec![group("new")]);
         assert_eq!(names(&m), Some(vec!["new".to_string()]));
+        let no_answer = api::Error::Refused {
+            code: "no_answer".into(),
+            message: "the edge did not answer".into(),
+        };
+        assert!(m.route_put_read(&Err(no_answer)).is_empty());
+        assert_eq!(
+            m.routes_read(routes[0], vec![route("r-1")]),
+            vec![Effect::Routes {
+                generation: routes[0] + 1,
+            }]
+        );
+        assert!(m.routes_read(routes[0] + 1, vec![route("r-2")]).is_empty());
+        assert!(
+            m.route_put_read(&Err(refused("the route changed")))
+                .is_empty()
+        );
     }
 
     /// A refused change of the switch is read-only here, refused down the

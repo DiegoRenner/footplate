@@ -1627,9 +1627,9 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     // answer, from the line the test scripted.
     let written = match scripted {
         Some(_) => None,
-        None => {
-            line_write(&mut state, method, &args).or_else(|| group_write(&mut state, method, &args))
-        }
+        None => line_write(&mut state, method, &args)
+            .or_else(|| group_write(&mut state, method, &args))
+            .or_else(|| route_write(&mut state, method, &args)),
     };
     Some(scripted.or(written).unwrap_or_else(|| Reply {
         status: 200,
@@ -1740,6 +1740,153 @@ fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
         body: serde_json::json!({"result": {"was": was, "is": is}}).to_string(),
         chunk: None,
     })
+}
+
+/// What the yard answers to `PutRoute` where a test scripted no answer to
+/// it: the `Routes` answer it did script is the yard's routes, and each op
+/// changes it, so that the next read shows the route as it now stands. The
+/// yard's checks are the ones the window must meet: every op is refused
+/// without `weighed`; a `set` and an `rm` without `expect`, or with one
+/// whose chain (group, condition, the groups after it, note) is not the
+/// route's, are refused naming both; an `add` of a route that takes the
+/// same beads as one that stands (its stage and filters) is refused naming
+/// that one; an `add` of a depot route, or a `set` or `rm` of one, is
+/// refused. A `set` changes the chain alone, a part of `edit` left out
+/// staying; an `add` stands after the last route of its stage with the id
+/// `r-put-<n>`, `n` counting the
+/// routes. The answer is the route as it was and as it is, an empty route
+/// for an `add`'s `was` and an `rm`'s `is`. None where no `Routes` was
+/// scripted, or the call is another.
+fn route_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
+    if method != "PutRoute" {
+        return None;
+    }
+    let reply = state.answers.get_mut("Routes")?;
+    let mut routes: Value = serde_json::from_str(&reply.body).ok()?;
+    let rows = routes["result"].as_array_mut()?;
+    let answer = |body: Value| {
+        Some(Reply {
+            status: 200,
+            body: body.to_string(),
+            chunk: None,
+        })
+    };
+    let refuse = |message: String| {
+        answer(serde_json::json!({"error": {"code": "error", "message": message}}))
+    };
+    if args["weighed"] != serde_json::json!(true) {
+        return refuse(NOT_WEIGHED.to_string());
+    }
+    let empty = serde_json::json!({"id": "", "stage": "", "group": ""});
+    // A route's chain as `expect` names it: each part, absent where empty.
+    let chain = |route: &Value| {
+        let mut chain = serde_json::json!({"group": route["group"]});
+        for key in ["when", "note"] {
+            if route[key].as_str().is_some_and(|value| !value.is_empty()) {
+                chain[key] = route[key].clone();
+            }
+        }
+        if route["else"]
+            .as_array()
+            .is_some_and(|links| !links.is_empty())
+        {
+            chain["else"] = route["else"].clone();
+        }
+        chain
+    };
+    // What a route takes: its stage and its filters.
+    let takes = |route: &Value| {
+        [
+            "stage",
+            "type",
+            "label",
+            "and_labels",
+            "bead_priority",
+            "originator",
+            "depot",
+        ]
+        .map(|key| route[key].clone())
+    };
+    let op = args["op"].as_str().unwrap_or("");
+    if op == "add" {
+        let route = &args["route"];
+        if route["depot"]
+            .as_str()
+            .is_some_and(|depot| !depot.is_empty())
+        {
+            return refuse("a depot's own route is set in its Line window".to_string());
+        }
+        if let Some(standing) = rows.iter().find(|row| takes(row) == takes(route)) {
+            return refuse(format!(
+                "route {} already takes these beads. Nothing was written.",
+                standing["id"].as_str().unwrap_or("")
+            ));
+        }
+        let mut is = route.clone();
+        is["id"] = serde_json::json!(format!("r-put-{}", rows.len() + 1));
+        let after = rows
+            .iter()
+            .rposition(|row| row["stage"] == route["stage"])
+            .map_or(rows.len(), |at| at + 1);
+        rows.insert(after, is.clone());
+        reply.body = routes.to_string();
+        return answer(serde_json::json!({"result": {"was": empty, "is": is}}));
+    }
+    let id = args["id"].as_str().unwrap_or("");
+    let Some(at) = rows.iter().position(|row| row["id"] == id) else {
+        return refuse(format!("no route {id}"));
+    };
+    if rows[at]["depot"]
+        .as_str()
+        .is_some_and(|depot| !depot.is_empty())
+    {
+        return refuse("a depot's own route is set in its Line window".to_string());
+    }
+    if args["expect"].is_null() {
+        return refuse(format!("route {id}: the call says no route it was read as"));
+    }
+    let now = chain(&rows[at]);
+    let read = chain(&args["expect"]);
+    if now != read {
+        return refuse(format!(
+            "route {id} is {now}, not {read}: it changed since it was read. Nothing was written."
+        ));
+    }
+    let was = rows[at].clone();
+    let is = match op {
+        "rm" => {
+            rows.remove(at);
+            empty
+        }
+        "set" => {
+            let route = &mut rows[at];
+            let edit = &args["edit"];
+            if let Some(group) = edit.get("group") {
+                route["group"] = group["name"].clone();
+                match group["when"].as_str().filter(|when| !when.is_empty()) {
+                    Some(when) => route["when"] = serde_json::json!(when),
+                    None => {
+                        route.as_object_mut()?.remove("when");
+                    }
+                }
+            }
+            if let Some(links) = edit.get("else") {
+                route["else"] = links.clone();
+            }
+            if let Some(note) = edit.get("note") {
+                route["note"] = note.clone();
+            }
+            // What the yard says each link would do now is its own to
+            // judge again: a changed chain has none until it is read.
+            if was != *route {
+                route.as_object_mut()?.remove("now");
+            }
+            route.clone()
+        }
+        _ => return refuse(format!("no op {op}")),
+    };
+    reply.body = routes.to_string();
+    answer(serde_json::json!({"result": {"was": was, "is": is}}))
 }
 
 /// The digest the yard holds a stage file under: its text's sha256, in
@@ -3607,6 +3754,35 @@ impl Live {
 mod tests {
     use super::*;
     use std::net::Shutdown;
+
+    /// `PutRoute` only changes yard defaults; a depot route stays in the
+    /// Line window, for both `set` and `rm`.
+    #[test]
+    fn a_depot_route_is_not_changed_by_put_route() {
+        let yard = Yard::start();
+        yard.answer(
+            "Routes",
+            r#"{"result":[{"id":"r-own","stage":"new","depot":"web","group":"builders"}]}"#,
+        );
+        let client = yard.client();
+        for op in [crate::api::RouteOp::Set, crate::api::RouteOp::Rm] {
+            let err = client
+                .put_route(
+                    op,
+                    "r-own",
+                    None,
+                    (op == crate::api::RouteOp::Set).then(|| serde_json::json!({"else": []})),
+                    Some(serde_json::json!({"group": "builders"})),
+                    "jo",
+                    true,
+                )
+                .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "a depot's own route is set in its Line window"
+            );
+        }
+    }
 
     /// Opens the stream of `yard` as a client does, reads its head, hangs
     /// up on the client's side only (it still reads) and gives what the

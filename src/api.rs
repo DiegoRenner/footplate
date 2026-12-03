@@ -1571,6 +1571,95 @@ impl Route {
     }
 }
 
+impl Route {
+    /// The route's chain as `PutRoute` holds a `set` or an `rm` to it
+    /// (`expect`), and as a `set` writes it (`edit`, with `group` an object
+    /// of its own): its first group and condition, the groups after it and
+    /// its note, a part the route has none of left out.
+    pub fn chain_body(&self) -> Value {
+        let mut chain = json!({ "group": self.group });
+        if !self.when.is_empty() {
+            chain["when"] = json!(self.when);
+        }
+        if !self.otherwise.is_empty() {
+            chain["else"] = links_body(&self.otherwise);
+        }
+        if !self.note.is_empty() {
+            chain["note"] = json!(self.note);
+        }
+        chain
+    }
+
+    /// The route as `PutRoute` adds it: its stage, the filters it takes and
+    /// its chain, as `Routes` reads them; no id, which the yard gives, and
+    /// no depot, since a depot's own route is set in its Line window.
+    pub fn add_body(&self) -> Value {
+        let mut route = self.chain_body();
+        route["stage"] = json!(self.stage);
+        if let Some(bead_type) = self.bead_type.as_ref().filter(|t| !t.is_empty()) {
+            route["type"] = json!(bead_type);
+        }
+        if let Some(label) = self.label.as_ref().filter(|l| !l.is_empty()) {
+            route["label"] = json!(label);
+        }
+        if !self.and_labels.is_empty() {
+            route["and_labels"] = json!(self.and_labels);
+        }
+        if let Some(priority) = self.bead_priority {
+            route["bead_priority"] = json!(priority);
+        }
+        if let Some(originator) = self.originator.as_ref().filter(|o| !o.is_empty()) {
+            route["originator"] = json!(originator);
+        }
+        route
+    }
+}
+
+/// A chain's links after the first as `PutRoute` takes them: each its name,
+/// and its condition where it has one.
+pub fn links_body(links: &[RouteLink]) -> Value {
+    Value::Array(
+        links
+            .iter()
+            .map(|link| match link.when.is_empty() {
+                true => json!({ "name": link.name }),
+                false => json!({ "name": link.name, "when": link.when }),
+            })
+            .collect(),
+    )
+}
+
+/// Which change `PutRoute` makes to a yard-default route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteOp {
+    /// Changes a route's chain: its groups, their conditions, its note.
+    Set,
+    /// Makes a route, which the yard gives an id.
+    Add,
+    /// Removes a route.
+    Rm,
+}
+
+impl RouteOp {
+    /// The op as the yard names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            RouteOp::Set => "set",
+            RouteOp::Add => "add",
+            RouteOp::Rm => "rm",
+        }
+    }
+}
+
+/// What `PutRoute` answers: the route as it stood and as it stands now (an
+/// empty route, its id empty, before an `add` and after an `rm`), so that
+/// one more call undoes it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct RouteChange {
+    pub was: Route,
+    pub is: Route,
+}
+
 /// What `UninviteTeammate` filed: the run ask's new bead and the ask's
 /// seq on it. Approval, the edge-first removal and the retry are the
 /// card's built path.
@@ -5614,6 +5703,43 @@ impl Client {
             args["weighed"] = json!(true);
         }
         self.answer("PutGroupSettings", args)
+    }
+
+    /// Sets, adds or removes a yard-default route at once, with no card, as
+    /// `yardr route set`, `add` and `rm` do on the yard's machine: a `set`
+    /// changes the chain of the route `id` (`edit`: its `group` with `when`,
+    /// its `else`, a part left out staying), an `add` makes `route` (`id`
+    /// left out, the yard gives one), an `rm` removes `id`. A `set` and an
+    /// `rm` are held to the chain as the window read it (`expect`, which the
+    /// yard requires of them), and the yard refuses a route that changed
+    /// since in its own words, as it refuses an `add` that takes the same
+    /// beads as a route that stands. Every op is weighty, so the yard
+    /// refuses each without `weighed`. The answer is the route as it was and
+    /// as it is. Not a read: a timeout on it may have changed the route.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_route(
+        &self,
+        op: RouteOp,
+        id: &str,
+        route: Option<Value>,
+        edit: Option<Value>,
+        expect: Option<Value>,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<RouteChange> {
+        let mut args = json!({ "op": op.word(), "actor": actor });
+        if !id.is_empty() {
+            args["id"] = json!(id);
+        }
+        for (name, value) in [("route", route), ("edit", edit), ("expect", expect)] {
+            if let Some(value) = value {
+                args[name] = value;
+            }
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutRoute", args)
     }
 
     /// Writes the prompt of a herdr group or of a crew member, as the
@@ -12341,6 +12467,120 @@ mod tests {
             yard.answer_nothing("PutStageFile");
             let err = put(&digest, true).unwrap_err();
             assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A yard-default route is set, added or removed in its own call, by
+    /// name on the socket and at an address alike: the op, the route's id
+    /// (none for an add), the route to add, the chain to set and the chain
+    /// as read, each where it is given, the operator, and `weighed` only
+    /// where it is said. The yard answers the route as it was and as it is,
+    /// and says no in its own words, whole.
+    #[test]
+    fn a_route_is_put_by_op_over_the_chain_it_was_read_at() {
+        let read = Route {
+            id: "r1".into(),
+            stage: "new".into(),
+            label: Some("eyes".into()),
+            group: "builders".into(),
+            when: "5h<90".into(),
+            otherwise: vec![RouteLink {
+                name: WAIT.into(),
+                when: String::new(),
+            }],
+            ..Default::default()
+        };
+        // The chain as read, a part it has none of left out; the route to
+        // add with its filters and no id.
+        assert_eq!(
+            read.chain_body(),
+            json!({"group": "builders", "when": "5h<90", "else": [{"name": "wait"}]})
+        );
+        assert_eq!(
+            read.add_body(),
+            json!({"stage": "new", "label": "eyes", "group": "builders", "when": "5h<90",
+                "else": [{"name": "wait"}]})
+        );
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let rm = || {
+                client.put_route(
+                    RouteOp::Rm,
+                    "r1",
+                    None,
+                    None,
+                    Some(read.chain_body()),
+                    "jo",
+                    true,
+                )
+            };
+            // A yard from before the call says so, as of any method.
+            assert_eq!(
+                rm().unwrap_err().to_string(),
+                "no such method PutRoute",
+                "{way}"
+            );
+            yard.answer(
+                "PutRoute",
+                &json!({"result": {
+                    "was": {"id": "r1", "stage": "new", "group": "builders"},
+                    "is": {"id": "", "stage": "", "group": ""}}})
+                .to_string(),
+            );
+            let change = rm().unwrap();
+            assert_eq!(
+                yard.asked("PutRoute").last(),
+                Some(&json!({"op": "rm", "id": "r1", "expect": read.chain_body(),
+                    "actor": "jo", "weighed": true})),
+                "{way}"
+            );
+            assert_eq!((change.was.id.as_str(), change.is.id.as_str()), ("r1", ""));
+            // An add has no id and no expect; a set its edit.
+            client
+                .put_route(
+                    RouteOp::Add,
+                    "",
+                    Some(read.add_body()),
+                    None,
+                    None,
+                    "jo",
+                    true,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutRoute").last(),
+                Some(
+                    &json!({"op": "add", "route": read.add_body(), "actor": "jo",
+                    "weighed": true})
+                ),
+                "{way}"
+            );
+            client
+                .put_route(
+                    RouteOp::Set,
+                    "r1",
+                    None,
+                    Some(json!({"else": []})),
+                    Some(read.chain_body()),
+                    "jo",
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutRoute").last(),
+                Some(&json!({"op": "set", "id": "r1", "edit": {"else": []},
+                    "expect": read.chain_body(), "actor": "jo"})),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have changed the route.
+            assert!(!reads("PutRoute"), "{way}");
+            let refusal = "route r1 is builders, not workers: it changed since it was read. Nothing was written.";
+            yard.answer(
+                "PutRoute",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(rm().unwrap_err().to_string(), refusal, "{way}");
         }
     }
 

@@ -124,7 +124,10 @@ The window, its state and the yard:
     `undo_group_save`) writes back once by `undo_edit`, and which a Groups
     read that differs drops (`drop_stale_undo`, from `chrome.rs`'s Groups
     arm); its refusal is `Footplate::agents_undo_failed`, drawn at the
-    switch as a pull's is. The menu and the
+    switch as a pull's is. The Edit panel's frame, foot and Save are
+    `edit_shell` (an `EditShell`), which Routing's route panel draws too, and
+    the popover that asks before what cannot be undone is `confirm_popover`
+    (Providers' Remove sign-in… and Routing's Delete route…). The menu and the
     popover share `float_panel`, Build's notch (`build::paint_notch`) on the
     hover ground in the strong edge. The names' column is the longest name's
     width where the band leaves the room for it (`name_column`, measured by
@@ -152,8 +155,10 @@ The window, its state and the yard:
     unread from a yard before `now`), its lamp and state line, and
     `link_tip`'s condition and `now: <why>` under the pointer (`LinkTip`);
     and its ⋯, whose `route_menu` (`menu_list`, kept by `route_menu_key`)
-    holds Show its group (`route_group`, `Footplate::show_group`, G) and
-    Copy command (`route_command`, ⌘C). ↑↓ walk the routes
+    holds Show its group (`route_group`, `Footplate::show_group`, G),
+    Copy command (`route_command`, ⌘C), Edit links… (⏎) and, over a
+    separator, Delete route… (⌘⌫, red: `MenuItem::red`), which with the
+    head's New route… (`n`) are `route_edit.rs`'s. ↑↓ walk the routes
     (`Footplate::step_routes`, from `choice`), as Tab does by `walked_names`.
     The words, the counts, the fields, the ladder, the plain task, the
     names' column and the link states are plain functions of the
@@ -501,6 +506,28 @@ The window, its state and the yard:
     `on` line of the composer it was written in (`Footplate::rail_on`, in
     `bead.rs`: `Crew`, or Build's `build_on` where the conversation is the
     column beside Build), and the voice's spoken request carries none.
+  - `src/window/route_edit.rs`: Routing's edits, each written at once by
+    `PutRoute` with `weighed` (no card, no unlock): Edit links… on a band
+    (`edit_route`, ⏎ by `route_enter`) and New route… in the head
+    (`new_route_button`, `n`) float `agents.rs`'s `edit_shell` (`route_panel`:
+    New route…'s filters, `RouteFilters`; each link a group Select and a
+    condition field with its `×`, `LinkDraft`; the end, `wait` or nothing;
+    `+ else`), kept as `Footplate::agents_route_editing` (`RouteDraft`), and
+    Delete route… (`confirm_delete_route`, ⌘⌫ by `walked_delete_route`)
+    floats `confirm_popover` at the ⋯ (`Footplate::agents_route_confirm`,
+    `DELETE_QUESTION`). Save (`save_route_edit`) sends `route_call`'s `set`
+    held to the chain read (`expect`) or `add`, Delete `delete_call`'s `rm`;
+    a refusal stays at the panel's foot, or for a delete or an undo at the ⋯
+    by `why_panel` (`Footplate::agents_route_failed`, `route_band_float`, or
+    `route_failed_line` where the route has no band). The answer stands in
+    the model (`Model::route_put_read`, which reads the routes again) and is
+    kept as Routing's one undo, `Footplate::agents_route_saved` (`{op, was,
+    is}`), which ⌘Z on Routing (`undo_route_save`) makes once by
+    `undo_call` and which a Routes read that differs drops
+    (`drop_stale_route_undo`, `undo_stands`, from `chrome.rs`'s Routes arm).
+    The bar is `route_bar_keys`. The chain read and written (`chain_of`,
+    `route_of`, `chain_words`), the calls and the undo are plain functions,
+    tested with no screen; the shot poses are `shot_route_edit`.
   - `src/window/screen.rs`: one session's screen over the window, drawn like
     the terminal (monospace, dark, the styling as printed) from the
     `SessionScreen` answer, which `src/ansi.rs` parses. Each answer, the open

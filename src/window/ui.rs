@@ -680,10 +680,15 @@ pub(crate) fn field(focus: gpui::FocusHandle, input: Entity<Line>, palette: Pale
 /// caller adds the click that opens the list. A choice longer than
 /// [`SELECT_CHOICE`] chars ends in an ellipsis. `id` is its element id and,
 /// in a test, how it is found.
-pub(crate) fn select_field(id: &'static str, choice: String, palette: Palette) -> Stateful<Div> {
+pub(crate) fn select_field(
+    id: impl Into<SharedString>,
+    choice: String,
+    palette: Palette,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
     div()
-        .id(id)
-        .debug_selector(|| id.to_string())
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
         .flex()
         .items_center()
         .justify_between()
@@ -709,10 +714,11 @@ pub(crate) fn select_field(id: &'static str, choice: String, palette: Palette) -
 /// The list a Select opens under its field: it stands inline, as the yard
 /// card's menu does, and scrolls past its height. The caller adds its rows
 /// ([`select_option`]).
-pub(crate) fn select_list(id: &'static str, palette: Palette) -> Stateful<Div> {
+pub(crate) fn select_list(id: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
+    let id: SharedString = id.into();
     div()
-        .id(id)
-        .debug_selector(|| id.to_string())
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
         .flex()
         .flex_col()
         .max_h(rems(14.))

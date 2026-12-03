@@ -615,7 +615,13 @@ alone are not drawn), `agents-routing-new` (yardr-design's held Routing frame,
 each link would do now, the label routes held on the machine's load at 82%,
 the difficulty routes on Claude's Weekly window, the head's `a plain task:
 waits`, and the third band's ⋯ menu open; a lamp on each stage of the column;
-shoot it at `SHOT_SIZE=1200x800` beside the frame),
+shoot it at `SHOT_SIZE=1200x800` beside the frame), `agents-routing-edit`
+(that page with the seventh band's Edit links… panel open under its ⋯, its
+three links as read with their conditions, `wait` at the end, `+ else`,
+Cancel and Save), `agents-routing-delete` (that page with the seventh band's
+Delete route… popover at its ⋯; shoot both at `SHOT_SIZE=1200x800` in dark
+beside the frame, which draws neither, so that the bands around them are
+checked),
 `agents-windows` (the "Providers" entry with the yard's status,
 nothing needing the person: each provider's plan, age and usage windows in
 its band on one line, with their target ticks, Moonshot's failed answer, and no

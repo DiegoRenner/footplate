@@ -24,7 +24,7 @@ use gpui::{
 
 use super::Footplate;
 use super::agents::{
-    AgentsEntry, DOTS, SWITCH_HIGH, SWITCH_WIDE, Tone, WHY_WIDE, band_shell, dots_button,
+    AgentsEntry, DOTS, SWITCH_HIGH, SWITCH_WIDE, Tone, band_shell, confirm_popover, dots_button,
     failed_edge, float_panel, hang, menu_row, menu_rule, routed, routes_stage_any, switch_control,
     why_panel,
 };
@@ -36,7 +36,7 @@ use crate::api::{
 };
 use crate::model::{self, FlowView, Model, Need, ProviderStep, StepCard};
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
+use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, mix};
 
 /// What a group's or a crew member's model says where it names none: the
 /// harness's own default applies.
@@ -1630,53 +1630,21 @@ fn confirm_panel(
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
-    let cancel = format!("providers {kind} confirm cancel");
-    let remove = format!("providers {kind} confirm remove");
     let removed = kind.to_string();
-    float_panel(format!("providers {kind} confirm"), notch, palette)
-        .w(px(WHY_WIDE))
-        .px(px(12.))
-        .py(px(10.))
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .text_size(rems(TYPE_BODY))
-        .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+    confirm_popover(
+        format!("providers {kind} confirm"),
+        "remove",
+        remove_question(label),
+        "Remove",
+        notch,
+        palette,
+        cx,
+        |this, cx| {
             this.providers_confirm = None;
-            cx.stop_propagation();
             cx.notify();
-        }))
-        .child(div().text_color(palette.text).child(remove_question(label)))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    small_button("Cancel".to_string(), palette)
-                        .id(SharedString::from(cancel.clone()))
-                        .debug_selector(move || cancel.clone())
-                        .min_h(px(28.))
-                        .py_0()
-                        .text_size(rems(TYPE_META))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.providers_confirm = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    small_button("Remove".to_string(), palette)
-                        .id(SharedString::from(remove.clone()))
-                        .debug_selector(move || remove.clone())
-                        .min_h(px(28.))
-                        .py_0()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.warn)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.remove_sign_in(&removed, cx)),
-                        ),
-                ),
-        )
+        },
+        move |this, cx| this.remove_sign_in(&removed, cx),
+    )
 }
 
 /// The quiet line of a kind signed in that no stage uses, with the link
@@ -2077,6 +2045,9 @@ impl Footplate {
         self.agents_failed = None;
         self.agents_undo_failed = None;
         self.agents_editing = None;
+        self.agents_route_editing = None;
+        self.agents_route_confirm = None;
+        self.agents_route_failed = None;
         self.providers_failed = None;
         self.providers_confirm = None;
         self.providers_menu = None;

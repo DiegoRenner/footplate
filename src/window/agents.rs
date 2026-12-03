@@ -1115,15 +1115,25 @@ pub(crate) fn route_menu_key(route: &str) -> String {
     format!("route {route}")
 }
 
-/// The route menu's two items, each with its key.
-pub(crate) fn route_menu_items() -> [(&'static str, &'static str, String); 2] {
+/// The route menu's items, each with its key and whether a separator
+/// stands over it: Show its group and Copy command, then Edit links…,
+/// which Enter opens on the route walked to, and over a separator Delete
+/// route…, in red, whose popover asks first.
+pub(crate) fn route_menu_items() -> [(&'static str, &'static str, String, bool); 4] {
     let copy = match cfg!(target_os = "macos") {
         true => "\u{2318}C".to_string(),
         false => "Ctrl+C".to_string(),
     };
     [
-        ("group", "Show its group", "G".to_string()),
-        ("copy", "Copy command", copy),
+        ("group", "Show its group", "G".to_string(), false),
+        ("copy", "Copy command", copy, false),
+        ("edit", "Edit links\u{2026}", EDIT_KEY.to_string(), false),
+        (
+            "delete",
+            "Delete route\u{2026}",
+            super::route_edit::delete_key().to_string(),
+            true,
+        ),
     ]
 }
 
@@ -1614,7 +1624,7 @@ impl Footplate {
 
     /// The routes of the stage the Routing entry shows, by id, in the
     /// page's order: the bands its keys walk.
-    fn route_ids(&self) -> Vec<String> {
+    pub(crate) fn route_ids(&self) -> Vec<String> {
         let Some(model) = self.model.as_ref() else {
             return Vec::new();
         };
@@ -1628,7 +1638,7 @@ impl Footplate {
 
     /// The route walked to, or whose menu stands open, on Routing, with the
     /// stage it stands in.
-    fn acted_route(&self) -> Option<(Route, String)> {
+    pub(crate) fn acted_route(&self) -> Option<(Route, String)> {
         if self.agents_entry != AgentsEntry::Routing {
             return None;
         }
@@ -1828,8 +1838,12 @@ impl Footplate {
     }
 
     /// ⌘⌫ (Ctrl+Backspace) on Providers: the walked band's Remove sign-in…,
-    /// where it offers one; its popover asks before anything is removed.
+    /// where it offers one; on Routing the walked route's Delete route…;
+    /// either popover asks before anything goes.
     pub(crate) fn walked_remove(&mut self, cx: &mut Context<Self>) {
+        if self.agents_entry == AgentsEntry::Routing {
+            return self.walked_delete_route(cx);
+        }
         if self.agents_entry != AgentsEntry::Providers {
             return;
         }
@@ -2534,6 +2548,9 @@ impl Footplate {
                         .text_color(palette.faint)
                         .child(counted(routes.len(), "route", "routes")),
                 );
+                if model.is_operator() {
+                    pills.push(self.new_route_button(palette, cx).ml(px(10.)));
+                }
             }
         }
         // Each entry's body has an id of its own, so that a scroll in one is
@@ -2673,20 +2690,17 @@ impl Footplate {
                     cx,
                 )
             }),
-            AgentsEntry::Routing => {
-                (!self.walked_names(AgentsEntry::Routing).is_empty()).then(|| {
-                    key_bar(
-                        &[
-                            ("\u{2191}\u{2193}", "route"),
-                            (".", "menu"),
-                            ("G", "its group"),
-                        ],
-                        narrow,
-                        palette,
-                        cx,
-                    )
-                })
-            }
+            AgentsEntry::Routing => (!self.walked_names(AgentsEntry::Routing).is_empty()
+                || self.agents_route_editing.is_some()
+                || self.agents_route_saved.is_some())
+            .then(|| {
+                let keys = self.route_bar_keys(cx);
+                let keys: Vec<(&str, &str)> = keys
+                    .iter()
+                    .map(|(key, word)| (*key, word.as_str()))
+                    .collect();
+                key_bar(&keys, narrow, palette, cx)
+            }),
         };
         div()
             .debug_selector(|| "agents content".to_string())
@@ -2860,6 +2874,67 @@ pub(crate) fn float_panel(selector: String, right: f32, palette: Palette) -> Div
             .right(px(right - BUILD_NOTCH_WIDE / 2.))
             .w(px(BUILD_NOTCH_WIDE))
             .h(px(BUILD_NOTCH_HIGH + 1.)),
+        )
+}
+
+/// The popover that asks before what cannot be undone, at the control that
+/// opened it (look.md: confirm only what cannot be undone, as a popover):
+/// the one question, with Cancel and the act in red, which acts at once.
+/// Cancel and a press outside it call `cancel`, asking nothing; the act
+/// calls `confirm`. Its selectors stand under `selector` (`<selector>
+/// cancel`, `<selector> <word>`). Remove sign-in… and Delete route… are
+/// this one popover.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn confirm_popover(
+    selector: String,
+    word: &'static str,
+    question: String,
+    verb: &'static str,
+    notch: f32,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+    cancel: fn(&mut Footplate, &mut Context<Footplate>),
+    confirm: impl Fn(&mut Footplate, &mut Context<Footplate>) + 'static,
+) -> Div {
+    let cancel_selector = format!("{selector} cancel");
+    let act_selector = format!("{selector} {word}");
+    float_panel(selector, notch, palette)
+        .w(px(WHY_WIDE))
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .text_size(rems(TYPE_BODY))
+        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            cancel(this, cx);
+            cx.stop_propagation();
+        }))
+        .child(div().text_color(palette.text).child(question))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    small_button("Cancel".to_string(), palette)
+                        .id(SharedString::from(cancel_selector.clone()))
+                        .debug_selector(move || cancel_selector.clone())
+                        .min_h(px(28.))
+                        .py_0()
+                        .text_size(rems(TYPE_META))
+                        .on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))),
+                )
+                .child(
+                    small_button(verb.to_string(), palette)
+                        .id(SharedString::from(act_selector.clone()))
+                        .debug_selector(move || act_selector.clone())
+                        .min_h(px(28.))
+                        .py_0()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.warn)
+                        .on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))),
+                ),
         )
 }
 
@@ -3084,11 +3159,11 @@ impl Footplate {
 /// The Edit panel, in pixels: its width, and the width of its labels'
 /// column.
 const EDIT_WIDE: f32 = 380.;
-const EDIT_LABEL: f32 = 64.;
+pub(crate) const EDIT_LABEL: f32 = 64.;
 
 /// One line of the Edit panel: its label in the meta role, `faint`, in a
 /// column of its own, and the control or value beside it in the label role.
-fn edit_line(label: &'static str, control: impl IntoElement, palette: Palette) -> Div {
+pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette: Palette) -> Div {
     div()
         .flex()
         .items_center()
@@ -3108,6 +3183,122 @@ fn edit_line(label: &'static str, control: impl IntoElement, palette: Palette) -
                 .text_color(palette.text)
                 .child(control),
         )
+}
+
+/// What an Edit panel is made of besides its lines (a group's and a
+/// route's are the one panel): what its selectors stand under, its width,
+/// how far in from its right edge its notch points, the rows of its foot
+/// (each change by its label, as it was and as it is), the weight line
+/// where the save is weighty, what the last save that did not go says (in
+/// red where the yard refused it), whether Save takes a press, and what
+/// Save and Cancel (or esc, or a press outside) do.
+pub(crate) struct EditShell {
+    pub selector: String,
+    pub wide: f32,
+    pub notch: f32,
+    pub changes: Vec<(&'static str, String, String)>,
+    pub weight: Option<&'static str>,
+    pub said: Option<(String, bool)>,
+    pub can_save: bool,
+    pub save: fn(&mut Footplate, &mut Context<Footplate>),
+    pub cancel: fn(&mut Footplate, Option<&mut Window>, &mut Context<Footplate>),
+}
+
+/// The Edit panel, floating from the control that opened it (look.md's
+/// float): `lines` under one another, then its foot: each change as it was
+/// → as it is, what the last save that did not go says, the weight line,
+/// and Cancel and Save, the filled button, which stands disabled while the
+/// shell says it takes no press. A press outside it shuts it with nothing
+/// saved.
+pub(crate) fn edit_shell(
+    shell: EditShell,
+    lines: Div,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    let mono = select::mono(cx);
+    let changes = shell.changes.into_iter().map(|(label, was, is)| {
+        let selector = format!("agents edit change {label}");
+        div()
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_baseline()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(EDIT_LABEL))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(rems(TYPE_CODE))
+                    .text_color(palette.text)
+                    .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                    .child(format!("{was} \u{2192} {is}")),
+            )
+    });
+    let weight = shell.weight.map(|line| {
+        div()
+            .debug_selector(|| "agents edit weight".to_string())
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .child(line)
+    });
+    let said = shell.said.map(|(words, refused)| {
+        div()
+            .debug_selector(|| "agents edit said".to_string())
+            .text_size(rems(TYPE_META))
+            .text_color(match refused {
+                true => palette.warn,
+                false => palette.faint,
+            })
+            .child(words)
+    });
+    let (save_act, cancel_act) = (shell.save, shell.cancel);
+    let save = card_button(
+        "agents edit save".to_string(),
+        "Save".to_string(),
+        palette,
+        (shell.can_save).then(|| cx.listener(move |this, _, _, cx| save_act(this, cx))),
+    );
+    let cancel = small_button("Cancel".to_string(), palette)
+        .id("agents edit cancel")
+        .debug_selector(|| "agents edit cancel".to_string())
+        .on_click(cx.listener(move |this, _, window, cx| cancel_act(this, Some(window), cx)));
+    let foot = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(14.))
+        .py(px(10.))
+        .border_t_1()
+        .border_color(palette.line)
+        .children(changes)
+        .children(said)
+        .children(weight)
+        .child(
+            div()
+                .pt(px(2.))
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(cancel)
+                .child(save),
+        );
+    float_panel(shell.selector, shell.notch, palette)
+        .w(px(shell.wide))
+        .flex()
+        .flex_col()
+        .text_color(palette.faint)
+        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            cancel_act(this, None, cx);
+        }))
+        .child(lines.flex().flex_col().gap(px(10.)).px(px(14.)).py(px(12.)))
+        .child(foot)
 }
 
 /// One button of the At once stepper: square, in the strong edge on the
@@ -3260,102 +3451,28 @@ impl Footplate {
                 true => NO_PROMPT.to_string(),
                 false => draft.prompt.clone(),
             });
-        // The foot: what the save would change, as it was and as it is.
-        let rows = edit_rows(&draft.read, &now);
-        let changes = rows.into_iter().map(|(label, was, is)| {
-            let selector = format!("agents edit change {label}");
-            div()
-                .debug_selector(move || selector.clone())
-                .flex()
-                .items_baseline()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(EDIT_LABEL))
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(rems(TYPE_CODE))
-                        .text_color(palette.text)
-                        .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                        .child(format!("{was} \u{2192} {is}")),
-                )
-        });
-        let weight = edit.as_ref().is_some_and(|edit| edit.weighed).then(|| {
-            div()
-                .debug_selector(|| "agents edit weight".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(WEIGHT_LINE)
-        });
-        let said = draft.said.clone().map(|(words, refused)| {
-            div()
-                .debug_selector(|| "agents edit said".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(match refused {
-                    true => palette.warn,
-                    false => palette.faint,
-                })
-                .child(words)
-        });
-        let can_save = edit.is_some() && !draft.sending;
-        let save = card_button(
-            "agents edit save".to_string(),
-            "Save".to_string(),
+        let lines = div()
+            .child(edit_line("Model", model, palette))
+            .child(edit_line("Effort", effort, palette))
+            .child(edit_line("At once", limit, palette))
+            .child(edit_line("Login", login, palette))
+            .child(edit_line("Prompt", prompt, palette));
+        edit_shell(
+            EditShell {
+                selector: format!("agents group {name} edit"),
+                wide: EDIT_WIDE,
+                notch: DOTS / 2.,
+                changes: edit_rows(&draft.read, &now),
+                weight: (edit.as_ref().is_some_and(|edit| edit.weighed)).then_some(WEIGHT_LINE),
+                said: draft.said.clone(),
+                can_save: edit.is_some() && !draft.sending,
+                save: |this, cx| this.save_group_edit(cx),
+                cancel: |this, window, cx| this.shut_group_edit(window, cx),
+            },
+            lines,
             palette,
-            can_save.then(|| cx.listener(|this, _, _, cx| this.save_group_edit(cx))),
-        );
-        let cancel = small_button("Cancel".to_string(), palette)
-            .id("agents edit cancel")
-            .debug_selector(|| "agents edit cancel".to_string())
-            .on_click(cx.listener(|this, _, window, cx| this.shut_group_edit(Some(window), cx)));
-        let foot = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .px(px(14.))
-            .py(px(10.))
-            .border_t_1()
-            .border_color(palette.line)
-            .children(changes)
-            .children(said)
-            .children(weight)
-            .child(
-                div()
-                    .pt(px(2.))
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(cancel)
-                    .child(save),
-            );
-        float_panel(format!("agents group {name} edit"), DOTS / 2., palette)
-            .w(px(EDIT_WIDE))
-            .flex()
-            .flex_col()
-            .text_color(palette.faint)
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.shut_group_edit(None, cx);
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .child(edit_line("Model", model, palette))
-                    .child(edit_line("Effort", effort, palette))
-                    .child(edit_line("At once", limit, palette))
-                    .child(edit_line("Login", login, palette))
-                    .child(edit_line("Prompt", prompt, palette)),
-            )
-            .child(foot)
+            cx,
+        )
     }
 }
 
@@ -3514,6 +3631,8 @@ pub(crate) struct MenuItem {
     pub label: String,
     pub key: String,
     pub separated: bool,
+    /// Drawn in red: it cannot be undone without asking first.
+    pub red: bool,
 }
 
 /// A ⋯ menu floating under its control (look.md's floating menu): each item
@@ -3559,7 +3678,10 @@ pub(crate) fn menu_list(
                 .py(px(6.))
                 .rounded(px(RADIUS_CONTROL))
                 .text_size(rems(TYPE_LABEL))
-                .text_color(palette.text)
+                .text_color(match item.red {
+                    true => palette.warn,
+                    false => palette.text,
+                })
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .group("item")
@@ -3590,6 +3712,7 @@ fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footpla
             label: label.to_string(),
             key,
             separated: false,
+            red: false,
         })
         .collect();
     let group = name.to_string();
@@ -3836,8 +3959,9 @@ fn answer_pill(answer: &PlainTask, palette: Palette) -> Div {
         )
 }
 
-/// A route's open ⋯ menu: Show its group and Copy command, each with its
-/// key, through the one menu every page's ⋯ opens.
+/// A route's open ⋯ menu: Show its group, Copy command, Edit links… and,
+/// over a separator, Delete route… in red, each with its key, through the
+/// one menu every page's ⋯ opens.
 fn route_menu(
     id: &str,
     group: &str,
@@ -3848,14 +3972,15 @@ fn route_menu(
 ) -> Div {
     let items = route_menu_items()
         .into_iter()
-        .map(|(word, label, key)| MenuItem {
+        .map(|(word, label, key, separated)| MenuItem {
             word,
             label: label.to_string(),
             key,
-            separated: false,
+            separated,
+            red: word == "delete",
         })
         .collect();
-    let (group, stage) = (group.to_string(), stage.to_string());
+    let (group, stage, route) = (group.to_string(), stage.to_string(), id.to_string());
     menu_list(
         format!("agents route {id} menu"),
         items,
@@ -3864,6 +3989,8 @@ fn route_menu(
         cx,
         move |this, word, cx| match word {
             "group" => this.show_group(&group, cx),
+            "edit" => this.edit_route(&route, cx),
+            "delete" => this.confirm_delete_route(&route, cx),
             _ => this.copy_route_command(&stage, cx),
         },
     )
@@ -3960,21 +4087,33 @@ impl Footplate {
                 el.tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into())
             });
         let group = route_group(route, &self.agent_group_names()).to_string();
-        let dots = dots_button(format!("{selector} menu"), open, palette).on_click(cx.listener({
-            let id = id.clone();
-            move |this, _, _, cx| this.toggle_route_menu(&id, cx)
-        }));
+        // The ⋯ stands filled while its menu, its band's panel or its
+        // popover does, so that the band acted on is told by more than the
+        // notch.
+        let float = self.route_band_float(&id, palette, cx);
+        let dots = dots_button(format!("{selector} menu"), open || float.is_some(), palette)
+            .on_click(cx.listener({
+                let id = id.clone();
+                move |this, _, _, cx| this.toggle_route_menu(&id, cx)
+            }));
         let end = div()
             .flex_none()
             .w(px(ROUTE_END))
             .flex()
             .justify_end()
-            .child(div().relative().flex_none().child(dots).when(open, |el| {
-                el.child(hang(
-                    DOTS,
-                    route_menu(&id, &group, stage, DOTS / 2., palette, cx),
-                ))
-            }));
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(dots)
+                    .when(open, |el| {
+                        el.child(hang(
+                            DOTS,
+                            route_menu(&id, &group, stage, DOTS / 2., palette, cx),
+                        ))
+                    })
+                    .when_some(float, |el, float| el.child(hang(DOTS, float))),
+            );
         band_shell(selector.clone(), Tone::Plain, palette)
             .when(open, |el| el.bg(palette.hover).border_color(palette.strong))
             .when(focused, |el| el.border_color(palette.accent))
@@ -4042,6 +4181,8 @@ impl Footplate {
             .max()
             .unwrap_or(0);
         let takes = takes_column(longest, mono_share(mono.as_ref(), cx));
+        let ids: Vec<String> = rows.iter().map(|route| route.id.clone()).collect();
+        body = body.children(self.route_failed_line(&ids, palette));
         let bands: Vec<Div> = rows
             .iter()
             .enumerate()
@@ -4935,8 +5076,13 @@ mod tests {
             "yardr route list --stage 'it'\\''s new'"
         );
         assert_eq!(
-            route_menu_items().map(|(word, label, _)| (word, label)),
-            [("group", "Show its group"), ("copy", "Copy command")]
+            route_menu_items().map(|(word, label, _, separated)| (word, label, separated)),
+            [
+                ("group", "Show its group", false),
+                ("copy", "Copy command", false),
+                ("edit", "Edit links\u{2026}", false),
+                ("delete", "Delete route\u{2026}", true)
+            ]
         );
         assert_eq!(route_menu_items()[0].2, "G");
         // The Takes column holds the frame's 150 at the least, the stage's
