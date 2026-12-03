@@ -1640,10 +1640,13 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
 
 /// What the yard answers to `PutGroupSettings` where a test scripted no
 /// answer to it: the `Groups` answer it did script is the yard's groups, and
-/// a limit written changes it, so that the next read shows the group as it
-/// now stands. The yard's check is the one the window must meet: the limit
-/// as it was read (`expect`), unless the group already holds the one given;
-/// a limit given clears the one `provider off` remembered. None where no
+/// a save changes it, so that the next read shows the group as it now
+/// stands. The yard's checks are the ones the window must meet: a change of
+/// more than an effort alone or a limit alone is refused without `weighed`;
+/// each key set or unset, and the limit, is held to the value read
+/// (`expect`, where a key left out was not set), unless the group already
+/// holds the one given; a limit given clears the one `provider off`
+/// remembered. Nothing is written where any check fails. None where no
 /// scripted `Groups` has the group, or the call is another: a yard from
 /// before the call, which says there is no such method.
 fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
@@ -1657,20 +1660,74 @@ fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
         .as_array_mut()?
         .iter_mut()
         .find(|group| group["name"] == name)?;
-    let was = group.clone();
-    if let Some(limit) = args["limit"].as_i64() {
+    let refuse = |message: String| {
+        Some(Reply {
+            status: 200,
+            body: serde_json::json!({"error": {"code": "error", "message": message}}).to_string(),
+            chunk: None,
+        })
+    };
+    // Each config key the call changes, with the value it gives (none for
+    // a key unset).
+    let mut keys: Vec<(String, Option<Value>)> = Vec::new();
+    if let Some(set) = args["set"].as_object() {
+        keys.extend(
+            set.iter()
+                .map(|(key, value)| (key.clone(), Some(value.clone()))),
+        );
+    }
+    if let Some(unset) = args["unset"].as_array() {
+        keys.extend(
+            unset
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|key| (key.to_string(), None)),
+        );
+    }
+    let limit = args["limit"].as_i64();
+    let changed: Vec<&str> = (keys.iter().map(|(key, _)| key.as_str()))
+        .chain(limit.map(|_| "limit"))
+        .collect();
+    let weighty = !matches!(changed.as_slice(), ["effort"] | ["limit"] | []);
+    if weighty && args["weighed"] != serde_json::json!(true) {
+        return refuse(NOT_WEIGHED.to_string());
+    }
+    for (key, given) in &keys {
+        let now = group["config"].get(key.as_str()).cloned();
+        let read = args["expect"].get(key.as_str()).cloned();
+        if now != *given && now != read {
+            let words = |value: &Option<Value>| match value {
+                Some(value) => value.to_string(),
+                None => "none".to_string(),
+            };
+            return refuse(format!(
+                "group {name} has {key} {}, not {}: it changed since it was read. Nothing was written.",
+                words(&now),
+                words(&read)
+            ));
+        }
+    }
+    if let Some(limit) = limit {
         let read = &args["expect"]["limit"];
         let now = group["limit"].as_i64().unwrap_or(0);
         if now != limit && read.as_i64() != Some(now) {
-            return Some(Reply {
-                status: 200,
-                body: serde_json::json!({"error": {"code": "error", "message": format!(
-                    "group {name} has limit {now}, not {read}: it changed since it was read. Nothing was written."
-                )}})
-                .to_string(),
-                chunk: None,
-            });
+            return refuse(format!(
+                "group {name} has limit {now}, not {read}: it changed since it was read. Nothing was written."
+            ));
         }
+    }
+    let was = group.clone();
+    for (key, given) in keys {
+        if !group["config"].is_object() {
+            group["config"] = serde_json::json!({});
+        }
+        let config = group["config"].as_object_mut()?;
+        match given {
+            Some(value) => config.insert(key, value),
+            None => config.remove(&key),
+        };
+    }
+    if let Some(limit) = limit {
         group["limit"] = serde_json::json!(limit);
         if let Some(group) = group.as_object_mut() {
             group.remove("paused_limit");

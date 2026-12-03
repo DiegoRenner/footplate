@@ -601,6 +601,9 @@ command `⌘C`), `agents-groups-failed` (that page with kimi-builders' resume
 refused: its lamp and edge red and the popover at its switch, `kimi-builders
 went back to paused`, the yard's `Kimi is not signed in on this machine.` and
 `Sign in to Kimi…`; shoot both at `SHOT_SIZE=1200x800` beside the frame),
+`agents-groups-edit` (that page with builders' Edit panel open under its band,
+its model changed from `claude-sonnet-5-5` to `claude-opus-5-5`, the foot
+showing the change as before → after with the weight line, Cancel and Save),
 `agents-routing` (the same view on its "Routing" entry: the stages of the
 yard's default routes under the entry in the list column, `new`, `review`,
 `draft` and `review-security`, each with its count, and the page of `new`,

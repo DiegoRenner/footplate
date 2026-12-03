@@ -627,6 +627,10 @@ impl Footplate {
         // answer can arrive after another yard is shown, where its group
         // name might be the same.
         self.agents_pulled = None;
+        // So do a group's Edit and the undo of its last save.
+        self.agents_editing = None;
+        self.agents_saved = None;
+        self.agents_undo_failed = None;
         // The Providers switch is scoped to that yard too; its late answer
         // is ignored with the old session, so do not carry its pulled state.
         self.providers_pulled = None;

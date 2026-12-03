@@ -20,9 +20,11 @@ pub(crate) const SETUP_SECRET_CONTEXT: &str = "FootplateSetupSecret";
 /// Where the Agents view stands: no field takes text there, so space, `.`,
 /// `r` and Copy are the Agent groups and Providers pages' (space pulls the
 /// band walked to, `.` opens its menu, `r` shows its routes, Copy copies a
-/// group's command), and `g`, ⌘R and ⌘⌫ a Providers band's (its groups, its
-/// limits asked again, its sign-in's Remove…), with the keys every sheet
-/// has besides.
+/// group's command), Enter and ⌘Z an agent group's (its Edit, or the Save
+/// of the one open, and the undo of the last save), and `g`, ⌘R and ⌘⌫ a
+/// Providers band's (its groups, its limits asked again, its sign-in's
+/// Remove…), with the keys every sheet has besides. The Edit panel's Effort
+/// is the one field: with the focus in it the keys are the window's usual.
 pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
 /// Where the switcher's list is open: the arrows move in it, Enter opens
@@ -106,6 +108,14 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ),
             ("↑↓".into(), "the route before, after, on Routing".into()),
             ("space".into(), "pulls the band's switch".into()),
+            (
+                "enter".into(),
+                "edits an agent group, or saves its edit".into(),
+            ),
+            (
+                format!("{SECONDARY}+z"),
+                "puts back what the last edit saved".into(),
+            ),
             (".".into(), "opens the band's menu".into()),
             ("r".into(), "the band's routes".into()),
             ("g".into(), "a provider's groups, a route's group".into()),

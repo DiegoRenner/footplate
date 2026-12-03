@@ -2075,6 +2075,8 @@ impl Footplate {
     /// refused step's popover, a confirm, an open menu.
     pub(crate) fn next_provider_act(&mut self) {
         self.agents_failed = None;
+        self.agents_undo_failed = None;
+        self.agents_editing = None;
         self.providers_failed = None;
         self.providers_confirm = None;
         self.providers_menu = None;

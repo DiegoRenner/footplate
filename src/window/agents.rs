@@ -30,6 +30,7 @@ use gpui::{
 };
 
 use super::Footplate;
+use super::ask::card_button;
 use super::build::paint_notch;
 use super::chrome::row_shell;
 use super::metrics::{
@@ -41,8 +42,10 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, providers_available, quiet, when,
 };
 use super::rail::RailTip;
-use super::ui::{shorten, small_button};
-use crate::api::{FlowDepot, Group, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT};
+use super::ui::{field, select_field, select_list, select_option, shorten, small_button};
+use crate::api::{
+    FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
+};
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
@@ -422,17 +425,244 @@ pub(crate) fn walk<'a>(names: &[&'a str], at: Option<&str>, by: isize) -> Option
         .and_then(|next| names.get(next).copied())
 }
 
-/// The menu's two items, each with its key (look.md: a key written ⌘ on
-/// macOS reads Ctrl elsewhere).
-pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 2] {
+/// The menu's items, each with its key (look.md: a key written ⌘ on macOS
+/// reads Ctrl elsewhere): Edit… first, which Enter opens on the band walked
+/// to.
+pub(crate) fn menu_items() -> [(&'static str, &'static str, String); 3] {
     let copy = match cfg!(target_os = "macos") {
         true => "\u{2318}C".to_string(),
         false => "Ctrl+C".to_string(),
     };
     [
+        ("edit", "Edit\u{2026}", EDIT_KEY.to_string()),
         ("routes", "Show its routes", "R".to_string()),
         ("copy", "Copy command", copy),
     ]
+}
+
+/// The key that opens a band's Edit, as its menu and the key hint bar
+/// write it.
+pub(crate) const EDIT_KEY: &str = "\u{23ce}";
+
+/// The key that undoes the last save of a group's settings, as the key hint
+/// bar writes it: ⌘Z on macOS, Ctrl+Z elsewhere.
+pub(crate) fn undo_key() -> &'static str {
+    match cfg!(target_os = "macos") {
+        true => "\u{2318}Z",
+        false => "Ctrl+Z",
+    }
+}
+
+/// What the Edit panel's foot says over Save where the change is weighty:
+/// more than an effort alone or a limit alone changes what each session of
+/// the group runs, which the save is sent `weighed` for.
+pub(crate) const WEIGHT_LINE: &str = "code: changes what each session the group starts runs";
+
+/// What a group's model, or its effort, is called where it names none: its
+/// harness's own applies.
+const HARNESS_DEFAULT: &str = "harness default";
+
+/// What a group's login is called where it names no user: the yard's own,
+/// the operator's.
+const YARD_LOGIN: &str = "the yard's own";
+
+/// The settings of a group the Edit panel changes, as read or as edited:
+/// each config key empty where the group names none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Settings {
+    pub model: String,
+    pub effort: String,
+    pub login_for: String,
+    pub limit: i64,
+}
+
+impl Settings {
+    pub fn of(group: &Group) -> Settings {
+        Settings {
+            model: group.config.model.clone(),
+            effort: group.config.effort.clone(),
+            login_for: group.config.login_for.clone(),
+            limit: group.limit,
+        }
+    }
+
+    /// The config keys, by the name the yard writes them under.
+    fn keys(&self) -> [(&'static str, &str); 3] {
+        [
+            ("model", self.model.as_str()),
+            ("effort", self.effort.as_str()),
+            ("login_for", self.login_for.as_str()),
+        ]
+    }
+}
+
+/// What one save of a group's settings sends (`PutGroupSettings`): the keys
+/// it writes and those it removes, the limit where it changes, the group as
+/// it was read for each of those (`expect`: a key not set is left out), and
+/// whether it is weighty.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GroupEdit {
+    pub set: Vec<(&'static str, String)>,
+    pub unset: Vec<&'static str>,
+    pub limit: Option<i64>,
+    pub expect: serde_json::Value,
+    pub weighed: bool,
+}
+
+/// The save that takes a group from `read` to `now`, with the changed keys
+/// alone; none where nothing changed. It is weighty where more than an
+/// effort alone or a limit alone changes, as the yard weighs it. A value
+/// typed with space round it is saved without.
+pub(crate) fn group_edit(read: &Settings, now: &Settings) -> Option<GroupEdit> {
+    let mut edit = GroupEdit {
+        set: Vec::new(),
+        unset: Vec::new(),
+        limit: None,
+        expect: serde_json::json!({}),
+        weighed: false,
+    };
+    let mut changed: Vec<&str> = Vec::new();
+    for ((key, was), (_, is)) in read.keys().into_iter().zip(now.keys()) {
+        let is = is.trim();
+        if was == is {
+            continue;
+        }
+        changed.push(key);
+        match is.is_empty() {
+            true => edit.unset.push(key),
+            false => edit.set.push((key, is.to_string())),
+        }
+        if !was.is_empty() {
+            edit.expect[key] = serde_json::json!(was);
+        }
+    }
+    if read.limit != now.limit {
+        changed.push("limit");
+        edit.limit = Some(now.limit);
+        edit.expect["limit"] = serde_json::json!(read.limit);
+    }
+    edit.weighed = !matches!(changed.as_slice(), ["effort"] | ["limit"]);
+    (!changed.is_empty()).then_some(edit)
+}
+
+/// The save that puts back what a save changed, from the yard's answer to
+/// it: the `was` values over the `is` ones, the keys that moved alone, so
+/// that an undo of an effort alone weighs nothing either.
+pub(crate) fn undo_edit(change: &GroupChange) -> Option<GroupEdit> {
+    group_edit(&Settings::of(&change.is), &Settings::of(&change.was))
+}
+
+/// A setting as the panel's foot says it: a config key's value, or what
+/// applies where it names none.
+fn setting_words(key: &str, value: &str) -> String {
+    match (key, value.trim()) {
+        ("login_for", "") => YARD_LOGIN.to_string(),
+        (_, "") => HARNESS_DEFAULT.to_string(),
+        (_, value) => value.to_string(),
+    }
+}
+
+/// What the Edit panel's foot lists: each setting that changed, by its
+/// label, as it was read and as it is now.
+pub(crate) fn edit_rows(read: &Settings, now: &Settings) -> Vec<(&'static str, String, String)> {
+    let mut rows: Vec<(&'static str, String, String)> = read
+        .keys()
+        .into_iter()
+        .zip(now.keys())
+        .filter(|((_, was), (_, is))| *was != is.trim())
+        .map(|((key, was), (_, is))| {
+            let label = match key {
+                "model" => "Model",
+                "effort" => "Effort",
+                _ => "Login",
+            };
+            (label, setting_words(key, was), setting_words(key, is))
+        })
+        .collect();
+    if read.limit != now.limit {
+        rows.push(("At once", read.limit.to_string(), now.limit.to_string()));
+    }
+    rows
+}
+
+/// What the Model picker offers: the harness's default, then the models its
+/// agent lists, with the group's own first where the list lacks it.
+pub(crate) fn model_choices(current: &str, listed: &[String]) -> Vec<String> {
+    let mut choices = vec![String::new()];
+    if !current.is_empty() && !listed.iter().any(|model| model == current) {
+        choices.push(current.to_string());
+    }
+    choices.extend(listed.iter().cloned());
+    choices
+}
+
+/// What the Login picker offers: the yard's own, then each user of the yard,
+/// with the group's own first where the yard's list lacks it.
+pub(crate) fn login_choices(current: &str, users: &[String]) -> Vec<String> {
+    model_choices(current, users)
+}
+
+/// Where a save of a group's settings did not go, as the Edit panel's foot
+/// says it, and whether it is a refusal (in red): the yard's words where it
+/// said no or the call was never sent; where the call got no answer, that it
+/// may or may not have saved.
+pub(crate) fn save_failed_words(err: &crate::api::Error) -> (String, bool) {
+    match err {
+        crate::api::Error::Refused { .. } | crate::api::Error::Slow { sent: false, .. } => {
+            (err.to_string(), true)
+        }
+        _ => (
+            format!("{err}: it may or may not have saved; the group is read again"),
+            false,
+        ),
+    }
+}
+
+/// One save of a group's settings by the yard's client.
+fn send_edit(
+    client: &crate::api::Client,
+    group: &str,
+    edit: GroupEdit,
+    me: &str,
+) -> Result<GroupChange, crate::api::Error> {
+    let set: Vec<(&str, &str)> = (edit.set.iter())
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    client.put_group_settings(
+        group,
+        &set,
+        &edit.unset,
+        edit.limit,
+        edit.expect,
+        me,
+        edit.weighed,
+    )
+}
+
+/// Which of the Edit panel's pickers stands open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pick {
+    Model,
+    Login,
+}
+
+/// A group's Edit panel while it stands: the group, its settings as read
+/// when it opened (what the save is held to) and as edited so far (the
+/// effort is the window's field, `Footplate::agents_effort`), which picker
+/// is open, whether the save is with the yard, and what the foot says of
+/// the last save that did not go, in red where the yard refused it.
+#[derive(Debug, Clone)]
+pub(crate) struct GroupDraft {
+    /// Distinguishes this open from a later edit of the same group, whose
+    /// draft a pending save must not close or mark as refused.
+    pub generation: u64,
+    pub group: String,
+    pub read: Settings,
+    pub now: Settings,
+    pub prompt: String,
+    pub picking: Option<Pick>,
+    pub sending: bool,
+    pub said: Option<(String, bool)>,
 }
 
 /// A group's harness as its band says it: the label of the kind a herdr
@@ -1470,6 +1700,10 @@ impl Footplate {
     /// on an entry with bands the walk stands on its first band, or its last
     /// coming back.
     pub(crate) fn step_agents(&mut self, by: isize, cx: &mut Context<Self>) {
+        // Tab stays in an open Edit panel: the walk would shut it.
+        if self.agents_editing.is_some() {
+            return;
+        }
         self.next_act();
         let names = self.walked_names(self.agents_entry);
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -1690,6 +1924,277 @@ impl Footplate {
             self.agents_failed = Some((name.to_string(), err.to_string()));
         }
         cx.notify();
+    }
+
+    /// The Agent groups page's key hint bar, each key with its word: while
+    /// an Edit panel stands its keys alone (esc cancels, and Enter saves
+    /// once something changed); else the walk, the pull and the Edit, with
+    /// the undo of the last save, naming its group, while it can be taken
+    /// back.
+    pub(crate) fn group_bar_keys(&self, cx: &App) -> Vec<(&'static str, String)> {
+        if let Some(draft) = self.agents_editing.as_ref() {
+            let changed =
+                (self.draft_now(cx)).is_some_and(|now| group_edit(&draft.read, &now).is_some());
+            let mut keys = vec![("esc", "cancel".to_string())];
+            if changed {
+                keys.push((EDIT_KEY, "save".to_string()));
+            }
+            return keys;
+        }
+        let mut keys = vec![
+            ("tab", "switch".to_string()),
+            ("space", "pull".to_string()),
+            (EDIT_KEY, "edit".to_string()),
+        ];
+        if let Some(saved) = self.agents_saved.as_ref() {
+            keys.push((undo_key(), format!("undo {}", saved.is.name)));
+        }
+        keys
+    }
+
+    /// Enter on Agent groups: the Edit panel's Save where one stands open,
+    /// else the Edit of the band walked to (or whose menu stands open).
+    pub(crate) fn edit_walked(&mut self, cx: &mut Context<Self>) {
+        if !self.agent_groups_shown() {
+            return;
+        }
+        if self.agents_editing.is_some() {
+            return self.save_group_edit(cx);
+        }
+        if let Some(name) = self.acted_band() {
+            self.edit_group(&name, cx);
+        }
+    }
+
+    /// Edit… on a group: its panel floats under its band with the group's
+    /// settings as read, which the save is held to. Nothing where the window
+    /// is not the operator's or the group is not read.
+    pub(crate) fn edit_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.next_act();
+        let Some(model) = self.model.as_ref().filter(|model| model.is_operator()) else {
+            return;
+        };
+        let Some(group) = (model.groups().unwrap_or_default())
+            .iter()
+            .find(|group| group.name == name && agent_group(group))
+        else {
+            return;
+        };
+        self.agents_edit_generation = self.agents_edit_generation.wrapping_add(1);
+        let read = Settings::of(group);
+        self.agents_editing = Some(GroupDraft {
+            generation: self.agents_edit_generation,
+            group: name.to_string(),
+            now: read.clone(),
+            read,
+            prompt: group.config.prompt.clone(),
+            picking: None,
+            sending: false,
+            said: None,
+        });
+        let effort = group.config.effort.clone();
+        self.agents_effort
+            .update(cx, |field, cx| field.set_text(&effort, cx));
+        cx.notify();
+    }
+
+    /// The Edit panel's settings as they stand: the draft's, with the
+    /// effort typed in its field.
+    fn draft_now(&self, cx: &App) -> Option<Settings> {
+        let draft = self.agents_editing.as_ref()?;
+        Some(Settings {
+            effort: self.agents_effort.read(cx).text().to_string(),
+            ..draft.now.clone()
+        })
+    }
+
+    /// The Edit panel shuts with nothing saved: Cancel, esc, a press
+    /// outside it. The field that held the focus is not drawn any more, so
+    /// the window takes the keys again.
+    pub(crate) fn shut_group_edit(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if self.agents_editing.take().is_none() {
+            return;
+        }
+        let focus = self.focus.clone();
+        match window {
+            Some(window) => window.focus(&focus),
+            None => {
+                let handle = self.handle;
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// A picker of the Edit panel opens, or shuts again; one at a time.
+    fn toggle_pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        if let Some(draft) = self.agents_editing.as_mut() {
+            draft.picking = match draft.picking == Some(pick) {
+                true => None,
+                false => Some(pick),
+            };
+            cx.notify();
+        }
+    }
+
+    /// A choice of a picker of the Edit panel: the model or the login, empty
+    /// for the harness's own or the yard's. The picker shuts.
+    fn pick_setting(&mut self, pick: Pick, value: String, cx: &mut Context<Self>) {
+        if let Some(draft) = self.agents_editing.as_mut() {
+            match pick {
+                Pick::Model => draft.now.model = value,
+                Pick::Login => draft.now.login_for = value,
+            }
+            draft.picking = None;
+            cx.notify();
+        }
+    }
+
+    /// The At once stepper: one more or one fewer, and never under 1.
+    fn step_limit(&mut self, by: i64, cx: &mut Context<Self>) {
+        if let Some(draft) = self.agents_editing.as_mut() {
+            let next = draft.now.limit + by;
+            if next >= 1 {
+                draft.now.limit = next;
+            }
+            cx.notify();
+        }
+    }
+
+    /// Save on the Edit panel: the changed settings alone, at once, with no
+    /// card, no review and no unlock, held to the group as the panel read
+    /// it, and `weighed` where the change is weighty, as the foot's line
+    /// says. Nothing while nothing changed or a save is with the yard.
+    pub(crate) fn save_group_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(now) = self.draft_now(cx) else {
+            return;
+        };
+        let Some(draft) = self.agents_editing.as_mut() else {
+            return;
+        };
+        if draft.sending {
+            return;
+        }
+        let Some(edit) = group_edit(&draft.read, &now) else {
+            return;
+        };
+        draft.sending = true;
+        draft.said = None;
+        let group = draft.group.clone();
+        let generation = draft.generation;
+        let session = self.session;
+        self.ask_in(
+            session,
+            cx,
+            {
+                let group = group.clone();
+                move |client, me| send_edit(client, &group, edit, me)
+            },
+            move |this, answered, cx| {
+                if this.session != session {
+                    return;
+                }
+                this.change_in(session, cx, |m| m.group_settings_read(&answered));
+                let mine = (this.agents_editing.as_ref())
+                    .is_some_and(|draft| draft.generation == generation);
+                match answered {
+                    Ok(change) => {
+                        // The yard accepts a retry when it already holds
+                        // the requested values. That answer has no change
+                        // to undo, so replace the previous undo with none.
+                        this.agents_saved = undo_edit(&change).map(|_| change);
+                        if mine {
+                            this.shut_group_edit(None, cx);
+                        }
+                    }
+                    Err(err) => {
+                        let (words, refused) = save_failed_words(&err);
+                        if mine && let Some(draft) = this.agents_editing.as_mut() {
+                            draft.sending = false;
+                            draft.said = Some((words, refused));
+                        }
+                        if !refused {
+                            this.change_in(session, cx, Model::reread_groups);
+                        }
+                    }
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    /// ⌘Z (Ctrl+Z) on the Agents view: the last save of the Edit panel
+    /// written back, once: the values it changed as they were, held to the
+    /// group as the save left it. A refusal, or a call with no answer, is
+    /// said at the band.
+    pub(crate) fn undo_group_save(&mut self, cx: &mut Context<Self>) {
+        self.drop_stale_undo();
+        let Some(change) = self.agents_saved.take() else {
+            return;
+        };
+        self.next_act();
+        let Some(edit) = undo_edit(&change) else {
+            cx.notify();
+            return;
+        };
+        let group = change.is.name.clone();
+        let session = self.session;
+        self.ask_in(
+            session,
+            cx,
+            {
+                let group = group.clone();
+                move |client, me| send_edit(client, &group, edit, me)
+            },
+            move |this, answered, cx| {
+                if this.session != session {
+                    return;
+                }
+                this.change_in(session, cx, |m| m.group_settings_read(&answered));
+                if let Err(err) = answered {
+                    let (words, refused) = save_failed_words(&err);
+                    this.agents_undo_failed = Some((group, words));
+                    if !refused {
+                        this.change_in(session, cx, Model::reread_groups);
+                    }
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    /// The undo of the last save stands only while the group reads as that
+    /// save left it: a read that says otherwise (another change since, the
+    /// group gone) drops it.
+    pub(crate) fn drop_stale_undo(&mut self) {
+        let Some(saved) = self.agents_saved.as_ref() else {
+            return;
+        };
+        let stands = (self.model.as_ref())
+            .and_then(|model| model.groups())
+            .and_then(|groups| groups.iter().find(|group| group.name == saved.is.name))
+            .is_some_and(|group| Settings::of(group) == Settings::of(&saved.is));
+        if !stands {
+            self.agents_saved = None;
+        }
+    }
+
+    /// The `agents-groups-edit` shot: builders' Edit panel open, its model
+    /// changed to the frame's other Claude model, as a press would leave it
+    /// (a shot has no pointer). Posed once, when the groups are first read.
+    #[cfg(debug_assertions)]
+    pub(crate) fn shot_group_edit(&mut self, cx: &mut Context<Self>) {
+        if std::env::var("FOOTPLATE_SHOT").as_deref() != Ok("agents-groups-edit")
+            || self.agents_editing.is_some()
+        {
+            return;
+        }
+        self.edit_group("builders", cx);
+        self.pick_setting(Pick::Model, "claude-opus-5-5".to_string(), cx);
     }
 
     /// Show its routes: Routing, at the stage of the first route whose links
@@ -2146,7 +2651,14 @@ impl Footplate {
         let foot = match self.agents_entry {
             AgentsEntry::Groups => (model.groups())
                 .is_some_and(|groups| groups.iter().any(agent_group))
-                .then(|| key_bar(&[("tab", "switch"), ("space", "pull")], narrow, palette, cx)),
+                .then(|| {
+                    let keys = self.group_bar_keys(cx);
+                    let keys: Vec<(&str, &str)> = keys
+                        .iter()
+                        .map(|(key, word)| (*key, word.as_str()))
+                        .collect();
+                    key_bar(&keys, narrow, palette, cx)
+                }),
             AgentsEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
                 key_bar(
                     &[
@@ -2415,6 +2927,7 @@ impl Footplate {
                 let failed = self
                     .agents_failed
                     .as_ref()
+                    .or(self.agents_undo_failed.as_ref())
                     .filter(|(name, _)| *name == group.name)
                     .map(|(_, words)| words.as_str());
                 let fix =
@@ -2500,16 +3013,28 @@ impl Footplate {
     ) -> AnyElement {
         let name = group.name.clone();
         let key = menu_key(&name);
+        // The ⋯ stands filled while its menu or its band's Edit panel does,
+        // so that the band edited is told by more than the notch.
+        let editing = (self.agents_editing.as_ref()).filter(|draft| draft.group == name);
         let open = self.providers_menu.as_deref() == Some(key.as_str());
-        let dots = dots_button(format!("agents group {name} menu"), open, palette).on_click(
-            cx.listener({
-                let name = name.clone();
-                move |this, _, _, cx| this.toggle_group_menu(&name, cx)
-            }),
-        );
-        let dots = div().relative().flex_none().child(dots).when(open, |el| {
-            el.child(hang(DOTS, group_menu(&name, DOTS / 2., palette, cx)))
-        });
+        let dots = dots_button(
+            format!("agents group {name} menu"),
+            open || editing.is_some(),
+            palette,
+        )
+        .on_click(cx.listener({
+            let name = name.clone();
+            move |this, _, _, cx| this.toggle_group_menu(&name, cx)
+        }));
+        let panel = editing.map(|draft| self.edit_panel(draft, group, palette, cx));
+        let dots = div()
+            .relative()
+            .flex_none()
+            .child(dots)
+            .when(open, |el| {
+                el.child(hang(DOTS, group_menu(&name, DOTS / 2., palette, cx)))
+            })
+            .when_some(panel, |el, panel| el.child(hang(DOTS, panel)));
         let switch = switch_control(
             format!("agents group {name} switch"),
             on,
@@ -2529,7 +3054,12 @@ impl Footplate {
                     SWITCH_HIGH,
                     why_panel(
                         format!("agents group {name}"),
-                        went_back(&name, on),
+                        match self.agents_undo_failed.as_ref() {
+                            Some((undone, _)) if *undone == name => {
+                                format!("{name} was not put back")
+                            }
+                            _ => went_back(&name, on),
+                        },
                         words,
                         fix,
                         SWITCH_WIDE / 2.,
@@ -2551,6 +3081,284 @@ impl Footplate {
     }
 }
 
+/// The Edit panel, in pixels: its width, and the width of its labels'
+/// column.
+const EDIT_WIDE: f32 = 380.;
+const EDIT_LABEL: f32 = 64.;
+
+/// One line of the Edit panel: its label in the meta role, `faint`, in a
+/// column of its own, and the control or value beside it in the label role.
+fn edit_line(label: &'static str, control: impl IntoElement, palette: Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex_none()
+                .w(px(EDIT_LABEL))
+                .text_size(rems(TYPE_META))
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(rems(TYPE_LABEL))
+                .text_color(palette.text)
+                .child(control),
+        )
+}
+
+/// One button of the At once stepper: square, in the strong edge on the
+/// raised ground; without a click it stands faint and takes none.
+fn step_button(
+    selector: &'static str,
+    glyph: &'static str,
+    enabled: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(selector)
+        .debug_selector(move || selector.to_string())
+        .flex_none()
+        .size(px(26.))
+        .rounded(px(RADIUS_CONTROL))
+        .border_1()
+        .border_color(palette.strong)
+        .bg(palette.raised)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(rems(TYPE_LABEL))
+        .map(|el| match enabled {
+            true => el
+                .text_color(palette.text)
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.hover)),
+            false => el.text_color(palette.disabled),
+        })
+        .child(glyph)
+}
+
+impl Footplate {
+    /// A group's Edit panel, floating under its band from its ⋯ (look.md's
+    /// float): its Model and Login each a Select, its Effort a field, how
+    /// many run at once a stepper, and its prompt's path, read only; at its
+    /// foot each setting changed as it was → as it is, the weight line where
+    /// the change is weighty, what the last save that did not go says, and
+    /// Cancel and Save, the filled button, which stands disabled while
+    /// nothing changed. A press outside it shuts it with nothing saved.
+    fn edit_panel(
+        &self,
+        draft: &GroupDraft,
+        group: &Group,
+        palette: Palette,
+        cx: &mut Context<Footplate>,
+    ) -> Div {
+        let mono = select::mono(cx);
+        let name = draft.group.clone();
+        let now = self.draft_now(cx).unwrap_or_else(|| draft.now.clone());
+        let edit = group_edit(&draft.read, &now);
+        let listed: Vec<String> = (self.model.as_ref())
+            .and_then(Model::providers)
+            .and_then(|providers| group_kind(group, providers))
+            .map(|kind| kind.models.clone())
+            .unwrap_or_default();
+        let users: Vec<String> = (self.model.as_ref())
+            .map(|model| model.user_names().to_vec())
+            .unwrap_or_default();
+        // A Select of the panel, and its list under it while it stands open.
+        let picker = |pick: Pick,
+                      field: &'static str,
+                      list: &'static str,
+                      chosen: &str,
+                      choices: Vec<String>,
+                      key: &'static str,
+                      cx: &mut Context<Footplate>| {
+            let mut column = div().flex().flex_col().gap_1().child(
+                select_field(field, setting_words(key, chosen), palette)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(pick, cx))),
+            );
+            if draft.picking == Some(pick) {
+                let mut rows = select_list(list, palette);
+                for choice in choices {
+                    let at = match choice.is_empty() {
+                        true => format!("{field} pick default"),
+                        false => format!("{field} pick {choice}"),
+                    };
+                    let shown = setting_words(key, &choice);
+                    let here = choice == chosen;
+                    rows = rows.child(
+                        select_option(at, here, palette)
+                            .text_size(rems(TYPE_LABEL))
+                            .child(div().min_w_0().truncate().child(shown))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.pick_setting(pick, choice.clone(), cx)
+                            })),
+                    );
+                }
+                column = column.child(rows);
+            }
+            column
+        };
+        let model = picker(
+            Pick::Model,
+            "agents edit model",
+            "agents edit model list",
+            &now.model,
+            model_choices(&draft.read.model, &listed),
+            "model",
+            cx,
+        );
+        let login = picker(
+            Pick::Login,
+            "agents edit login",
+            "agents edit login list",
+            &now.login_for,
+            login_choices(&draft.read.login_for, &users),
+            "login_for",
+            cx,
+        );
+        let effort = div()
+            .debug_selector(|| "agents edit effort".to_string())
+            .child(field(
+                self.agents_effort.focus_handle(cx),
+                self.agents_effort.clone(),
+                palette,
+            ));
+        let limit = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                step_button("agents edit limit less", "\u{2212}", now.limit > 1, palette)
+                    .on_click(cx.listener(|this, _, _, cx| this.step_limit(-1, cx))),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "agents edit limit".to_string())
+                    .min_w(px(20.))
+                    .flex()
+                    .justify_center()
+                    .text_size(rems(TYPE_CODE))
+                    .text_color(palette.text)
+                    .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                    .child(now.limit.to_string()),
+            )
+            .child(
+                step_button("agents edit limit more", "+", true, palette)
+                    .on_click(cx.listener(|this, _, _, cx| this.step_limit(1, cx))),
+            );
+        let prompt = div()
+            .debug_selector(|| "agents edit prompt".to_string())
+            .text_size(rems(TYPE_CODE))
+            .text_color(palette.faint)
+            .truncate()
+            .when_some(mono.clone(), |el, mono| el.font_family(mono))
+            .child(match draft.prompt.is_empty() {
+                true => NO_PROMPT.to_string(),
+                false => draft.prompt.clone(),
+            });
+        // The foot: what the save would change, as it was and as it is.
+        let rows = edit_rows(&draft.read, &now);
+        let changes = rows.into_iter().map(|(label, was, is)| {
+            let selector = format!("agents edit change {label}");
+            div()
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_baseline()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(EDIT_LABEL))
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(rems(TYPE_CODE))
+                        .text_color(palette.text)
+                        .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                        .child(format!("{was} \u{2192} {is}")),
+                )
+        });
+        let weight = edit.as_ref().is_some_and(|edit| edit.weighed).then(|| {
+            div()
+                .debug_selector(|| "agents edit weight".to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(WEIGHT_LINE)
+        });
+        let said = draft.said.clone().map(|(words, refused)| {
+            div()
+                .debug_selector(|| "agents edit said".to_string())
+                .text_size(rems(TYPE_META))
+                .text_color(match refused {
+                    true => palette.warn,
+                    false => palette.faint,
+                })
+                .child(words)
+        });
+        let can_save = edit.is_some() && !draft.sending;
+        let save = card_button(
+            "agents edit save".to_string(),
+            "Save".to_string(),
+            palette,
+            can_save.then(|| cx.listener(|this, _, _, cx| this.save_group_edit(cx))),
+        );
+        let cancel = small_button("Cancel".to_string(), palette)
+            .id("agents edit cancel")
+            .debug_selector(|| "agents edit cancel".to_string())
+            .on_click(cx.listener(|this, _, window, cx| this.shut_group_edit(Some(window), cx)));
+        let foot = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(14.))
+            .py(px(10.))
+            .border_t_1()
+            .border_color(palette.line)
+            .children(changes)
+            .children(said)
+            .children(weight)
+            .child(
+                div()
+                    .pt(px(2.))
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(cancel)
+                    .child(save),
+            );
+        float_panel(format!("agents group {name} edit"), DOTS / 2., palette)
+            .w(px(EDIT_WIDE))
+            .flex()
+            .flex_col()
+            .text_color(palette.faint)
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.shut_group_edit(None, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .py(px(12.))
+                    .child(edit_line("Model", model, palette))
+                    .child(edit_line("Effort", effort, palette))
+                    .child(edit_line("At once", limit, palette))
+                    .child(edit_line("Login", login, palette))
+                    .child(edit_line("Prompt", prompt, palette)),
+            )
+            .child(foot)
+    }
+}
+
 /// What floats under a control `top` pixels high, at its right edge: a
 /// point at its bottom right that `panel` hangs from, held inside the
 /// window, over the page, so that nothing of the page moves for it.
@@ -2566,6 +3374,7 @@ pub(crate) fn hang(top: f32, panel: impl IntoElement) -> Div {
 /// A band's ⋯ (look.md's floating menu's control): square, quiet, filled
 /// while its menu stands open. The caller says what a press does.
 pub(crate) fn dots_button(selector: String, open: bool, palette: Palette) -> Stateful<Div> {
+    let marker = selector.clone();
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -2585,6 +3394,16 @@ pub(crate) fn dots_button(selector: String, open: bool, palette: Palette) -> Sta
                 .hover(|style| style.bg(palette.hover).text_color(palette.text)),
         })
         .child("\u{22ef}")
+        // Where it stands filled, a mark a test finds it by
+        // (`<selector> open`), of no size and out of the flow.
+        .when(open, |el| {
+            el.relative().child(
+                div()
+                    .absolute()
+                    .size_0()
+                    .debug_selector(move || format!("{marker} open")),
+            )
+        })
 }
 
 /// A band's switch (look.md: a switch for two states, which acts at once):
@@ -2760,7 +3579,7 @@ pub(crate) fn menu_list(
     list
 }
 
-/// A group's open ⋯ menu: Show its routes and Copy command, each with its
+/// A group's open ⋯ menu: Edit…, Show its routes and Copy command, each with its
 /// key at the right. A press outside it shuts it and does nothing more, as
 /// the Providers bands' menus do; esc shuts it too.
 fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footplate>) -> Div {
@@ -2781,6 +3600,7 @@ fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footpla
         palette,
         cx,
         move |this, word, cx| match word {
+            "edit" => this.edit_group(&group, cx),
             "routes" => this.show_group_routes(&group, cx),
             _ => this.copy_group_command(&group, cx),
         },
@@ -3260,7 +4080,7 @@ mod tests {
                 kind: kind.into(),
                 model: model.into(),
                 prompt: prompt.into(),
-                login_for: String::new(),
+                ..Default::default()
             },
             ..group(name, "herdr", limit)
         }
@@ -4129,5 +4949,120 @@ mod tests {
             "{width} {chars}"
         );
         assert_eq!(takes_column(80, 0.6).0, TAKES_MOST);
+    }
+
+    /// A save sends the changed settings alone, each held to the value read
+    /// (a key that was not set left out of `expect`), and is weighty where
+    /// more than an effort alone or a limit alone changes; its undo is the
+    /// same from the yard's answer the other way round.
+    #[test]
+    fn a_save_sends_what_changed_held_to_what_was_read_and_weighs_more_than_an_effort_or_a_limit() {
+        let read = Settings {
+            model: "opus".into(),
+            effort: String::new(),
+            login_for: "sam".into(),
+            limit: 2,
+        };
+        let with = |change: &dyn Fn(&mut Settings)| {
+            let mut now = read.clone();
+            change(&mut now);
+            group_edit(&read, &now)
+        };
+        // Nothing changed, or only space typed round a value.
+        assert_eq!(with(&|_| {}), None);
+        assert_eq!(with(&|now| now.model = " opus ".into()), None);
+        // A model: set, over the one read, weighed.
+        let edit = with(&|now| now.model = "sonnet".into()).unwrap();
+        assert_eq!(edit.set, vec![("model", "sonnet".to_string())]);
+        assert!(edit.unset.is_empty() && edit.limit.is_none());
+        assert_eq!(edit.expect, serde_json::json!({"model": "opus"}));
+        assert!(edit.weighed);
+        // An effort alone, that was not set: no expect for it, unweighed.
+        let edit = with(&|now| now.effort = "high".into()).unwrap();
+        assert_eq!(edit.set, vec![("effort", "high".to_string())]);
+        assert_eq!(edit.expect, serde_json::json!({}));
+        assert!(!edit.weighed);
+        // A limit alone: unweighed.
+        let edit = with(&|now| now.limit = 3).unwrap();
+        assert_eq!((edit.limit, edit.weighed), (Some(3), false));
+        assert_eq!(edit.expect, serde_json::json!({"limit": 2}));
+        // An effort and a limit together are more than either alone.
+        let edit = with(&|now| {
+            now.effort = "high".into();
+            now.limit = 3;
+        })
+        .unwrap();
+        assert!(edit.weighed);
+        // The login back to the yard's own: unset, over the user read.
+        let edit = with(&|now| now.login_for = String::new()).unwrap();
+        assert_eq!(edit.unset, vec!["login_for"]);
+        assert_eq!(edit.expect, serde_json::json!({"login_for": "sam"}));
+        assert!(edit.weighed);
+        // The undo of a model and a limit saved: the `was` values over the
+        // `is` ones, the key the save added unset.
+        let was = Group {
+            limit: 2,
+            ..herdr("builders", "claude", "", "roles/builder.md", 2)
+        };
+        let is = Group {
+            limit: 3,
+            ..herdr("builders", "claude", "sonnet", "roles/builder.md", 3)
+        };
+        let undo = undo_edit(&GroupChange { was, is }).unwrap();
+        assert_eq!(undo.unset, vec!["model"]);
+        assert_eq!(undo.limit, Some(2));
+        assert_eq!(
+            undo.expect,
+            serde_json::json!({"model": "sonnet", "limit": 3})
+        );
+        assert!(undo.weighed);
+    }
+
+    /// The panel's foot says each changed setting as it was and as it is,
+    /// in words for a key that names none; the pickers offer the default
+    /// first and keep the group's own value where the list lacks it.
+    #[test]
+    fn the_edit_panel_lists_what_changed_and_offers_the_default_and_the_listed() {
+        let read = Settings {
+            model: String::new(),
+            effort: "high".into(),
+            login_for: String::new(),
+            limit: 1,
+        };
+        let now = Settings {
+            model: "opus".into(),
+            effort: String::new(),
+            login_for: "sam".into(),
+            limit: 2,
+        };
+        assert_eq!(
+            edit_rows(&read, &now),
+            vec![
+                ("Model", "harness default".to_string(), "opus".to_string()),
+                ("Effort", "high".to_string(), "harness default".to_string()),
+                ("Login", "the yard's own".to_string(), "sam".to_string()),
+                ("At once", "1".to_string(), "2".to_string()),
+            ]
+        );
+        assert!(edit_rows(&read, &read).is_empty());
+        let listed = vec!["fable".to_string(), "opus".to_string()];
+        assert_eq!(model_choices("opus", &listed), vec!["", "fable", "opus"]);
+        assert_eq!(
+            model_choices("o3", &listed),
+            vec!["", "o3", "fable", "opus"]
+        );
+        assert_eq!(login_choices("", &["jo".to_string()]), vec!["", "jo"]);
+        // A refusal is the yard's words, in red; a call with no answer may
+        // or may not have saved.
+        let refused = crate::api::Error::Refused {
+            code: "error".into(),
+            message: "moved".into(),
+        };
+        assert_eq!(save_failed_words(&refused), ("moved".to_string(), true));
+        let unsure = save_failed_words(&crate::api::Error::Slow {
+            idempotent: false,
+            sent: true,
+        });
+        assert!(!unsure.1 && unsure.0.contains("may or may not have saved"));
     }
 }

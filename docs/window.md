@@ -1457,18 +1457,46 @@ its Providers band offers, filing its card and opening it in Decide. The
 popover stays until the next act on the page or `esc`.
 
 The ⋯ opens a menu that floats over the page under it, nothing under it
-moving, with each item's key at its right: Show its routes (`r`) opens
+moving, with each item's key at its right: Edit… (`⏎`, below), Show its routes (`r`) opens
 "Routing" at the stage of the first default route whose links name the
 group, its first stage where none does, and Copy command (`⌘C`, `Ctrl+C` on
 Linux and Windows) puts `yardr group show <name>` on the clipboard. A press
 outside it, a second press on the ⋯ or `esc` shuts it.
 
+Edit… floats a panel under the band, over the bands below, which stay where
+they stand; while it stands the band's ⋯ is filled, as for its menu, and the
+key hint bar holds the panel's keys alone: `esc cancel`, and `⏎ save` once
+something changed. It holds the group's Model (a Select of `harness default` and the
+models its harness's agent lists, the group's own first where the list lacks
+it), its Effort (a field: a level of the group's kind, empty for the
+harness's own; the yard refuses a level the kind lacks, naming those it has),
+At once (a stepper, 1 or more) and Login (a Select of `the yard's own` and the
+yard's users), with the prompt's path under them, read only (the Line window
+edits the prompt). Its foot lists each setting changed as it was → as it is,
+and where more than an effort alone or a limit alone changes, the line `code:
+changes what each session the group starts runs`; then Cancel and Save, which
+stands disabled while nothing changed. Save writes at once, with no card, no
+review and no unlock: `PutGroupSettings` with the changed keys alone, held to
+the values the panel read (`expect`), and `weighed` where that line stands.
+The panel shuts and the band reads the group as the yard answers it. A
+refusal (the group changed since it was read, a bad value) keeps the panel
+open with the yard's words in red in its foot; a call that got no answer says
+it may or may not have saved, and the groups are read again. Cancel, `esc`,
+a press outside the panel and any other act on the page shut it with nothing
+saved; `⏎` in it, or in its Effort field, saves. After a save the key hint
+bar adds `⌘Z undo <group>` (`Ctrl+Z` on Linux and Windows): `⌘Z` writes the
+settings it changed back as they were, once, held to the group as the save
+left it, and the key goes. A read of the group that differs from what was
+saved drops it. An undo the yard refuses, or that gets no answer, is said in
+the popover at the band's switch (`<group> was not put back`).
+
 The keys: `tab` and `shift+tab` walk the bands in order, the band walked to
 edged in the accent, and past the last or the first go on to the next or the
 previous entry; coming to "Agent groups" by `tab` the walk stands on the first
 band, by `shift+tab` on the last. `space` pulls the walked band's switch, `r`
-shows its routes and `⌘C` copies its command, as the menu's items do. The
-page's foot is a key hint bar, `tab switch  space pull`. A value longer than its column
+shows its routes, `⌘C` copies its command and `⏎` opens its Edit, as the
+menu's items do. The page's foot is a key hint bar, `tab switch  space pull
+⏎ edit`, with `⌘Z undo <group>` after a save. A value longer than its column
 ends in an ellipsis, and the whole is under the pointer. Where the pane has no
 room for the fields in one line, as beside the list at the window's least
 size, they wrap to lines of their own. The head has two counts at its right,

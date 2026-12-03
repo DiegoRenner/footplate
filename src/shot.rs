@@ -353,6 +353,7 @@ pub const STATES: &[&str] = &[
     "agents-groups",
     "agents-groups-menu",
     "agents-groups-failed",
+    "agents-groups-edit",
     "agents-routing",
     "agents-routing-new",
     "agents-windows",
@@ -1331,6 +1332,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-groups"
             | "agents-groups-menu"
             | "agents-groups-failed"
+            | "agents-groups-edit"
             | "agents-routing"
             | "agents-routing-new"
             | "agents-windows"
@@ -2699,6 +2701,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-groups"
         | "agents-groups-menu"
         | "agents-groups-failed"
+        | "agents-groups-edit"
         | "agents-routing"
         | "agents-routing-new"
         | "agents-windows"
@@ -2828,7 +2831,10 @@ fn populate(yard: &Yard, state: &str) {
                     yard.answer("Groups", &groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
-                "agents-groups" | "agents-groups-menu" | "agents-groups-failed" => {
+                "agents-groups"
+                | "agents-groups-menu"
+                | "agents-groups-failed"
+                | "agents-groups-edit" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
@@ -6600,6 +6606,7 @@ mod tests {
                 | "agents-groups"
                 | "agents-groups-menu"
                 | "agents-groups-failed"
+                | "agents-groups-edit"
                 | "agents-routing"
                 | "agents-routing-new"
                 | "agents-windows"

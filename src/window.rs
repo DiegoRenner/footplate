@@ -135,7 +135,8 @@ actions!(
         ShowGroups,
         ShowMenu,
         AskLimits,
-        RemoveSignIn
+        RemoveSignIn,
+        EditGroup
     ]
 );
 
@@ -230,6 +231,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-r", AskLimits, Some(AGENTS_CONTEXT)),
         KeyBinding::new("secondary-backspace", RemoveSignIn, Some(AGENTS_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(AGENTS_CONTEXT)),
+        // Enter opens the walked band's Edit, or saves the one open; the
+        // undo of its last save is the window's own key for taking back.
+        KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
+        KeyBinding::new("secondary-z", TakeBack, Some(AGENTS_CONTEXT)),
     ]);
     cx.bind_keys([
         KeyBinding::new("up", ChoiceUp, Some(SWITCH_CONTEXT)),
@@ -711,6 +716,24 @@ pub struct Footplate {
     /// with the words that say why: its band stands red with the popover at
     /// its switch until the next act on the page, esc, or the view shut.
     agents_failed: Option<(String, String)>,
+    /// The agent group whose last save's undo the yard refused or did not
+    /// answer, with the words that say why: drawn as `agents_failed` is,
+    /// under its own head.
+    agents_undo_failed: Option<(String, String)>,
+    /// A group's Edit panel while it stands open under its band: shut by
+    /// Cancel, esc, a press outside, a save the yard took, any other act on
+    /// the page and the view shut.
+    agents_editing: Option<agents::GroupDraft>,
+    /// Distinguishes a new Edit of the same group from one whose save is
+    /// still on its way.
+    agents_edit_generation: u64,
+    /// The yard's answer to the last save of the Edit panel, which ⌘Z
+    /// (Ctrl+Z) writes back once: a newer save replaces it, and a read of
+    /// the group that differs from what was saved drops it.
+    agents_saved: Option<crate::api::GroupChange>,
+    /// The Edit panel's Effort: a level of the group's kind, or empty for
+    /// the harness's own. Enter in it saves.
+    agents_effort: Entity<Line>,
     /// The agent group's band that tab walked to, whose switch space pulls:
     /// its edge in the accent, by the group's name on Agent groups and by
     /// the band's menu key on Providers. Kept while the view stands.
@@ -962,6 +985,17 @@ impl Footplate {
         })
         .detach();
         cx.observe(&device_name, |_, _, cx| cx.notify()).detach();
+        // The Edit panel's Effort: Enter in it saves, as Save does.
+        let agents_effort = cx.new(|cx| {
+            let mut field = Line::new(cx);
+            field.set_placeholder("harness default", cx);
+            field
+        });
+        cx.subscribe(&agents_effort, |this, _, _: &Submitted, cx| {
+            this.save_group_edit(cx)
+        })
+        .detach();
+        cx.observe(&agents_effort, |_, _, cx| cx.notify()).detach();
         // Enter in a field of a yard adds it, or sends the pairing's code.
         let field = |hint: &'static str, cx: &mut Context<Self>| {
             let field = cx.new(|cx| {
@@ -1247,6 +1281,11 @@ impl Footplate {
             last_answered: None,
             agents_pulled: None,
             agents_failed: None,
+            agents_undo_failed: None,
+            agents_editing: None,
+            agents_edit_generation: 0,
+            agents_saved: None,
+            agents_effort,
             agents_band: None,
             agents_group_scroll_to: None,
             agents_groups_scroll: ScrollHandle::new(),
@@ -1399,6 +1438,14 @@ impl Render for Footplate {
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
+            // But for the Edit panel's Effort, a field: with the focus in
+            // it, a space or an `r` is its text.
+            _ if self.agents_shown()
+                && self.agents_editing.is_some()
+                && self.agents_effort.focus_handle(cx).is_focused(window) =>
+            {
+                CONTEXT
+            }
             _ if self.agents_shown() => AGENTS_CONTEXT,
             // The settings stand there too, with fields of their own.
             _ if self.sheet_open() => CONTEXT,
@@ -1499,7 +1546,12 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pick8, _, cx| this.pick(8, cx)))
             .on_action(cx.listener(|this, _: &Pick9, _, cx| this.pick(9, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, _, cx| this.open_decide_menu(cx)))
-            .on_action(cx.listener(|this, _: &TakeBack, _, cx| this.answer_back(cx)))
+            .on_action(
+                cx.listener(|this, _: &TakeBack, _, cx| match this.agents_shown() {
+                    true => this.undo_group_save(cx),
+                    false => this.answer_back(cx),
+                }),
+            )
             .on_action(cx.listener(|this, _: &ChoiceUp, _, cx| this.choice(-1, cx)))
             .on_action(cx.listener(|this, _: &ChoiceDown, _, cx| this.choice(1, cx)))
             .on_action(
@@ -1554,6 +1606,11 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &AskLimits, _, cx| {
                 if this.agents_shown() {
                     this.walked_limits(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &EditGroup, _, cx| {
+                if this.agents_shown() {
+                    this.edit_walked(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &RemoveSignIn, _, cx| {
@@ -25109,6 +25166,7 @@ yardr.dev
         // switch's tooltip.
         assert!(drawn(cx, "agents pill on") && drawn(cx, "agents pill paused"));
         assert!(drawn(cx, "agents key tab") && drawn(cx, "agents key space"));
+        assert!(drawn(cx, "agents key \u{23ce}"));
         assert!(!drawn(cx, "agents group builders at once"));
         // Each band is look.md's 48 high, with 6 between.
         let (first, second) = (
@@ -25129,6 +25187,7 @@ yardr.dev
         // where it stood.
         let under = bounds_of(cx, "agents group gpt-reviewers");
         click_on(cx, "agents group builders menu");
+        assert!(drawn(cx, "agents group builders menu edit"));
         assert!(drawn(cx, "agents group builders menu routes"));
         assert!(drawn(cx, "agents group builders menu copy"));
         assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
@@ -25136,9 +25195,10 @@ yardr.dev
             .into_iter()
             .map(|(_, _, key)| key)
             .collect();
-        assert_eq!(keys[0], "R");
+        assert_eq!(keys[0], "\u{23ce}");
+        assert_eq!(keys[1], "R");
         assert_eq!(
-            keys[1],
+            keys[2],
             if cfg!(target_os = "macos") {
                 "\u{2318}C"
             } else {
@@ -25338,6 +25398,308 @@ yardr.dev
             v.provider_stepped(old_session, "claude", ProviderStep::Off, false, cx)
         });
         assert_eq!(view.read_with(cx, |v, _| v.providers_pulled.clone()), None);
+    }
+
+    /// The Agent groups page's key hint bar as it reads, each key with its
+    /// word.
+    fn bar_words(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<String> {
+        view.read_with(cx, |v, cx| {
+            (v.group_bar_keys(cx).into_iter())
+                .map(|(key, word)| format!("{key} {word}"))
+                .collect()
+        })
+    }
+
+    /// An agent group's Edit… (its menu's first item, or Enter on the band
+    /// walked to) floats a panel under its band with nothing under it moved;
+    /// Save writes the changed settings alone at once by `PutGroupSettings`,
+    /// with no card, no review and no gate, held to what the panel read and
+    /// weighed where more than an effort or a limit alone changes, which the
+    /// foot's line says; ⌘Z puts the last save back once, by its `was` over
+    /// its `is`; a read of the group that differs from the save drops the
+    /// undo; a refusal keeps the panel with the yard's words; Cancel and esc
+    /// save nothing.
+    #[gpui::test]
+    fn an_agent_groups_edit_saves_at_once_and_its_undo_puts_it_back_once(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Providers", &providers_answer(""));
+        yard.answer(
+            "ProviderStatus",
+            &status_answer(json!([]), status_kinds(), json!([]), json!([])),
+        );
+        yard.answer("Groups", &groups_answer());
+        yard.answer("Routes", &routes_answer());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        wait(cx, "the reads", |cx| {
+            providers_of(&view, cx).is_some() && groups_of(&view, cx).is_some()
+        });
+        click_on(cx, "agents tile");
+        click_on(cx, "agents entry groups");
+        wait(cx, "the bands", |cx| {
+            drawn(cx, "agents group builders switch on")
+        });
+        let editing = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.agents_editing.as_ref().map(|d| d.group.clone())
+            })
+        };
+        let group = |cx: &mut VisualTestContext, name: &str| {
+            groups_of(&view, cx)
+                .unwrap()
+                .into_iter()
+                .find(|group| group.name == name)
+                .unwrap()
+        };
+        let under = bounds_of(cx, "agents group gpt-reviewers");
+        let below = bounds_of(cx, "agents group sonnet-reviewers");
+
+        // Edit… in the menu opens the panel under the band, over the bands
+        // below, which stand where they stood.
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        assert!(drawn(cx, "agents group builders edit"));
+        assert!(drawn(cx, "agents edit prompt"));
+        assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
+        assert_eq!(bounds_of(cx, "agents group sonnet-reviewers"), below);
+        assert!(
+            bounds_of(cx, "agents group builders edit").top()
+                >= bounds_of(cx, "agents group builders menu").bottom()
+        );
+        // The edited band's ⋯ stands filled while its panel does, and the
+        // key hint bar holds the panel's keys alone: esc cancels, and while
+        // nothing changed Enter saves nothing, so it is not offered.
+        assert!(drawn(cx, "agents group builders menu open"));
+        assert!(drawn(cx, "agents key esc"));
+        assert_eq!(bar_words(&view, cx), vec!["esc cancel"]);
+        // Nothing changed: Save stands disabled, and Enter saves nothing.
+        cx.simulate_keystrokes("enter");
+        assert!(!drawn_untick(cx, "agents edit change Model"));
+        // Cancel shuts it with nothing saved.
+        click_on(cx, "agents edit cancel");
+        assert_eq!(editing(cx), None);
+        assert!(yard.asked("PutGroupSettings").is_empty());
+
+        // Enter on the band walked to opens it too; a model picked shows in
+        // the foot as before → after with the weight line, and esc shuts it
+        // with nothing saved.
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_band.clone()).as_deref(),
+            Some("builders")
+        );
+        cx.simulate_keystrokes("enter");
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
+        click_on(cx, "agents edit model");
+        click_on(cx, "agents edit model pick sonnet");
+        assert!(drawn_untick(cx, "agents edit change Model"));
+        assert!(drawn_untick(cx, "agents edit weight"));
+        assert_eq!(bar_words(&view, cx), vec!["esc cancel", "\u{23ce} save"]);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            bar_words(&view, cx),
+            vec!["tab switch", "space pull", "\u{23ce} edit"]
+        );
+        assert_eq!(editing(cx), None);
+        assert!(agents_open(&view, cx));
+        assert!(yard.asked("PutGroupSettings").is_empty());
+
+        // A model saved: the model alone, over the one read, weighed, at
+        // once; the panel shuts and the band reads the new model.
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit model");
+        click_on(cx, "agents edit model pick sonnet");
+        click_on(cx, "agents edit save");
+        wait(cx, "the save", |cx| editing(cx).is_none());
+        assert_eq!(
+            yard.asked("PutGroupSettings"),
+            vec![json!({"group": "builders", "set": {"model": "sonnet"},
+                "expect": {"model": "opus"}, "actor": "jo", "weighed": true})]
+        );
+        wait(cx, "the band", |cx| {
+            group(cx, "builders").config.model == "sonnet"
+        });
+        // No card was filed and nothing asked the person.
+        assert!(yard.asked("ProviderStep").is_empty());
+        // The key hint bar offers the undo, naming the group.
+        assert!(drawn(cx, &format!("agents key {}", agents::undo_key())));
+        assert_eq!(
+            bar_words(&view, cx).last().cloned(),
+            Some(format!("{} undo builders", agents::undo_key()))
+        );
+
+        // ⌘Z puts it back once: the `was` model over the `is` one.
+        cx.simulate_keystrokes("secondary-z");
+        wait(cx, "the undo", |_| {
+            yard.asked("PutGroupSettings").len() == 2
+        });
+        assert_eq!(
+            yard.asked("PutGroupSettings")[1],
+            json!({"group": "builders", "set": {"model": "opus"},
+                "expect": {"model": "sonnet"}, "actor": "jo", "weighed": true})
+        );
+        wait(cx, "put back", |cx| {
+            group(cx, "builders").config.model == "opus"
+        });
+        assert_eq!(view.read_with(cx, |v, _| v.agents_saved.clone()), None);
+        cx.simulate_keystrokes("secondary-z");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutGroupSettings").len(), 2);
+
+        // How many run at once alone: its limit, unweighed, and no weight
+        // line.
+        click_on(cx, "agents group gpt-reviewers menu");
+        click_on(cx, "agents group gpt-reviewers menu edit");
+        click_on(cx, "agents edit limit more");
+        assert!(drawn_untick(cx, "agents edit change At once"));
+        // No weight line: the weight drawn before says nothing of this frame,
+        // so the rule it is drawn by is asked.
+        assert_eq!(
+            view.read_with(cx, |v, _| {
+                let draft = v.agents_editing.as_ref().unwrap();
+                agents::group_edit(&draft.read, &draft.now).map(|edit| edit.weighed)
+            }),
+            Some(false)
+        );
+        click_on(cx, "agents edit save");
+        wait(cx, "the save", |cx| editing(cx).is_none());
+        assert_eq!(
+            yard.asked("PutGroupSettings")[2],
+            json!({"group": "gpt-reviewers", "limit": 2, "expect": {"limit": 1}, "actor": "jo"})
+        );
+        // A read of the group that says another change came since drops the
+        // undo: ⌘Z then writes nothing.
+        wait(cx, "the saved read", |cx| {
+            group(cx, "gpt-reviewers").limit == 2
+        });
+        assert!(view.read_with(cx, |v, _| v.agents_saved.is_some()));
+        let mut moved: Value = serde_json::from_str(&groups_answer()).unwrap();
+        moved["result"][2]["limit"] = json!(4);
+        yard.answer("Groups", &moved.to_string());
+        let asked = yard.asked("Groups").len();
+        yard.emit(r#"{"seq": 30, "kind": "group_set", "actor": "yard", "at": "2026-10-08T09:40:00Z", "data": {"group": "gpt-reviewers"}}"#);
+        wait(cx, "read again", |_| yard.asked("Groups").len() > asked);
+        wait(cx, "the undo dropped", |cx| {
+            view.read_with(cx, |v, _| v.agents_saved.is_none())
+        });
+        cx.simulate_keystrokes("secondary-z");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("PutGroupSettings").len(), 3);
+
+        // An effort typed in its field, where a space or an `r` is text and
+        // not the page's key, and Enter there saves it: the effort alone,
+        // which was not set, unweighed.
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit effort");
+        cx.simulate_input("high r");
+        cx.simulate_keystrokes("backspace backspace enter");
+        wait(cx, "the save", |cx| editing(cx).is_none());
+        assert_eq!(
+            yard.asked("PutGroupSettings")[3],
+            json!({"group": "builders", "set": {"effort": "high"}, "actor": "jo"})
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_band.clone()).as_deref(),
+            Some("builders")
+        );
+        wait(cx, "the band", |cx| {
+            group(cx, "builders").config.effort == "high"
+        });
+
+        // A retry can be accepted after the yard already applied it: the
+        // answer then has no change to undo, and replaces the prior undo.
+        let mut already_applied: Value = serde_json::from_str(&groups_answer()).unwrap();
+        already_applied["result"][0]["config"]["effort"] = json!("low");
+        yard.answer("Groups", &already_applied.to_string());
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit effort");
+        view.update(cx, |v, cx| {
+            v.agents_effort
+                .update(cx, |field, cx| field.set_text("low", cx));
+        });
+        click_on(cx, "agents edit save");
+        wait(cx, "the already-applied save", |cx| editing(cx).is_none());
+        assert_eq!(
+            yard.asked("PutGroupSettings")[4],
+            json!({"group": "builders", "set": {"effort": "low"},
+                "expect": {"effort": "high"}, "actor": "jo"})
+        );
+        assert_eq!(view.read_with(cx, |v, _| v.agents_saved.clone()), None);
+        assert!(
+            bar_words(&view, cx)
+                .iter()
+                .all(|key| !key.starts_with(&format!("{} undo ", agents::undo_key())))
+        );
+        wait(cx, "the already-applied value", |cx| {
+            group(cx, "builders").config.effort == "low"
+        });
+
+        // A save the yard refuses as moved since it was read keeps the panel
+        // open with the yard's words, and the draft as it was.
+        let refusal = "group builders has model \"fable\", not \"opus\": it changed since it was read. Nothing was written.";
+        yard.answer_once_status(
+            "PutGroupSettings",
+            200,
+            &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+        );
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit model");
+        click_on(cx, "agents edit model pick fable");
+        click_on(cx, "agents edit save");
+        wait(cx, "the refusal", |cx| {
+            view.read_with(cx, |v, _| {
+                v.agents_editing.as_ref().is_some_and(|d| d.said.is_some())
+            })
+        });
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        assert!(drawn(cx, "agents edit said"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_editing.as_ref().unwrap().said.clone()),
+            Some((refusal.to_string(), true))
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .agents_editing
+                .as_ref()
+                .unwrap()
+                .now
+                .model
+                .clone()),
+            "fable"
+        );
+
+        // A write that is still pending belongs to the draft that sent it.
+        // Cancel and reopen the same group before its answer: that older
+        // answer must not close or mark the new draft.
+        view.update(cx, |v, cx| v.shut_group_edit(None, cx));
+        yard.hold_calls("PutGroupSettings");
+        view.update(cx, |v, cx| {
+            v.edit_group("builders", cx);
+            v.agents_editing.as_mut().unwrap().now.model = "sonnet".to_string();
+            v.save_group_edit(cx);
+            v.shut_group_edit(None, cx);
+            v.edit_group("builders", cx);
+            v.agents_editing.as_mut().unwrap().now.model = "fable".to_string();
+            cx.notify();
+        });
+        yard.release_calls("PutGroupSettings");
+        wait(cx, "the older save leaves the newer edit open", |cx| {
+            group(cx, "builders").config.model == "sonnet"
+                && view.read_with(cx, |v, _| {
+                    v.agents_editing.as_ref().is_some_and(|draft| {
+                        draft.group == "builders"
+                            && draft.now.model == "fable"
+                            && draft.said.is_none()
+                    })
+                })
+        });
+        view.update(cx, |v, cx| v.shut_group_edit(None, cx));
     }
 
     /// The second entry is the agent groups: a band for each group the yard

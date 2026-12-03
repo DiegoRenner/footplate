@@ -110,8 +110,21 @@ The window, its state and the yard:
     words, `group_fix`: the Providers step its harness needs, by `row_state`)
     until the next act (`next_act`), esc or the view shut. Its ⋯ floats
     `group_menu` as `providers.rs`'s menus float, kept in
-    `Footplate::providers_menu` by `menu_key` (`menu_items`: Show its routes,
-    `routes_stage`, and Copy command, `group_command`); the menu and the
+    `Footplate::providers_menu` by `menu_key` (`menu_items`: Edit…, Show its
+    routes, `routes_stage`, and Copy command, `group_command`). Edit… (and
+    Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
+    (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
+    edited, the Effort being the window's field `Footplate::agents_effort`);
+    Save (`save_group_edit`) sends `group_edit`'s changed keys alone through
+    `Client::put_group_settings` by `ask_in`, no Effect, held to what was read
+    and weighed past an effort or a limit alone (`WEIGHT_LINE`); a refusal
+    stays in the panel's foot (`save_failed_words`), no answer reads the
+    groups again (`Model::reread_groups`). The answer is kept as
+    `Footplate::agents_saved`, which ⌘Z (`TakeBack` in `AGENTS_CONTEXT`,
+    `undo_group_save`) writes back once by `undo_edit`, and which a Groups
+    read that differs drops (`drop_stale_undo`, from `chrome.rs`'s Groups
+    arm); its refusal is `Footplate::agents_undo_failed`, drawn at the
+    switch as a pull's is. The menu and the
     popover share `float_panel`, Build's notch (`build::paint_notch`) on the
     hover ground in the strong edge. The names' column is the longest name's
     width where the band leaves the room for it (`name_column`, measured by

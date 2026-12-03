@@ -1704,6 +1704,13 @@ impl Footplate {
                             self.agents_entry = super::agents::AgentsEntry::Groups;
                             self.providers_menu = Some(super::agents::menu_key("reviewers"));
                         }
+                        // The Edit panel's state: builders' panel open
+                        // with its model changed, posed once the groups
+                        // are read (`shot_group_edit`).
+                        Ok("agents-groups-edit") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                        }
                         Ok("agents-groups-failed") => {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Groups;
@@ -4081,7 +4088,14 @@ impl Footplate {
                     |client, _| client.groups(),
                     move |this, answered, cx| match answered {
                         Ok(groups) => {
-                            this.change_in(session, cx, |m| m.groups_read(generation, groups))
+                            this.change_in(session, cx, |m| m.groups_read(generation, groups));
+                            // The undo of the last save stands while the group
+                            // reads as the save left it.
+                            if session == this.session {
+                                this.drop_stale_undo();
+                                #[cfg(debug_assertions)]
+                                this.shot_group_edit(cx);
+                            }
                         }
                         Err(err) => {
                             this.change_in(session, cx, |m| m.groups_failed(generation, &err))
@@ -4598,14 +4612,21 @@ impl Footplate {
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
         }
+        // A group's Edit panel shuts first, with nothing saved, and the view
+        // stays.
+        if self.agents_editing.is_some() && self.agents_shown() {
+            return self.shut_group_edit(Some(window), cx);
+        }
         // A refused pull's popover shuts first, and the view stays; so
         // does a confirm's.
         if (self.agents_failed.is_some()
+            || self.agents_undo_failed.is_some()
             || self.providers_failed.is_some()
             || self.providers_confirm.is_some())
             && self.agents_shown()
         {
             self.agents_failed = None;
+            self.agents_undo_failed = None;
             self.providers_failed = None;
             self.providers_confirm = None;
             cx.notify();

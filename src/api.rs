@@ -1456,6 +1456,10 @@ pub struct GroupConfig {
     /// A herdr group's model; empty where the harness's own default applies.
     #[serde(default, deserialize_with = "or_default")]
     pub model: String,
+    /// How hard a herdr group's agents reason, a level of its kind; empty
+    /// where the harness's own applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub effort: String,
     /// The file a herdr group's role prompt is read from, as the config
     /// names it.
     #[serde(default, deserialize_with = "or_default")]
