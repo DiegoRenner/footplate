@@ -249,8 +249,8 @@ filled.
 One filled control per ask: the card's only fill is its Answer button
 (a pick or words ask) or its Approve button (a run or setup ask), in
 `button` with white on it. A card's moves stand in one row of buttons
-with key chips — Approve or Answer filled, Ask about this (`a`), Later
-(`x`) and Decline (`d`) outlined, each with its key on a chip beside
+with key chips — Approve or Answer filled, Ask about this (`a`), Put
+aside (`x`) and Decline (`d`) outlined, each with its key on a chip beside
 its label. A run ask's command stands in a block on the side ground
 with Copy as a link word beside it, returning the plain command; a
 setup ask's taken account is outlined, as a lever is, and its Approve

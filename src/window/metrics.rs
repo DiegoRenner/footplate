@@ -115,8 +115,9 @@ pub(crate) fn list_cap(window: Pixels, rem: f32) -> f32 {
 /// The Agents view's list column in pixels at the usual text size: the
 /// design's (yardr-design-8c80, direction 2) 220, which holds its three
 /// entries and the stages under Routing and leaves the pane the room its
-/// bands' one line wants. Only that view's column has it; every other list
-/// is [`LIST`]. Capped as the list is ([`list_cap`]).
+/// bands' one line wants. Decide's column has it too, as its held frame
+/// draws it, for the room its long cards and key hint bar want; every other
+/// list is [`LIST`]. Capped as the list is ([`list_cap`]).
 pub(crate) const AGENTS_LIST: f32 = 220.;
 
 /// The reading pane's width after the list takes its capped width.
@@ -164,12 +165,21 @@ pub(crate) const ROW_LAMP_GAP: f32 = 8.;
 /// that sits in the lamp's room with a gap before the title.
 pub(crate) const ROW_MARK: f32 = 12.;
 
-/// The char budgets of a list row's lines, which end in an ellipsis past
-/// them (`ui::shorten`): gpui's `truncate()` clips mid-glyph in a row's
-/// flex items. At the list's full 352 a title of 34 chars at the label size
-/// and a question of 34 at the meta size after its `words 4 ·` fit; a
-/// narrower list still clips what is left.
-pub(crate) const ROW_TITLE_CHARS: usize = 34;
+/// The char budgets of a dealt with row's lines in Decide's column, which
+/// end in an ellipsis past them (`ui::shorten`): gpui's `truncate()` clips
+/// mid-glyph in a row's flex items. In the column's 220 ([`AGENTS_LIST`]) a
+/// title of 26 chars at the label size fits, and under it the outcome and
+/// its detail of 18 at the meta size beside the bead's short id.
+pub(crate) const ROW_TITLE_CHARS: usize = 26;
+pub(crate) const ROW_DETAIL_CHARS: usize = 18;
+
+/// The budgets of a dealt with row's second line, outcome then detail, from
+/// [`ROW_DETAIL_CHARS`]: the outcome keeps up to two thirds of it, and the
+/// detail what is left after it and its `· `, never less than four.
+pub(crate) fn row_detail_budgets(outcome: &str) -> (usize, usize) {
+    let outcome = outcome.chars().count().min(ROW_DETAIL_CHARS * 2 / 3);
+    (outcome, ROW_DETAIL_CHARS.saturating_sub(outcome + 2).max(4))
+}
 
 /// A lever's measures, in pixels where the frame stands fixed and rems
 /// where its words do: the key plate's least height is the control's
@@ -931,6 +941,14 @@ mod tests {
         assert_eq!(list_cap(px(624.), 16.), 270.);
         assert_eq!(pane_width(px(624.), 16.), 290.);
         assert_eq!(pane_width(px(960.), 16.), 544.);
+        // Decide's column is the Agents view's 220: its dealt with rows'
+        // second line shares one budget between the outcome and its detail.
+        assert_eq!(row_detail_budgets("approved"), (8, 8));
+        assert_eq!(row_detail_budgets("taken back by yardmaster"), (12, 4));
+        assert_eq!(
+            shorten("Let me edit Google Docs in place", ROW_TITLE_CHARS),
+            "Let me edit Google Docs in…"
+        );
     }
 
     /// The providers' bands stand on one line in the pane a window of 1200

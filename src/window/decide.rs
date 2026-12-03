@@ -8,16 +8,17 @@
 //! row per depot (which filters the pane), Put aside and Answered.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Corner, Div, FontWeight, SharedString, Window, anchored,
-    deferred, div, prelude::*, px, rems,
+    AnyElement, ClipboardItem, Context, Corner, Div, Focusable, FontWeight, SharedString, Window,
+    anchored, deferred, div, prelude::*, px, rems,
 };
 
 use super::Footplate;
-use super::agents::{MenuItem, Tone, band_shell, key_bar_of, menu_list};
-use super::ask::move_button;
+use super::agents::{MenuItem, Tone, band_shell, key_bar_fitted, menu_list};
+use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::providers::{PANE_HEAD, pill};
-use super::ui::{keys_hint, shorten};
+use super::ui::{field, keys_hint, shorten};
+use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use crate::api::DecidedAsk;
 use crate::model::{
     self, CardKind, DecideCard, DecisionDetail, Model, Selected, WaitingDetail, decide_kinds,
@@ -89,14 +90,17 @@ pub(crate) fn head_right(at: usize, of: usize, waits: &str) -> String {
 }
 
 /// The key hint bar's keys for the open card (b95y's S3): the picks, as
-/// many as the card has options (up to nine), and what Enter or ⌘Enter
+/// many as the card has options (up to nine) in one cap, and what Enter or ⌘Enter
 /// sends, then put aside and decline on an ask, then the keys of the pane.
 pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String, String)> {
     let mut keys: Vec<(String, String)> = Vec::new();
-    let picks = (1..=options.min(9))
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(" ");
+    // One cap for the picks, as the frames write them: `1`, `1 2`, `1–4`.
+    let picks = match options.min(9) {
+        0 => String::new(),
+        1 => "1".to_string(),
+        2 => "1 2".to_string(),
+        n => format!("1\u{2013}{n}"),
+    };
     match kind {
         CardKind::Run | CardKind::Setup => {
             keys.push((format!("{}\u{23ce}", secondary()), "approve".into()))
@@ -358,9 +362,28 @@ impl Footplate {
             .flex_col()
             .gap(px(BAND_GAP));
         let now = chrono::Utc::now();
+        // A parked bead's note line is drawn once `i` has asked for it, or
+        // while it holds words. Where it is not drawn the line keeps no keys
+        // (the window gives it them as it starts), so that what is typed
+        // never goes into a line no one sees: a number picks a move.
+        let parked = open
+            .map(|at| &cards[at])
+            .filter(|card| card.ask.is_none())
+            .map(|card| card.bead.clone());
+        let noting =
+            parked.is_none() || self.decide_note == parked || !self.line.read(cx).text().is_empty();
+        if !noting && self.line.focus_handle(cx).is_focused(window) {
+            let view = cx.entity().downgrade();
+            window.on_next_frame(move |window, cx| {
+                if let Some(view) = view.upgrade() {
+                    let focus = view.read(cx).focus.clone();
+                    window.focus(&focus);
+                }
+            });
+        }
         for (at, card) in cards.iter().enumerate() {
             bands = bands.child(match Some(at) == open {
-                true => self.open_band(model, card, at, cards.len(), palette, cx),
+                true => self.open_band(model, card, (at, cards.len()), noting, palette, cx),
                 false => self.closed_band(card, &now, palette, cx),
             });
         }
@@ -445,9 +468,8 @@ impl Footplate {
                 )
             })
             .child(
-                key_bar_of("decide", &keys, false, palette, cx)
-                    .child(div().flex_1())
-                    .child(keys_hint("keys hint card", palette, cx)),
+                key_bar_fitted("decide", &keys, palette, cx)
+                    .child(keys_hint("keys hint card", palette, cx).flex_none()),
             )
     }
 
@@ -581,6 +603,7 @@ impl Footplate {
     pub(crate) fn open_decide(&mut self, card: DecideCard, cx: &mut Context<Self>) {
         self.providers_menu = None;
         self.declining = None;
+        self.decide_note = None;
         let row = card.selected();
         if self.model.as_ref().and_then(|m| m.selected()) != Some(&row) {
             self.change(cx, |m| m.select(row));
@@ -815,13 +838,14 @@ impl Footplate {
     }
 
     /// The open band: its head line, then the card whole as Decide draws
-    /// it, its answer row at its foot.
+    /// it, its answer row at its foot. `(at, of)` is where it stands among
+    /// the cards; `noting` draws a parked bead's note line.
     fn open_band(
         &self,
         model: &Model,
         card: &DecideCard,
-        at: usize,
-        of: usize,
+        (at, of): (usize, usize),
+        noting: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -881,7 +905,9 @@ impl Footplate {
                 }
             },
             None => match model.waiting_detail(&card.bead, &now) {
-                Some(detail) => band = band.child(self.parked_body(model, &detail, palette, cx)),
+                Some(detail) => {
+                    band = band.child(self.parked_body(model, &detail, noting, palette, cx))
+                }
                 None => band = band.child(reading(palette)),
             },
         }
@@ -889,13 +915,17 @@ impl Footplate {
     }
 
     /// A parked bead's body in its band: its title, the first paragraph of
-    /// the bead's body once it is read, and its moves block (the moves, the
-    /// line for a move's note, why the last move was refused), as the Lines
-    /// details draw it.
+    /// the bead's body once it is read, and its moves as the answer row at
+    /// the band's foot. The line for a move's note stands under the row only
+    /// once `i` has focused it, or while it holds words; why the last move
+    /// was refused, or that it waits, under that. A flow that does not
+    /// resolve, or moves that stand folded, keep the moves block the Lines
+    /// details draw, which says so.
     fn parked_body(
         &self,
         model: &Model,
         detail: &WaitingDetail,
+        noting: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -921,12 +951,66 @@ impl Footplate {
             .children(
                 about.map(|text| div().text_size(rems(TYPE_BODY)).max_w(px(720.)).child(text)),
             );
-        body.child(self.moves_block(detail, palette, cx))
+        if detail.folded || !detail.flow_error.is_empty() || detail.moves.is_empty() {
+            return body.child(self.moves_block(detail, palette, cx));
+        }
+        let quiet = |selector: String, words: &str| {
+            div()
+                .debug_selector(move || selector.clone())
+                .text_xs()
+                .text_color(palette.faint)
+                .child(words.to_string())
+        };
+        body.when(!detail.template_error.is_empty(), |el| {
+            el.child(
+                div()
+                    .debug_selector({
+                        let bead = bead.clone();
+                        move || format!("waiting template error {bead}")
+                    })
+                    .text_sm()
+                    .text_color(palette.warn)
+                    .child(format!("! {}", detail.template_error)),
+            )
+        })
+        .child(
+            div()
+                .pt(px(4.))
+                .child(self.moves_row(detail, "", palette, cx)),
+        )
+        .when(noting, |el| {
+            let focus = self.line.focus_handle(cx);
+            el.child(field(focus, self.line.clone(), palette).debug_selector({
+                let bead = bead.clone();
+                move || format!("waiting note {bead}")
+            }))
+        })
+        .children(self.refused.get(&(bead.clone(), 0)).map(|why| {
+            div()
+                .debug_selector({
+                    let bead = bead.clone();
+                    move || format!("waiting refused {bead}")
+                })
+                .text_sm()
+                .text_color(palette.warn)
+                .child(format!("! {why}"))
+        }))
+        .when(self.reconnecting(), |el| {
+            el.child(quiet(format!("waiting held {bead}"), MOVE_HELD))
+        })
+        .when(
+            !self.reconnecting() && self.moving.contains(&(self.session, bead.clone())),
+            |el| el.child(quiet(format!("waiting underway {bead}"), MOVE_UNDERWAY)),
+        )
     }
 
-    /// A parked bead's moves as one answer row, for the pinned foot: each a
-    /// button with its number on a chip, the pick filled. A move that waits
-    /// for a note takes no press until the line holds words.
+    /// A parked bead's moves as one answer row, at the band's foot and in
+    /// the pinned copy, as the held frame draws a triage card's: each its
+    /// number on a chip, its label and the small words of what it does
+    /// (`to the backlog`, `closes it`). The pick is filled, or the first
+    /// where none is picked, as the frame fills it; Enter still makes only
+    /// a pick. A move that waits for a note says so in its small words and
+    /// takes no press until the line holds some.
     fn moves_row(
         &self,
         detail: &WaitingDetail,
@@ -937,8 +1021,9 @@ impl Footplate {
         let has_words = !self.line.read(cx).text().trim().is_empty();
         let held = self.reconnecting();
         let underway = self.moving.contains(&(self.session, detail.bead.clone()));
+        let picked = detail.moves.iter().any(|how| how.chosen);
         let mut row = div().flex().flex_wrap().items_center().gap_2();
-        for how in &detail.moves {
+        for (at, how) in detail.moves.iter().enumerate() {
             let waits = how.note_required && !has_words;
             let click = (!waits && !held && !underway).then(|| {
                 let bead = detail.bead.clone();
@@ -947,11 +1032,15 @@ impl Footplate {
                     this.make_move(bead.clone(), number, cx)
                 })
             });
-            row = row.child(move_button(
+            row = row.child(answer_move_button(
                 format!("{prefix}decide move {} {}", detail.bead, how.number),
-                how.label.clone(),
                 how.number.to_string(),
-                how.chosen,
+                how.label.clone(),
+                match waits {
+                    true => NEEDS_NOTE.to_string(),
+                    false => how.does.clone(),
+                },
+                how.chosen || (!picked && at == 0),
                 palette,
                 cx,
                 click,
@@ -1163,18 +1252,21 @@ mod tests {
             keys.into_iter().map(|(k, w)| format!("{k} {w}")).collect()
         };
         let ask = words(bar_keys(CardKind::Question, 4, true));
-        assert_eq!(ask[0], "1 2 3 4 pick");
+        assert_eq!(ask[0], "1\u{2013}4 pick");
         assert_eq!(ask[1], "\u{23ce} answer");
         assert!(ask.contains(&"pgup pgdn scroll".to_string()));
         assert!(ask.contains(&"x put aside".to_string()));
+        // The answer row's button says what the bar and the column say.
+        assert_eq!(super::super::asks::PUT_ASIDE, "Put aside");
         let run = words(bar_keys(CardKind::Run, 0, true));
         assert!(run[0].ends_with("\u{23ce} approve"));
         let triage = words(bar_keys(CardKind::Triage, 2, false));
         assert_eq!(triage[0], "1 2 answer");
+        assert_eq!(words(bar_keys(CardKind::Move, 1, false))[0], "1 answer");
         assert!(!triage.contains(&"x put aside".to_string()));
         assert_eq!(
             words(bar_keys(CardKind::Question, 12, true))[0],
-            "1 2 3 4 5 6 7 8 9 pick"
+            "1\u{2013}9 pick"
         );
         // The foot is pinned while it is below the pane and some of the band
         // shows; not where the band is wholly below.

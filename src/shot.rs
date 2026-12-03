@@ -5165,7 +5165,7 @@ fn decide_triage_shot(asks: bool) -> String {
                    "group": "decisions", "since": days_ago(days), "revision": format!("rev-{bead}"),
                    "actions": [
                        {"kind": "done", "label": "Accept", "outcome": "accepted", "to": "backlog"},
-                       {"kind": "done", "label": "Drop", "outcome": "dropped", "to": "closed"}]})
+                       {"kind": "done", "label": "Drop", "outcome": "dropped", "to": "closed", "terminal": true}]})
         })
         .collect();
     json!({"result": rows}).to_string()

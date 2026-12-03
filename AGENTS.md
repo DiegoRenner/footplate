@@ -324,7 +324,10 @@ The window, its state and the yard:
     the open bead's current ask, or the open parked bead) drawn in place by
     `open_band` (`head_left`, `head_right`, then `asks.rs`'s `decision_card`
     and the bead's thread, or a parked bead's title, first paragraph and
-    `waiting.rs`'s moves block), the rest by `closed_band` with its ⋯
+    `parked_body`'s answer row, `moves_row`: each move's key, label and
+    `WaitingMove::does`, `model::move_does`, with the note's line only once
+    `i` focused it; `waiting.rs`'s moves block where the moves fold or the
+    flow is broken), the rest by `closed_band` with its ⋯
     (`band_dots`, `decide_menu` over `agents.rs`'s `menu_list`, kept in
     `providers_menu` by `menu_key`; `.` opens the open card's, and Enter,
     Copy and `x` are its items while it stands). The pane is the one
@@ -337,8 +340,9 @@ The window, its state and the yard:
     row (`band_answers`: `asks.rs`'s `card_answers`, or `moves_row`) is drawn
     again pinned at the pane's foot (`pinned_foot`) with the next card's
     line over it. The head's pills (`model::decide_kinds`, `CardKind::pill`)
-    add up to the bands; the key hint bar is `agents.rs`'s `key_bar_of`
-    with `bar_keys`. The column (`decide_column`): Waiting for you
+    add up to the bands; the key hint bar is `agents.rs`'s `key_bar_fitted`
+    (the Agents view's bar with narrower gaps, which drops whole keys from
+    its end where the pane is short) with `bar_keys`. The column (`decide_column`): Waiting for you
     (`model::decide_line`) with a row per depot (`Model::decide_depots`,
     which filters the pane, `set_decide_depot`), Put aside
     (`Model::put_aside`) and Answered (`Model::answered_today`), the last
@@ -609,7 +613,8 @@ The window, its state and the yard:
     for their note), and what the moves do: pick, note, make (`MoveBead`),
     with a refusal and an unanswered call said on the card. The pick and the
     rows are the model's (`src/model.rs`); a card's note is kept under ask 0,
-    which no ask has. The moves block is the Lines bead detail's too, for a
+    which no ask has. The moves block is the Lines bead detail's, and
+    Decide's only where the moves fold or the flow is broken, for a
     bead in the rows of that section (`waiting_card` answers for both, so the keys
     and the note are one), and on a yard from before the call the one
     stage-help line stands in its place (`Model::stage_help`).

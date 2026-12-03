@@ -15,9 +15,16 @@ A closed band is one line: the bead's id, the question or title, how long it
 waits, and its ⋯. The card you are on stands open in place: a head line
 (`yd-p1js · question · the yard`, `18 of 36 · waiting 14d`), the question,
 its context, its options with the recommended one outlined and its why
-inside it (a run's command whole, its plan rows and what the yard says; a
-parked bead's moves as buttons, `1 Accept`), and its answer row at its foot:
-what Enter or cmd+enter sends, Ask about this, Later (`x`) and Decline (`d`).
+inside it, each option's words wrapping inside the band (a run's command
+whole, its plan rows and what the yard says), and its answer row at its foot:
+what Enter or cmd+enter sends, Ask about this, Put aside (`x`) and Decline
+(`d`). A parked bead's answer row is its moves, each with its key, its label
+and what it does by the stage it enters (`1 Accept to the backlog`, `2 Drop
+closes it`, `to review` for another stage), the pick filled, or the first
+where none is picked; Enter makes only a pick. The line for the move's note
+is drawn under the row once `i` asks for it, or while it holds words. A
+parked bead has no Put aside: putting aside is an ask's, and the bead has
+none.
 The open band is as tall as it needs and the pane is the one scroller; while
 its foot is below the fold, the answer row is drawn again pinned at the
 pane's foot, with the next card's id and question over it (a press opens
@@ -30,7 +37,8 @@ to the bands shown. A band's ⋯ (or `.` for the open one) floats its menu:
 Show the bead (Enter), Copy its id (cmd+c), and Put aside (`x`) on a
 question; the drawing's Open the issue on GitHub is not offered, since the
 yard serves no issue's address. The key hint bar under the pane names the
-open card's keys.
+open card's keys, the picks in one cap (`1 2`, `1–4`); a bar with more keys
+than the pane holds drops whole keys from its end.
 
 Left, the column: "Waiting for you" with how many cards and what they are
 (`36 cards · 3 asks, 33 issues`), a row per depot with its count, which
@@ -187,7 +195,7 @@ decision named by its number in mail, chat or a terminal is found on its
 card; the line is text to select and copy, and drops under the disclosure on
 a card too narrow for both; the options numbered, each with its consequence,
 `you decide` last;
-a line for words; the Answer button with ask-about-this, Later and Decline
+a line for words; the Answer button with ask-about-this, Put aside and Decline
 beside it. The recommended option stands preselected, marked with its why
 under its own row, and the Answer button names it (`Answer: 1 · Move them
 now ↵`); Enter answers what the button says. A number key or the arrows
@@ -203,7 +211,7 @@ once, and a later pick on it from there replaces the earlier one. The window
 holds the card's keys, `i` types the words in, `esc` holds the keys again.
 What is typed stays with its ask, as a draft stays with its conversation.
 
-While a pick, a note, Later or a decline is with the yard the card says so
+While a pick, a note, a put aside or a decline is with the yard the card says so
 ("the answer is with the yard", "the note is with the yard", "putting it
 aside is with the yard", "the decline is with the yard") and takes no second
 write of any kind: its buttons stand faint and its keys do nothing. A call
@@ -216,7 +224,7 @@ ask open, the bead's notes. Where the read says the yard took it, the card
 ends as answered, declined or put aside (a note leaves no mark but its place
 on the bead), and the words are gone from the line. Where the read does not
 show the write—a pick left open or put aside or answered another way, a
-decline left open or put aside, a Later still open, or no matching note on
+decline left open or put aside, a put aside still open, or no matching note on
 the bead—the card says the yard has not recorded it, with the words kept,
 and sending them again is yours. A yard that is away is read when it is
 back. A refusal stays the yard's words, whole, and the words come back with

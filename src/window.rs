@@ -687,6 +687,10 @@ pub struct Footplate {
     /// Whether that card's band stands at the pane's top once its bead is
     /// read: until then it is stood there again at each frame.
     decide_aligned: std::cell::Cell<bool>,
+    /// The parked bead whose note line `i` asked for in Decide: its band
+    /// draws the line until another card opens. With none, and the line
+    /// empty, the band draws no line, and the keys are the window's.
+    decide_note: Option<String>,
     /// The last ask this window answered, which ⌘Z opens again.
     last_answered: Option<(String, u64)>,
     /// The agent group whose switch was pulled and the way it was pulled
@@ -1211,6 +1215,7 @@ impl Footplate {
             decide_section: decide::DecideSection::default(),
             decide_opened: std::cell::Cell::new(None),
             decide_aligned: std::cell::Cell::new(false),
+            decide_note: None,
             last_answered: None,
             agents_pulled: None,
             agents_failed: None,
@@ -48137,7 +48142,7 @@ yardr.dev
                     "revision": format!("rev-{depot}-{i}"),
                     "actions": [
                         {"kind": "done", "label": "Accept", "outcome": "accepted", "to": "backlog"},
-                        {"kind": "done", "label": "Drop", "outcome": "dropped", "to": "closed"}]
+                        {"kind": "done", "label": "Drop", "outcome": "dropped", "to": "closed", "terminal": true}]
                 }));
             }
         }
@@ -48184,6 +48189,65 @@ yardr.dev
             ),
             "36 cards · all issues to triage"
         );
+        // The open triage card's answers are one row at its band's foot:
+        // Accept to the backlog and Drop, which closes it, each with its key
+        // on it, and no line for a note until `i` asks for one.
+        let open = view.read_with(cx, |v, _| {
+            let m = v.model.as_ref().unwrap();
+            let cards = m.decide_cards();
+            cards[m.open_card(&cards).unwrap()].bead.clone()
+        });
+        wait(cx, "the bead's moves", |cx| {
+            drawn(cx, &format!("decide move {open} 2"))
+        });
+        let moves = view.read_with(cx, |v, _| {
+            v.model
+                .as_ref()
+                .unwrap()
+                .waiting_detail(&open, &chrono::Utc::now())
+                .unwrap()
+                .moves
+                .iter()
+                .map(|how| (how.label.clone(), how.does.clone()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            moves,
+            [
+                ("Accept".to_string(), "to the backlog".to_string()),
+                ("Drop".to_string(), "closes it".to_string())
+            ]
+        );
+        let (accept, drop, band) = (
+            bounds_of(cx, &format!("decide move {open} 1")),
+            bounds_of(cx, &format!("decide move {open} 2")),
+            bounds_of(cx, &format!("decide open {open}")),
+        );
+        assert_eq!(accept.top(), drop.top(), "{accept:?} {drop:?}");
+        assert!(accept.right() < drop.left());
+        assert!(drop.bottom() <= band.bottom(), "{drop:?} {band:?}");
+        assert!(!drawn(cx, &format!("waiting move {open} 1")));
+        assert!(!drawn(cx, &format!("waiting note {open}")));
+        cx.simulate_keystrokes("i");
+        wait(cx, "the note line", |cx| {
+            drawn(cx, &format!("waiting note {open}"))
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        // `2` picks Drop, and Enter makes it, as before.
+        yard.answer(
+            "MoveBead",
+            &json!({"result": {"bead": open, "stage": "closed"}}).to_string(),
+        );
+        cx.simulate_keystrokes("2");
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move(&open)),
+            Some(2)
+        );
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the move", |_| !yard.asked("MoveBead").is_empty());
+        assert_eq!(yard.asked("MoveBead")[0]["outcome"], json!("dropped"));
         click_on(cx, "decide depot yardr");
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
@@ -48231,13 +48295,13 @@ yardr.dev
                 "since": "2026-11-19T09:00:00Z", "question": question,
                 "context": context,
                 "options": [
-                    {"label": "Cut in place", "consequence": "I file the norm pages first, then a second reading of the unsure rows."},
-                    {"label": "New core beside the old", "consequence": "I shape a design bead for the new core first."},
+                    {"label": "Cut in place", "consequence": "I file the norm pages first, then a second reading of the unsure rows, then the ceilings and the may-not-name check, then one bead per contract that moves its part out. The run-card rows move last."},
+                    {"label": "New core beside the old", "consequence": "I shape a design bead for the new core first (what it holds, how the old yard's data moves into it, when the old one stops). No code moves until you have read that design."},
                     {"label": "Second reading first", "consequence": "one bead reads the 28 unsure files again, about an hour."},
                     {"label": "You decide", "consequence": "leave it to yardmaster"}
                 ],
                 "recommend": 1,
-                "why": "The foreign code is a small and separate part of the core's packages.",
+                "why": "The foreign code is a small and separate part of the core's packages, so moving it out is cheaper and safer than writing the core again; the second reading can run beside the norm pages and need not hold them up.",
                 "state": "open"
             }]
         }})
@@ -48331,6 +48395,68 @@ yardr.dev
         assert!(next.bottom() <= answers.top(), "{next:?} {answers:?}");
         assert!(answers.bottom() <= pane.bottom() + px(1.));
         assert!(drawn(cx, "decide key pgup pgdn"));
+        // Each option's words wrap inside the band: none runs past its
+        // right edge, the long ones on more lines than one.
+        for n in 1..=4 {
+            let words = bounds_of(cx, &format!("pick words yd-p1js 31590 {n}"));
+            assert!(words.right() <= band.right(), "{n}: {words:?} {band:?}");
+        }
+        let line = cx.update(|window, _| window.line_height());
+        assert!(bounds_of(cx, "pick words yd-p1js 31590 1").size.height > line);
+        let why = bounds_of(cx, "recommended why yd-p1js 31590");
+        assert!(why.right() <= band.right(), "{why:?} {band:?}");
+        // The bar holds every key of the card where it has the room, the
+        // last one too, and drops whole keys from its end where it has not:
+        // none stands cut at its edge. The test platform gives every glyph
+        // one advance, wider than the system font's, so its bar runs out
+        // short of 1200, where the window's own holds them all (the
+        // decide-ask shot); here the room is a wider window's.
+        let last = match cfg!(target_os = "macos") {
+            true => "decide key \u{2318}Z",
+            false => "decide key Ctrl+Z",
+        };
+        let keys = [
+            "1\u{2013}4",
+            "\u{23ce}",
+            "x",
+            "d",
+            "\u{2191}\u{2193}",
+            "pgup pgdn",
+            ".",
+            "e",
+        ];
+        let whole = |cx: &mut VisualTestContext| {
+            let bar = bounds_of(cx, "decide keys");
+            let mut shown = Vec::new();
+            for key in keys
+                .iter()
+                .map(|k| format!("decide key {k}"))
+                .chain([last.to_string()])
+            {
+                let at = bounds_of(cx, &key);
+                let inside = at.top() >= bar.top() && at.bottom() <= bar.bottom() + px(1.);
+                assert!(
+                    !inside || at.right() <= bar.right(),
+                    "{key}: {at:?} {bar:?}"
+                );
+                assert!(
+                    inside || at.top() >= bar.bottom() - px(1.),
+                    "{key}: {at:?} {bar:?}"
+                );
+                shown.push(inside);
+            }
+            // What drops is the end of the bar, never a key before one shown.
+            assert!(shown.windows(2).all(|w| w[0] || !w[1]), "{shown:?}");
+            shown
+        };
+        assert!(whole(cx)[0]);
+        cx.simulate_resize(gpui::size(px(1320.), px(800.)));
+        cx.run_until_parked();
+        cx.run_until_parked();
+        assert!(whole(cx).iter().all(|&shown| shown));
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        wait(cx, "pinned at 1200", |cx| pinned(&view, cx));
 
         // Page Down moves the pane by a page, and the card stays.
         let line = cx.update(|window, _| window.line_height());
@@ -48494,19 +48620,21 @@ yardr.dev
             bounds_of(cx, "waiting title bead-p"),
         );
         assert!(line.bottom() <= title.top() + px(1.), "{line:?} {title:?}");
-        // The bead whole stands in the card as Lines draws it, and the
-        // moves under it, one button each, then the line for the note.
-        let (one, second, field) = (
-            bounds_of(cx, "waiting move bead-p 1"),
-            bounds_of(cx, "waiting move bead-p 2"),
-            bounds_of(cx, "waiting note bead-p"),
+        // The moves stand under it in one answer row, one button each, and
+        // the line for the note under them once `i` asks for it.
+        let (one, second) = (
+            bounds_of(cx, "decide move bead-p 1"),
+            bounds_of(cx, "decide move bead-p 2"),
         );
-        assert!(one.bottom() <= second.top() + px(1.), "{one:?} {second:?}");
-        assert!(
-            second.bottom() <= field.top() + px(1.),
-            "{second:?} {field:?}"
-        );
+        assert_eq!(one.top(), second.top(), "{one:?} {second:?}");
+        assert!(one.right() <= second.left(), "{one:?} {second:?}");
         assert!(one.size.height >= px(31.), "a target of 32: {one:?}");
+        assert!(!drawn(cx, "waiting note bead-p"));
+        cx.simulate_keystrokes("i");
+        wait(cx, "the note line", |cx| drawn(cx, "waiting note bead-p"));
+        let field = bounds_of(cx, "waiting note bead-p");
+        assert!(one.bottom() <= field.top() + px(1.), "{one:?} {field:?}");
+        cx.simulate_keystrokes("escape");
         assert!(!drawn(cx, "waiting flow error bead-p"));
 
         // Enter with two moves and none picked makes none, and says so.
@@ -48560,7 +48688,7 @@ yardr.dev
             r#"{"result": {"bead": "bead-q", "stage": "build"}}"#,
         );
         wait(cx, "bead-q read whole", |cx| has_bead(&view, cx, "bead-q"));
-        let lone = bounds_of(cx, "waiting move bead-q 1");
+        let lone = bounds_of(cx, "decide move bead-q 1");
         assert!(lone.size.width > px(100.));
         yard.answer("Waiting", &parked_board_without(&["bead-p", "bead-q"]));
         cx.simulate_keystrokes("enter");
@@ -48595,7 +48723,7 @@ yardr.dev
         open_band(&view, cx, "bead-m");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-m"));
         assert!(drawn(cx, "waiting moves bead-m"));
-        assert!(!drawn(cx, "waiting move bead-m 1"));
+        assert!(!drawn(cx, "decide move bead-m 1"));
         view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             assert!(m.moves_folded("bead-m"));
@@ -48605,7 +48733,7 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
-        wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-m 8"));
+        wait(cx, "the moves", |cx| drawn(cx, "decide move bead-m 8"));
         view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             assert!(!m.moves_folded("bead-m"));
@@ -48630,7 +48758,7 @@ yardr.dev
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-n"));
         assert!(drawn(cx, "waiting moves bead-n"));
         click_on(cx, "waiting moves bead-n");
-        wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-n 1"));
+        wait(cx, "the moves", |cx| drawn(cx, "decide move bead-n 1"));
         cx.simulate_keystrokes("1");
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-n")),
@@ -48640,7 +48768,7 @@ yardr.dev
         for bead in ["bead-s", "bead-o"] {
             open_band(&view, cx, bead);
             wait(cx, "the bead", |cx| has_bead(&view, cx, bead));
-            assert!(drawn(cx, &format!("waiting move {bead} 1")), "{bead}");
+            assert!(drawn(cx, &format!("decide move {bead} 1")), "{bead}");
             assert!(!drawn(cx, &format!("waiting moves {bead}")), "{bead}");
         }
     }
@@ -48661,7 +48789,7 @@ yardr.dev
 
         // The back move, picked, with no words: nothing is made.
         cx.simulate_keystrokes("2");
-        click_on(cx, "waiting move bead-p 2");
+        click_on(cx, "decide move bead-p 2");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
@@ -48773,7 +48901,7 @@ yardr.dev
             open_row(&view, cx),
             Some(Selected::Waiting("bead-q".into()))
         );
-        assert!(drawn(cx, "waiting move bead-q 1"));
+        assert!(drawn(cx, "decide move bead-q 1"));
 
         // The yard goes away over the call: never said to have moved the
         // bead, nor not to have.
@@ -48835,7 +48963,7 @@ yardr.dev
         open_band(&view, cx, "bead-p");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
         assert!(drawn(cx, "waiting flow error bead-p"));
-        assert!(!drawn(cx, "waiting move bead-p 1"));
+        assert!(!drawn(cx, "decide move bead-p 1"));
         assert!(!drawn(cx, "waiting note bead-p"));
         // The bead stays readable whole, and the keys make no move.
         assert!(drawn(cx, "waiting title bead-p"));
@@ -48861,7 +48989,7 @@ yardr.dev
         );
         yard.emit(r#"{"seq": 31, "kind": "advanced", "actor": "yardmaster", "bead": "bead-z", "at": "2026-10-08T09:30:00Z", "data": {}}"#);
         wait(cx, "the new kind's move", |cx| {
-            drawn(cx, "waiting move bead-p 1")
+            drawn(cx, "decide move bead-p 1")
         });
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
@@ -48876,7 +49004,7 @@ yardr.dev
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-q"));
         let (error, button) = (
             bounds_of(cx, "waiting template error bead-q"),
-            bounds_of(cx, "waiting move bead-q 1"),
+            bounds_of(cx, "decide move bead-q 1"),
         );
         assert!(
             error.bottom() <= button.top() + px(1.),
@@ -48906,9 +49034,9 @@ yardr.dev
             view.read_with(cx, |v, _| v.reconnecting())
         });
         assert!(drawn(cx, "waiting held bead-q"));
-        assert!(drawn(cx, "waiting move bead-q 1"));
+        assert!(drawn(cx, "decide move bead-q 1"));
         cx.simulate_keystrokes("enter");
-        click_on(cx, "waiting move bead-q 1");
+        click_on(cx, "decide move bead-q 1");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
         view.read_with(cx, |v, _| assert!(v.moving.is_empty()));

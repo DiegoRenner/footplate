@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, MouseButton, ObjectFit,
-    SharedString, Window, div, img, prelude::*, px, relative, rems, rgba,
+    AnyElement, ClipboardItem, Context, Div, Entity, Focusable, FontWeight, HighlightStyle,
+    MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
+    rems, rgba,
 };
 
 use super::Expanded;
@@ -29,8 +30,8 @@ use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
 use super::keys::{APPROVE_KEY, SETUP_SECRET_CONTEXT};
 use super::metrics::{
-    ASK_QUESTION_MIN, LEVER_H, PLAN_KIND, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
-    ROW_MARK, ROW_TITLE_CHARS, THREAD_PIC_H, THREAD_PIC_W,
+    AGENTS_LIST, ASK_QUESTION_MIN, LEVER_H, PLAN_KIND, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP,
+    ROW_LAMP_GAP, ROW_MARK, ROW_TITLE_CHARS, THREAD_PIC_H, THREAD_PIC_W, row_detail_budgets,
 };
 use super::rail::{Picture, RailTip, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
@@ -2609,9 +2610,11 @@ impl Footplate {
     ) {
         // A parked bead's card has the line for its move's note, where it
         // offers a move.
-        if self.waiting_card().is_some() {
+        if let Some(bead) = self.waiting_card() {
             if self.waiting_moves() > 0 {
+                self.decide_note = Some(bead);
                 window.focus(&self.line.focus_handle(cx));
+                cx.notify();
             }
             return;
         }
@@ -3005,7 +3008,9 @@ impl Footplate {
         if model.pair_offered() {
             body = body.child(self.pairing_row(model, palette, cx));
         }
-        self.column(body, palette, top, window, cx)
+        // The held frame's column, 220 at the usual size: it leaves the
+        // pane the room its long cards and key hint bar want.
+        self.column_sized(AGENTS_LIST, body, palette, top, window, cx)
     }
 
     /// The history's last row while asks it finds are not drawn: it says
@@ -3881,29 +3886,30 @@ impl Footplate {
                                         div()
                                             .flex()
                                             .flex_row()
-                                            .items_baseline()
+                                            .items_start()
                                             .gap_2()
+                                            // One text, the label in its
+                                            // weight and the consequence
+                                            // after it, so that the words
+                                            // wrap inside the band as one
+                                            // paragraph: as two boxes the
+                                            // consequence took a line of its
+                                            // own and ran past the band.
                                             .child(
                                                 div()
+                                                    .debug_selector(|| {
+                                                        format!(
+                                                            "pick words {bead_id} {ask_seq} {n}"
+                                                        )
+                                                    })
                                                     .flex_1()
                                                     .min_w_0()
-                                                    .flex()
-                                                    .flex_row()
-                                                    .flex_wrap()
-                                                    .items_baseline()
-                                                    .gap_x_2()
-                                                    .child(
-                                                        div()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_size(rems(TYPE_LABEL))
-                                                            .child(label),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(rems(TYPE_META))
-                                                            .text_color(palette.faint)
-                                                            .child(consequence),
-                                                    ),
+                                                    .text_size(rems(TYPE_LABEL))
+                                                    .child(lever_text(
+                                                        &label,
+                                                        &consequence,
+                                                        palette,
+                                                    )),
                                             )
                                             .when(recommended, |el| {
                                                 el.child(
@@ -3925,9 +3931,8 @@ impl Footplate {
                                             .debug_selector(|| {
                                                 format!("recommended why {bead_id} {ask_seq}")
                                             })
-                                            .text_xs()
-                                            .text_color(palette.faint)
-                                            .child(why)
+                                            .text_size(rems(TYPE_META))
+                                            .child(why_text(&why, palette))
                                     })),
                             ),
                     );
@@ -4274,7 +4279,7 @@ impl Footplate {
                 ))
                 .child(move_button(
                     format!("{prefix}later {bead_id} {ask_seq}"),
-                    "Later".to_string(),
+                    PUT_ASIDE.to_string(),
                     "x".to_string(),
                     false,
                     palette,
@@ -4332,7 +4337,7 @@ impl Footplate {
                 .child(
                     move_button(
                         format!("{prefix}later {bead_id} {ask_seq}"),
-                        "Later".to_string(),
+                        PUT_ASIDE.to_string(),
                         "x".to_string(),
                         false,
                         palette,
@@ -7097,7 +7102,9 @@ fn decided_lines(
         Outcome::Approved => palette.ok,
         _ => palette.faint,
     };
-    let words = outcome.to_string();
+    let (outcome_chars, detail_chars) = row_detail_budgets(outcome);
+    let words = shorten(outcome, outcome_chars);
+    let detail = shorten(detail, detail_chars);
     let (icon_key, head_key, outcome_key) = (key.clone(), key.clone(), key);
     div()
         .mx_1()
@@ -7172,4 +7179,49 @@ fn decided_lines(
                         .child(right),
                 ),
         )
+}
+
+/// The small word the recommended option's reason begins with, as the
+/// frame has it.
+pub(crate) const WHY: &str = "why";
+
+/// What the answer row's button that puts the ask aside reads (the `x`
+/// key), as the key hint bar and Decide's column say it.
+pub(crate) const PUT_ASIDE: &str = "Put aside";
+
+/// A lever's words as one text: the label in its weight, then the
+/// consequence, quiet, after it. One text wraps as a paragraph does, its
+/// second line under the label's start.
+fn lever_text(label: &str, consequence: &str, palette: Palette) -> StyledText {
+    let text = format!("{label}  {consequence}");
+    let at = label.len();
+    StyledText::new(text.clone()).with_highlights([
+        (
+            0..at,
+            HighlightStyle {
+                font_weight: Some(FontWeight::MEDIUM),
+                ..Default::default()
+            },
+        ),
+        (
+            at..text.len(),
+            HighlightStyle {
+                color: Some(palette.faint.into()),
+                ..Default::default()
+            },
+        ),
+    ])
+}
+
+/// The recommended option's reason: `why` in the accent, then the reason,
+/// wrapping under its start.
+fn why_text(why: &str, palette: Palette) -> StyledText {
+    let text = format!("{WHY}  {why}");
+    StyledText::new(text).with_highlights([(
+        0..WHY.len(),
+        HighlightStyle {
+            color: Some(palette.text_accent.into()),
+            ..Default::default()
+        },
+    )])
 }

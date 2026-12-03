@@ -7565,7 +7565,7 @@ impl Footplate {
     }
 
     /// The left column at `list` pixels wide at the usual text size, which
-    /// is [`LIST`] for every view but the Agents view's. The list is that
+    /// is [`LIST`] for every view but the Agents view's and Decide's. The list is that
     /// wide, capped so the pane beside it keeps its 290 at the usual size
     /// (grown with the text as the list is): at the usual 960 the cap is 606
     /// and the list stands at its full 352; at the floor it narrows to 270 to

@@ -946,6 +946,22 @@ pub struct WaitingMove {
     pub chosen: bool,
     /// The move waits for words in the line.
     pub note_required: bool,
+    /// What the move does, in the small words Decide's answer row draws
+    /// beside its label (`to the backlog`, `closes it`): `move_does` of the
+    /// stage it enters.
+    pub does: String,
+}
+
+/// What a move does, from the stage it enters as the yard names it: a move
+/// into a stage that closes the bead closes it, one to the backlog sends it
+/// there, any other names its stage. None where the yard names no stage.
+pub fn move_does(to: &str, terminal: bool) -> String {
+    match (terminal, to) {
+        (true, _) => "closes it".to_string(),
+        (false, "") => String::new(),
+        (false, "backlog") => "to the backlog".to_string(),
+        (false, stage) => format!("to {stage}"),
+    }
 }
 
 /// What became of a dealt with ask, as the history's icons and chips
@@ -3605,6 +3621,7 @@ impl Model {
                     label: plain(&how.label),
                     chosen: picked == Some(at + 1),
                     note_required: how.note_required,
+                    does: move_does(&how.to, how.terminal),
                 })
                 .collect(),
             folded: self.moves_folded(bead),
@@ -21408,6 +21425,22 @@ mod tests {
                 )
             ]
         );
+        // Each move says what it does by the stage it enters, as Decide's
+        // answer row draws it beside its label.
+        assert_eq!(
+            two.moves
+                .iter()
+                .map(|h| h.does.as_str())
+                .collect::<Vec<_>>(),
+            ["to build", "to shape"]
+        );
+        assert_eq!(
+            m.waiting_detail("yd-terminal", &now).unwrap().moves[5].does,
+            "closes it"
+        );
+        assert_eq!(move_does("backlog", false), "to the backlog");
+        assert_eq!(move_does("closed", true), "closes it");
+        assert_eq!(move_does("", false), "");
         // None is picked of several, so Enter makes none.
         assert_eq!(m.picked_move("yd-two"), None);
         assert_eq!(m.move_to_make("yd-two"), None);

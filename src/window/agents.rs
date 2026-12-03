@@ -1876,6 +1876,57 @@ pub(crate) fn key_bar_of(
         }))
 }
 
+/// The gap between a fitted bar's keys: narrower than the Agents view's,
+/// as Decide's frames draw their longer bar.
+const FIT_GAP: f32 = 8.;
+
+/// A key hint bar that holds what fits of its keys and drops the rest
+/// whole, from the end, never half a key: the keys wrap in a box one bar
+/// high, and the lines past the first are clipped. Decide's bar, whose keys
+/// may outrun a narrow pane; the caller may add what stands at its right.
+pub(crate) fn key_bar_fitted(
+    page: &'static str,
+    keys: &[(&str, &str)],
+    palette: Palette,
+    cx: &App,
+) -> Div {
+    div()
+        .debug_selector(move || format!("{page} keys"))
+        .overflow_hidden()
+        .flex_none()
+        .h(px(FOOT_HIGH))
+        .flex()
+        .items_center()
+        .gap(px(FIT_GAP))
+        .px_6()
+        .border_t_1()
+        .border_color(palette.line)
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(px(FOOT_HIGH))
+                .overflow_hidden()
+                .flex()
+                .flex_wrap()
+                .gap_x(px(FIT_GAP))
+                .children(keys.iter().map(|(key, word)| {
+                    let selector = format!("{page} key {key}");
+                    div()
+                        .debug_selector(move || selector.clone())
+                        .flex_none()
+                        .h(px(FOOT_HIGH))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(key_chip(key, palette, cx))
+                        .child(word.to_string())
+                })),
+        )
+}
+
 /// The panel a ⋯ menu and a refused pull's popover stand in (look.md: the
 /// make of Build's panel), floating under its control with the notch toward
 /// it, its right edge `right` pixels in from the control's. The frame's

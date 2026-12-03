@@ -1,6 +1,7 @@
-//! The parked beads' moves block, which Decide's band of a parked bead
-//! (`decide.rs`) and the Lines details share, and what the moves do: pick
-//! one, write its note, make it.
+//! The parked beads' moves block, which the Lines details draw (and
+//! Decide's band of a parked bead, `decide.rs`, where its moves fold or its
+//! flow is broken; otherwise that band draws its own answer row), and what
+//! the moves do: pick one, write its note, make it.
 
 use gpui::{
     ClickEvent, Context, Div, Focusable, FontWeight, SharedString, Stateful, Window, div,
