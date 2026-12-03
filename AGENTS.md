@@ -49,7 +49,9 @@ The window, its state and the yard:
     keys, the open card, the scrolls and the notifications' "in view" treat
     alike, where `settings_open` alone is what the settings' own sections
     ask), built as the modes are: a list column (`agents_list` in
-    `Footplate::column`, its three entries on `chrome.rs`'s `row_shell`, the
+    `Footplate::column_sized` at `metrics::AGENTS_LIST`, 220 where the modes'
+    list is `LIST`; while it shows no mode's tile is lit, `tile_lit` in
+    `chrome.rs`; its three entries on `chrome.rs`'s `row_shell`, the
     shell of a list row, each with a count line under its name from what the
     yard answered (`providers_count`, `groups_count`, `routes_count`), standing
     in a scroll of their own and not in `list_body`, whose handle keeps where
@@ -62,39 +64,52 @@ The window, its state and the yard:
     window and not written to disk, names the entries ("Providers", "Agent
     groups", "Routing"); Tab moves between them (`next`, `previous`), in
     `step`, ahead of Build's check, since Build may stand under the view.
-    Every page draws its pieces as bands: `piece_band` over `band_shell` and a
-    `Tone` (plain; the accent's tint and left bar where it needs the person;
-    quiet where it is paused; dashed where it is a kind not in use), a
-    full-width raised ground in a hairline holding a `Piece`: its name with
-    its lamp and a line under it, its fields each a label over a value in the
-    `COLUMNS` every band shares (a field a band has none of is an empty cell
-    where another follows, so that the next stands where it does in every
-    band; a manual group's `Members` stand over the model's and the prompt's
-    columns), and a right end, which a band that only reads leaves empty (a
-    later bead's edit). A band's fields wrap to lines of their own where the
+    Every page draws its pieces as bands, as the design's direction 2
+    (ladder-bands, yardr-design-8c80) draws them: `piece_band` over
+    `band_shell` and a `Tone` (plain; the accent's tint and left bar where it
+    needs the person; quiet where it is paused; dashed where it is a kind not
+    in use), a full-width raised ground in a hairline holding a `Piece`: its
+    name in the code face with its lamp and a line under it, in a
+    `NameColumn` the page shares, its fields each a small caption over a value
+    in the code face at one size, in the `COLUMNS` every band shares (a field
+    a band has none of is an empty cell where another follows, so that the
+    next stands where it does in every band; a manual group's `Members` stand
+    over the model's and the prompt's columns), the face's least height and
+    its room (`height`), and a right end, which a band that only reads keeps
+    empty at the width of the edit's "…" and button (`end_room`, `BAND_END`:
+    a later bead's edit). A band's fields wrap to lines of their own where the
     pane has no room for one. "Providers" is `providers.rs`'s page, in the same
-    bands. "Agent groups" (`groups_page`) is a band for each group
-    `Model::groups` holds (`Client::groups`, the yard's `Groups`), in the
-    store's order (`group_fields`: `harness_words`, the kind's label for a
-    herdr group and the runner for the rest; the model and `prompt_words` of
-    its config, "harness default" for none; the limit as "at once"; the
-    `login_for` or "the yard's login", a herdr group's alone; a manual group's
+    bands. "Agent groups" (`groups_page`) is a band for each group an agent
+    runs in (`agent_group`: runner `herdr`, `AGENT_RUNNER`; `agent_counts` is
+    what the entry and the head count) that `Model::groups` holds
+    (`Client::groups`, the yard's `Groups`), in the store's order
+    (`group_fields`: `harness_words`, the kind's label for a herdr group and
+    the runner for the rest; the model and `prompt_words` of its config,
+    "harness default" for none; the limit as "at once"; a manual group's
     members; `group_paused`: a limit of 0 with a `paused_limit`, or
     `ProviderStatus::paused` naming it), then a "Crew" section, one band
-    each from `providers::crew`. "Routing" (`routing_page`) is the yard
-    defaults among `Model::routes` (the routes with no depot, from the yard's
-    `Routes`) by stage (`by_stage`, the stages in the order `Flows` serves
-    them, `stage_order`, then the ones no flow has by name), each a
-    `route_band`: its `filters_words` in the yard's own words, and its
-    `ladder` (the first group, each of the others, and one row that waits,
-    which the yard's `wait` link is), each link's `link_state` drawn by `rung`
-    (`LinkState::Paused`, or `UsedUp` where a window of the group's provider is
-    used up that counts for every model or for the group's own, from
-    `Model::providers_needing`). One line says how a route is read, and one
-    under them that a line's own routes are set in its Line window. The
-    words, the counts, the fields, the ladder and the link states are plain
-    functions of the reads, tested with no screen, as are the tip, `marked`
-    and `asking` of the sheet. What an entry reads that failed or is too old
+    each from `providers::crew`. The names' column is the longest name's
+    width where the band leaves the room for it (`name_column`, measured by
+    the text system's advance of the code face; `fit_names`, `name_room`),
+    and past that the room, each name cut to it. "Routing" (`routing_page`)
+    is one stage's routes among `routed`: the yard defaults of
+    `Model::routes` (the routes with no depot, from the yard's `Routes`) that
+    name an agent group (`agent_route`), by stage (`by_stage`, the stages in
+    the order `Flows` serves them, `stage_order`, then the ones no flow has by
+    name). The stages stand under the entry in the list column while it
+    shows (`stage_row`, selector `agents stage <stage>`), and the page is the
+    one `Footplate::agents_stage` picks, kept for the run of the window, or
+    the first (`shown_stage`), under one line (`stage_words`); each route a
+    `route_band`: its `filters_words` in the yard's own words (`originator
+    any` left out), and its `ladder` (the first group and each of the others,
+    up to the yard's `wait` link, which is no row), each link's `link_state`
+    drawn by `rung`, the group in the green of what works
+    (`LinkState::Paused`, or `UsedUp` where a window of the group's provider
+    is used up that counts for every model or for the group's own, from
+    `Model::providers_needing`). The words, the counts, the fields, the
+    ladder, the names' column and the link states are plain functions of the
+    reads, tested with no screen, as are the tip, `marked` and `asking` of
+    the sheet. What an entry reads that failed or is too old
     for is said by `read_lines`, quiet and in no red.
   - `src/window/arrivals.rs`: the timetable's views: the arrivals pane with
     its panel of tracks and departures board, the lines' flows (their head's
@@ -338,8 +353,9 @@ The window, its state and the yard:
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, the char budgets of the rows that end a long
     string in an ellipsis (`ui::shorten`), the small functions that fit a
-    pane or a drawer to them (the Providers table's least pane,
-    `LEDGER_LEAST` and `ledger_fits`), what the conversation's list measures
+    pane or a drawer to them (the Providers bands' least pane for one line,
+    `LEDGER_LEAST` and `ledger_fits`; the Agents view's list, `AGENTS_LIST`,
+    and its pane, `pane_width_at`), what the conversation's list measures
     beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and Build's track:
     the step and where it starts (`build_track`), how many stops the pane
     holds at the least step (`build_room`), the words' budgets and the levels
@@ -359,16 +375,20 @@ The window, its state and the yard:
     card. The page is "Providers" (what is available, `providers_available`:
     a `Ledger` row for each provider that a group or crew member burns, each
     drawn as a band (`agents.rs`'s `band_shell`, by `ledger_shell`: the
-    accent's tint and left bar where the row needs the person) under the names
-    of its three columns, with `provider_cell` (lamp, name, plan, and the
-    cause or "as of" under them), `usage_cell` (a `window_line` per usage
-    window: label, bar with its target tick, percent and reset, each a
-    `WINDOW_*` width shared by every row so they stand in columns) and
-    `harness_cell` (a `kind_chip` per kind with its counts, the models under
-    it), a band of its own above them for a need no provider's band shows,
-    and the kinds not in use on one line under the bands; where the pane is
-    narrower than `metrics::LEDGER_LEAST` (`ledger_fits`), as at the window's
-    floor, each provider is a stack instead), drawn as the design's "ledger".
+    accent's tint and left bar where the row needs the person) whose `face`
+    is one line that wraps where the band has no room: `provider_cell` (lamp,
+    name, plan, and "as of" under them, or the cause as `cause_lines`, a line
+    for each of its `cause_parts`, none wrapped, since a cause wrapped in the
+    block was measured a line taller than it drew), in a `who` block
+    `WHO_WIDTH` wide, then `usage_cell` (a `window_line` per usage window,
+    inline: label, bar with its target tick and percent, the reset under the
+    pointer, `window_tip`), then `band_end` (`harness_chips`, a `kind_chip`
+    per kind with its `uses_line`, the models under the pointer, then the
+    band's steps); a band of its own above them for a need no provider's band
+    shows, and the kinds not in use on one line under the bands; where the
+    pane is narrower than `metrics::LEDGER_LEAST` (`ledger_fits`), as at the
+    window's floor, the name block takes what the line leaves), drawn as the
+    design's direction 2, ladder-bands.
     The provider is the use's own, since a harness may reach several:
     `blocks` stands a kind in the block of each provider its uses burn, and
     `provider_label` is the one place a provider word is shown, by the maker
@@ -386,7 +406,7 @@ The window, its state and the yard:
     `unread_by_sources` (a kind no source reads), `needs_by_block` (which
     needs stand in which provider's band and which in none), `need_words` and
     `cause_line` (a band's causes, by a middle dot), `need_head` (the name of
-    a need's own band), `uses_line` (`6 groups, 3 crew`) and `models_count`.
+    a need's own band) and `uses_line` (`6 groups, 3 crew`).
     Times are `model::clock_time` for today and after `model::decided_day`
     (Decide's day words, `4 Dec`) for another day (`when`, which the
     Routing page's "used up until" uses too), ages `model::waits`. What
@@ -397,20 +417,23 @@ The window, its state and the yard:
     in (`offered`, `not_in_use`; the rest stay in `idle_line`), whose three
     lamps and next step are `row_state` (`RowState`, `Next`: Sign in again,
     Install or Sign in, or "in Decide →" where `Model::step_cards` knows the
-    step's open card), drawn by `offer_cell`, `offer_steps` and
-    `offer_harness`; a band in use carries its kinds' `Extra`s under its
-    cause (`extras_drawn`: Sign in again, `unstaged_line`'s "no stage uses it
-    yet · Build →", a refusal). A button calls `Model::provider_step`
+    step's open card), drawn by `offer_cell`, `offer_steps` (the lamps, where
+    a band in use has its windows) and its chip and step at the band's end; a
+    band in use carries its kinds' `Extra`s (`extras_drawn`: Sign in again at
+    its end, and under its cause `unstaged_line`'s "no stage uses it yet ·
+    Build →" and a refusal). A button calls `Model::provider_step`
     (`Effect::ProviderStep`), whose card `Footplate::step_card_in` opens in
     Decide (`open_card`) once the queue holds it; `Footplate::providers_build`
-    opens Build on `Model::providers_build`'s flow. A band with a step to take
-    has a quiet "…" at the end of its harness cell (`menu_button`,
-    `harness_column`; at the end of the first line where the pane stacks,
-    `first_line`) whose menu stands inline under the band (`menu_panel`,
-    `menu_item`, as the yard card's ⋯ menu stands, `yards.rs`):
-    `Footplate::providers_menu`, the band's key (`Block::id`, or
-    `offer <kind>`), one at a time and shut with the other menus
-    (`shut_menu`). Its items are `RowState::menu`, which `row_state` makes
+    opens Build on `Model::providers_build`'s flow. A band's other steps are
+    `Steps` (`Steps::of`): none, the one as a button of its own
+    (`Steps::One`, selector `providers step <kind> <word>`), or several behind
+    a quiet "…" (`Steps::Menu`, `steps_control`, `menu_control`) whose menu
+    floats over the page under it, `deferred(anchored())` from the button's
+    bottom right as the picture's menu floats (`menu_panel`, `menu_item`; a
+    press outside shuts it, and does nothing more), so that nothing of the
+    page moves for it: `Footplate::providers_menu`, the band's key
+    (`Block::id`, or `offer <kind>`), one at a time and shut with the other
+    menus (`shut_menu`). Its steps are `RowState::menu`, which `row_state` makes
     from the status's paused groups by `menu_steps`: Turn off, Turn on and
     Remove sign-in (`ProviderStep::{Off, On, Remove}`, the yard's `off`, `on`
     and `remove`), each a `Next` that says "in Decide →" where its card

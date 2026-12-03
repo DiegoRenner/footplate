@@ -118,33 +118,43 @@ pub(crate) fn list_cap(window: Pixels, rem: f32) -> f32 {
     (f32::from(window) - RAIL - 290. * rem / 16.).max(160.)
 }
 
+/// The Agents view's list column in pixels at the usual text size: the
+/// design's (yardr-design-8c80, direction 2) 220, which holds its three
+/// entries and the stages under Routing and leaves the pane the room its
+/// bands' one line wants. Only that view's column has it; every other list
+/// is [`LIST`]. Capped as the list is ([`list_cap`]).
+pub(crate) const AGENTS_LIST: f32 = 220.;
+
 /// The reading pane's width after the list takes its capped width.
 pub(crate) fn pane_width(window: Pixels, rem: f32) -> f32 {
-    let list = (LIST * rem / 16.).min(list_cap(window, rem));
+    pane_width_at(LIST, window, rem)
+}
+
+/// The pane's width beside a list column `list` pixels wide at the usual
+/// text size ([`LIST`], or [`AGENTS_LIST`] for the Agents view), capped as
+/// the list is.
+pub(crate) fn pane_width_at(list: f32, window: Pixels, rem: f32) -> f32 {
+    let list = (list * rem / 16.).min(list_cap(window, rem));
     f32::from(window) - RAIL - list
 }
 
-/// The least pane the Providers entry's table of providers stands in, in
-/// rems: the pane's sides (24 pixels each), the card's (16 and its border),
-/// the two gaps between the columns (16 each), the provider's and the
-/// harness's columns, and a usage line at its least: the label, the bar's
-/// least, the percent and the reset, with the gaps between them. A narrower
-/// pane stacks each provider instead, as the window's floor leaves it (290)
-/// and any window short of about 1150 at the usual text size; at 1200 the
-/// pane is 784, and holds the table.
+/// The least pane the Providers entry's bands stand on one line in, in
+/// rems: the pane's sides (24 pixels each), the band's (16 and 12 and its
+/// border), the two gaps between its parts (18 each), the name block, one
+/// window (its label, bar and percent) and the right end. A narrower pane
+/// lets the name block take what the line leaves, and each band wraps, as
+/// the window's floor leaves it; at 1200 the pane is 916, and holds them.
 pub(crate) const LEDGER_LEAST: f32 = 3.
-    + 2.125
-    + 2.
-    + providers::LEDGER_PROVIDER
-    + providers::LEDGER_HARNESS
-    + providers::WINDOW_LABEL_WIDTH
-    + providers::WINDOW_BAR_MIN
-    + providers::WINDOW_PERCENT_WIDTH
-    + providers::WINDOW_RESET_WIDTH
-    + 1.5;
+    + 1.875
+    + 2.25
+    + providers::WHO_WIDTH
+    + 5.
+    + providers::WINDOW_BAR_WIDTH
+    + 3.
+    + providers::END_LEAST;
 
 /// Whether a pane `pane` pixels wide, at a rem of `rem` pixels, holds the
-/// table of providers ([`LEDGER_LEAST`]).
+/// providers' bands on one line ([`LEDGER_LEAST`]).
 pub(crate) fn ledger_fits(pane: f32, rem: f32) -> bool {
     pane >= LEDGER_LEAST * rem
 }
@@ -935,15 +945,22 @@ mod tests {
         assert_eq!(pane_width(px(960.), 16.), 544.);
     }
 
-    /// The table of providers stands in the pane a window of 1200 leaves
-    /// beside the list, and a pane at the window's floor, or the usual
-    /// window's, stacks each provider; a larger text needs a wider pane.
+    /// The providers' bands stand on one line in the pane a window of 1200
+    /// leaves beside the Agents view's list, and a pane at the window's
+    /// floor, or the usual window's, lets them wrap; a larger text needs a
+    /// wider pane. The Agents list is narrower than the modes': its pane is
+    /// wider by the difference.
     #[test]
-    fn the_providers_table_stands_from_a_wide_pane_and_stacks_below_it() {
-        assert!(ledger_fits(pane_width(px(1200.), 16.), 16.));
-        assert!(!ledger_fits(pane_width(px(WINDOW_MIN), 16.), 16.));
-        assert!(!ledger_fits(pane_width(px(960.), 16.), 16.));
-        assert!(!ledger_fits(pane_width(px(1200.), 20.), 20.));
+    fn the_providers_bands_stand_on_a_line_from_a_wide_pane_and_wrap_below_it() {
+        let agents = |window: f32, rem: f32| pane_width_at(AGENTS_LIST, px(window), rem);
+        assert!(ledger_fits(agents(1200., 16.), 16.));
+        assert!(!ledger_fits(agents(WINDOW_MIN, 16.), 16.));
+        assert!(!ledger_fits(agents(960., 16.), 16.));
+        assert!(!ledger_fits(agents(1200., 20.), 20.));
+        assert_eq!(
+            agents(1200., 16.) - pane_width(px(1200.), 16.),
+            LIST - AGENTS_LIST
+        );
     }
 
     #[test]

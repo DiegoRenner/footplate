@@ -411,21 +411,24 @@ pub(crate) const SCREEN_OPEN: &str = "yardmaster";
 /// no red.
 const SCREEN_OVER_THE_LINK: &str = "a session's screen is not read over the link: this request came down the link from the edge. Read it on the yard's machine. The edge saw the device's token with it: remove the device and add it again (yardr user device rm).";
 
-/// What the yard answers `Providers` in the Providers shots, as this yard
-/// runs them: Claude Code by six groups and three crew members, Codex by two
+/// What the yard answers `Providers` in the Agents shots, as this yard runs
+/// them: Claude Code by six groups and three crew members, Codex by two
 /// groups and a crew member, Copilot, Kimi and Muse Code by two groups each,
 /// every use naming the provider it burns, with the makers of those words;
-/// every kind's agent lists its models, and the rest are words of a kind the
-/// yard does not run. The longest group name is the yard's own, which the
-/// Name column holds.
+/// every running kind can show its steps, and Grok can be brought in. Every
+/// kind's agent lists its models, and the rest are words of a kind the yard
+/// does not run. The longest group name is the yard's own, which the Name
+/// column holds.
 fn providers_shot() -> String {
     let idle = |kind: &str, label: &str, provider: &str| {
         json!({"kind": kind, "label": label, "provider": provider, "in_use": false,
             "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
     };
-    let used = |name: &str, model: &str, provider: &str| json!({"name": name, "model": model, "provider": provider});
+    let used = |name: &str, model: &str, provider: &str| json!({"name": name, "model": model, "provider": provider, "routed": true});
     json!({"result": {"kinds": [
         {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+         "installed": true, "fetch": true, "ways": ["Claude subscription", "API key"],
+         "signed_in": "Claude subscription",
          "groups": [
             used("builders", "opus", "claude"),
             used("keepers", "", "claude"),
@@ -439,28 +442,34 @@ fn providers_shot() -> String {
             used("shaper", "opus", "claude")],
          "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
         {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+         "installed": true, "fetch": true, "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT",
          "groups": [
             used("codex-builders", "gpt-5.5", "codex"),
             used("neon-reviewers", "gpt-5.5", "codex")],
          "crew": [used("lampman", "gpt-5.5", "codex")],
          "models": ["gpt-5.5", "gpt-5.5-mini"], "models_unknown": ""},
         {"kind": "copilot", "label": "Copilot", "provider": "GitHub", "in_use": true,
+         "installed": true, "fetch": true, "ways": ["GitHub"], "signed_in": "GitHub",
          "groups": [
             used("copilot-reviewers", "claude-sonnet", "copilot"),
             used("copilot-workers", "gpt-5.5", "copilot")],
          "crew": [],
          "models": ["claude-sonnet", "gpt-5.5", "gemini-3-pro"], "models_unknown": ""},
         {"kind": "kimi", "label": "Kimi", "provider": "Moonshot", "in_use": true,
+         "installed": true, "fetch": true, "ways": ["Moonshot", "API key"], "signed_in": "Moonshot",
          "groups": [
             used("kimi-builders", "", "kimi"),
             used("kimi-security", "kimi-k2.5", "kimi")],
          "crew": [], "models": ["kimi-k2.5"], "models_unknown": ""},
         {"kind": "muse", "label": "Muse Code", "provider": "Meta", "in_use": true,
+         "installed": true, "fetch": true, "ways": ["Meta"], "signed_in": "Meta",
          "groups": [
             used("muse-builders", "", "muse"),
             used("muse-security", "muse-spark", "muse")],
          "crew": [], "models": ["muse-spark"], "models_unknown": ""},
-        idle("grok", "Grok", "xAI"),
+        {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+         "installed": false, "fetch": true, "ways": ["xAI API key"], "signed_in": "",
+         "groups": [], "crew": [], "models": [], "models_unknown": "not in use"},
         idle("kiro", "Kiro", "AWS"),
         idle("agy", "Antigravity", "Google"),
         idle("opencode", "opencode", ""),
@@ -481,7 +490,8 @@ fn providers_shot() -> String {
 /// Claude Code in use by two groups and the yardmaster, every group routed,
 /// and Codex installed and signed in by its subscription with no group a
 /// route names. Menu: the same Claude Code, and Codex signed in and run by
-/// two groups, which the status says are paused.
+/// two groups, which the status says are paused, over a Grok offer band to
+/// show the menu over the row below without moving it.
 fn providers_steps_shot(state: &str) -> String {
     let fresh = state == "agents-fresh";
     let idle = |kind: &str, label: &str, provider: &str| {
@@ -526,11 +536,18 @@ fn providers_steps_shot(state: &str) -> String {
             "ways": ["ChatGPT", "API key"], "signed_in": "ChatGPT", "groups": [],
             "crew": [], "models": [], "models_unknown": "not in use"}),
     };
+    let grok = if state == "agents-menu" {
+        json!({"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+            "installed": false, "fetch": true, "ways": ["xAI API key"], "signed_in": "",
+            "groups": [], "crew": [], "models": [], "models_unknown": "not in use"})
+    } else {
+        idle("grok", "Grok", "xAI")
+    };
     json!({"result": {"kinds": [
         claude,
         codex,
         idle("copilot", "Copilot", "GitHub"),
-        idle("grok", "Grok", "xAI"),
+        grok,
         idle("kimi", "Kimi", "Moonshot"),
         idle("agy", "Antigravity", "Google"),
         idle("opencode", "opencode", ""),
@@ -740,8 +757,9 @@ fn provider_status_shot(state: &str) -> String {
 /// What the yard answers `Groups` in the Agents shots, as the groups of
 /// [`providers_shot`] stand in the store (by name): herdr groups on each kind
 /// with their model, prompt and limit, the five of the status paused from the
-/// limit they had, one on sam's login, a manual group with a member and a
-/// script.
+/// limit they had, one on sam's login, one whose long name sets the width
+/// of the names' column, and a manual group with a member and two scripts,
+/// which the Agent groups entry does not list.
 fn groups_shot() -> String {
     let herdr = |name: &str, kind: &str, model: &str, prompt: &str, limit: u32| {
         let mut config = json!({"kind": kind, "prompt": format!("roles/{prompt}")});
@@ -764,6 +782,8 @@ fn groups_shot() -> String {
         herdr("copilot-workers", "copilot", "gpt-5.5", "worker.md", 1),
         {"name": "elders", "runner": "manual", "config": {}, "limit": 5,
          "members": ["mckean"]},
+        herdr("footplate-windows-release-builders", "codex", "gpt-5.5", "builder.md", 1),
+        {"name": "hand-out", "runner": "exec", "config": {}, "limit": 1},
         herdr("keepers", "claude", "", "keeper.md", 1),
         paused("kimi-builders", "kimi", "", "builder.md", 1),
         paused("kimi-security", "kimi", "kimi-k2.5", "review-security.md", 1),
@@ -784,8 +804,8 @@ fn groups_shot() -> String {
 /// over a paused group (`codex-builders`, `muse-builders`, `kimi-security`)
 /// and one whose provider has its 5h window used up (`neon-reviewers`, on
 /// Codex), two that end in the yard's own `wait`, a route with a note and
-/// filters of every kind, and the route of the depot `web`'s own, which the
-/// view leaves out.
+/// filters of every kind, and the route of the depot `web`'s own and two to
+/// a person's group or a script alone, which the view leaves out.
 fn routes_shot() -> String {
     json!({"result": [
         {"id": "r-900", "stage": "new", "depot": "web", "group": "builders"},
@@ -808,7 +828,10 @@ fn routes_shot() -> String {
          "group": "yardr-design-visual-designers"},
         {"id": "r-141", "stage": "draft", "label": "docs", "and_labels": ["eyes"],
          "originator": "sam", "group": "sam-builders",
-         "note": "sam's docs beads, on sam's login"}]})
+         "note": "sam's docs beads, on sam's login"},
+        {"id": "r-150", "stage": "decide", "originator": "any", "group": "elders"},
+        {"id": "r-151", "stage": "approved", "group": "yard-assembly",
+         "else": [{"name": "hand-out"}]}]})
     .to_string()
 }
 

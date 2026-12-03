@@ -7226,6 +7226,14 @@ impl Footplate {
         )
     }
 
+    /// Whether the rail's tile of `m` is lit: it is the mode the window
+    /// shows, of a yard whose rows are there. The Agents view stands where
+    /// the modes' panes do and is no mode's: while it shows, only its own
+    /// tile is lit.
+    pub(crate) fn tile_lit(&self, m: Mode) -> bool {
+        self.model.is_some() && m == self.mode() && !self.agents_shown()
+    }
+
     /// The rail on the window's far left: the open yard's chip on top,
     /// the three mode icons with their labels, and at the foot Providers,
     /// where the yard serves it, Feedback, where it is offered, then the
@@ -7249,7 +7257,6 @@ impl Footplate {
         top: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mode = self.mode();
         // The modes answer where a yard's rows are there to show.
         let live = self.model.is_some();
         // What waits in the open yard, for the tiles' badges. A
@@ -7326,7 +7333,7 @@ impl Footplate {
                 .child(letters),
         );
         for (n, m) in Mode::ALL.into_iter().enumerate() {
-            let open = live && m == mode;
+            let open = self.tile_lit(m);
             // The open tile reads in the text colour on the open
             // ground: the accent is kept for what waits on the person
             // reading, and the open mode is not that.
@@ -7500,14 +7507,27 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        // The list is LIST wide, capped so the pane beside it keeps
-        // its 290 at the usual size (grown with the text as the list
-        // is): at the usual 960 the cap is 606 and the list stands at
-        // its full 352; at the floor it narrows to 270 to keep the
-        // pane. metrics::LIST says why 352.
+        self.column_sized(LIST, body, palette, top, window, cx)
+    }
+
+    /// The left column at `list` pixels wide at the usual text size, which
+    /// is [`LIST`] for every view but the Agents view's. The list is that
+    /// wide, capped so the pane beside it keeps its 290 at the usual size
+    /// (grown with the text as the list is): at the usual 960 the cap is 606
+    /// and the list stands at its full 352; at the floor it narrows to 270 to
+    /// keep the pane. metrics::LIST says why 352.
+    pub(crate) fn column_sized(
+        &self,
+        list: f32,
+        body: impl IntoElement,
+        palette: Palette,
+        top: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let rem = f32::from(window.rem_size());
         let cap = list_cap(window.viewport_size().width, rem);
-        let width = div().w(rems(LIST / 16.)).max_w(px(cap));
+        let width = div().w(rems(list / 16.)).max_w(px(cap));
         self.column_of(width, body, palette, top, cx)
     }
 

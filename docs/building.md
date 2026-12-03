@@ -579,33 +579,36 @@ shoots it at the window's floor), `agents-pane` (that window with the
 Agents view open in place of the list and the conversation, on its
 "Providers" entry, before the yard's status is read: a band for each provider
 that a group or crew member burns, named by its maker, with each kind's chip
-and models, and the kinds not in use on a line),
+and its uses, and the kinds not in use on a line),
 `agents-providers` (the "Providers" entry as this yard runs its providers,
 with the yard's groups and routes read as well, so that the list counts them:
 five providers in use, the sign-in and the window that need you tinted in
 their bands and counted in the head's `2 need you`),
 `agents-groups` (the same view on its "Agent groups" entry: a band for each of
-the yard's seventeen groups with its harness, model, prompt, how many it runs
-at once and its login, a manual group with its member, five groups paused and
-quiet, and the head's `12 on` and `5 paused`; the crew stand under them,
-below the fold; `SHOT_SIZE=624x800` shoots it with the fields wrapped),
-`agents-routing` (the same view on its "Routing" entry: the yard's default
-routes by stage, `new` and `review` and the stages below them, each route a
-band with its links top to bottom, two links passed over as `paused, skipped`
-and the one of Codex's used-up 5h window as `used up until` its reset, each
-chain ending `then waits`; the route of the depot `web`'s own is not drawn),
+the yard's sixteen agent groups with its harness, model, prompt and how many
+it runs at once, the long `footplate-windows-release-builders` cut to the
+names' column a window of 1200 leaves, five groups paused and quiet, and the
+head's `11 on` and `5 paused`; the manual group and the two scripts are not
+listed; the crew stand under them, below the fold; `SHOT_SIZE=624x800` shoots
+it with the fields wrapped),
+`agents-routing` (the same view on its "Routing" entry: the stages of the
+yard's default routes under the entry in the list column, `new`, `review`,
+`draft` and `review-security`, each with its count, and the page of `new`,
+each route a band with its links top to bottom, two links passed over as
+`paused · skipped`; the route of the depot `web`'s own and the two to a
+person's group or a script alone are not drawn),
 `agents-windows` (the "Providers" entry with the yard's status,
 nothing needing the person: each provider's plan, age and usage windows in
-its band, aligned with their target ticks, Moonshot's failed answer, and no
+its band on one line, with their target ticks, Moonshot's failed answer, and no
 source reading Muse Code; the design's state 1), `agents-needs` (that entry
 with Claude Code's sign-in lost in crew shaper's session and Codex's 5h window
 used up, each in its provider's tinted band and counted in the head's
 `2 need you`; the design's state 2, and at `SHOT_SIZE=624x800` its state 4,
-each provider stacked), `agents-ledger` (that entry as this yard stood on
+each band wrapped), `agents-ledger` (that entry as this yard stood on
 2 Dec 2026: Anthropic read under the machine's login and a group's own, each
-named in words over its windows, OpenAI under one, Moonshot's answer telling
+named in words before its windows, OpenAI under one, Moonshot's answer telling
 of no limit, and Google's Antigravity, which no source reads, its fourteen
-models counted beside its chip and listed behind the pointer),
+models listed behind its chip's pointer),
 `agents-fresh` (the view for a yard that runs nothing: on "Providers", Claude
 Code installed and not signed in, with its Sign in, and Codex not installed,
 with its Install, under "Not in use"; the kinds the yard cannot bring in on the
@@ -614,8 +617,8 @@ entries say in a line each), `agents-unstaged` (Anthropic in use, and Codex
 installed and signed in with no group a route names: `no stage uses it yet ·
 Build →`; `agents-needs` shows `Sign in again` in Anthropic's band),
 `agents-menu` (Anthropic in use, with its "…" shut, and OpenAI's Codex
-signed in with both its groups paused, its band's menu open: Turn on and
-Remove sign-in; `SHOT_SIZE=624x800` shoots it stacked),
+signed in with both its groups paused, its band's menu open over the page:
+Turn on and Remove sign-in; `SHOT_SIZE=624x800` shoots it wrapped),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
 conversation with the bar of reactions to tap floating over one

@@ -8,53 +8,44 @@
 //!
 //! "Providers" is the page of [`super::providers`]; "Agent groups" and
 //! "Routing" are this module's. A band is [`piece_band`]: the piece's name,
-//! its fields each read as a label over its value, and at its right end,
-//! empty here, what a later bead puts there to edit it. "Agent groups" has
-//! one band for each group the yard's `Groups` call answers, in the store's
-//! order, then a short "Crew" section from `Providers`. "Routing" has the
-//! yard defaults of `Routes` (the routes with no depot) by stage in the
-//! order `Flows` serves its stages, each route a band whose links are read
-//! top to bottom: the first group, each of the others, then the wait that
-//! ends every chain. A link whose group is paused, or whose provider is used
-//! up, says so. The rules are plain functions of the reads, tested with no
-//! screen.
+//! its fields each read as a small caption over its value, and at its right
+//! end, empty here, the room a later bead puts its ⋯ and Edit in. "Agent
+//! groups" has one band for each group the yard's `Groups` call answers that
+//! an agent runs in (runner `herdr`), in the store's order, then a short
+//! "Crew" section from `Providers`. "Routing" has the yard defaults of
+//! `Routes` (the routes with no depot) that name an agent group, by stage in
+//! the order `Flows` serves its stages: the stages are rows under the entry
+//! in the list column, and the page is the one picked, each route a band
+//! whose links are read top to bottom. A link whose group is paused, or
+//! whose provider is used up, says so. The rules are plain functions of the
+//! reads, tested with no screen.
 
 use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, SharedString, Stateful, Window, div,
-    prelude::*, px, rems,
+    AnyElement, App, Context, Div, Focusable, FontWeight, SharedString, Stateful, Window, div,
+    font, prelude::*, px, rems,
 };
 
 use super::Footplate;
 use super::chrome::row_shell;
-use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ledger_fits};
+use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
 use super::providers::{
     ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, PANE_HEAD, Use, blocks, counted, crew, label, lamp,
-    meta_line, pill, providers_available, quiet, tint, tint_edge, when,
+    meta_line, pill, providers_available, quiet, tint, when,
 };
 use super::rail::RailTip;
 use super::ui::shorten;
 use crate::api::{FlowDepot, Group, ProviderStatus, Providers, Route, WAIT};
 use crate::model::{self, Model, Need};
 use crate::select;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE};
+use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE};
 
 /// What a group's prompt says where it names none.
 const NO_PROMPT: &str = "none";
 
-/// What a herdr group's login says where `login_for` names none: the login
-/// the yard's own sessions run on.
-const YARD_LOGIN: &str = "the yard\u{2019}s login";
-
-/// The line under the routes: where the routes of a line are set.
-const LINES_NOTE: &str = "A line may have routes of its own, set in its Line window.";
-
-/// The line over the routes that says how a route is read.
-const READ_NOTE: &str = "Each route is read top to bottom: the first link that holds takes the bead, and a bead no link takes waits.";
-
-/// What the Agent groups entry says of a yard with no group.
+/// What the Agent groups entry says of a yard with no agent group.
 const NO_GROUPS: &str = "This yard has no agent groups yet";
 
 /// What the Routing entry says of a yard with no default route.
@@ -63,33 +54,63 @@ const NO_ROUTES: &str = "This yard has no default routes yet";
 /// The heading over the crew members, who run a harness and are no group's.
 const CREW: &str = "Crew";
 
-/// The chars a band's name shows before an ellipsis (`ui::shorten`): the
-/// whole name is under the pointer. A sentence of words, a route's filters,
-/// has the band's width and a longer budget.
-const NAME_CHARS: usize = 17;
+/// The runner of a group whose sessions an agent runs in: the groups the
+/// Agent groups entry lists. A script's (`exec`), a person's (`manual`) and
+/// a peer's are not listed there.
+pub(crate) const AGENT_RUNNER: &str = "herdr";
+
+/// What the routing page says after its stage's count of routes, once:
+/// how a route is read.
+const READ_WORDS: &str = "each read top to bottom: the first link that holds takes the bead";
+
+/// The chars a route's name, its filters in the yard's words, shows before
+/// an ellipsis; the whole is under the pointer. A group's name is never cut:
+/// its column is as wide as the longest needs ([`name_width`]).
 const FILTERS_CHARS: usize = 120;
 
-/// A band's name cell, in rems: the lamp, then the name in the code face.
-/// Every band of a page has it, so that the fields stand in columns down the
-/// page. A cell wraps to a line of its own where the pane has no room for
-/// the row.
-const NAME_WIDTH: f32 = 8.75;
+/// The gap between a band's cells, in pixels: 2 below the design's 14 to
+/// keep the longest group name whole at the comparison window's width.
+const BAND_GAP: f32 = 12.;
 
-/// The gap between a band's cells, in rems: the words in them set the room.
-const BAND_GAP: f32 = 0.625;
+/// A field's caption over its value, in rems: the design's 11 pixels, a
+/// step under the meta size, so that it is read as the value's label. The
+/// lines of a band's text are the design's too, in rems (14 for a caption,
+/// 17 for a value, 18 for a name): gpui's own is taller, and a band of two
+/// lines would stand higher than the design's.
+const CAPTION: f32 = 11. / 16.;
+const CAPTION_LINE: f32 = 14. / 16.;
+const VALUE_LINE: f32 = 17. / 16.;
+const NAME_LINE: f32 = 18. / 16.;
+
+/// The room at a band's right end, in rems: the design's "…" and its widest
+/// button (Resume), which the bead that edits a band puts there. A band that
+/// only reads keeps it empty, so that one that edits lays out no other way.
+const BAND_END: f32 = 6.;
+
+/// A group's band, in pixels: its face at least this high, with this much
+/// above and under its line (the design's 42 and 5: a band of 44 with its
+/// edge, 49 a step with the gap under it).
+const GROUP_FACE: f32 = 42.;
+const GROUP_PAD: f32 = 5.;
+const BANDS_GAP: f32 = 5.;
+
+/// A route's band, in pixels: its head at least this high, with this much
+/// above and under it (the design's 34 and 3).
+const ROUTE_FACE: f32 = 34.;
+const ROUTE_PAD: f32 = 3.;
 
 /// The columns of a band's fields, in order, each by the label that names
-/// it: its width in rems, the chars its value shows before an ellipsis, and
-/// whether it is typed as the yard has it (in the code face) or said in
-/// words. The widths are the page's, the same for every band, so that a
-/// field stands in one column down the page where a band has none of the one
-/// before it.
-const COLUMNS: [(&str, f32, usize, bool); 5] = [
-    ("Harness", 5., 13, false),
-    ("Model", 8.5, 19, true),
-    ("Prompt", 8.5, 18, true),
-    ("At once", 3., 6, true),
-    ("Login", 6.5, 16, false),
+/// it: its width in rems and the chars its value shows before an ellipsis.
+/// Every value is typed as the yard has it, in the code face at one size, so
+/// that the values of a band stand on one baseline. The widths are the
+/// page's, the same for every band, sized to leave the longest group name
+/// its room at the 1200 window; a longer field value keeps its whole under
+/// the pointer.
+const COLUMNS: [(&str, f32, usize); 4] = [
+    ("Harness", 5.375, 13),
+    ("Model", 7.375, 15),
+    ("Prompt", 8.8125, 18),
+    ("At once", 2., 4),
 ];
 
 /// A manual group's members stand over the model's and the prompt's
@@ -118,9 +139,10 @@ impl Field {
 }
 
 /// A route's ladder: the width of the word that says which link a row is
-/// (`first`, `else`, `then`), and of the group's name, in rems.
+/// (`first`, `else`), and of the group's name, in rems (the design's 44 and
+/// 210).
 const RUNG_KIND: f32 = 2.75;
-const RUNG_GROUP: f32 = 12.5;
+const RUNG_GROUP: f32 = 13.125;
 
 /// The view's three entries: the providers, the groups and the routes. Which
 /// one shows is the window's, kept while it runs.
@@ -130,12 +152,11 @@ pub(crate) enum AgentsEntry {
     /// group or crew member burns, and the kinds not in use.
     #[default]
     Providers,
-    /// The agent groups of the yard, each with its harness, model, prompt,
-    /// how many sessions it runs at once and whose login it runs on, then
-    /// the crew members.
+    /// The agent groups of the yard, each with its harness, model, prompt
+    /// and how many sessions it runs at once, then the crew members.
     Groups,
     /// The routes of the yard's own, which every depot without its own
-    /// follows: by stage, each a filter and a chain of groups.
+    /// follows: one stage at a time, each a filter and a chain of groups.
     Routing,
 }
 
@@ -288,8 +309,9 @@ pub(crate) fn prompt_words(path: &str) -> String {
 
 /// A group's fields as its band reads them, each a label and the value under
 /// it: the harness; a herdr group's model and prompt, a manual group's
-/// members; how many sessions it runs at once; and a herdr group's login. A
-/// script or a peer has its runner and its limit alone.
+/// members; and how many sessions it runs at once. A script or a peer has
+/// its runner and its limit alone. Whose login a group runs on is its edit's
+/// to show, not the band's.
 pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<Field> {
     let herdr = group.runner == "herdr";
     let mut fields = vec![Field::new("Harness", harness_words(group, providers))];
@@ -310,16 +332,27 @@ pub(crate) fn group_fields(group: &Group, providers: Option<&Providers>) -> Vec<
         fields.push(Field::new("Members", group.members.join(", ")));
     }
     fields.push(Field::new("At once", group.limit.to_string()));
-    if herdr {
-        fields.push(Field::new(
-            "Login",
-            match group.config.login_for.is_empty() {
-                true => YARD_LOGIN.to_string(),
-                false => group.config.login_for.clone(),
-            },
-        ));
-    }
     fields
+}
+
+/// Whether a group is one an agent runs in, which the Agent groups entry
+/// lists and counts.
+pub(crate) fn agent_group(group: &Group) -> bool {
+    group.runner == AGENT_RUNNER
+}
+
+/// Whether a route is one the Routing entry lists: a link of it names an
+/// agent group. A name the yard's groups do not have, or groups not read
+/// yet, count as an agent's, so that a route is left out only where every
+/// group it names is known to be a script's, a person's or a peer's.
+pub(crate) fn agent_route(route: &Route, groups: &[Group]) -> bool {
+    route.links().any(|(name, _)| {
+        name != WAIT
+            && groups
+                .iter()
+                .find(|group| group.name == name)
+                .is_none_or(agent_group)
+    })
 }
 
 /// A crew member's fields: its harness and the model it asks for.
@@ -351,9 +384,12 @@ pub(crate) fn stage_order(depots: &[FlowDepot]) -> Vec<&str> {
 /// stages `order` names first, in that order, then those it does not, by
 /// name; and each stage's routes in the order the yard tries them, which is
 /// the order it answers them in.
-pub(crate) fn by_stage<'a>(routes: &'a [Route], order: &[&str]) -> Vec<(&'a str, Vec<&'a Route>)> {
+pub(crate) fn by_stage<'a>(
+    routes: impl IntoIterator<Item = &'a Route>,
+    order: &[&str],
+) -> Vec<(&'a str, Vec<&'a Route>)> {
     let mut stages: Vec<(&str, Vec<&Route>)> = Vec::new();
-    for route in routes.iter().filter(|route| route.is_default()) {
+    for route in routes.into_iter().filter(|route| route.is_default()) {
         match stages.iter_mut().find(|(stage, _)| *stage == route.stage) {
             Some((_, rows)) => rows.push(route),
             None => stages.push((&route.stage, vec![route])),
@@ -369,11 +405,54 @@ pub(crate) fn by_stage<'a>(routes: &'a [Route], order: &[&str]) -> Vec<(&'a str,
     stages
 }
 
+/// The routes the Routing entry lists, by stage ([`by_stage`]): the yard's
+/// defaults that name an agent group ([`agent_route`]).
+fn routed(model: &Model) -> Vec<(&str, Vec<&Route>)> {
+    let groups = model.groups().unwrap_or_default();
+    by_stage(
+        (model.routes().unwrap_or_default())
+            .iter()
+            .filter(|route| agent_route(route, groups)),
+        &stage_order(model.depots()),
+    )
+}
+
+/// The stage the Routing entry shows: the one picked, where the routes
+/// still have it, else the first they have; none where they have none.
+pub(crate) fn shown_stage<'a>(
+    stages: &[(&'a str, Vec<&Route>)],
+    picked: Option<&str>,
+) -> Option<&'a str> {
+    stages
+        .iter()
+        .find(|(stage, _)| Some(*stage) == picked)
+        .or(stages.first())
+        .map(|(stage, _)| *stage)
+}
+
+/// How many of `groups` an agent runs in, and how many of those are paused:
+/// what the Agent groups entry and its head count.
+pub(crate) fn agent_counts(groups: &[Group], status: Option<&ProviderStatus>) -> (usize, usize) {
+    let agents: Vec<&Group> = groups.iter().filter(|group| agent_group(group)).collect();
+    let paused = agents
+        .iter()
+        .filter(|group| group_paused(group, status))
+        .count();
+    (agents.len(), paused)
+}
+
+/// The line over a stage's routes: its count, and how each is read.
+pub(crate) fn stage_words(routes: usize) -> String {
+    format!("{} \u{b7} {READ_WORDS}", counted(routes, "route", "routes"))
+}
+
 /// What a route takes, in the yard's words (`yardr route list`'s and
 /// `group show`'s): the bead type, the labels, the priorities, whose beads,
 /// each as the route sets it and joined by a middle dot; "any bead" where it
 /// sets none. A route that names no originator takes the operator's beads
-/// alone, which is the yard's rule for every route and so is not said.
+/// alone, which is the yard's rule for every route and so is not said; one
+/// that takes `any` originator says nothing of it either, since every bead
+/// it could see is one.
 pub(crate) fn filters_words(route: &Route) -> String {
     let mut parts = Vec::new();
     if let Some(bead_type) = route.bead_type.as_deref().filter(|word| !word.is_empty()) {
@@ -396,7 +475,8 @@ pub(crate) fn filters_words(route: &Route) -> String {
         Some(urgent) => parts.push(format!("beads P0-P{urgent}")),
         None => {}
     }
-    if let Some(who) = route.originator.as_deref().filter(|who| !who.is_empty()) {
+    if let Some(who) = (route.originator.as_deref()).filter(|who| !who.is_empty() && *who != "any")
+    {
         parts.push(format!("originator {who}"));
     }
     match parts.is_empty() {
@@ -409,42 +489,29 @@ pub(crate) fn filters_words(route: &Route) -> String {
 /// condition it is taken under as typed.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Rung<'a> {
-    /// `first`, `else` or `then`.
+    /// `first` or `else`.
     pub kind: &'static str,
-    /// The group; `waits` for the row that ends the chain.
     pub group: &'a str,
-    /// The condition as typed; empty where the link always holds, and for
-    /// the row that ends the chain.
+    /// The condition as typed; empty where the link always holds.
     pub when: &'a str,
-    /// The row ends the chain: the bead waits.
-    pub waits: bool,
 }
 
-/// A route's ladder, top to bottom: the first group, each group tried after
-/// it, and the row that says the bead waits. The chain ends at a `wait` link
-/// where the route has one, and links after it are never tried, so they are
-/// not drawn; a route with none still ends so, since the yard waits when no
-/// condition holds.
+/// A route's ladder, top to bottom: the first group and each group tried
+/// after it. The chain ends at a `wait` link where the route has one, and
+/// links after it are never tried, so they are not drawn; nor is the wait
+/// itself, which is what the yard does where no link holds, as the page's
+/// head line says.
 pub(crate) fn ladder(route: &Route) -> Vec<Rung<'_>> {
-    let mut rungs = Vec::new();
-    for (at, (group, when)) in route.links().enumerate() {
-        if group == WAIT {
-            break;
-        }
-        rungs.push(Rung {
+    route
+        .links()
+        .take_while(|(group, _)| *group != WAIT)
+        .enumerate()
+        .map(|(at, (group, when))| Rung {
             kind: if at == 0 { "first" } else { "else" },
             group,
             when,
-            waits: false,
-        });
-    }
-    rungs.push(Rung {
-        kind: "then",
-        group: "waits",
-        when: "",
-        waits: true,
-    });
-    rungs
+        })
+        .collect()
 }
 
 /// What the yard does with a link of a ladder as it stands now.
@@ -464,7 +531,7 @@ impl LinkState {
     pub fn words(&self) -> Option<String> {
         match self {
             LinkState::Open => None,
-            LinkState::Paused => Some("paused, skipped".to_string()),
+            LinkState::Paused => Some("paused \u{b7} skipped".to_string()),
             LinkState::UsedUp(until) if until.is_empty() => Some("used up".to_string()),
             LinkState::UsedUp(until) => Some(format!("used up until {until}")),
         }
@@ -566,36 +633,112 @@ pub(crate) fn band_shell(selector: String, tone: Tone, palette: Palette) -> Div 
     }
 }
 
-/// One piece of the Agents view as a band: its name at the left, with its
-/// lamp before it where it has one and a line under it where there is one,
-/// each field as a label over its value, and at the right end what the
-/// piece offers, which a band that only reads leaves empty. The fields stand
-/// in the page's columns ([`COLUMNS`]), and wrap to a line of their own where
-/// the pane has no room for them in one.
+/// One piece of the Agents view as a band: its name at the left, in the code
+/// face, with its lamp before it where it has one and a line under it where
+/// there is one, each field as a small caption over its value, and at the
+/// right end what the piece offers, which a band that only reads leaves
+/// empty. The fields stand in the page's columns ([`COLUMNS`]), and wrap to
+/// a line of their own where the pane has no room for them in one.
 pub(crate) struct Piece<'a> {
     /// What the band's debug selectors stand under.
     pub selector: String,
     /// The piece's name: a group's, a crew member's, a route's filters.
     pub name: &'a str,
-    /// The name is the yard's own typed word (a group's), in the code face
-    /// and in a column of its own, and not a sentence of words (a route's
-    /// filters), which has the band's width.
-    pub typed: bool,
+    /// The name's column, the same in every band of the page and as wide
+    /// as the page's longest name needs where the band has the room
+    /// ([`name_column`]); none where the name has the band's width (a
+    /// route's).
+    pub width: Option<NameColumn>,
     pub lamp: Option<Lamp>,
     /// A line in quiet words under the name.
     pub under: Option<String>,
     pub tone: Tone,
     /// Each field's label and its value.
     pub fields: Vec<Field>,
+    /// The face's least height and the room over and under its line, in
+    /// pixels.
+    pub height: (f32, f32),
     pub right: Option<AnyElement>,
 }
 
-/// A field of a band: its label over its value, in a cell `width` rems wide
-/// that cuts the value at `chars` with its whole behind the pointer.
+/// A page's name column: its width in rems, and the chars a name shows in
+/// it before an ellipsis (all of the longest, where the band has the room).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NameColumn {
+    pub width: f32,
+    pub chars: usize,
+}
+
+/// The least name column, in rems: a lamp and a dozen chars.
+const NAME_LEAST: f32 = 7.;
+
+/// The name column of a page whose longest name is `longest` chars, each
+/// `share` of a rem at a rem's size, in a band that leaves `room` rems for
+/// it: the lamp and its gap, then the longest name whole, where that fits;
+/// else the room (and no less than [`NAME_LEAST`]), each name cut to what it
+/// holds, its whole under the pointer. A band that put a long name whole
+/// past its room would wrap its fields to a line of their own, in every
+/// band of the page.
+pub(crate) fn fit_names(longest: usize, share: f32, room: f32) -> NameColumn {
+    let lamp = (ROW_LAMP + LAMP_GAP) / 16. + 0.25;
+    let char_width = share * TYPE_LABEL;
+    let whole = lamp + longest as f32 * char_width;
+    match whole <= room {
+        true => NameColumn {
+            width: whole,
+            chars: longest,
+        },
+        false => {
+            let width = room.max(NAME_LEAST);
+            NameColumn {
+                width,
+                chars: ((width - lamp) / char_width).floor().max(1.) as usize,
+            }
+        }
+    }
+}
+
+/// The room a group's band leaves its name in a pane `pane` rems wide: what
+/// the pane's sides, the band's own, its fields' columns, the gaps between
+/// its parts and its right end do not take.
+pub(crate) fn name_room(pane: f32) -> f32 {
+    let columns: f32 = COLUMNS.iter().map(|(_, width, _)| width).sum();
+    pane - 3. - 30. / 16. - columns - (COLUMNS.len() + 1) as f32 * BAND_GAP / 16. - BAND_END
+}
+
+/// The name column of a page whose bands name `names` in a band with `room`
+/// rems for it ([`fit_names`]): the code face's every char is as wide as
+/// another, and the text system says how wide, so that the column is what
+/// the face draws.
+pub(crate) fn name_column<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    room: f32,
+    mono: Option<&SharedString>,
+    cx: &App,
+) -> NameColumn {
+    let longest = names
+        .into_iter()
+        .map(|name| name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let system = cx.text_system();
+    let face = font(mono.cloned().unwrap_or_else(|| ".SystemUIFont".into()));
+    let rem = px(16.);
+    // The advance of one char at a rem, as a share of it; a face that cannot
+    // say has the common share of a mono face.
+    let share = system
+        .em_advance(system.resolve_font(&face), rem)
+        .map_or(0.6, |advance| f32::from(advance) / f32::from(rem));
+    fit_names(longest, share, room)
+}
+
+/// A field of a band: its caption over its value, in a cell `width` rems
+/// wide that cuts the value at `chars` with its whole behind the pointer.
+/// Every value is in the code face at one size, on one baseline.
 fn field_cell(
     selector: &str,
     field: Field,
-    (width, chars, typed): (f32, usize, bool),
+    (width, chars): (f32, usize),
     ink: gpui::Rgba,
     mono: Option<&SharedString>,
     palette: Palette,
@@ -605,16 +748,16 @@ fn field_cell(
     let needs_tooltip = shown != field.value || whole != field.value;
     let label = field.label;
     let selector = format!("{selector} {}", label.to_lowercase());
-    let mut text = div()
+    let value_selector = format!("{selector} value");
+    let text = div()
+        .debug_selector(move || value_selector.clone())
         .whitespace_nowrap()
         .overflow_hidden()
         .text_color(ink)
+        .text_size(rems(TYPE_CODE))
+        .line_height(rems(VALUE_LINE))
+        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
         .child(shown);
-    text = match (typed, mono) {
-        (true, Some(mono)) => text.text_size(rems(TYPE_CODE)).font_family(mono.clone()),
-        (true, None) => text.text_size(rems(TYPE_CODE)),
-        (false, _) => text.text_size(rems(TYPE_BODY)),
-    };
     let cell = div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -624,7 +767,8 @@ fn field_cell(
         .flex_col()
         .child(
             div()
-                .text_size(rems(TYPE_META))
+                .text_size(rems(CAPTION))
+                .line_height(rems(CAPTION_LINE))
                 .text_color(palette.faint)
                 .whitespace_nowrap()
                 .child(label.to_string()),
@@ -646,24 +790,27 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
         Tone::Plain | Tone::Needs => palette.text,
     };
     let selector = piece.selector.clone();
-    let mut name = div()
-        .min_w_0()
-        .overflow_hidden()
+    let shown = match piece.width {
+        Some(column) => shorten(piece.name, column.chars),
+        None => shorten(piece.name, FILTERS_CHARS),
+    };
+    let text_selector = format!("{selector} name text");
+    let name = div()
+        .debug_selector(move || text_selector.clone())
         .whitespace_nowrap()
         .font_weight(FontWeight::MEDIUM)
         .text_color(ink)
-        .child(shorten(
-            piece.name,
-            match piece.typed {
-                true => NAME_CHARS,
-                false => FILTERS_CHARS,
-            },
-        ));
-    name = match (piece.typed, mono) {
-        (true, Some(mono)) => name.text_size(rems(TYPE_CODE)).font_family(mono.clone()),
-        (true, None) => name.text_size(rems(TYPE_CODE)),
-        (false, _) => name.text_size(rems(TYPE_LABEL)),
-    };
+        .text_size(rems(TYPE_LABEL))
+        .line_height(rems(NAME_LINE))
+        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+        // A typed name stands at its width in its column, which holds it
+        // whole where the band has the room. A route's name has the band's
+        // width, and ends in an ellipsis where it is longer.
+        .map(|el| match piece.width {
+            Some(_) => el.flex_none(),
+            None => el.min_w_0().overflow_hidden(),
+        })
+        .child(shown);
     let whole = piece.name.to_string();
     let name_cell = div()
         .id(SharedString::from(format!("{selector} name")))
@@ -672,13 +819,13 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
             move || selector.clone()
         })
         .flex()
-        .items_start()
+        .items_center()
         .gap(px(LAMP_GAP))
-        .map(|cell| match piece.typed {
-            true => cell.flex_none().w(rems(NAME_WIDTH)),
-            false => cell.flex_1().min_w_0(),
+        .map(|cell| match piece.width {
+            Some(column) => cell.flex_none().w(rems(column.width)).max_w_full(),
+            None => cell.flex_1().min_w_0(),
         })
-        .children(piece.lamp.map(|state| lamp(state, palette).mt(px(4.))))
+        .children(piece.lamp.map(|state| lamp(state, palette)))
         .child(
             div()
                 .flex_1()
@@ -688,12 +835,16 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
                 .child(name)
                 .children(piece.under.map(|words| {
                     let selector = format!("{selector} under");
-                    meta_line(words, palette)
+                    div()
                         .debug_selector(move || selector.clone())
+                        .text_size(rems(CAPTION))
+                        .line_height(rems(CAPTION_LINE))
+                        .whitespace_nowrap()
                         .text_color(match piece.tone {
                             Tone::Needs => palette.text_accent,
                             _ => palette.faint,
                         })
+                        .child(words)
                 })),
         )
         .tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into());
@@ -719,14 +870,14 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
     let mut cells = Vec::new();
     let mut at = 0;
     while at < end {
-        let (label, width, chars, typed) = COLUMNS[at];
+        let (label, width, chars) = COLUMNS[at];
         match (&members, values[at].take()) {
             (Some(words), _) if label == "Model" => {
                 let (_, next, ..) = COLUMNS[at + 1];
                 cells.push(field_cell(
                     &selector,
                     words.clone(),
-                    (width + BAND_GAP + next, chars * 2, true),
+                    (width + BAND_GAP / 16. + next, chars * 2),
                     ink,
                     mono,
                     palette,
@@ -737,7 +888,7 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
             (_, Some(field)) => cells.push(field_cell(
                 &selector,
                 field,
-                (width, chars, typed),
+                (width, chars),
                 ink,
                 mono,
                 palette,
@@ -746,39 +897,41 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
         }
         at += 1;
     }
+    let (least, pad) = piece.height;
     band_shell(selector, piece.tone, palette).child(
         div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_x(rems(BAND_GAP))
+            .gap_x(px(BAND_GAP))
             .gap_y(px(4.))
-            .px_3()
-            .py(px(7.))
+            .pl(px(16.))
+            .pr(px(12.))
+            .py(px(pad))
+            .min_h(px(least))
             .child(name_cell)
             .children(cells)
-            .children(piece.typed.then(|| div().flex_1()))
-            .children(piece.right),
+            .children(
+                piece
+                    .right
+                    .map(|right| div().flex_none().ml_auto().child(right)),
+            ),
     )
+}
+
+/// The room a band that only reads keeps at its right end for the controls
+/// that edit it ([`BAND_END`]).
+fn end_room() -> AnyElement {
+    div().flex_none().w(rems(BAND_END)).into_any_element()
 }
 
 /// A page's heading over its bands: a name in the section role, and what is
 /// counted under it in quiet words.
-fn heading(
-    selector: String,
-    name: &str,
-    typed: bool,
-    count: String,
-    mono: Option<&SharedString>,
-    palette: Palette,
-) -> Div {
-    let mut head = div()
+fn heading(selector: String, name: &str, count: String, palette: Palette) -> Div {
+    let head = div()
         .font_weight(FontWeight::SEMIBOLD)
+        .text_size(rems(TYPE_LABEL))
         .child(name.to_string());
-    head = match (typed, mono) {
-        (true, Some(mono)) => head.text_size(rems(TYPE_LABEL)).font_family(mono.clone()),
-        _ => head.text_size(rems(TYPE_LABEL)),
-    };
     div()
         .debug_selector(move || selector.clone())
         .flex()
@@ -926,7 +1079,9 @@ impl Footplate {
     /// chosen one filled as the open row of a mode's list is, a press on one
     /// showing it, each with what it holds counted under its name in quiet
     /// words once the yard has answered. "Providers" carries the rail item's
-    /// dot at its right end where a kind needs the person.
+    /// dot at its right end where a kind needs the person. While "Routing"
+    /// shows, its stages stand under it, each with its count of routes, and
+    /// a press on one shows its routes.
     ///
     /// The rows stand in a scroll of their own and not in the modes' list
     /// body: that one tracks the handle which keeps where the modes' lists
@@ -943,55 +1098,80 @@ impl Footplate {
         let needing = model.providers_needing(&now).len();
         let dot = marked(live, needing);
         let status = model.provider_status();
+        let stages = routed(model);
         let count = |entry: AgentsEntry| -> Option<String> {
             match entry {
                 AgentsEntry::Providers => model
                     .providers()
                     .map(|providers| providers_count(blocks(providers).len(), needing)),
                 AgentsEntry::Groups => model.groups().map(|groups| {
-                    let paused = groups
-                        .iter()
-                        .filter(|group| group_paused(group, status))
-                        .count();
-                    groups_count(groups.len(), paused)
+                    let (agents, paused) = agent_counts(groups, status);
+                    groups_count(agents, paused)
                 }),
-                AgentsEntry::Routing => model.routes().map(|routes| {
-                    routes_count(routes.iter().filter(|route| route.is_default()).count())
-                }),
+                AgentsEntry::Routing => model
+                    .routes()
+                    .map(|_| routes_count(stages.iter().map(|(_, routes)| routes.len()).sum())),
             }
         };
-        let entries = AgentsEntry::ALL.map(|entry| {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for entry in AgentsEntry::ALL {
             let id = format!("agents entry {}", entry.key());
             let count_selector = format!("{id} count");
-            row_shell(id, self.agents_entry == entry, palette)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.agents_entry = entry;
-                    // A menu stands under its row: it stays with the entry.
-                    this.providers_menu = None;
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_size(rems(TYPE_LABEL)).child(entry.name()))
-                        .children(count(entry).map(|words| {
-                            meta_line(words, palette).debug_selector(move || count_selector.clone())
-                        })),
-                )
-                .when(entry == AgentsEntry::Providers && dot, |el| {
-                    el.child(
+            rows.push(
+                row_shell(id, self.agents_entry == entry, palette)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.agents_entry = entry;
+                        // A menu stands over its band: it goes with the entry.
+                        this.providers_menu = None;
+                        cx.notify();
+                    }))
+                    .child(
                         div()
-                            .debug_selector(|| "agents entry dot".to_string())
-                            .flex_none()
-                            .size(px(RAIL_DOT))
-                            .rounded_full()
-                            .bg(palette.accent),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(rems(TYPE_LABEL))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(entry.name()),
+                            )
+                            .children(count(entry).map(|words| {
+                                meta_line(words, palette)
+                                    .debug_selector(move || count_selector.clone())
+                            })),
                     )
-                })
-        });
+                    .when(entry == AgentsEntry::Providers && dot, |el| {
+                        el.child(
+                            div()
+                                .debug_selector(|| "agents entry dot".to_string())
+                                .flex_none()
+                                .size(px(RAIL_DOT))
+                                .rounded_full()
+                                .bg(palette.accent),
+                        )
+                    })
+                    .into_any_element(),
+            );
+            if entry == AgentsEntry::Routing && self.agents_entry == AgentsEntry::Routing {
+                let shown = shown_stage(&stages, self.agents_stage.as_deref());
+                let mono = select::mono(cx);
+                for (stage, routes) in &stages {
+                    rows.push(
+                        self.stage_row(
+                            stage,
+                            routes.len(),
+                            Some(*stage) == shown,
+                            &mono,
+                            palette,
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
         div()
             .id("agents rows")
             .debug_selector(|| "agents rows".to_string())
@@ -999,7 +1179,64 @@ impl Footplate {
             .min_h_0()
             .overflow_y_scroll()
             .py_1()
-            .children(entries)
+            .children(rows)
+    }
+
+    /// A stage's row under "Routing": its name as the flows have it, in the
+    /// code face, and its count of routes at the right; filled where it is
+    /// the stage shown, and a press shows it.
+    fn stage_row(
+        &self,
+        stage: &str,
+        routes: usize,
+        shown: bool,
+        mono: &Option<SharedString>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = format!("agents stage {stage}");
+        let count_selector = format!("{id} count");
+        let picked = stage.to_string();
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id.clone())
+            .mx_1()
+            .mb(px(1.))
+            .pl(px(22.))
+            .pr(px(10.))
+            .py(px(5.))
+            .rounded_md()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .cursor_pointer()
+            .text_size(rems(TYPE_CODE))
+            .when_some(mono.clone(), |el, mono| el.font_family(mono))
+            .text_color(match shown {
+                true => palette.text,
+                false => palette.faint,
+            })
+            .when(shown, |el| el.bg(palette.open))
+            .when(!shown, |el| el.hover(|style| style.bg(palette.hover)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.agents_stage = Some(picked.clone());
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(shorten(stage, 24)),
+            )
+            .child(
+                div()
+                    .debug_selector(move || count_selector.clone())
+                    .flex_none()
+                    .text_color(palette.faint)
+                    .child(routes.to_string()),
+            )
     }
 
     /// The chosen entry's pane, beside the list column and to the window's
@@ -1011,8 +1248,9 @@ impl Footplate {
     /// band that keeps the traffic lights clear. It has no way back of its
     /// own: esc, the rail's item, the gear, a mode or a row shut the view;
     /// and no foot. `pane` is its width in pixels and `rem` the window's
-    /// rem, which choose the providers' table or, where the table has no
-    /// room, as at the window's floor, a stack for each.
+    /// rem, which say whether a provider's band has the room for its one
+    /// line or, as at the window's floor, lets its name block take what the
+    /// line leaves; and the groups' names column the room its bands leave.
     pub(crate) fn talk_agents(
         &self,
         model: &Model,
@@ -1062,13 +1300,10 @@ impl Footplate {
             }
             AgentsEntry::Groups => {
                 if let Some(groups) = model.groups() {
-                    let paused = groups
-                        .iter()
-                        .filter(|group| group_paused(group, status))
-                        .count();
+                    let (agents, paused) = agent_counts(groups, status);
                     pills.push(pill(
                         "agents pill on",
-                        format!("{} on", groups.len() - paused),
+                        format!("{} on", agents - paused),
                         true,
                         false,
                         palette,
@@ -1085,10 +1320,10 @@ impl Footplate {
                 }
             }
             AgentsEntry::Routing => {
-                if let Some(routes) = model.routes() {
+                if model.routes().is_some() {
                     pills.push(pill(
                         "agents pill routes",
-                        routes_count(routes.iter().filter(|route| route.is_default()).count()),
+                        routes_count(routed(model).iter().map(|(_, routes)| routes.len()).sum()),
                         false,
                         false,
                         palette,
@@ -1168,8 +1403,15 @@ impl Footplate {
                     cx,
                 )
             }
-            AgentsEntry::Groups => groups_page(body, model, palette, cx),
-            AgentsEntry::Routing => routing_page(body, model, &needing, palette, cx),
+            AgentsEntry::Groups => groups_page(body, model, pane / rem, palette, cx),
+            AgentsEntry::Routing => routing_page(
+                body,
+                model,
+                self.agents_stage.as_deref(),
+                &needing,
+                palette,
+                cx,
+            ),
         };
         div()
             .debug_selector(|| "agents content".to_string())
@@ -1184,13 +1426,15 @@ impl Footplate {
     }
 }
 
-/// The "Agent groups" entry: a band for each group in the store's order,
-/// then the crew members under a heading of their own, each with its
-/// harness and its model. Where the yard has none of either, one quiet line
-/// says so.
+/// The "Agent groups" entry: a band for each group an agent runs in, in the
+/// store's order, then the crew members under a heading of their own, each
+/// with its harness and its model. The names stand in one column as wide as
+/// the longest needs, where the pane, `pane` rems wide, has the room. Where
+/// the yard has neither, one quiet line says so.
 fn groups_page(
     body: Stateful<Div>,
     model: &Model,
+    pane: f32,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Stateful<Div> {
@@ -1209,17 +1453,33 @@ fn groups_page(
         },
         palette,
     );
-    let groups = model.groups().unwrap_or_default();
+    let groups: Vec<&Group> = (model.groups().unwrap_or_default())
+        .iter()
+        .filter(|group| agent_group(group))
+        .collect();
     if model.groups().is_some() && groups.is_empty() {
         body = body.child(quiet("agents groups none", NO_GROUPS.to_string(), palette));
     }
+    // The crew members run a harness too, and are no group's: a short
+    // section at the end, one band each. They stand in what `Providers`
+    // answers, so a yard that has not answered shows none.
+    let crew = providers.map(crew).unwrap_or_default();
+    let width = name_column(
+        groups
+            .iter()
+            .map(|group| group.name.as_str())
+            .chain(crew.iter().map(|used| used.name)),
+        name_room(pane),
+        mono.as_ref(),
+        cx,
+    );
     let bands = groups.iter().map(|group| {
         let paused = group_paused(group, status);
         piece_band(
             Piece {
                 selector: format!("agents group {}", group.name),
                 name: &group.name,
-                typed: true,
+                width: Some(width),
                 lamp: Some(match paused {
                     true => Lamp::Paused,
                     false => Lamp::Ok,
@@ -1230,7 +1490,8 @@ fn groups_page(
                     false => Tone::Plain,
                 },
                 fields: group_fields(group, providers),
-                right: None,
+                height: (GROUP_FACE, GROUP_PAD),
+                right: Some(end_room()),
             },
             mono.as_ref(),
             palette,
@@ -1241,48 +1502,48 @@ fn groups_page(
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(BANDS_GAP))
             .children(bands),
     );
-    // The crew members run a harness too, and are no group's: a short
-    // section at the end, one band each. They stand in what `Providers`
-    // answers, so a yard that has not answered shows none.
-    let crew = providers.map(crew).unwrap_or_default();
     if !crew.is_empty() {
         body = body.child(heading(
             "agents crew".to_string(),
             CREW,
-            false,
             counted(crew.len(), "member", "members"),
-            mono.as_ref(),
             palette,
         ));
-        body = body.child(div().flex_none().flex().flex_col().gap(px(6.)).children(
-            crew.into_iter().map(|used| {
-                piece_band(
-                    Piece {
-                        selector: format!("agents crew {}", used.name),
-                        name: used.name,
-                        typed: true,
-                        lamp: Some(Lamp::Ok),
-                        under: None,
-                        tone: Tone::Plain,
-                        fields: crew_fields(&used),
-                        right: None,
-                    },
-                    mono.as_ref(),
-                    palette,
-                )
-            }),
-        ));
+        body = body.child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(BANDS_GAP))
+                .children(crew.into_iter().map(|used| {
+                    piece_band(
+                        Piece {
+                            selector: format!("agents crew {}", used.name),
+                            name: used.name,
+                            width: Some(width),
+                            lamp: Some(Lamp::Ok),
+                            under: None,
+                            tone: Tone::Plain,
+                            fields: crew_fields(&used),
+                            height: (GROUP_FACE, GROUP_PAD),
+                            right: Some(end_room()),
+                        },
+                        mono.as_ref(),
+                        palette,
+                    )
+                })),
+        );
     }
     body
 }
 
-/// One link of a route's ladder: which link it is, the group and its
-/// condition as typed, and what the yard does with it now: a link whose
-/// group is paused stands dashed and quiet, one whose provider is used up in
-/// the accent's tint. The row that ends the chain says the bead waits.
+/// One link of a route's ladder: which link it is, the group in the green
+/// of what works and its condition as typed, and what the yard does with it
+/// now: a link whose group is paused stands dashed and quiet, one whose
+/// provider is used up in the accent's outline.
 fn rung(
     selector: String,
     rung: &Rung<'_>,
@@ -1291,33 +1552,29 @@ fn rung(
     palette: Palette,
 ) -> Div {
     let words = state.words();
-    let mut group = div()
+    let group = div()
         .flex_none()
         .w(rems(RUNG_GROUP))
         .overflow_hidden()
         .whitespace_nowrap()
         .text_size(rems(TYPE_CODE))
-        .text_color(match (state, rung.waits) {
-            (LinkState::UsedUp(_), _) => palette.text_accent,
-            (LinkState::Paused, _) | (_, true) => palette.faint,
-            _ => palette.text,
+        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
+        .text_color(match state {
+            LinkState::UsedUp(_) => palette.text_accent,
+            LinkState::Paused => palette.faint,
+            LinkState::Open => palette.ok,
         })
-        .child(shorten(rung.group, 24));
-    if let (false, Some(mono)) = (rung.waits, mono) {
-        group = group.font_family(mono.clone());
-    }
-    let mut when_words = div()
+        .child(shorten(rung.group, 28));
+    let when_words = div()
         .flex_1()
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
         .text_size(rems(TYPE_CODE))
+        .when_some(mono.cloned(), |el, mono| el.font_family(mono))
         .text_color(palette.faint)
         .child(rung.when.to_string());
-    if let Some(mono) = mono {
-        when_words = when_words.font_family(mono.clone());
-    }
-    let row = div()
+    div()
         .debug_selector(move || selector.clone())
         .flex()
         .items_center()
@@ -1327,38 +1584,32 @@ fn rung(
         .rounded_md()
         .border_1()
         .border_color(match state {
-            LinkState::UsedUp(_) => tint_edge(palette),
-            LinkState::Open => palette.line,
-            LinkState::Paused => palette.strong,
+            LinkState::UsedUp(_) => palette.accent,
+            LinkState::Open | LinkState::Paused => palette.strong,
         })
-        .bg(match state {
-            LinkState::UsedUp(_) => tint(palette),
-            _ => palette.ground,
-        })
-        .when(*state == LinkState::Paused || rung.waits, |el| {
-            el.border_dashed()
-        })
+        .bg(palette.ground)
+        .when(*state == LinkState::Paused, |el| el.border_dashed())
         .child(
             div()
                 .flex_none()
                 .w(rems(RUNG_KIND))
-                .text_size(rems(TYPE_META))
+                .text_size(rems(CAPTION))
                 .text_color(palette.faint)
                 .child(rung.kind),
         )
         .child(group)
-        .child(when_words);
-    row.children(words.map(|words| {
-        div()
-            .flex_none()
-            .whitespace_nowrap()
-            .text_size(rems(TYPE_META))
-            .text_color(match state {
-                LinkState::UsedUp(_) => palette.text_accent,
-                _ => palette.faint,
-            })
-            .child(words)
-    }))
+        .child(when_words)
+        .children(words.map(|words| {
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .text_size(rems(TYPE_META))
+                .text_color(match state {
+                    LinkState::UsedUp(_) => palette.text_accent,
+                    _ => palette.faint,
+                })
+                .child(words)
+        }))
 }
 
 /// A route as its band: what it takes, in the yard's words, with why the
@@ -1379,29 +1630,29 @@ fn route_band(
         Piece {
             selector: format!("agents route {id}"),
             name: &filters_words(route),
-            typed: false,
+            width: None,
             lamp: None,
             under: Some(route.note.clone()).filter(|note| !note.is_empty()),
             tone: Tone::Plain,
             fields: Vec::new(),
-            right: None,
+            height: (ROUTE_FACE, ROUTE_PAD),
+            right: Some(end_room()),
         },
         mono,
         palette,
     );
-    let mut rungs = div().flex().flex_col().px_3().pb(px(9.));
+    let mut rungs = div().flex().flex_col().pl(px(16.)).pr(px(12.)).pb(px(8.));
     let ladder = ladder(route);
     let last = ladder.len();
     for (at, row) in ladder.iter().enumerate() {
-        let state = match row.waits {
-            true => LinkState::Open,
-            false => link_state(row.group, groups, providers, status, needing, &now),
-        };
-        let selector = match row.waits {
-            true => format!("agents route {id} end"),
-            false => format!("agents route {id} link {at}"),
-        };
-        rungs = rungs.child(rung(selector, row, &state, mono, palette));
+        let state = link_state(row.group, groups, providers, status, needing, &now);
+        rungs = rungs.child(rung(
+            format!("agents route {id} link {at}"),
+            row,
+            &state,
+            mono,
+            palette,
+        ));
         if at + 1 < last {
             rungs = rungs.child(
                 div()
@@ -1415,14 +1666,16 @@ fn route_band(
     band.child(rungs)
 }
 
-/// The "Routing" entry: the yard's own routes, by stage in the order the
-/// flows serve their stages, each stage under a heading that counts its
-/// routes, each route a band with its ladder; one line says how a route is
-/// read, and one under them where a line's own routes are set. Where the
-/// yard has no default route, a line says so.
+/// The "Routing" entry: one stage's routes, the stage picked under the entry
+/// in the list column (`picked`, else the first), under one line that names
+/// the stage, counts its routes and says how a route is read; each route a
+/// band with its ladder. The routes are the yard's own that name an agent
+/// group, by stage in the order the flows serve their stages. Where the yard
+/// has none, a line says so.
 fn routing_page(
     body: Stateful<Div>,
     model: &Model,
+    picked: Option<&str>,
     needing: &[Need<'_>],
     palette: Palette,
     cx: &mut Context<Footplate>,
@@ -1440,29 +1693,43 @@ fn routing_page(
         },
         palette,
     );
-    let routes = model.routes().unwrap_or_default();
-    let stages = by_stage(routes, &stage_order(model.depots()));
-    match (model.routes().is_some(), stages.is_empty()) {
-        (true, true) => {
-            body = body.child(quiet("agents routes none", NO_ROUTES.to_string(), palette));
-        }
-        (_, false) => {
-            body = body.child(quiet("agents routes read", READ_NOTE.to_string(), palette));
-        }
-        (false, true) => {}
+    let stages = routed(model);
+    if model.routes().is_some() && stages.is_empty() {
+        body = body.child(quiet("agents routes none", NO_ROUTES.to_string(), palette));
     }
+    let shown = shown_stage(&stages, picked);
+    let Some((stage, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
+        return body;
+    };
     let groups = model.groups().unwrap_or_default();
-    for (stage, rows) in stages {
-        body = body.child(heading(
-            format!("agents stage {stage}"),
-            stage,
-            true,
-            counted(rows.len(), "route", "routes"),
-            mono.as_ref(),
-            palette,
-        ));
-        body = body.child(div().flex_none().flex().flex_col().gap(px(6.)).children(
-            rows.into_iter().map(|route| {
+    let head = div()
+        .debug_selector({
+            let selector = format!("agents page {stage}");
+            move || selector.clone()
+        })
+        .flex()
+        .items_baseline()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex_none()
+                .text_size(rems(TYPE_LABEL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                .child(stage.to_string()),
+        )
+        .child(
+            meta_line(stage_words(rows.len()), palette)
+                .debug_selector(|| "agents routes read".to_string()),
+        );
+    body.child(
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(head.mb(px(4.)))
+            .children(rows.iter().map(|route| {
                 route_band(
                     route,
                     groups,
@@ -1472,14 +1739,8 @@ fn routing_page(
                     mono.as_ref(),
                     palette,
                 )
-            }),
-        ));
-    }
-    body.child(quiet(
-        "agents routes lines",
-        LINES_NOTE.to_string(),
-        palette,
-    ))
+            })),
+    )
 }
 
 #[cfg(test)]
@@ -1629,6 +1890,11 @@ mod tests {
         assert_eq!(routes_count(0), "the yard default \u{b7} none");
         assert_eq!(routes_count(1), "the yard default \u{b7} 1 route");
         assert_eq!(routes_count(13), "the yard default \u{b7} 13 routes");
+        assert_eq!(
+            stage_words(5),
+            "5 routes \u{b7} each read top to bottom: the first link that holds takes the bead"
+        );
+        assert!(stage_words(1).starts_with("1 route \u{b7} "));
     }
 
     /// A group is paused where its limit is 0 with the limit it was paused
@@ -1659,10 +1925,24 @@ mod tests {
             ..group("builders", "herdr", 2)
         };
         assert!(!group_paused(&running, Some(&status)));
+        // The Agent groups entry counts the groups an agent runs in alone:
+        // a script's and a person's are none of its, paused or not.
+        let groups = vec![
+            group("reviewers", "herdr", 0),
+            running,
+            group("line-script", "exec", 1),
+            Group {
+                paused_limit: Some(2),
+                ..group("elders", "manual", 0)
+            },
+        ];
+        assert_eq!(agent_counts(&groups, Some(&status)), (2, 1));
+        assert_eq!(agent_counts(&groups, None), (2, 0));
+        assert!(agent_group(&groups[0]) && !agent_group(&groups[2]) && !agent_group(&groups[3]));
     }
 
     #[test]
-    fn a_herdr_group_reads_its_harness_model_prompt_limit_and_login() {
+    fn a_herdr_group_reads_its_harness_model_prompt_and_limit() {
         let providers = providers();
         let mut builders = herdr("builders", "claude", "opus", "roles/builder.md", 3);
         let fields = group_fields(&builders, Some(&providers));
@@ -1673,13 +1953,12 @@ mod tests {
                 ("Model", "opus"),
                 ("Prompt", "builder.md"),
                 ("At once", "3"),
-                ("Login", "the yard\u{2019}s login"),
             ]
         );
         assert_eq!(fields[2].tooltip.as_deref(), Some("roles/builder.md"));
-        // The login a group runs on is the user's it names.
+        // The login a group runs on is its edit's to show, not the band's.
         builders.config.login_for = "sam".into();
-        assert_eq!(group_fields(&builders, None).last().unwrap().value, "sam");
+        assert_eq!(group_fields(&builders, None).len(), 4);
         // A kind the yard does not list is said as it is named.
         assert_eq!(group_fields(&builders, None)[0].value, "claude");
         // No model and no prompt are the harness's own and none.
@@ -1759,10 +2038,16 @@ mod tests {
             "type task \u{b7} labels difficulty:3, size:large"
         );
         r.bead_priority = Some(1);
+        r.originator = Some("sam".into());
+        assert_eq!(
+            filters_words(&r),
+            "type task \u{b7} labels difficulty:3, size:large \u{b7} beads P0-P1 \u{b7} originator sam"
+        );
+        // Any originator is every bead the route could see: said as none.
         r.originator = Some("any".into());
         assert_eq!(
             filters_words(&r),
-            "type task \u{b7} labels difficulty:3, size:large \u{b7} beads P0-P1 \u{b7} originator any"
+            "type task \u{b7} labels difficulty:3, size:large \u{b7} beads P0-P1"
         );
         // The most urgent alone, and labels with no first one.
         let urgent = Route {
@@ -1784,25 +2069,18 @@ mod tests {
         assert_eq!(filters_words(&empty), "any bead");
     }
 
-    /// A ladder is the first group, each of the others, then a row that says
-    /// the bead waits: the route's own `wait` is that row, links after it
-    /// are not tried, and a chain with none ends so as well.
+    /// A ladder is the first group and each of the others: the route's own
+    /// `wait` ends it and is no row, and links after it are not tried.
     #[test]
-    fn a_ladder_is_the_links_in_order_then_a_row_that_waits() {
-        fn rungs(route: &Route) -> Vec<(&'static str, &str, &str, bool)> {
+    fn a_ladder_is_the_links_in_order_up_to_a_wait() {
+        fn rungs(route: &Route) -> Vec<(&'static str, &str, &str)> {
             ladder(route)
                 .into_iter()
-                .map(|rung| (rung.kind, rung.group, rung.when, rung.waits))
+                .map(|rung| (rung.kind, rung.group, rung.when))
                 .collect()
         }
         let one = route("r-1", "new", "builders");
-        assert_eq!(
-            rungs(&one),
-            [
-                ("first", "builders", "", false),
-                ("then", "waits", "", true)
-            ]
-        );
+        assert_eq!(rungs(&one), [("first", "builders", "")]);
         let chain = Route {
             when: "Weekly<80".into(),
             otherwise: vec![link("opus-builders", "Weekly<target+10"), link("muse", "")],
@@ -1811,10 +2089,9 @@ mod tests {
         assert_eq!(
             rungs(&chain),
             [
-                ("first", "muse-wonder", "Weekly<80", false),
-                ("else", "opus-builders", "Weekly<target+10", false),
-                ("else", "muse", "", false),
-                ("then", "waits", "", true),
+                ("first", "muse-wonder", "Weekly<80"),
+                ("else", "opus-builders", "Weekly<target+10"),
+                ("else", "muse", ""),
             ]
         );
         // The yard's wait ends the chain; what stands after is never tried.
@@ -1829,9 +2106,8 @@ mod tests {
         assert_eq!(
             rungs(&waits),
             [
-                ("first", "muse-wonder", "", false),
-                ("else", "opus-builders", "5h<90", false),
-                ("then", "waits", "", true),
+                ("first", "muse-wonder", ""),
+                ("else", "opus-builders", "5h<90"),
             ]
         );
     }
@@ -1895,12 +2171,70 @@ mod tests {
                 ("zebra", vec!["r-2"]),
             ]
         );
+        // The page shows the stage picked, where the routes have it, and
+        // the first where they do not.
+        assert_eq!(shown_stage(&stages, Some("draft")), Some("draft"));
+        assert_eq!(shown_stage(&stages, Some("gone")), Some("new"));
+        assert_eq!(shown_stage(&stages, None), Some("new"));
+        assert_eq!(shown_stage(&[], Some("new")), None);
         // No flows at all: every stage is by name.
         let stages = by_stage(&routes, &[]);
         assert_eq!(
             stages.iter().map(|(stage, _)| *stage).collect::<Vec<_>>(),
             ["alpha", "draft", "new", "review", "zebra"]
         );
+    }
+
+    /// A page's names stand whole in a column as wide as the longest needs,
+    /// where the band leaves it the room; past that the column is the room
+    /// and each name is cut to what it holds, so that no band wraps its
+    /// fields under its name.
+    #[test]
+    fn the_name_column_holds_the_longest_name_where_the_band_has_the_room() {
+        // A mono face's char is 0.6 of a rem: 13 chars at the name size.
+        let short = fit_names(13, 0.6, 20.);
+        assert_eq!(short.chars, 13);
+        assert!((short.width - (17. / 16. + 0.25 + 13. * 0.6 * TYPE_LABEL)).abs() < 1e-4);
+        // A long name in a narrow room: the room, and what it holds.
+        let long = fit_names(34, 0.6, 10.);
+        assert_eq!(long.width, 10.);
+        assert_eq!(long.chars, 17, "{long:?}");
+        // No room at all: the least column.
+        assert_eq!(fit_names(34, 0.6, 2.).width, NAME_LEAST);
+        // The room of a band in the pane a 1200 window leaves beside the
+        // view's 220 list: enough for the 34-character name in the shot.
+        let room = name_room((1200. - 64. - 220.) / 16.);
+        assert!(room * 16. > 300. && room * 16. < 310., "{}", room * 16.);
+        assert_eq!(fit_names(34, 0.62, room).chars, 34);
+        // A pane twice as wide holds the longest name whole.
+        assert_eq!(fit_names(34, 0.6, name_room(1900. / 16.)).chars, 34);
+    }
+
+    /// The Routing entry lists a route where a link of it names an agent
+    /// group, or a group the yard's groups do not have: one whose every
+    /// group is a script's or a person's is not the agents' to read, and a
+    /// `wait` names no group.
+    #[test]
+    fn a_route_is_listed_where_a_link_names_an_agent_group() {
+        let groups = vec![
+            herdr("builders", "claude", "", "", 2),
+            group("line-script", "exec", 1),
+            group("elders", "manual", 1),
+        ];
+        let chain = |first: &str, others: &[&str]| Route {
+            otherwise: others.iter().map(|name| link(name, "")).collect(),
+            ..route("r", "new", first)
+        };
+        assert!(agent_route(&chain("builders", &[]), &groups));
+        assert!(agent_route(&chain("elders", &["builders"]), &groups));
+        assert!(!agent_route(&chain("line-script", &[]), &groups));
+        assert!(!agent_route(
+            &chain("elders", &["line-script", WAIT]),
+            &groups
+        ));
+        // A group not read, or not yet: it may be an agent's.
+        assert!(agent_route(&chain("ghost", &[]), &groups));
+        assert!(agent_route(&chain("line-script", &[]), &[]));
     }
 
     /// A link is passed over where its group is paused, and where the
@@ -1969,7 +2303,7 @@ mod tests {
         assert_eq!(state("reviewers", &all), LinkState::Paused);
         assert_eq!(
             state("reviewers", &all).words().as_deref(),
-            Some("paused, skipped")
+            Some("paused \u{b7} skipped")
         );
         // A group the yard has no record of, or lists under no kind, says
         // nothing.
