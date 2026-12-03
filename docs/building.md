@@ -366,7 +366,15 @@ file — drawn in `The yard's own version stays` between what changes and
 what already matches), `frame` (a short-command run ask
 with its moves row and its bead's thread and image under it, its head
 naming the stage alone), `decide` (that card with the bead's flow
-served, for its head's stage dots), `teammates` (an open card of a
+served), `decide-triage` (Decide on the yard's 36 issues in triage of
+3 Dec 2026, the oldest open: yardr-design-585f's held frame),
+`decide-menu` (that pane with yardr-kmvb's ⋯ menu open), `decide-ask`
+(33 of those issues and three asks, the core question open: b95y's
+b-ask frame), `decide-run` (the same with the security review's run open,
+its real one-line command), `decide-many` (the core question open halfway
+down the list, five closed bands over it: b95y's b-many), `decide-ask-long`
+(the core question with its context told four times, its foot below the
+fold: the pinned answer row and the next card's line), `teammates` (an open card of a
 teammate invite), `teammates-list` (the teammates view open on its row,
 with a paired and a waiting teammate), `weighty` (a weighty run ask's
 card beside a routine one's), `weighty-mapping` (a weighty mapping ask's
@@ -490,9 +498,7 @@ look-alike row, its first page of fifty and a row for the rest),
 `decisions-more` (that history with the list at its end, under the
 page's last rows, where the more row is), `waiting` (the Decide list
 with three beads parked for jo's move under the open ask, one of them open
-on its card with the moves the yard offers), `waiting-folded` (that list
-with the "Beads to move" section folded to its head and count, the card still
-open), `waiting-end` (that card at its end, where the moves and
+on its card with the moves the yard offers), `waiting-end` (that card at its end, where the moves and
 the line for their note are), `waiting-many` (one bead served ten plain
 moves, open on its card at its end, folded behind the one control),
 `waiting-many-open` (that card with the moves unfolded), `old-waiting` (the

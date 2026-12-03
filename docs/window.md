@@ -6,34 +6,48 @@ Feedback, closing it, and notifications. Part of footplate's manual; the
 
 ## The window
 
-Left, the rows: above the conversations the open questions addressed to
-you, oldest first and grouped by topic where a topic has two asks or more
-(the bead's first `topic:` label, without the prefix; asks with none under
-"Everything else"), each row the question wrapped to two lines, then whose
-it is, what it wants and how long it waits, and the bead's id small at its
-end; a bead with several open asks is one row, with each ask beneath its
-title in the same shape. The Decisions head counts the beads with an open
-ask (`2 to decide`, `none to decide`). Under them, on a yard that serves
-`Waiting`, stands the "Beads to move" section: the beads parked for your
-move, longest waiting first, one row each. A bead is parked for you when
-it is open in a stage that a manual group works, you are one of that
-group's members (or the group lists none), and no question of yours is
-open on it. It stands there or among the open questions, never in both. A
-row shows the bead's title, wrapped to two lines, then its stage, its
-group and how long it has waited, with the bead's id small at its end.
-Where the parked beads belong to more than one depot, the depot's name
-joins that line. The section's head counts them (`3 beads`, `0 beads`); a
-click on it folds the rows away and leaves the head with its count, and
-another click stands them again. The section stands open at first, and a
-fold lasts until the window is closed. They are yours to move when you
-open Decide, and they call you with no number. The Decide tile's badge
-counts the open questions, and the dock's number counts those and the mail
-you have not read. The beads to move stand in words, as `6 to move`, in the
-tile's tooltip, the switcher's row and the menu bar's. The keys that step
-through the list skip the rows of a folded section, and a parked bead's
-card that is open stays open. A yard from before the call has no
-section: where it would stand, one quiet line says the yard's yardr is older
-than the beads-to-move view and the date it needs (9 Nov 2026 or later), in no
+Decide is one pane of bands (yardr-design-585f's held frame). Every card
+that waits on you is a band, oldest first: each open question addressed to
+you, and each bead parked for your move (open in a stage a manual group
+works, you one of its members or the group listing none, and no question of
+yours open on it; a bead stands there or among the questions, never both).
+A closed band is one line: the bead's id, the question or title, how long it
+waits, and its ⋯. The card you are on stands open in place: a head line
+(`yd-p1js · question · the yard`, `18 of 36 · waiting 14d`), the question,
+its context, its options with the recommended one outlined and its why
+inside it (a run's command whole, its plan rows and what the yard says; a
+parked bead's moves as buttons, `1 Accept`), and its answer row at its foot:
+what Enter or cmd+enter sends, Ask about this, Later (`x`) and Decline (`d`).
+The open band is as tall as it needs and the pane is the one scroller; while
+its foot is below the fold, the answer row is drawn again pinned at the
+pane's foot, with the next card's id and question over it (a press opens
+it), and it joins the band once the foot scrolls into view. A 4 px thumb
+stands at the pane's right only where the bands overrun it. Opening a card,
+by the arrows, the next card's line or after an answer, stands its band's
+top at the pane's top. The head says `Decide` and a pill a kind (`33 to
+triage`, `2 questions`, `1 to run`, `1 setup`, `2 to move`), which add up
+to the bands shown. A band's ⋯ (or `.` for the open one) floats its menu:
+Show the bead (Enter), Copy its id (cmd+c), and Put aside (`x`) on a
+question; the drawing's Open the issue on GitHub is not offered, since the
+yard serves no issue's address. The key hint bar under the pane names the
+open card's keys.
+
+Left, the column: "Waiting for you" with how many cards and what they are
+(`36 cards · 3 asks, 33 issues`), a row per depot with its count, which
+filters the pane to that depot's bands (a press again shows them all), then
+"Put aside" (the asks put aside that have not come back, or `none`) and
+"Answered" (today's, by the day each was asked, since the yard serves no
+time of the answer, or `none today`), each of which shows its asks as bands
+that open read-only, as the history's rows do. `cmd+z` opens the last ask
+this window answered there, where it can be picked again: the yard reopens
+no answered ask. They are yours to move when you
+open Decide, and the parked beads call you with no number. The Decide tile's
+badge counts the open questions, and the dock's number counts those and the
+mail you have not read. The beads to move stand in words, as `6 to move`, in
+the tile's tooltip, the switcher's row and the menu bar's. A yard from before
+the call has no parked bands: one quiet line in the column says the yard's
+yardr is older than the beads-to-move view and the date it needs (9 Nov 2026
+or later), in no
 red and with none of the yard's own words. Under them, folded, "Decided" with
 the answered, declined and put-aside asks and the ones taken back, newest
 first. The window reads the open questions alone when it starts and on every
@@ -526,11 +540,13 @@ its card under "Decided".
 | `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
 | `cmd+home` (`ctrl+home` on Linux) | the oldest loaded message; the newest is `cmd+end`, on a card or the yard row too |
 | a click on "Decided" | folds it open, shut |
-| a click on the "Beads to move" head | folds the rows of the section away, leaving the head with its count, or stands them again |
 | a click on "Show more", under the opened history | draws the next fifty of its asks |
 | a click on a folded history row | opens it to show its rows, shut |
 | `/`, in decisions | opens the history with its filter typed in; `esc` leaves the filter, and what is typed stands |
-| `1`–`9`, `up`, `down`, on a card | chooses an option, or on a parked bead's card or the details of one in Lines a move; the arrows choose even while words are typed, from the first row of the words up and from the last down |
+| `1`–`9`, on a card | chooses an option, or on a parked bead's card or the details of one in Lines a move |
+| `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, choose a move; they act even while words are typed, from the first row of the words up and from the last down |
+| `.`, in Decide | floats the open card's ⋯ menu; with it open, Enter shows the bead, cmd+c (ctrl+c) copies its id and `x` puts it aside |
+| `cmd+z` (`ctrl+z` on Linux), in Decide | opens the last ask this window answered, read-only in Answered, where it can be picked again |
 | `i`, on a card | on a weighty card without a system unlock, types the ask's number first, then a secret, a setup account or words; otherwise types words or the secret or account in its field; on a parked bead's card or its details in Lines, the note for its move. The window holds the card's keys |
 | `cmd+enter` (`ctrl+enter` on Linux), on a run or setup ask's card | approves it: the yard runs the command the card shows, or applies the setup with the preset pick and the account. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
 | `x`, on the open `yard` row | marks one notice read; a notice never needs more than one key |

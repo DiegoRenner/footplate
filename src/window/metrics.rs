@@ -91,12 +91,6 @@ pub(crate) const SELECT_CHOICE: usize = 32;
 /// whole.
 pub(crate) const INPUT_KEPT: usize = SELECT_CHOICE - 14;
 
-/// How many chars of a Waiting row's meta line stand before its ellipsis
-/// (`ui::shorten`). At the narrowest list width, this keeps the longest
-/// stage name (`production-approval`), its group and the wait together as
-/// they fit in the row; longer stage or group names end cleanly.
-pub(crate) const WAITING_SUB: usize = 33;
-
 /// A question line's minimum width in pixels: enough for the asker's
 /// source label at the root text size; its words move below the label if
 /// both do not fit.
@@ -176,7 +170,6 @@ pub(crate) const ROW_MARK: f32 = 12.;
 /// and a question of 34 at the meta size after its `words 4 ·` fit; a
 /// narrower list still clips what is left.
 pub(crate) const ROW_TITLE_CHARS: usize = 34;
-pub(crate) const ROW_ASK_CHARS: usize = 34;
 
 /// A lever's measures, in pixels where the frame stands fixed and rems
 /// where its words do: the key plate's least height is the control's
@@ -189,16 +182,6 @@ pub(crate) const ROW_ASK_CHARS: usize = 34;
 pub(crate) const LEVER_H: f32 = 32.;
 pub(crate) const RADIUS_CONTROL: f32 = 6.;
 pub(crate) const RADIUS_CARD: f32 = 8.;
-
-/// The tie between two stage dots of a Decide head, in pixels: the
-/// board's 14, at a pixel and a half thick, in the strong colour, as
-/// the dots are. The dots themselves are [`ROW_LAMP`].
-pub(crate) const STAGE_TIE: f32 = 14.;
-
-/// A thread picture's frame, in pixels: the board's 156 by 96, with the
-/// control's radius and the strong border, the image scaled inside it.
-pub(crate) const THREAD_PIC_W: f32 = 156.;
-pub(crate) const THREAD_PIC_H: f32 = 96.;
 
 /// The rail's width in pixels, fixed: room for a label under each
 /// icon, as the review has it.
@@ -932,6 +915,11 @@ pub(crate) const MAIL_NEAR_TOP: usize = 12;
 /// under the sender's name. In rems because the clock in it is: a
 /// gutter in pixels cut the time at the larger text sizes.
 pub(crate) const LETTER_GUTTER: f32 = 3.5;
+
+/// A thread picture's frame, in pixels: the board's 156 by 96, with the
+/// control's radius and the strong border, the image scaled inside it.
+pub(crate) const THREAD_PIC_W: f32 = 156.;
+pub(crate) const THREAD_PIC_H: f32 = 96.;
 
 #[cfg(test)]
 mod tests {

@@ -149,10 +149,9 @@ The window, its state and the yard:
     ask's plan (`plan_rows`: what changes, what differs and stays as the
     yard has it, and what already matches, as plain functions) and the
     words that sum them.
-  - `src/window/asks.rs`: the decisions' views: the decisions list with its
-    "Beads to move" section, which the code still calls Waiting (the rows
-    are `waiting.rs`'s; its head folds them away) and its decided history
-    (a page at a time, a row for more),
+  - `src/window/asks.rs`: the decisions' views: the column under
+    `decide.rs`'s sections, with its decided history (a page at a time, a
+    row for more), the grants, teammates and pairing rows,
     each open ask's card with its secret, run and setup blocks, and what the
     cards do (answer, note, approve, give, decline, put aside). Each of
     those is the card's wait too, one at a time: `Model::sending` says it is
@@ -317,6 +316,34 @@ The window, its state and the yard:
     asked for when the drawer opens, on the socket alone (a yard at an
     address says the prime is read on the yard's machine, and is not
     asked), so it stands with the line unread or refused.
+  - `src/window/decide.rs`: Decide's pane and column, the held frame of
+    yardr-design-585f with the space as yardr-design-b95y's pick B. Every
+    card that waits on the person is a band (`Model::decide_cards`, a
+    `model::DecideCard` for each open ask and each parked bead, oldest
+    first, `CardKind` by what it asks), the open one (`Model::open_card`:
+    the open bead's current ask, or the open parked bead) drawn in place by
+    `open_band` (`head_left`, `head_right`, then `asks.rs`'s `decision_card`
+    and the bead's thread, or a parked bead's title, first paragraph and
+    `waiting.rs`'s moves block), the rest by `closed_band` with its ⋯
+    (`band_dots`, `decide_menu` over `agents.rs`'s `menu_list`, kept in
+    `providers_menu` by `menu_key`; `.` opens the open card's, and Enter,
+    Copy and `x` are its items while it stands). The pane is the one
+    scroller (`Footplate::decision`); a card opened (`open_decide`, through
+    the window's row and ask switches, which `step_decide` and so ↑↓ use)
+    is stood at its top by `scroll_to_top_of_item`, again until its bead is
+    read (`decide_opened`, `decide_aligned`). While the open band's foot is
+    below the pane (`foot_below`, `decide_pinned`, from the handle's
+    offset-free item bounds; `recheck_pinned` after the frame) its answer
+    row (`band_answers`: `asks.rs`'s `card_answers`, or `moves_row`) is drawn
+    again pinned at the pane's foot (`pinned_foot`) with the next card's
+    line over it. The head's pills (`model::decide_kinds`, `CardKind::pill`)
+    add up to the bands; the key hint bar is `agents.rs`'s `key_bar_of`
+    with `bar_keys`. The column (`decide_column`): Waiting for you
+    (`model::decide_line`) with a row per depot (`Model::decide_depots`,
+    which filters the pane, `set_decide_depot`), Put aside
+    (`Model::put_aside`) and Answered (`Model::answered_today`), the last
+    two a pane of read-only bands (`talk_decided_bands`, `DecideSection`);
+    cmd+z (`answer_back` in `asks.rs`) opens the last answered ask there.
   - `src/window/feedback.rs`: the Feedback form over the window; what it
     sends is `src/feedback.rs`'s.
   - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
@@ -577,8 +604,7 @@ The window, its state and the yard:
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.
-  - `src/window/waiting.rs`: the parked beads' views: a bead's row in the
-    "Beads to move" section of the decisions list, the card that offers the moves
+  - `src/window/waiting.rs`: the parked beads' moves: the block that offers the moves
     the yard serves it (`Waiting`'s actions, one button each, with the line
     for their note), and what the moves do: pick, note, make (`MoveBead`),
     with a refusal and an unanswered call said on the card. The pick and the

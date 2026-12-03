@@ -1838,8 +1838,21 @@ fn key_chip(key: &str, palette: Palette, cx: &App) -> Div {
 /// The page's foot (look.md's key hint bar): one line under a hairline,
 /// each key that acts on the page now in a chip with its word after it.
 fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette, cx: &App) -> Div {
+    key_bar_of("agents", keys, narrow, palette, cx)
+}
+
+/// A page's key hint bar, its selectors under `page` (`<page> keys`, and
+/// `<page> key <key>` for each): the Agents view's and Decide's.
+pub(crate) fn key_bar_of(
+    page: &'static str,
+    keys: &[(&str, &str)],
+    narrow: bool,
+    palette: Palette,
+    cx: &App,
+) -> Div {
     div()
-        .debug_selector(|| "agents keys".to_string())
+        .debug_selector(move || format!("{page} keys"))
+        .overflow_hidden()
         .flex_none()
         .h(px(FOOT_HIGH))
         .flex()
@@ -1852,7 +1865,7 @@ fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette, cx: &App) -> D
         .text_size(rems(TYPE_META))
         .text_color(palette.faint)
         .children(keys.iter().map(|(key, word)| {
-            let selector = format!("agents key {key}");
+            let selector = format!("{page} key {key}");
             div()
                 .debug_selector(move || selector.clone())
                 .flex()
@@ -1868,7 +1881,7 @@ fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette, cx: &App) -> D
 /// it, its right edge `right` pixels in from the control's. The frame's
 /// ground and edge are the hover ground and the strong edge, a step over
 /// the raised band it floats on.
-fn float_panel(selector: String, right: f32, palette: Palette) -> Div {
+pub(crate) fn float_panel(selector: String, right: f32, palette: Palette) -> Div {
     let (fill, edge) = (palette.hover, palette.strong);
     div()
         .debug_selector(move || selector.clone())
@@ -2176,45 +2189,30 @@ fn failed_edge(palette: Palette) -> gpui::Rgba {
     mix(palette.warn, 0.55, palette.raised)
 }
 
-/// A group's open ⋯ menu: Show its routes and Copy command, each with its
-/// key at the right. A press outside it shuts it and does nothing more, as
-/// the Providers bands' menus do; esc shuts it too.
-fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footplate>) -> Div {
-    let items = menu_items().map(|(word, label, key)| {
-        let selector = format!("agents group {name} menu {word}");
-        let group = name.to_string();
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .min_w(px(200.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .px(px(10.))
-            .py(px(6.))
-            .rounded(px(RADIUS_CONTROL))
-            .text_size(rems(TYPE_LABEL))
-            .text_color(palette.text)
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .group("item")
-            .hover(|style| style.bg(palette.accent).text_color(palette.on_accent))
-            .child(label)
-            .child(
-                div()
-                    .text_size(rems(CAPTION))
-                    .text_color(palette.faint)
-                    .group_hover("item", |style| style.text_color(palette.on_accent))
-                    .when_some(select::mono(cx), |el, mono| el.font_family(mono))
-                    .child(key),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| match word {
-                "routes" => this.show_group_routes(&group, cx),
-                _ => this.copy_group_command(&group, cx),
-            }))
-    });
-    float_panel(format!("agents group {name} menu list"), notch, palette)
+/// One item of a ⋯ menu: its selector's last word, its label, its key, and
+/// whether a separator stands over it.
+pub(crate) struct MenuItem {
+    pub word: &'static str,
+    pub label: String,
+    pub key: String,
+    pub separated: bool,
+}
+
+/// A ⋯ menu floating under its control (look.md's floating menu): each item
+/// its label with its key at the right, the accent under the pointer, a
+/// separator where an item has one. A press on an item calls `act` with its
+/// word; a press outside shuts the menu and does nothing more; esc shuts it
+/// too. Every page's ⋯ is this one, kept open in `providers_menu`.
+pub(crate) fn menu_list(
+    selector: String,
+    items: Vec<MenuItem>,
+    notch: f32,
+    palette: Palette,
+    cx: &mut Context<Footplate>,
+    act: impl Fn(&mut Footplate, &'static str, &mut Context<Footplate>) + Clone + 'static,
+) -> Div {
+    let mono = select::mono(cx);
+    let mut list = float_panel(format!("{selector} list"), notch, palette)
         .p_1()
         .flex()
         .flex_col()
@@ -2222,8 +2220,72 @@ fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footpla
             this.providers_menu = None;
             cx.stop_propagation();
             cx.notify();
-        }))
-        .children(items)
+        }));
+    for item in items {
+        if item.separated {
+            list = list.child(div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(palette.strong));
+        }
+        let item_selector = format!("{selector} {}", item.word);
+        let word = item.word;
+        let act = act.clone();
+        list = list.child(
+            div()
+                .id(SharedString::from(item_selector.clone()))
+                .debug_selector(move || item_selector.clone())
+                .min_w(px(200.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(RADIUS_CONTROL))
+                .text_size(rems(TYPE_LABEL))
+                .text_color(palette.text)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .group("item")
+                .hover(|style| style.bg(palette.accent).text_color(palette.on_accent))
+                .child(item.label)
+                .child(
+                    div()
+                        .text_size(rems(CAPTION))
+                        .text_color(palette.faint)
+                        .group_hover("item", |style| style.text_color(palette.on_accent))
+                        .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                        .child(item.key),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| act(this, word, cx))),
+        );
+    }
+    list
+}
+
+/// A group's open ⋯ menu: Show its routes and Copy command, each with its
+/// key at the right. A press outside it shuts it and does nothing more, as
+/// the Providers bands' menus do; esc shuts it too.
+fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+    let items = menu_items()
+        .into_iter()
+        .map(|(word, label, key)| MenuItem {
+            word,
+            label: label.to_string(),
+            key,
+            separated: false,
+        })
+        .collect();
+    let group = name.to_string();
+    menu_list(
+        format!("agents group {name} menu"),
+        items,
+        notch,
+        palette,
+        cx,
+        move |this, word, cx| match word {
+            "routes" => this.show_group_routes(&group, cx),
+            _ => this.copy_group_command(&group, cx),
+        },
+    )
 }
 
 /// The popover of a refused pull: where the group went back to, in red,

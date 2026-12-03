@@ -1,20 +1,16 @@
-//! The parked beads' views and the moves block shared with Lines details:
-//! a bead's row in the decisions' Waiting section, the card or detail that
-//! offers the moves the yard serves it, and what the moves do: pick one,
-//! write its note, make it.
+//! The parked beads' moves block, which Decide's band of a parked bead
+//! (`decide.rs`) and the Lines details share, and what the moves do: pick
+//! one, write its note, make it.
 
 use gpui::{
     ClickEvent, Context, Div, Focusable, FontWeight, SharedString, Stateful, Window, div,
-    prelude::*, px, rems, rgba,
+    prelude::*, px,
 };
 
 use super::Footplate;
-use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, ROW_TITLE_CHARS, WAITING_SUB};
-use super::ui::{field, keys_hint, shorten};
-use crate::api::{Address, Reach};
-use crate::model::{self, Effect, Model, Selected, WaitingDetail, WaitingMove, WaitingRow};
-use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, yard_color};
+use super::ui::{field, keys_hint};
+use crate::model::{self, Effect, Selected, WaitingDetail, WaitingMove};
+use crate::theme::Palette;
 
 /// What the card says under its moves while the yard is reconnecting, which
 /// stand faint: nothing is queued, and the move is made by hand once the
@@ -76,11 +72,6 @@ pub(crate) fn not_makeable(label: &str, kind: &str) -> String {
     format!("{label} cannot be made from here: footplate knows no move of kind {kind}")
 }
 
-/// The row's meta line, shortened before a flex item clips it at its edge.
-fn waiting_sub(text: &str) -> String {
-    shorten(text, WAITING_SUB)
-}
-
 /// What Enter says when the move it would make wants words.
 pub(crate) fn note_wanted(label: &str) -> String {
     format!("{label} {NEEDS_NOTE}: say what should change in the line (i)")
@@ -118,225 +109,6 @@ impl Footplate {
             .as_ref()
             .and_then(|m| m.waiting_detail(&bead, &chrono::Utc::now()))
             .map_or(0, |detail| detail.moves.len())
-    }
-
-    /// One bead's row of the Waiting section, in the decisions row's shape:
-    /// the title, under the decisions' titles past their lamp's room (a
-    /// parked bead waits on a move, and no lamp of a question), then its
-    /// stage, its group and how long it waits, with the bead's short id at
-    /// the right.
-    pub(crate) fn waiting_row(
-        &self,
-        row: WaitingRow,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let sel = Selected::Waiting(row.bead.clone());
-        let indent = px(ROW_LAMP + ROW_LAMP_GAP);
-        let mut short = div()
-            .flex_none()
-            .text_size(rems(TYPE_CODE))
-            .text_color(palette.faint)
-            .debug_selector(|| format!("waiting id {}", row.bead))
-            .child(row.short);
-        if let Some(mono) = select::mono(cx) {
-            short = short.font_family(mono);
-        }
-        div()
-            .id(SharedString::from(format!("waiting {}", row.bead)))
-            .debug_selector(|| format!("waiting row {}", row.bead))
-            .mx_1()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
-            .flex()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(row.selected, |el| el.bg(palette.open))
-            .when(!row.selected, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .pl(indent)
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .debug_selector(|| format!("waiting head {}", row.bead))
-                            .child(shorten(&row.head, ROW_TITLE_CHARS)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(palette.faint)
-                                    .truncate()
-                                    .debug_selector(|| format!("waiting sub {}", row.bead))
-                                    .child(waiting_sub(&row.sub)),
-                            )
-                            .child(short),
-                    ),
-            )
-    }
-
-    /// A parked bead's card: the yard, then the bead's title and the one
-    /// line that names it, with the route and Open where the web view
-    /// answers, as the Lines bead detail draws them; the bead whole under
-    /// it; and the moves the yard offers, each in its words, with a line
-    /// for the note that goes with the move.
-    pub(crate) fn talk_waiting(
-        &self,
-        model: &Model,
-        bead: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let now = chrono::Utc::now();
-        let Some(detail) = model.waiting_detail(bead, &now) else {
-            return pane
-                .items_center()
-                .justify_center()
-                .text_color(palette.faint)
-                .child("It waits for no move of yours now.");
-        };
-        // The probe answered at this address, so it parses: the same
-        // reading, not another. With no view for the yard there is no Open.
-        let url = match (self.view_base(), self.view_up_now()) {
-            (Some(base), Some(Reach::Up)) => Address::parse_view(&base)
-                .expect("the web view answered at this address")
-                .bead_url(&detail.bead),
-            _ => None,
-        };
-        let route = model.route_for(&detail.bead);
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .debug_selector(|| format!("in {} {}", self.yard, detail.bead))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .debug_selector(|| {
-                                        format!("in {} {} dot", self.yard, detail.bead)
-                                    })
-                                    .flex_none()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(yard_color(&self.yard, palette.dark)),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(palette.faint)
-                                    .child(self.yard.clone()),
-                            ),
-                    )
-                    .children(url.map(|url| {
-                        let open = self.means.open.clone();
-                        let bead = detail.bead.clone();
-                        div()
-                            .id(SharedString::from(format!("waiting open {bead}")))
-                            .debug_selector({
-                                let bead = bead.clone();
-                                move || format!("waiting open {bead}")
-                            })
-                            .text_sm()
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                            .child("Open")
-                    })),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector(|| format!("waiting title {}", detail.bead))
-                    .child(detail.title.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector(|| format!("waiting line {}", detail.bead))
-                    .child(detail.line.clone()),
-            )
-            .children(
-                route
-                    .as_ref()
-                    .map(|route| self.route_strip(route, &detail.bead, palette, "waiting")),
-            );
-        let list = div()
-            .id("waiting card")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.decision)
-            .p_4();
-        // The waiting card's frame: the bead whole with its moves, as an
-        // open card holds its disclosure's bead.
-        let card = div()
-            .debug_selector(|| format!("waiting card {bead}"))
-            .flex()
-            .flex_col()
-            .gap_2p5()
-            .p_4()
-            .rounded_lg()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised);
-        let card = match model.arrival_detail(bead) {
-            Some(whole) => card.child(self.bead_body(
-                select::key(("waiting", &whole.bead)),
-                &whole,
-                palette,
-                cx,
-            )),
-            None => card.child(div().text_color(palette.faint).child("Reading the bead.")),
-        };
-        let list = list.child(card.child(self.moves_block(&detail, palette, cx)));
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// The moves under the bead, on its card and at the end of its Lines
@@ -751,12 +523,6 @@ mod tests {
     /// The words under a card and what Enter says when it makes no move.
     #[test]
     fn the_card_s_keys_and_refusals_are_said_in_plain_words() {
-        let fitting = "production-approval · people · 3d";
-        assert_eq!(waiting_sub(fitting), fitting);
-        let long = format!("{fitting} · {}", "group".repeat(8));
-        let shortened = waiting_sub(&long);
-        assert_eq!(shortened.chars().count(), WAITING_SUB + 1);
-        assert!(shortened.ends_with('…'));
         assert_eq!(waiting_keys(0), "");
         assert_eq!(waiting_keys(1), "i note · enter makes the move");
         assert_eq!(waiting_keys(3), "1-3 pick a move · i note · enter makes it");

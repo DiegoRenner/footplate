@@ -223,6 +223,12 @@ pub(crate) fn recommended_line(why: &str) -> String {
     }
 }
 
+/// The line a card names its bead and ask by, to select and copy whole:
+/// `bead-a · ask 3`.
+pub(crate) fn ask_line(bead: &str, ask: u64) -> String {
+    format!("{bead} · ask {ask}")
+}
+
 /// How long the ask waits, beside its question: `asked 3d`, `asked now`.
 /// Nothing where the yard's time cannot be read.
 pub(crate) fn asked_age(waits: &str) -> String {
@@ -244,48 +250,6 @@ pub(crate) fn ask_preview_head(kind: &str, ask: u64, waits: &str) -> String {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" · ")
-}
-
-/// What the line on an open card says, beside its disclosure: the bead's id
-/// and the ask's number, the two that `yardr bead answer <bead> <ask> <n>`
-/// takes. The number is the yard's, from the one counter of every note, so
-/// a decision named by it in mail, chat or a terminal is found by it here.
-pub(crate) fn ask_line(bead: &str, ask: u64) -> String {
-    format!("{bead} · ask {ask}")
-}
-
-/// The head of a bead's open asks: the yard and the bead, once for
-/// every ask of the bead, then the topic where the bead has one (never
-/// the "Everything else" the list groups the topic-less under), and who
-/// built and reviewed it where either is known. The yard's dot stands
-/// before it, in its colour. No card is read without its yard.
-pub(crate) fn decision_head(
-    yard: &str,
-    bead: &str,
-    topic: &str,
-    built_by: &str,
-    reviewed_by: &str,
-) -> String {
-    let mut parts = vec![yard.to_string(), bead.to_string()];
-    if !topic.is_empty() && topic != model::EVERYTHING_ELSE {
-        parts.push(topic.to_string());
-    }
-    if !built_by.is_empty() {
-        parts.push(format!("built by {built_by}"));
-    }
-    if !reviewed_by.is_empty() {
-        parts.push(format!("reviewed by {reviewed_by}"));
-    }
-    parts.join(" · ")
-}
-
-/// What the head's pill counts: the bead's open asks that wait on the
-/// person reading. The head stands only where at least one does.
-pub(crate) fn asks_on_you(count: usize) -> String {
-    match count {
-        1 => "1 ask on you".to_string(),
-        count => format!("{count} asks on you"),
-    }
 }
 
 /// What Decline's tooltip says: saying no to every option, so the

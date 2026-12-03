@@ -1064,7 +1064,6 @@ impl Footplate {
         );
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
-        model.fold_waiting(kept.waiting_folded);
         model.show_quiet_flows(&kept.quiet_flows);
         model.show_empty_open(&kept.empty_open);
         model.fold_stages(&kept.folded_stages);
@@ -1321,7 +1320,6 @@ impl Footplate {
                 effects.extend(model.seed());
                 // And the providers, as of a held yard.
                 effects.extend(model.ask_agents());
-                model.fold_waiting(kept.waiting_folded);
                 model.fold_stages(&kept.folded_stages);
                 // The folded shot is the flow's list with its backlog
                 // folded to its head, as a press on it leaves it: a debug
@@ -1688,18 +1686,16 @@ impl Footplate {
                                 "Kimi is not signed in on this machine.".to_string(),
                             ));
                         }
+                        // Decide's menu frame: yardr-kmvb's ⋯ open, as a
+                        // press would leave it.
+                        Ok("decide-menu") => {
+                            self.providers_menu = Some("decide yardr-kmvb".to_string());
+                        }
                         Ok("agents-routing") => {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Routing;
                         }
                         _ => {}
-                    }
-                    // The waiting-folded shot stands with its section folded
-                    // to the head, and its card still open. A debug build's
-                    // alone.
-                    #[cfg(debug_assertions)]
-                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("waiting-folded") {
-                        model.toggle_waiting();
                     }
                     // The decisions shots stand with the history open; the
                     // filtered one with `docs` typed in its filter, as a
@@ -2523,7 +2519,6 @@ impl Footplate {
         kept.expanded = model.map(|m| m.expanded().clone()).unwrap_or_default();
         kept.texts = model.map(|m| m.texts().clone()).unwrap_or_default();
         kept.decided_expanded = model.is_some_and(Model::decided_expanded);
-        kept.waiting_folded = model.is_some_and(Model::waiting_folded);
         kept.quiet_expanded = model.is_some_and(Model::quiet_expanded);
         kept.departures = model.is_some_and(Model::departures);
         kept.flow_view = model.map(Model::flow_view).unwrap_or_default();
@@ -4395,6 +4390,10 @@ impl Footplate {
         if self.copy_walked(cx) {
             return;
         }
+        // With a Decide card's ⋯ menu open, Copy is its Copy its id.
+        if let Some(card) = self.decide_menu_card() {
+            return self.decide_menu_act(&card, "copy", cx);
+        }
         if let Some(text) = self.selection.read(cx).text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
         }
@@ -4489,6 +4488,10 @@ impl Footplate {
     /// One key marks one notice read, on the open yard row; on a card `x`
     /// puts the ask aside.
     pub(crate) fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        // With a Decide card's ⋯ menu open, x is its Put aside.
+        if let Some(card) = self.decide_menu_card() {
+            return self.decide_menu_act(&card, "aside", cx);
+        }
         if self.model.as_ref().and_then(|m| m.selected()) == Some(&Selected::Yard) {
             self.change(cx, |m| m.dismiss());
             return;
@@ -4545,6 +4548,7 @@ impl Footplate {
             || self.voice_menu
             || self.voice_input_menu
             || (self.providers_menu.is_some() && self.agents_shown())
+            || self.decide_menu_card().is_some()
         {
             self.shut_menu();
             cx.notify();
@@ -8010,11 +8014,8 @@ impl Footplate {
             Some(Selected::Bead(bead)) => self
                 .talk_bead(model, bead, &self.decision, true, palette, cx)
                 .into_any_element(),
-            Some(Selected::Decision(bead)) => self
-                .talk_decision(model, bead, palette, cx)
-                .into_any_element(),
-            Some(Selected::Waiting(bead)) => self
-                .talk_waiting(model, bead, palette, cx)
+            Some(Selected::Decision(_) | Selected::Waiting(_)) => self
+                .talk_decide(model, window, palette, cx)
                 .into_any_element(),
             Some(Selected::Decided(bead, ask)) => self
                 .talk_decided(model, bead, *ask, palette, cx)
@@ -8022,8 +8023,13 @@ impl Footplate {
             Some(Selected::Grants) => self.talk_grants(model, palette, cx).into_any_element(),
             Some(Selected::Teammates) => self.talk_teammates(model, palette, cx).into_any_element(),
             Some(Selected::Pairing) => self.talk_pairing(model, palette, cx).into_any_element(),
-            // A mode with no row open: decisions with nothing to decide.
-            // Chat always has the yard row, and timetable the arrivals.
+            // Decide with no card open: its pane says so, or shows the
+            // section of the column that is open.
+            None if self.mode() == Mode::Decisions => self
+                .talk_decide(model, window, palette, cx)
+                .into_any_element(),
+            // A mode with no row open. Chat always has the yard row, and
+            // timetable the arrivals.
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -8256,7 +8262,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("decisions") | Ok("decisions-filtered") | Ok("decisions-more") | Ok("old-waiting") => {
             return Some(Selected::Decision("bead-a".into()));
         }
-        Ok("waiting") | Ok("waiting-folded") | Ok("waiting-end") => {
+        Ok("waiting") | Ok("waiting-end") => {
             return Some(Selected::Waiting("plantime-4f2a".into()));
         }
         Ok("waiting-many") | Ok("waiting-many-open") => {
@@ -8302,6 +8308,13 @@ fn shot_selected() -> Option<Selected> {
         Ok("frame") | Ok("decide") => {
             return Some(Selected::Decision("footplate-q2rd".into()));
         }
+        Ok("decide-triage") | Ok("decide-menu") => {
+            return Some(Selected::Waiting("footplate-s5b9".into()));
+        }
+        Ok("decide-ask") | Ok("decide-many") | Ok("decide-ask-long") => {
+            return Some(Selected::Decision("yd-p1js".into()));
+        }
+        Ok("decide-run") => return Some(Selected::Decision("yardr-qbhp".into())),
         Ok("held-message") => return Some(Selected::Decision("bead-s".into())),
         Ok("pair-qr") | Ok("pair-ended") | Ok("delivered-message") => {
             return Some(Selected::Decided("bead-s".into(), 7));

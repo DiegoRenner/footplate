@@ -753,53 +753,165 @@ pub enum AnswerAction {
     Note { words: String },
 }
 
-/// One bead's row among the decisions: the question in plain words, or
-/// the bead's title with how many it asks, with every ask expanded
-/// beneath it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecisionRow {
-    /// The bead's id, whole; `short` is what the row ends with.
-    pub bead: String,
-    /// The bead's title, or its id where the queue names no title: the row
-    /// is the bead, and its asks stand under it.
-    pub head: String,
-    /// Every open ask, in ask order, one line each.
-    pub asks: Vec<DecisionRowAsk>,
-    /// `<askers> · <waits>`: who asks, each once, and how long the oldest
-    /// ask waits.
-    pub sub: String,
-    /// The bead's id small, at the row's end: past its last `-`.
-    pub short: String,
-    pub selected: bool,
+/// What a waiting card asks of the person, as Decide's head counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardKind {
+    /// A bead parked at triage: an issue to accept or drop.
+    Triage,
+    /// A question: options to pick from, or words, or a secret.
+    Question,
+    /// A command to approve.
+    Run,
+    /// A setup to approve.
+    Setup,
+    /// A bead parked for the person's move at another stage.
+    Move,
 }
 
-/// One ask of a bead's open row: what it wants in a word and its number,
-/// then the question. The options themselves are the open card's alone.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecisionRowAsk {
-    /// The ask note's seq: what an answer names.
-    pub ask: u64,
-    /// What the ask wants, in one word: `pick`, `run`, `setup`, `secret`
-    /// or `words`.
-    pub kind: &'static str,
-    /// The question's first line in plain words.
-    pub head: String,
+impl CardKind {
+    /// The kinds in the order the head's pills stand.
+    pub const ALL: [CardKind; 5] = [
+        CardKind::Triage,
+        CardKind::Question,
+        CardKind::Run,
+        CardKind::Setup,
+        CardKind::Move,
+    ];
+
+    /// The kind in an open band's head line.
+    pub fn word(self) -> &'static str {
+        match self {
+            CardKind::Triage => "issue",
+            CardKind::Question => "question",
+            CardKind::Run => "run",
+            CardKind::Setup => "setup",
+            CardKind::Move => "to move",
+        }
+    }
+
+    /// The head's pill for `n` cards of the kind.
+    pub fn pill(self, n: usize) -> String {
+        match (self, n) {
+            (CardKind::Triage, n) => format!("{n} to triage"),
+            (CardKind::Question, 1) => "1 question".to_string(),
+            (CardKind::Question, n) => format!("{n} questions"),
+            (CardKind::Run, n) => format!("{n} to run"),
+            (CardKind::Setup, 1) => "1 setup".to_string(),
+            (CardKind::Setup, n) => format!("{n} setups"),
+            (CardKind::Move, n) => format!("{n} to move"),
+        }
+    }
 }
 
-/// One bead's row in the Waiting section: the bead has no question, so its
-/// title leads.
+/// One card that waits on the person, as Decide's pane stands it: an open
+/// ask, or a bead parked for the person's move.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WaitingRow {
-    /// The bead's id, whole; `short` is what the row ends with.
+pub struct DecideCard {
     pub bead: String,
-    /// The bead's title.
+    /// The ask's seq; none for a parked bead.
+    pub ask: Option<u64>,
+    pub kind: CardKind,
+    /// The depot the bead is of, as the column's rows name it.
+    pub depot: String,
+    /// The question's first line, or a parked bead's title.
     pub head: String,
-    /// `<stage> · <group> · <waits>`, with the depot after the group where
-    /// the parked beads are of several depots.
-    pub sub: String,
-    /// The bead's id small, at the row's end: past its last `-`.
-    pub short: String,
-    pub selected: bool,
+    /// When it began to wait, as the yard says it.
+    pub since: String,
+}
+
+impl DecideCard {
+    /// The row of the list the card opens.
+    pub fn selected(&self) -> Selected {
+        match self.ask {
+            Some(_) => Selected::Decision(self.bead.clone()),
+            None => Selected::Waiting(self.bead.clone()),
+        }
+    }
+}
+
+/// The head's pills for `cards`: each kind with its count, a kind with none
+/// left out, so that they add up to the cards shown.
+pub fn decide_kinds(cards: &[DecideCard]) -> Vec<(CardKind, usize)> {
+    CardKind::ALL
+        .into_iter()
+        .map(|kind| (kind, cards.iter().filter(|c| c.kind == kind).count()))
+        .filter(|(_, n)| *n > 0)
+        .collect()
+}
+
+/// The column's line under "Waiting for you": how many cards and what they
+/// are (`36 cards · all issues to triage`, `36 cards · 3 asks, 33 issues`).
+pub fn decide_line(cards: &[DecideCard]) -> String {
+    let asks = cards.iter().filter(|c| c.ask.is_some()).count();
+    let triage = cards.iter().filter(|c| c.kind == CardKind::Triage).count();
+    let moves = cards.iter().filter(|c| c.kind == CardKind::Move).count();
+    let count = match cards.len() {
+        0 => return "none".to_string(),
+        1 => "1 card".to_string(),
+        n => format!("{n} cards"),
+    };
+    let parts: Vec<(usize, &str, &str, &str)> = [
+        (asks, "ask", "asks", "all asks"),
+        (triage, "issue", "issues", "all issues to triage"),
+        (moves, "bead to move", "beads to move", "all beads to move"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .collect();
+    match parts.as_slice() {
+        [(_, _, _, all)] => format!("{count} · {all}"),
+        parts => {
+            let words: Vec<String> = parts
+                .iter()
+                .map(|(n, one, many, _)| match n {
+                    1 => format!("1 {one}"),
+                    n => format!("{n} {many}"),
+                })
+                .collect();
+            format!("{count} · {}", words.join(", "))
+        }
+    }
+}
+
+/// Two lists of cards, each oldest first, as one: a parked card goes before
+/// an ask that began to wait after it, and each list keeps its own order. A
+/// time that does not read stands after every time that does.
+fn merge_oldest(asks: Vec<DecideCard>, parked: Vec<DecideCard>) -> Vec<DecideCard> {
+    let at = |card: &DecideCard| {
+        DateTime::parse_from_rfc3339(&card.since)
+            .map(|t| t.timestamp())
+            .unwrap_or(i64::MAX)
+    };
+    let mut out = Vec::with_capacity(asks.len() + parked.len());
+    let mut asks = asks.into_iter().peekable();
+    let mut parked = parked.into_iter().peekable();
+    loop {
+        let take_parked = match (asks.peek(), parked.peek()) {
+            (Some(ask), Some(row)) => at(row) < at(ask),
+            (None, Some(_)) => true,
+            (_, None) => false,
+        };
+        match take_parked {
+            true => out.extend(parked.next()),
+            false => match asks.next() {
+                Some(ask) => out.push(ask),
+                None => break,
+            },
+        }
+    }
+    out
+}
+
+/// The depot a bead is of, by its id: what stands before its last `-`
+/// (another yard's `<id>@<peer>` read without the peer), the yard's own
+/// `yd` as "the yard".
+pub fn bead_depot(bead: &str) -> String {
+    let id = bead.split('@').next().unwrap_or(bead);
+    match id.rsplit_once('-').map(|(prefix, _)| prefix) {
+        Some("yd") => "the yard".to_string(),
+        Some(prefix) if !prefix.is_empty() => prefix.to_string(),
+        _ => id.to_string(),
+    }
 }
 
 /// The move block above a bead whole: what names it, and the moves the yard
@@ -834,14 +946,6 @@ pub struct WaitingMove {
     pub chosen: bool,
     /// The move waits for words in the line.
     pub note_required: bool,
-}
-
-/// One topic's beads, in the order their oldest ask waits.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TopicGroup {
-    /// Without the `topic:` prefix, or "Everything else".
-    pub topic: String,
-    pub rows: Vec<DecisionRow>,
 }
 
 /// What became of a dealt with ask, as the history's icons and chips
@@ -2219,9 +2323,9 @@ pub struct Model {
     /// of its more row adds one. Closing or opening "Decided" and choosing
     /// another chip or filter start at the first page again.
     decided_more: usize,
-    /// Whether the Waiting section's rows are folded away: it stands open
-    /// at first, and folded keeps its head with its count.
-    waiting_folded: bool,
+    /// The depot Decide's pane stands filtered to, by the column's depot
+    /// row: `None` shows every waiting card. Kept for the run of the window.
+    decide_depot: Option<String>,
     /// The history's chip: `None` shows every outcome.
     decided_chip: Option<Outcome>,
     /// The history's filter, as typed: matches question, asker and outcome.
@@ -2520,15 +2624,14 @@ impl Model {
                     })
                     .or_else(|| order.into_iter().next()),
                 // A kept expansion makes dealt-with rows visible, but a
-                // saved row that disappeared falls back as it did before
-                // that list was kept: to an open decision, else the first
-                // bead parked for a move, or none. The grants stand in the
-                // list, but never take a card's place: an answer must come
-                // back to its card, not jump aside.
+                // saved row that disappeared falls back to the first card
+                // Decide's pane stands, the oldest that waits, an ask or a
+                // bead parked for a move alike, or none. The grants stand in
+                // the list, but never take a card's place: an answer must
+                // come back to a card, not jump aside.
                 Mode::Decisions => order
                     .iter()
-                    .find(|s| matches!(s, Selected::Decision(_)))
-                    .or_else(|| order.iter().find(|s| matches!(s, Selected::Waiting(_))))
+                    .find(|s| matches!(s, Selected::Decision(_) | Selected::Waiting(_)))
                     .cloned(),
                 Mode::Timetable => Some(Selected::Arrivals),
             })
@@ -2623,7 +2726,7 @@ impl Model {
         // A folded Waiting stays folded: a yard found again must not spring
         // open the list the person tidied. Nor must the stage groups of a
         // flow's list they folded.
-        m.waiting_folded = self.waiting_folded;
+        m.decide_depot = self.decide_depot.clone();
         m.folded_stages = self.folded_stages.clone();
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
@@ -3049,14 +3152,14 @@ impl Model {
                 out.push(Selected::Yard);
             }
             Mode::Decisions => {
-                for (bead, _) in self.decision_beads() {
-                    out.push(Selected::Decision(bead));
-                }
-                // The parked beads stand under the asks and above the
-                // dealt with, as the list draws them: not while their
-                // section is folded, which draws none.
-                if !self.waiting_folded {
-                    out.extend(self.parked().map(|row| Selected::Waiting(row.bead.clone())));
+                // The waiting cards in the order Decide's pane stands them,
+                // oldest first, within the depot it is filtered to: a bead
+                // with several asks is one row, where its oldest stands.
+                for card in self.decide_cards() {
+                    let row = card.selected();
+                    if !out.contains(&row) {
+                        out.push(row);
+                    }
                 }
                 if self.decided_expanded {
                     for ask in self.drawn_decided() {
@@ -3462,45 +3565,6 @@ impl Model {
         }
     }
 
-    /// The Waiting section's rows, longest waiting first as the yard
-    /// listed them: a bead has no question, so its title leads, then the
-    /// stage it stands at, the group whose stage it is and how long it has
-    /// waited. The depot stands in the line where the parked beads are of
-    /// more than one, as it tells them apart.
-    pub fn waiting_rows<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> Vec<WaitingRow>
-    where
-        Tz::Offset: std::fmt::Display,
-    {
-        let depots: HashSet<&str> = self
-            .parked()
-            .map(|row| row.depot.as_str())
-            .filter(|depot| !depot.is_empty())
-            .collect();
-        self.parked()
-            .map(|row| {
-                let depot = (depots.len() > 1).then_some(row.depot.as_str());
-                let sub = [
-                    Some(row.stage.as_str()),
-                    Some(row.group.as_str()),
-                    depot,
-                    Some(waits(&row.since, now).as_str()),
-                ]
-                .into_iter()
-                .flatten()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-                WaitingRow {
-                    bead: row.bead.clone(),
-                    head: plain(&row.title),
-                    sub,
-                    short: short_bead(&row.bead),
-                    selected: self.selected.as_ref() == Some(&Selected::Waiting(row.bead.clone())),
-                }
-            })
-            .collect()
-    }
-
     /// The move row above a bead whole: its title, the one line that names
     /// it, and the moves the yard offers, each in its words. None where
     /// neither `Waiting` nor `BeadMoves` offers the bead to the person.
@@ -3687,47 +3751,169 @@ impl Model {
         effects
     }
 
-    /// The open asks above the conversations, grouped by topic, each group
-    /// in the order its oldest ask waits. A bead with several open asks is
-    /// one row.
-    pub fn decision_groups<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> Vec<TopicGroup>
-    where
-        Tz::Offset: std::fmt::Display,
-    {
-        let mut groups: Vec<TopicGroup> = Vec::new();
-        for (bead, asks) in self.decision_beads() {
-            let first = asks[0];
-            let cached = self.beads.get(&bead);
-            let options_of = |ask: &OpenAsk| {
-                cached
-                    .and_then(|b| b.asks.iter().find(|full| full.ask == ask.ask))
-                    .map_or(0, |full| full.options.len())
-            };
-            let row = DecisionRow {
-                bead: bead.clone(),
-                head: decision_head(first),
-                asks: asks
-                    .iter()
-                    .map(|ask| DecisionRowAsk {
-                        ask: ask.ask,
-                        kind: ask_kind(ask, options_of(ask)),
-                        head: row_head(&ask.question),
-                    })
-                    .collect(),
-                sub: decision_sub(&asks, now),
-                short: short_bead(&bead),
-                selected: self.selected.as_ref() == Some(&Selected::Decision(bead)),
-            };
-            let topic = display_topic(&first.topic);
-            match groups.iter_mut().find(|g| g.topic == topic) {
-                Some(g) => g.rows.push(row),
-                None => groups.push(TopicGroup {
-                    topic,
-                    rows: vec![row],
-                }),
+    /// Every card that waits on the person, oldest first: each open ask,
+    /// and each bead parked for the person's move. A card's depot is the
+    /// parked bead's own, or an ask's bead's by its id.
+    pub fn decide_all(&self) -> Vec<DecideCard> {
+        let asks = self.open.iter().map(|ask| {
+            // A setup ask's presets are options, and still a setup.
+            DecideCard {
+                bead: ask.bead.clone(),
+                ask: Some(ask.ask),
+                kind: match (&ask.run, &ask.setup) {
+                    (Some(_), _) => CardKind::Run,
+                    (None, Some(_)) => CardKind::Setup,
+                    (None, None) => CardKind::Question,
+                },
+                depot: bead_depot(&ask.bead),
+                head: row_head(&ask.question),
+                since: ask.since.clone(),
+            }
+        });
+        let parked = self.parked().map(|row| DecideCard {
+            bead: row.bead.clone(),
+            ask: None,
+            kind: match row.stage.as_str() {
+                "triage" => CardKind::Triage,
+                _ => CardKind::Move,
+            },
+            depot: match row.depot.is_empty() {
+                true => bead_depot(&row.bead),
+                false => row.depot.clone(),
+            },
+            head: match row.title.is_empty() {
+                true => row.bead.clone(),
+                false => row_head(&row.title),
+            },
+            since: row.since.clone(),
+        });
+        // The yard serves each queue oldest first: the two are merged by
+        // when each card began to wait, each kept in the yard's order.
+        merge_oldest(asks.collect(), parked.collect())
+    }
+
+    /// The cards Decide's pane shows: every waiting card, or the depot's
+    /// alone where its row filters the pane.
+    pub fn decide_cards(&self) -> Vec<DecideCard> {
+        let mut cards = self.decide_all();
+        if let Some(depot) = &self.decide_depot {
+            cards.retain(|card| &card.depot == depot);
+        }
+        cards
+    }
+
+    /// The column's depot rows: each depot a waiting card is of, with how
+    /// many, the most first, then by name.
+    pub fn decide_depots(&self) -> Vec<(String, usize)> {
+        let mut depots: Vec<(String, usize)> = Vec::new();
+        for card in self.decide_all() {
+            match depots.iter_mut().find(|(depot, _)| depot == &card.depot) {
+                Some((_, n)) => *n += 1,
+                None => depots.push((card.depot, 1)),
             }
         }
-        groups
+        depots.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        depots
+    }
+
+    /// The depot the pane stands filtered to, if any.
+    pub fn decide_depot(&self) -> Option<&str> {
+        self.decide_depot.as_deref()
+    }
+
+    /// Filters the pane to `depot`, or shows every card for `None`; a
+    /// press on the filtering row again shows every card. The open card
+    /// goes where the filter leaves it out: the first card the pane shows
+    /// opens in its place.
+    pub fn set_decide_depot(&mut self, depot: Option<String>) -> Vec<Effect> {
+        self.decide_depot = match depot {
+            Some(depot) if self.decide_depot.as_ref() == Some(&depot) => None,
+            other => other,
+        };
+        let cards = self.decide_cards();
+        if self.open_card(&cards).is_some() {
+            return Vec::new();
+        }
+        match cards.first() {
+            Some(card) => self.open_decide_card(card),
+            None => Vec::new(),
+        }
+    }
+
+    /// Where the open card stands among `cards`: the open bead's current
+    /// ask, or the open parked bead.
+    pub fn open_card(&self, cards: &[DecideCard]) -> Option<usize> {
+        match self.selected.as_ref()? {
+            Selected::Decision(bead) => {
+                let ask = self.current_for(bead)?;
+                cards
+                    .iter()
+                    .position(|card| &card.bead == bead && card.ask == Some(ask))
+            }
+            Selected::Waiting(bead) => cards
+                .iter()
+                .position(|card| &card.bead == bead && card.ask.is_none()),
+            _ => None,
+        }
+    }
+
+    /// Opens one card: its bead's row, with the card's ask the current one.
+    pub fn open_decide_card(&mut self, card: &DecideCard) -> Vec<Effect> {
+        if let Some(ask) = card.ask {
+            self.select_ask(&card.bead, ask);
+        }
+        let row = card.selected();
+        match self.selected.as_ref() == Some(&row) {
+            true => Vec::new(),
+            false => self.select(row),
+        }
+    }
+
+    /// Opens the card `by` after the open one in the pane, stopping at the
+    /// ends; with no card open, the first.
+    pub fn step_card(&mut self, by: isize) -> Vec<Effect> {
+        let cards = self.decide_cards();
+        if cards.is_empty() {
+            return Vec::new();
+        }
+        let at = match self.open_card(&cards) {
+            Some(at) => at.saturating_add_signed(by).min(cards.len() - 1),
+            None => 0,
+        };
+        let card = cards[at].clone();
+        self.open_decide_card(&card)
+    }
+
+    /// Every ask the history holds, as the last whole read left it.
+    pub fn decided_rows(&self) -> &[DecidedAsk] {
+        &self.decided
+    }
+
+    /// The asks put aside that have not come back yet, newest first, as the
+    /// column's Put aside section lists them.
+    pub fn put_aside(&self) -> Vec<&DecidedAsk> {
+        self.decided
+            .iter()
+            .filter(|ask| outcome_of(ask) == Outcome::PutAside)
+            .filter(|ask| {
+                !self
+                    .open
+                    .iter()
+                    .any(|o| o.bead == ask.bead && o.ask == ask.ask)
+            })
+            .collect()
+    }
+
+    /// The asks dealt with today, by the history's day (the day each was
+    /// asked: the yard serves no decided-at time), and not put aside.
+    pub fn answered_today<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> Vec<&DecidedAsk> {
+        let zone = now.timezone();
+        let today = now.date_naive();
+        self.decided
+            .iter()
+            .filter(|ask| outcome_of(ask) != Outcome::PutAside)
+            .filter(|ask| day_of(&ask.since, &zone) == Some(today))
+            .collect()
     }
 
     /// How many asks were dealt with: the folded "Decided (n)".
@@ -3750,24 +3936,6 @@ impl Model {
             true => vec![Effect::Asks(Width::Whole)],
             false => Vec::new(),
         }
-    }
-
-    /// Whether the Waiting section's rows are folded away.
-    pub fn waiting_folded(&self) -> bool {
-        self.waiting_folded
-    }
-
-    /// Folds the Waiting section's rows away, or stands them again. The
-    /// open row stays open, as it does when "Decided" is folded: only the
-    /// list's rows go, and the keys step past them.
-    pub fn toggle_waiting(&mut self) {
-        self.waiting_folded = !self.waiting_folded;
-    }
-
-    /// The Waiting section stands folded too where it did before the yard
-    /// was left for another.
-    pub fn fold_waiting(&mut self, folded: bool) {
-        self.waiting_folded |= folded;
     }
 
     /// Whether the timetable's quiet lines stand unfolded.
@@ -8246,24 +8414,6 @@ impl Model {
             return Vec::new();
         }
         let n = order.len() as isize;
-        if mode == Mode::Decisions
-            && self.waiting_folded
-            && matches!(self.selected.as_ref(), Some(Selected::Waiting(_)))
-        {
-            if by == 0 {
-                return Vec::new();
-            }
-            // The open card stays while its row is folded out of the list.
-            // Treat it as the gap between the decisions and what follows
-            // Waiting, so either key reaches the nearest row that is drawn.
-            let boundary = order
-                .iter()
-                .position(|row| !matches!(row, Selected::Decision(_)))
-                .unwrap_or(order.len());
-            let offset = if by > 0 { by - 1 } else { by };
-            let next = (boundary as i128 + offset as i128).rem_euclid(n as i128) as usize;
-            return self.select(order[next].clone());
-        }
         let at = self
             .selected
             .as_ref()
@@ -10271,16 +10421,12 @@ impl Model {
     }
 
     /// Whether the open row `sel` is still there in `mode`: a row of the
-    /// list as it stands (`order`), the card of a parked bead whose
-    /// section is folded, or the card of a dealt with ask while "Decided"
-    /// is folded and the history still holds it. A fold takes rows from
-    /// the list and from the keys, and no open card away: it stays through
-    /// the queue being read again and through a move, until its bead is
-    /// not parked any more, or its ask has left the history.
+    /// list as it stands (`order`), or the card of a dealt with ask while
+    /// "Decided" is folded and the history still holds it. A fold takes rows
+    /// from the list and from the keys, and no open card away: it stays
+    /// until its ask has left the history.
     fn stands(&self, mode: Mode, order: &[Selected], sel: &Selected) -> bool {
         order.contains(sel)
-            || matches!(sel, Selected::Waiting(bead)
-                if mode == Mode::Decisions && self.waiting_folded && self.is_parked(bead))
             || matches!(sel, Selected::Decided(bead, ask)
                 if mode == Mode::Decisions
                     && !self.decided_expanded
@@ -10795,45 +10941,12 @@ pub fn foreign_bead(bead: &str) -> bool {
     bead.contains('@')
 }
 
-/// A bead's row head: its title, or its id where the queue names none.
-fn decision_head(first: &OpenAsk) -> String {
-    if first.bead_title.is_empty() {
-        first.bead.clone()
-    } else {
-        row_head(&first.bead_title)
-    }
-}
-
 /// A decisions or Decided row's head: the first line of the question in
 /// plain words. No later line, and no indent of the asker's, is drawn in
 /// the list: the row shows one line, and its truncate() cuts it with an
 /// ellipsis where it does not fit. Whose words they are, the row's sub says.
 pub(crate) fn row_head(question: &str) -> String {
     asker_lines(question).into_iter().next().unwrap_or_default()
-}
-
-/// A bead's row sub: who asks, each once in ask order, and how long the
-/// oldest ask waits.
-fn decision_sub<Tz: TimeZone>(asks: &[&OpenAsk], now: &DateTime<Tz>) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let mut askers: Vec<&str> = Vec::new();
-    for ask in asks {
-        if !ask.asker.is_empty() && !askers.contains(&ask.asker.as_str()) {
-            askers.push(&ask.asker);
-        }
-    }
-    let askers = askers.join(", ");
-    let waits = asks
-        .first()
-        .map(|ask| waits(&ask.since, now))
-        .unwrap_or_default();
-    [askers.as_str(), waits.as_str()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 /// What an open ask wants, in the one word its row line starts with.
@@ -20850,6 +20963,141 @@ mod tests {
         }
     }
 
+    /// Decide's pane stands every waiting card oldest first, an ask and a
+    /// parked bead alike, each with its kind and depot; the column counts
+    /// them by depot, the head's pills by kind add up to what is shown, a
+    /// depot's row filters the pane (and a press on it again shows all),
+    /// and the arrows step the open card through them, stopping at the ends.
+    #[test]
+    fn decide_stands_every_waiting_card_oldest_first_by_depot_and_kind() {
+        let mut state = yard(&[]);
+        let mut triage = parked("signalbox-cw5t", "Wish: rings", "2026-11-19T09:00:00Z");
+        triage.stage = "triage".into();
+        triage.depot = "signalbox".into();
+        let mut old = parked(
+            "footplate-s5b9",
+            "Add a voice provider",
+            "2026-11-06T09:00:00Z",
+        );
+        old.stage = "triage".into();
+        old.depot = "footplate".into();
+        let ready = parked("yardr-26fw", "Keep what was asked", "2026-12-01T09:00:00Z");
+        state.parked = vec![old, triage, ready];
+        let mut run = open_ask(
+            "yardr-qbhp",
+            "Security review",
+            "",
+            31081,
+            "Switch it on in this yard?",
+            "yardmaster",
+            "2026-11-25T09:00:00Z",
+        );
+        run.run = Some(api::Run::default());
+        state.asks.open = vec![
+            open_ask(
+                "yd-p1js",
+                "The core",
+                "",
+                31590,
+                "Cut it out in place?",
+                "yardmaster",
+                "2026-11-19T10:00:00Z",
+            ),
+            run,
+        ];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        let cards = m.decide_cards();
+        let ids: Vec<_> = cards.iter().map(|c| c.bead.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "footplate-s5b9",
+                "signalbox-cw5t",
+                "yd-p1js",
+                "yardr-qbhp",
+                "yardr-26fw"
+            ]
+        );
+        let kinds: Vec<_> = cards.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                CardKind::Triage,
+                CardKind::Triage,
+                CardKind::Question,
+                CardKind::Run,
+                CardKind::Move
+            ]
+        );
+        assert_eq!(cards[2].depot, "the yard");
+        assert_eq!(cards[3].depot, "yardr");
+        assert_eq!(
+            decide_kinds(&cards),
+            [
+                (CardKind::Triage, 2),
+                (CardKind::Question, 1),
+                (CardKind::Run, 1),
+                (CardKind::Move, 1)
+            ]
+        );
+        let pills: usize = decide_kinds(&cards).iter().map(|(_, n)| n).sum();
+        assert_eq!(pills, cards.len());
+        assert_eq!(
+            decide_line(&cards),
+            "5 cards · 2 asks, 2 issues, 1 bead to move"
+        );
+        assert_eq!(CardKind::Question.pill(2), "2 questions");
+        assert_eq!(CardKind::Triage.pill(19), "19 to triage");
+        assert_eq!(
+            m.decide_depots(),
+            [
+                ("yardr".to_string(), 2),
+                ("footplate".to_string(), 1),
+                ("signalbox".to_string(), 1),
+                ("the yard".to_string(), 1)
+            ]
+        );
+        // The rows of the list follow the cards.
+        assert_eq!(
+            m.selected(),
+            Some(&Selected::Waiting("footplate-s5b9".into()))
+        );
+
+        // The arrows step the open card and stop at the ends.
+        let _ = m.step_card(1);
+        assert_eq!(
+            m.selected(),
+            Some(&Selected::Waiting("signalbox-cw5t".into()))
+        );
+        let _ = m.step_card(1);
+        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
+        let _ = m.step_card(-5);
+        assert_eq!(m.open_card(&m.decide_cards()), Some(0));
+        let _ = m.step_card(9);
+        assert_eq!(m.open_card(&m.decide_cards()), Some(4));
+
+        // A depot's row filters the pane; the open card goes where the
+        // filter leaves it out, and the row pressed again shows all.
+        let _ = m.set_decide_depot(Some("yardr".into()));
+        let ids: Vec<_> = m.decide_cards().into_iter().map(|c| c.bead).collect();
+        assert_eq!(ids, ["yardr-qbhp", "yardr-26fw"]);
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
+        let _ = m.set_decide_depot(Some("footplate".into()));
+        assert_eq!(
+            m.selected(),
+            Some(&Selected::Waiting("footplate-s5b9".into()))
+        );
+        let _ = m.set_decide_depot(Some("footplate".into()));
+        assert_eq!(m.decide_depot(), None);
+        assert_eq!(m.decide_cards().len(), 5);
+
+        // A bead's depot by its id.
+        assert_eq!(bead_depot("yardr-qbhp"), "yardr");
+        assert_eq!(bead_depot("yd-p1js"), "the yard");
+        assert_eq!(bead_depot("yardr-design-585f"), "yardr-design");
+        assert_eq!(bead_depot("north-a1@north"), "north");
+    }
+
     /// The beads parked for the reader's move are held beside the asks and
     /// counted with them. The yard lists a bead in one queue only, but the
     /// two are read apart and one may be older than the other: a bead with
@@ -20890,18 +21138,15 @@ mod tests {
             ("yd-new-rev", "Move to build")
         );
         // A state read again, after the yard was lost, is the queue as read
-        // now, and a section folded stays folded: the yard found again must
-        // not spring open the list the person tidied.
+        // now.
         let mut again = yard(&[]);
         again.parked = vec![parked(
             "yd-after",
             "Parked meanwhile",
             "2026-11-05T09:00:00Z",
         )];
-        m.toggle_waiting();
         let (m, _) = m.resumed(again, Mode::Decisions);
         assert_eq!(beads(&m), ["yd-after"]);
-        assert!(m.waiting_folded());
     }
 
     /// A parked row with `n` plain moves, as a flow-less bead is served
@@ -20946,14 +21191,12 @@ mod tests {
         }
     }
 
-    /// The parked beads stand under the asks and above the dealt with, as
-    /// the list draws them, and the arrows walk them in that order. A row
-    /// is the bead's title, then its stage, its group and how long it
-    /// waits; the depot joins the line where the parked beads are of
-    /// several. Opening a row reads the bead whole.
+    /// The parked beads stand among the asks as Decide's bands do, oldest
+    /// first, and above the dealt with, and the rows walk them in that order.
+    /// A queue that parks the open bead no more takes the card to the first
+    /// that waits. Opening a row reads the bead whole.
     #[test]
-    fn the_parked_beads_are_rows_under_the_asks_and_above_the_dealt_with() {
-        let now = DateTime::parse_from_rfc3339("2026-11-09T09:00:00Z").unwrap();
+    fn the_parked_beads_are_rows_among_the_asks_and_above_the_dealt_with() {
         let mut state = yard(&[]);
         state.parked = vec![
             parked(
@@ -20977,34 +21220,16 @@ mod tests {
         )]);
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert!(!m.waiting_too_old());
-        let rows = m.waiting_rows(&now);
+        let heads: Vec<_> = m.decide_cards().into_iter().map(|c| c.head).collect();
         assert_eq!(
-            rows.iter()
-                .map(|r| (
-                    r.bead.as_str(),
-                    r.head.as_str(),
-                    r.sub.as_str(),
-                    r.short.as_str()
-                ))
-                .collect::<Vec<_>>(),
+            heads,
             [
-                (
-                    "yd-old",
-                    "Release the autumn timetable",
-                    "ready · people · 3d",
-                    "old"
-                ),
-                (
-                    "yd-new",
-                    "Take the new fares live",
-                    "ready · people · 1d",
-                    "new"
-                )
+                "Which first?",
+                "Release the autumn timetable",
+                "Take the new fares live"
             ]
         );
-        assert!(rows.iter().all(|r| !r.selected));
-        // The asks first, the parked beads after them, the dealt with last
-        // when it stands open.
+        // The oldest first, the dealt with last when it stands open.
         assert_eq!(m.selected(), Some(&Selected::Decision("yd-ask".into())));
         m.toggle_decided();
         let walk = |m: &mut Model| {
@@ -21024,45 +21249,6 @@ mod tests {
                 Selected::Decision("yd-ask".into()),
             ]
         );
-        // The section stands open at first. Folded, the rows go and the
-        // keys step past them, while the beads are still parked and counted:
-        // only the list is tidied.
-        assert!(!m.waiting_folded());
-        m.toggle_waiting();
-        assert!(m.waiting_folded());
-        assert_eq!((m.parked_count(), m.waiting_rows(&now).len()), (2, 2));
-        assert!(m.is_parked("yd-old"));
-        assert!(!m.has_row(&Selected::Waiting("yd-old".into())));
-        assert!(m.has_row(&Selected::Decided("yd-done".into(), 7)));
-        assert_eq!(
-            walk(&mut m),
-            [
-                Selected::Decided("yd-done".into(), 7),
-                Selected::Decision("yd-ask".into()),
-                Selected::Decided("yd-done".into(), 7),
-                Selected::Decision("yd-ask".into()),
-            ]
-        );
-        // The open card can still be a folded Waiting bead. From that
-        // missing row, either key reaches the nearest row at the section's
-        // boundary instead of starting from the beginning of the list.
-        m.toggle_waiting();
-        m.select(Selected::Waiting("yd-new".into()));
-        m.toggle_waiting();
-        m.step_in(Mode::Decisions, 1);
-        assert_eq!(m.selected(), Some(&Selected::Decided("yd-done".into(), 7)));
-        m.toggle_waiting();
-        m.select(Selected::Waiting("yd-new".into()));
-        m.toggle_waiting();
-        m.step_in(Mode::Decisions, -1);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yd-ask".into())));
-        // A card open when the section is folded stays open, as one of the
-        // history does when it is folded; a fold only hides rows. It stays
-        // through the queue being read again, while its bead is parked.
-        m.toggle_waiting();
-        m.select(Selected::Waiting("yd-new".into()));
-        m.toggle_waiting();
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-new".into())));
         let queue = || {
             vec![
                 parked(
@@ -21073,26 +21259,21 @@ mod tests {
                 parked("yd-new", "Take the new fares live", "2026-11-08T09:00:00Z"),
             ]
         };
+        m.select(Selected::Waiting("yd-new".into()));
         m.waiting(queue());
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-new".into())));
-        // A queue that parks the open bead no more takes the card, as it
-        // does with the rows standing: to the first open ask.
+        // A queue that parks the open bead no more takes the card to the
+        // first that waits.
         m.waiting(queue()[..1].to_vec());
         assert_eq!(m.selected(), Some(&Selected::Decision("yd-ask".into())));
         m.waiting(queue());
-        // Unfolded, the rows stand again, in the same order.
-        m.toggle_waiting();
-        assert!(!m.waiting_folded());
-        assert!(m.has_row(&Selected::Waiting("yd-old".into())));
         // Opening a row reads the bead whole, once.
-        m.select(Selected::Decision("yd-ask".into()));
         assert_eq!(
             m.select(Selected::Waiting("yd-old".into())),
             [Effect::Bead {
                 bead: "yd-old".into()
             }]
         );
-        assert!(m.waiting_rows(&now)[0].selected);
         m.bead_loaded(Bead {
             id: "yd-old".into(),
             ..Bead::default()
@@ -21113,29 +21294,10 @@ mod tests {
         });
         assert!(m.has_bead("yd-old"));
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-old".into())));
-
-        // A depot tells the rows apart where the parked beads are of
-        // several.
-        let mut other = parked("yd-fares", "Fares", "2026-11-08T09:00:00Z");
-        other.depot = "plantime".into();
-        m.waiting(vec![
-            parked("yd-old", "Release", "2026-11-06T09:00:00Z"),
-            other,
-        ]);
-        assert_eq!(
-            m.waiting_rows(&now)
-                .iter()
-                .map(|r| r.sub.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "ready · people · yardr · 3d",
-                "ready · people · plantime · 1d"
-            ]
-        );
-        // A yard from before the call has no section.
+        // A yard from before the call has no parked card.
         let (m, _) = Model::new(yard_without_waiting(), Mode::Decisions, None);
         assert!(m.waiting_too_old());
-        assert_eq!(m.waiting_rows(&now), []);
+        assert_eq!(m.decide_cards(), []);
     }
 
     /// A card open under a folded "Decided" stays open through the queue
@@ -21485,7 +21647,6 @@ mod tests {
         ];
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         m.select(Selected::Waiting("yd-b".into()));
-        m.toggle_waiting();
         m.leave();
         m.back_to(
             Mode::Decisions,
@@ -21767,7 +21928,7 @@ mod tests {
         ];
         let (mut m, _) = Model::new(state, Mode::Timetable, None);
         assert_eq!(m.parked_count(), 1);
-        assert_eq!(m.waiting_rows(&now).len(), 1);
+        assert_eq!(m.decide_all().len(), 3);
 
         // Already parked: opening its detail does not ask `BeadMoves`.
         let effects = m.select(Selected::Bead("yd-parked".into()));
@@ -21789,7 +21950,7 @@ mod tests {
         assert!(m.has_moves("yd-triage"));
         assert!(!m.is_parked("yd-triage"));
         assert_eq!(m.parked_count(), 1);
-        assert_eq!(m.waiting_rows(&now).len(), 1);
+        assert_eq!(m.decide_all().len(), 3);
         let detail = m.waiting_detail("yd-triage", &now).unwrap();
         assert_eq!(detail.moves.len(), 2);
         assert_eq!(detail.moves[0].label, "accepted: move to backlog");
@@ -27955,27 +28116,6 @@ mod tests {
     }
 
     #[test]
-    fn decisions_are_grouped_by_topic_oldest_first_without_the_prefix() {
-        let mut state = yard(&[]);
-        state.asks.open = evening();
-        let (m, _) = Model::new(state, Mode::Chat, None);
-        assert_eq!(m.decisions_count(), 4);
-        let groups = m.decision_groups(&noon());
-        // Topics in the order their oldest ask waits.
-        let topics: Vec<&str> = groups.iter().map(|g| g.topic.as_str()).collect();
-        assert_eq!(topics, ["linear-out", "web-view", "Everything else"]);
-        assert_eq!(groups[0].rows.len(), 2);
-        assert_eq!(groups[1].rows.len(), 1);
-        // Within a topic, oldest first, each row headed by its bead's title.
-        assert_eq!(groups[0].rows[0].head, "Move the links");
-        assert_eq!(groups[0].rows[1].head, "Send to build");
-        assert_eq!(
-            groups[0].rows[0].asks[0].head,
-            "Move this yard's 64 links to the declared source now?"
-        );
-    }
-
-    #[test]
     fn each_mode_opens_on_its_first_row() {
         let mut state = yard(&[]);
         state.asks.open = evening();
@@ -28025,26 +28165,6 @@ mod tests {
     }
 
     #[test]
-    fn a_row_leads_with_the_title_then_its_asks_then_asker_and_waits_bead_small_at_its_end() {
-        let mut state = yard(&[]);
-        state.asks.open = evening();
-        let (m, _) = Model::new(state, Mode::Chat, None);
-        let groups = m.decision_groups(&noon());
-        let row = &groups[0].rows[0];
-        assert_eq!(row.head, "Move the links");
-        // Its bead not read yet: what it wants reads as words until then.
-        assert_eq!(row.asks.len(), 1);
-        assert_eq!((row.asks[0].kind, row.asks[0].ask), ("words", 3));
-        assert_eq!(row.sub, "yardmaster · 2h");
-        assert_eq!(row.short, "n8ta");
-        assert_eq!(row.bead, "yardr-n8ta");
-        // No row reads "<id> go?".
-        assert!(!row.head.contains("yardr-n8ta"), "{}", row.head);
-        // A day's wait.
-        assert_eq!(groups[1].rows[0].sub, "assembly · 1d");
-    }
-
-    #[test]
     fn a_bead_with_several_open_asks_is_one_row() {
         let mut state = yard(&[]);
         state.asks.open = vec![
@@ -28087,27 +28207,19 @@ mod tests {
         ];
         let (m, _) = Model::new(state, Mode::Chat, None);
         assert_eq!(m.decisions_count(), 1);
-        let groups = m.decision_groups(&noon());
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].topic, "design-lane");
-        let row = &groups[0].rows[0];
-        assert_eq!(row.head, "Depot rules");
-        // Who asks, each once, and how long the oldest waits.
-        assert_eq!(row.sub, "yardmaster, assembly · 1d");
-        assert_eq!(row.short, "me78");
-        // Each ask beneath, what it wants and its number before it.
-        let lines: Vec<(&str, u64, &str)> = row
-            .asks
-            .iter()
-            .map(|ask| (ask.kind, ask.ask, ask.head.as_str()))
+        // Each ask is a card of its own in Decide's pane, oldest first.
+        let cards: Vec<(Option<u64>, String)> = m
+            .decide_cards()
+            .into_iter()
+            .map(|card| (card.ask, card.head))
             .collect();
         assert_eq!(
-            lines,
+            cards,
             [
-                ("words", 7, "First?"),
-                ("words", 8, "Second?"),
-                ("words", 9, "Third?"),
-                ("words", 10, "Fourth?"),
+                (Some(7), "First?".to_string()),
+                (Some(8), "Second?".to_string()),
+                (Some(9), "Third?".to_string()),
+                (Some(10), "Fourth?".to_string()),
             ]
         );
         // The open row shows each ask oldest first.
@@ -31115,24 +31227,19 @@ mod tests {
     fn a_decisions_row_shows_each_question_s_first_line_with_what_it_wants() {
         let question = "Take more?\nwhen you approve, the yard runs this as mckean, and nothing else:\n    yardr peer list";
         let m = with_a_run_ask_about(question, &[]);
-        let row = &m.decision_groups(&noon())[0].rows[0];
-        assert_eq!(row.asks[0].head, "Take more?");
-        assert!(!row.asks[0].head.contains("when you approve"));
-        assert!(!row.asks[0].head.contains("yardr peer list"));
-        assert_eq!(row.asks[0].kind, "run");
-        assert_eq!(row.sub, "yardmaster · 2h");
-        // An ask with no options wants words; a secret one wants its secret.
+        let card = &m.decide_cards()[0];
+        assert_eq!(card.head, "Take more?");
+        assert!(!card.head.contains("when you approve"));
+        assert!(!card.head.contains("yardr peer list"));
+        assert_eq!(card.kind, CardKind::Run);
+        // An ask with no options, a secret one and a pick are questions.
         let mut m = with_a_run_ask_about("Take more?", &[]);
         m.open[0].run = None;
-        let row = &m.decision_groups(&noon())[0].rows[0];
-        assert_eq!(row.asks[0].kind, "words");
+        assert_eq!(m.decide_cards()[0].kind, CardKind::Question);
         let m = with_a_secret_ask();
-        let row = &m.decision_groups(&noon())[0].rows[0];
-        assert_eq!(row.asks[0].kind, "secret");
-        // A bead read with options is a pick.
+        assert_eq!(m.decide_cards()[0].kind, CardKind::Question);
         let m = evening_with_links();
-        let row = &m.decision_groups(&noon())[0].rows[0];
-        assert_eq!(row.asks[0].kind, "pick");
+        assert_eq!(m.decide_cards()[0].kind, CardKind::Question);
     }
 
     /// A Decided row shows one line of the question, the same way: its
@@ -32073,12 +32180,11 @@ mod tests {
         assert_eq!(m.answer_action("yd-crm", 41, ""), None);
         // The row wants the approval: the presets once the bead is read,
         // the approval until then.
-        let row = &m.decision_groups(&noon())[0].rows[0];
-        assert_eq!(row.asks[0].kind, "pick");
+        // Decide counts it a setup either way.
+        assert_eq!(m.decide_cards()[0].kind, CardKind::Setup);
         m.beads.remove("yd-crm");
         assert_eq!(m.setup_pick("yd-crm", 41), None);
-        let row = &m.decision_groups(&noon())[0].rows[0];
-        assert_eq!(row.asks[0].kind, "setup");
+        assert_eq!(m.decide_cards()[0].kind, CardKind::Setup);
     }
 
     /// A setup ask's question and context are marked as the asker's, as a

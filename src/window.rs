@@ -36,6 +36,7 @@ mod bead;
 mod build;
 mod chrome;
 mod context;
+mod decide;
 mod feedback;
 mod firstrun;
 mod keys;
@@ -128,7 +129,9 @@ actions!(
         AwayDetails,
         ShowKeys,
         Pull,
-        ShowRoutes
+        ShowRoutes,
+        OpenMenu,
+        TakeBack
     ]
 );
 
@@ -209,6 +212,9 @@ pub fn bind_keys(cx: &mut App) {
         // the line's text, and the "? all keys" hints open it with a
         // click instead.
         KeyBinding::new("?", ShowKeys, Some(NO_LINE_CONTEXT)),
+        // Decide's open card's ⋯ menu, and the last answer opened again.
+        KeyBinding::new(".", OpenMenu, Some(NO_LINE_CONTEXT)),
+        KeyBinding::new("secondary-z", TakeBack, Some(NO_LINE_CONTEXT)),
     ]);
     // The Agent groups page's own keys, where no field takes text.
     cx.bind_keys([
@@ -673,6 +679,16 @@ pub struct Footplate {
     /// card's is (esc, a second press, an item, another entry, the view),
     /// and kept nowhere.
     providers_menu: Option<String>,
+    /// Which of Decide's column sections the pane shows.
+    decide_section: decide::DecideSection,
+    /// The card whose band was last opened in Decide's pane, by its key:
+    /// a card opened since is scrolled to the pane's top.
+    decide_opened: std::cell::Cell<Option<String>>,
+    /// Whether that card's band stands at the pane's top once its bead is
+    /// read: until then it is stood there again at each frame.
+    decide_aligned: std::cell::Cell<bool>,
+    /// The last ask this window answered, which ⌘Z opens again.
+    last_answered: Option<(String, u64)>,
     /// The agent group whose switch was pulled and the way it was pulled
     /// (on or off), while the yard has not answered: the switch stands so
     /// until the answer; one group pull is out at a time, and a yard switch
@@ -1192,6 +1208,10 @@ impl Footplate {
             agents_entry: AgentsEntry::default(),
             agents_stage: None,
             providers_menu: None,
+            decide_section: decide::DecideSection::default(),
+            decide_opened: std::cell::Cell::new(None),
+            decide_aligned: std::cell::Cell::new(false),
+            last_answered: None,
             agents_pulled: None,
             agents_failed: None,
             agents_band: None,
@@ -1440,6 +1460,8 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &Pick7, _, cx| this.pick(7, cx)))
             .on_action(cx.listener(|this, _: &Pick8, _, cx| this.pick(8, cx)))
             .on_action(cx.listener(|this, _: &Pick9, _, cx| this.pick(9, cx)))
+            .on_action(cx.listener(|this, _: &OpenMenu, _, cx| this.open_decide_menu(cx)))
+            .on_action(cx.listener(|this, _: &TakeBack, _, cx| this.answer_back(cx)))
             .on_action(cx.listener(|this, _: &ChoiceUp, _, cx| this.choice(-1, cx)))
             .on_action(cx.listener(|this, _: &ChoiceDown, _, cx| this.choice(1, cx)))
             .on_action(
@@ -1450,6 +1472,10 @@ impl Render for Footplate {
                     // the decisions mode, as a click does.
                     None if this.card().is_none() && this.waits_focus.is_focused(window) => {
                         this.set_mode(Mode::Decisions, window, cx)
+                    }
+                    // With a card's ⋯ menu open, Enter is its Show the bead.
+                    None if let Some(card) = this.decide_menu_card() => {
+                        this.decide_menu_act(&card, "show", cx)
                     }
                     None => this.decide(cx),
                 }),
@@ -1645,10 +1671,10 @@ mod tests {
     use super::ask::{
         ANSWER_WORDS, Approval, DECLINE_IS_NO_PICK, HARNESS_GOES, LOGIN_GOES, PAIRING_GIVES,
         SECRET_GOES, SEND_WORDS, answer_label, approval, approve_label, approve_move_label,
-        approve_unlock_label, ask_line, asked_age, asks_on_you, candidate_choice_line, card_head,
-        decided_keys, decision_head, description_line, fenced, give_label, give_unlock_label,
-        lever_plate, lever_words, recommended_line, run_keys, run_runs, run_texts, secret_keys,
-        setup_keys, take_back_label, texts_label, typeback_line, typeback_mismatch, words_send,
+        approve_unlock_label, asked_age, candidate_choice_line, card_head, decided_keys,
+        description_line, fenced, give_label, give_unlock_label, lever_plate, lever_words,
+        recommended_line, run_keys, run_runs, run_texts, secret_keys, setup_keys, take_back_label,
+        texts_label, typeback_line, typeback_mismatch, words_send,
     };
     use super::asks::{dir_url, file_url};
     use super::bead::{Button, ROWS_BEFORE_MAIL, bar_top, hover_clock};
@@ -1842,42 +1868,6 @@ mod tests {
         assert_eq!(asked_age("now"), "asked now");
         assert_eq!(asked_age("2h"), "asked 2h");
         assert_eq!(asked_age(""), "");
-        // The head names the yard and the bead, the topic where the
-        // bead has one, and who built and reviewed it where either is
-        // known; never the "Everything else" the list groups the
-        // topic-less under.
-        assert_eq!(
-            decision_head("plantime", "yd-ymkt", "Writing", "", ""),
-            "plantime · yd-ymkt · Writing"
-        );
-        assert_eq!(
-            decision_head("this machine", "footplate-q2rd", "Everything else", "", ""),
-            "this machine · footplate-q2rd"
-        );
-        assert_eq!(
-            decision_head(
-                "this machine",
-                "footplate-q2rd",
-                "Everything else",
-                "muse-wonder",
-                "ada"
-            ),
-            "this machine · footplate-q2rd · built by muse-wonder · reviewed by ada"
-        );
-        assert_eq!(
-            decision_head("plantime", "yd-ymkt", "Writing", "jo", ""),
-            "plantime · yd-ymkt · Writing · built by jo"
-        );
-        assert_eq!(asks_on_you(1), "1 ask on you");
-        assert_eq!(asks_on_you(2), "2 asks on you");
-        assert_eq!(ask_line("bead-a", 3), "bead-a · ask 3");
-        // The number comes from the one counter of every note in the yard,
-        // and a bead of another yard keeps its `@peer`.
-        assert_eq!(
-            ask_line("footplate-e09j", 14603),
-            "footplate-e09j · ask 14603"
-        );
-        assert_eq!(ask_line("yd-ymkt@north", 7), "yd-ymkt@north · ask 7");
         assert_eq!(
             DECLINE_IS_NO_PICK,
             "Say no to all options. The asker finds another way."
@@ -7395,13 +7385,16 @@ yardr.dev
         cx.simulate_keystrokes("e");
         assert!(!expanded_of(&view, cx, "bead-a", 3));
 
-        // The arrows choose around the ends, even while words are typed.
+        // The arrows open the next card and the one before it, even while
+        // words are typed: they choose no option.
         cx.simulate_keystrokes("i");
         cx.simulate_input("tonight?");
+        let chosen = chosen_of(&view, cx, "bead-a", 3);
         cx.simulate_keystrokes("down");
-        assert_eq!(chosen_of(&view, cx, "bead-a", 3), 1);
+        assert_ne!(current_ask_of(&view, cx), 3);
         cx.simulate_keystrokes("up");
-        assert_eq!(chosen_of(&view, cx, "bead-a", 3), 3);
+        assert_eq!(current_ask_of(&view, cx), 3);
+        assert_eq!(chosen_of(&view, cx, "bead-a", 3), chosen);
         assert_eq!(typed(&view, cx), "tonight?");
     }
 
@@ -10045,9 +10038,7 @@ yardr.dev
     /// and Enter break the line, the words go with their line break, and
     /// the arrows are the words' while they have a row to go to.
     #[gpui::test]
-    fn the_words_of_a_card_take_line_breaks_and_the_arrows_choose_at_their_ends(
-        cx: &mut TestAppContext,
-    ) {
+    fn the_words_of_a_card_take_line_breaks_and_up_stays_in_them(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("UserAsks", &asks_three());
@@ -10087,16 +10078,12 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(view.read_with(cx, |v, cx| v.line.read(cx).rows()), (2, 2));
 
-        // Up is the words' from the second row: the option stays. From the
-        // first row it chooses, and down from the last.
+        // Up is the words' from the second row: the card and its pick stay.
+        // Down from the last row would open the next card, so it is not
+        // pressed here: the words go with this one.
         cx.simulate_keystrokes("up");
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
-        cx.simulate_keystrokes("up");
-        assert_eq!(chosen_of(&view, cx, "bead-a", 3), 1);
-        cx.simulate_keystrokes("down");
-        assert_eq!(chosen_of(&view, cx, "bead-a", 3), 1);
-        cx.simulate_keystrokes("down");
-        assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+        assert_eq!(current_ask_of(&view, cx), 3);
 
         // Enter sends the pick with the words as typed.
         cx.simulate_keystrokes("enter");
@@ -11226,48 +11213,6 @@ yardr.dev
         );
     }
 
-    /// A topic's head stands only where two asks or more share the topic: a
-    /// topic above a single ask is not drawn.
-    #[gpui::test]
-    fn a_topic_head_shows_only_where_two_asks_share_the_topic(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [
-                {"bead": "bead-a", "bead_title": "Move the links", "topic": "topic:linear-out",
-                 "ask": 3, "question": "Move them now?", "asker": "yardmaster",
-                 "since": "2026-10-10T10:00:00Z"},
-                {"bead": "bead-b", "bead_title": "Send to build", "topic": "topic:linear-out",
-                 "ask": 4, "question": "Send them to build?", "asker": "yardmaster",
-                 "since": "2026-10-10T11:00:00Z"},
-                {"bead": "bead-c", "bead_title": "Cleanup", "topic": "topic:web-view",
-                 "ask": 5, "question": "Build the cleanup?", "asker": "assembly",
-                 "since": "2026-10-10T11:30:00Z"},
-            ], "decided": []}})
-            .to_string(),
-        );
-        yard.answer("Bead", &bead_three());
-        cx.update(|cx| {
-            input::bind_keys(cx);
-            bind_keys(cx);
-        });
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
-            view
-        });
-        wait(cx, "the decisions", |cx| {
-            view.read_with(cx, |v, _| {
-                v.model.as_ref().is_some_and(|m| m.decisions_count() == 3)
-            })
-        });
-        to_decisions(&view, cx);
-        cx.run_until_parked();
-        assert!(drawn(cx, "decisions topic linear-out"));
-        assert!(!drawn(cx, "decisions topic web-view"));
-    }
-
     /// A chip narrows the history to its outcome, and All opens it again.
     #[gpui::test]
     fn a_chip_narrows_the_history_to_its_outcome(cx: &mut TestAppContext) {
@@ -11392,62 +11337,6 @@ yardr.dev
             "the outcome touches the id: {outcome:?} {id:?}"
         );
         let short = bounds_of(cx, "decided head bead-d 15");
-        assert_eq!(
-            short.size.width, long.size.width,
-            "the head's column hugs its content instead of filling the row"
-        );
-    }
-
-    /// An open decision row's title is cut at the row's end, and its last
-    /// line, who asks and how long, before the bead id with a gap.
-    #[gpui::test]
-    fn a_long_decision_head_ends_inside_its_row_and_the_sub_before_the_id(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [
-                {"bead": "bead-a", "bead_title": "A deliberately long title that must be cut before the row's end", "topic": "topic:linear-out",
-                 "ask": 3, "question": "A deliberately long question that must be cut before the id", "asker": "yardmaster",
-                 "since": "2026-10-10T10:00:00Z"},
-                {"bead": "bead-b", "bead_title": "Short", "topic": "topic:linear-out",
-                 "ask": 4, "question": "Name it?", "asker": "yardmaster",
-                 "since": "2026-10-10T11:00:00Z"}
-            ], "decided": []}})
-            .to_string(),
-        );
-        yard.answer("Bead", &bead_three());
-        cx.update(|cx| {
-            input::bind_keys(cx);
-            bind_keys(cx);
-        });
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx));
-            view
-        });
-        wait(cx, "the decisions", |cx| {
-            view.read_with(cx, |v, _| {
-                v.model.as_ref().is_some_and(|m| m.decisions_count() == 2)
-            })
-        });
-        // The yard opens in chat; the rows are read in decisions.
-        to_decisions(&view, cx);
-        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
-
-        let long = bounds_of(cx, "decision head bead-a");
-        let row = bounds_of(cx, "decision row bead-a");
-        let sub = bounds_of(cx, "decision sub bead-a");
-        let id = bounds_of(cx, "decision id bead-a");
-        let short = bounds_of(cx, "decision head bead-b");
-        assert!(
-            long.right() <= id.right() && id.right() <= row.right(),
-            "the long head leaves its row: {long:?} {row:?}"
-        );
-        assert!(
-            sub.right() < id.left(),
-            "the sub touches the id: {sub:?} {id:?}"
-        );
         assert_eq!(
             short.size.width, long.size.width,
             "the head's column hugs its content instead of filling the row"
@@ -12134,9 +12023,8 @@ yardr.dev
 
         // With nothing chosen the recommendation stands preselected: the
         // button answers it, Later and Decline stand beside it, and no pick
-        // is in the model. The head above names the yard and the bead once.
-        assert!(drawn(cx, "in this machine bead-a"));
-        assert!(drawn(cx, "in this machine bead-a dot"));
+        // is in the model. The band's head line names the card once.
+        assert!(drawn(cx, "decide open head bead-a 3"));
         assert!(drawn(cx, "send bead-a 3"));
         assert!(drawn(cx, "later bead-a 3"));
         assert!(drawn(cx, "decline bead-a 3"));
@@ -12307,13 +12195,11 @@ yardr.dev
             Some("The sketch landed yesterday.")
         );
 
-        // Each open card names its bead and its ask's number, on the
+        // The open card names its bead and its ask's number, on the
         // disclosure's row over the question and to the left of it. A drag
         // over the line selects them, the key copies them, and the press
         // that selected opened no details.
-        for ask in [3, 4, 5] {
-            assert!(drawn(cx, &format!("ask line bead-a {ask}")), "ask {ask}");
-        }
+        assert!(drawn(cx, "ask line bead-a 3"));
         let line = bounds_of(cx, "ask line bead-a 3");
         let disclosure = bounds_of(cx, "expand bead-a 3");
         assert_eq!(line.top(), disclosure.top());
@@ -15269,30 +15155,18 @@ yardr.dev
                 v.set(set, cx)
             });
             let rem = settings_of(&view, cx).rem();
-            let first = bounds_of(cx, "decision row bead-a");
-            let second = bounds_of(cx, "decision row bead-b");
-            let long = bounds_of(cx, "decision head bead-a");
-            let short = bounds_of(cx, "decision head bead-b");
-            let id = bounds_of(cx, "decision id bead-a");
-            // Half a pixel of slack: at the 352 list width a row's
-            // fractional line heights allocate 78.5px where its painted
-            // bounds ceil to 79, so the painted bottom can stand half a
-            // pixel past the next row's top with no content hidden.
+            // The column's sections stand one under another, whatever the
+            // text, each word inside its row.
+            let first = bounds_of(cx, "decide waiting");
+            let second = bounds_of(cx, "decide aside");
+            let count = bounds_of(cx, "decide waiting count");
             assert!(
                 first.bottom() <= second.top() + px(0.5),
                 "at {text} px a row overlaps the next: {first:?} {second:?}"
             );
             assert!(
-                first.top() <= long.top() && long.bottom() <= first.bottom(),
-                "at {text} px the head leaves its row: {long:?} {first:?}"
-            );
-            assert!(
-                long.right() <= id.right() && id.right() <= first.right(),
-                "at {text} px the long head leaves its row: {long:?} {id:?}"
-            );
-            assert_eq!(
-                short.size.width, long.size.width,
-                "at {text} px the head's column hugs its content"
+                first.top() <= count.top() && count.bottom() <= first.bottom() + px(0.5),
+                "at {text} px the count leaves its row: {count:?} {first:?}"
             );
             // The rail stays 64 pixels wide with its labelled tiles,
             // whatever the text.
@@ -15320,7 +15194,7 @@ yardr.dev
                 rail.right() <= first.left() + rem,
                 "at {text} px the column leaves the rail: {rail:?} {first:?}"
             );
-            rows.push((first.size.width, first.size.height, long.size.height));
+            rows.push((first.size.width, first.size.height, count.size.height));
         }
         // Smaller and larger than the usual in every measure.
         assert!(rows[0].0 < rows[1].0 && rows[1].0 < rows[2].0, "{rows:?}");
@@ -15401,14 +15275,12 @@ yardr.dev
             })
         });
         assert_eq!(rail_mode(&view, cx), Mode::Decisions);
-        assert!(drawn(cx, "section Decisions"));
-        assert!(drawn(cx, "section Decisions count"));
+        // Decide's column says what waits in its first section's line.
+        assert!(drawn(cx, "decide waiting count"));
         assert!(!drawn(cx, "section Timetable"));
-        for title in ["Decisions", "Timetable"] {
-            match title {
-                "Decisions" => to_decisions(&view, cx),
-                _ => to_timetable(&view, cx),
-            }
+        {
+            let title = "Timetable";
+            to_timetable(&view, cx);
             cx.run_until_parked();
             let head_name = format!("section {title}");
             let count_name = format!("section {title} count");
@@ -15472,8 +15344,8 @@ yardr.dev
         // the list are not said here.)
         to_decisions(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "section Decisions"));
-        assert!(drawn(cx, "section Decisions count"));
+        // Decide's column says what waits in its first section's line.
+        assert!(drawn(cx, "decide waiting count"));
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned()),
             None
@@ -15554,7 +15426,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_decisions(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decision row bead-a"));
+        assert!(drawn(cx, "decide waiting"));
         assert!(drawn(cx, "row grants"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -15640,7 +15512,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_decisions(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decision row bead-a"));
+        assert!(drawn(cx, "decide waiting"));
         assert!(!drawn(cx, "row grants"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -15876,7 +15748,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_decisions(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decision row bead-a"));
+        assert!(drawn(cx, "decide waiting"));
         assert!(drawn(cx, "row grants"));
         assert!(drawn(cx, "row teammates"));
         view.read_with(cx, |v, _| {
@@ -15969,7 +15841,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_decisions(&view, cx);
         cx.run_until_parked();
-        assert!(drawn(cx, "decision row bead-a"));
+        assert!(drawn(cx, "decide waiting"));
         assert!(!drawn(cx, "row teammates"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
@@ -31879,9 +31751,9 @@ yardr.dev
         assert!(drawn(cx, "rail decisions"));
         assert!(!drawn(cx, "rail badge decisions"));
         assert_eq!(badge_of(&parked_view, cx), 0);
-        // Decide opened has them in its fold, and still no badge.
+        // Decide opened has them as bands, and still no badge.
         to_decisions(&parked_view, cx);
-        wait(cx, "the fold", |cx| drawn(cx, "section Beads to move"));
+        wait(cx, "the bands", |cx| drawn(cx, "decide bands"));
         assert!(!drawn(cx, "rail badge decisions"));
         assert_eq!(badge_of(&parked_view, cx), 0);
     }
@@ -33600,6 +33472,27 @@ yardr.dev
             Mode::Timetable => cx.simulate_keystrokes("secondary-["),
             Mode::Decisions => (),
         }
+    }
+
+    /// Opens a card's band in Decide by a press on it, once it is drawn; a
+    /// band already open stays open. Whether it is open is the model's: a
+    /// test's frame keeps the bounds of what it drew once.
+    fn open_band(view: &Entity<Footplate>, cx: &mut VisualTestContext, key: &str) {
+        let is_open = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().is_some_and(|m| {
+                    let cards = m.decide_cards();
+                    m.open_card(&cards)
+                        .is_some_and(|at| decide::card_key(&cards[at]) == key)
+                })
+            })
+        };
+        if !is_open(cx) {
+            let closed = format!("decide band {key}");
+            wait(cx, "the band", |cx| drawn(cx, &closed));
+            click_on(cx, &closed);
+        }
+        wait(cx, "the band open", |cx| is_open(cx));
     }
 
     /// Steps the arrivals pane to the departures board, from the panel.
@@ -40940,10 +40833,10 @@ yardr.dev
         let at = env_on(&yard, &file);
         let (view, cx) = opened_on_the_ask(at, &file, cx);
 
+        // One band stands open at a time: the key's first, then the
+        // login's.
         assert!(drawn(cx, KEY_LINE));
-        assert!(drawn(cx, LOGIN_LINE));
         secret_lines_stand_in_order(cx, KEY_LINE, &[], HARNESS_GOES);
-        secret_lines_stand_in_order(cx, LOGIN_LINE, &[], LOGIN_GOES);
         assert!(!drawn(cx, SECRET_GOES));
 
         // The open card is the key's, the oldest ask; the login's is the
@@ -40958,6 +40851,8 @@ yardr.dev
             secret_field(&view, cx).2,
             "INPUT for the waiting login claude-example1"
         );
+        assert!(drawn(cx, LOGIN_LINE));
+        secret_lines_stand_in_order(cx, LOGIN_LINE, &[], LOGIN_GOES);
     }
 
     /// A refused answer says why on its card, in place: the yard's
@@ -43144,10 +43039,10 @@ yardr.dev
         assert!(drawn(cx, "run copy bead-s 7"));
         click_on(cx, "run copy bead-s 7");
         assert_eq!(clipboard(cx).as_deref(), Some(long_command().as_str()));
-        // At the board's 960px width, all four moves stand on one row.
-        // The row may wrap in a narrower pane, but the target shot keeps
-        // its Approve, Ask, Later and Decline together.
-        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        // At the drawing's 1200px width, all four moves stand on one row in
+        // the open band. The row may wrap in a narrower pane, but the target
+        // shot keeps its Approve, Ask, Later and Decline together.
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         let moves = [
             bounds_of(cx, "approve bead-s 7"),
             bounds_of(cx, "ask bead-s 7"),
@@ -43160,15 +43055,14 @@ yardr.dev
                 "run moves wrap at 960px: {moves:?}"
             );
         }
-        // The head counts the bead's asks on the reader, and names the
-        // stage alone where the flows name no flow for the bead.
-        assert!(drawn(cx, "asks on you bead-s"));
-        assert!(drawn(cx, "stops bead-s"));
+        // The band's head line names the card: its bead, what it is, its
+        // depot.
+        assert!(drawn(cx, "decide open head bead-s 7"));
     }
 
-    /// The same forged run ask in the decisions list: the row draws the
-    /// question's first line alone, as the Decided row does, with whose it
-    /// is beneath it, and neither the forged sentence nor the command.
+    /// The same forged run ask in Decide's pane: the band's head is the
+    /// question's first line alone, as the Decided row's is, and neither the
+    /// forged sentence nor the command.
     #[gpui::test]
     fn a_forged_run_ask_s_row_shows_its_question_with_whose(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -43182,20 +43076,15 @@ yardr.dev
             &file,
             cx,
         );
-        assert!(drawn(cx, "decision head bead-s"));
-        assert!(drawn(cx, "decision ask 7 bead-s"));
-        // The row's drawn text: the bead's title, the question's first line
-        // after what it wants, and whose it is beneath them.
-        let row = view.read_with(cx, |v, _| {
-            let model = v.model.as_ref().unwrap();
-            model.decision_groups(&chrono::Utc::now())[0].rows[0].clone()
+        assert!(drawn(cx, "decide open head bead-s 7"));
+        // The band's text: the question's first line, as a closed band
+        // draws it, and what the card is.
+        let card = view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().decide_cards()[0].clone()
         });
-        assert_eq!(row.head, "The link with airy");
-        assert_eq!(
-            (row.asks[0].kind, row.asks[0].head.as_str()),
-            ("run", "Take more?")
-        );
-        assert!(row.sub.starts_with("yardmaster ·"), "{:?}", row.sub);
+        assert_eq!(card.head, "Take more?");
+        assert_eq!(card.kind, model::CardKind::Run);
+        assert_eq!(decide::head_left(&card), "bead-s · run · bead");
     }
 
     /// The same forged run ask in the Decided list, put aside: the row
@@ -43327,8 +43216,7 @@ yardr.dev
             cx.run_until_parked();
             yards.map(|(_, yard)| yard.asked("ApproveAsk").len())
         };
-        // Over the card: the head with the yard, and the sentence over
-        // the command. That it is the open yard's is asked of the window,
+        // Over the command, the sentence that names the yard. That it is the open yard's is asked of the window,
         // since what was drawn once is found by its selector in every frame
         // after.
         fn names(view: &Entity<Footplate>, cx: &mut VisualTestContext, name: &str) -> bool {
@@ -43336,9 +43224,7 @@ yardr.dev
                 v.yard == name && v.model.as_ref().is_some_and(|m| m.has_bead("bead-s"))
             });
             cx.update(|window, _| window.refresh());
-            read && drawn(cx, &format!("in {name} bead-s"))
-                && drawn(cx, &format!("in {name} bead-s dot"))
-                && drawn(cx, &run_runs(name, "jo"))
+            read && drawn(cx, &run_runs(name, "jo"))
         }
 
         // One yard in the settings: its name is on the card all the same.
@@ -44265,8 +44151,10 @@ yardr.dev
         let at = env_on(&yard, &file);
         let (view, cx) = opened_on_the_ask(at, &file, cx);
         wait(cx, "the code", |cx| drawn(cx, "code bead-s 7 code"));
-        wait(cx, "the yard's line on the card with none", |cx| {
-            drawn(cx, "code bead-s 8 gone")
+        // The other card's band is closed: its refusal is in the model, and
+        // its line stands once its band opens.
+        wait(cx, "the yard's line for the card with none", |cx| {
+            code_of(&view, cx, 8).is_some()
         });
         let nowhere = |view: &Entity<Footplate>, cx: &mut VisualTestContext, when: &str| {
             let kept = kept_outside_the_field(view, cx, dir.path());
@@ -44317,11 +44205,15 @@ yardr.dev
             said.size.height > context.size.height,
             "{said:?} {context:?}"
         );
+
         // The card the yard has no code for says why, in the yard's words and
-        // quietly, where the code and its Copy would stand.
-        assert!(drawn(cx, "code bead-s 8 head"));
+        // quietly, where the code and its Copy would stand, once its band is
+        // open.
+        view.update(cx, |v, cx| v.select_ask("bead-s".into(), 8, cx));
+        wait(cx, "the other card", |cx| drawn(cx, "code bead-s 8 head"));
         assert!(!drawn(cx, "code bead-s 8 code"));
         assert!(!drawn(cx, "code copy bead-s 8"));
+        view.update(cx, |v, cx| v.select_ask("bead-s".into(), 7, cx));
 
         // Copy puts the code on the clipboard, and nothing else does.
         cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
@@ -47721,12 +47613,14 @@ yardr.dev
             "no two pages to move by: {page:?} of {over:?}"
         );
 
-        // The card starts at its top; one page down moves by a page,
+        // The card starts with its band's top at the pane's top, the
+        // pane's inset over it scrolled out; one page down moves by a page,
         // with the window's keys held.
-        assert_eq!(card_offset_of(&view, cx).y, px(0.));
+        let start = card_offset_of(&view, cx).y;
+        assert!(start <= px(0.) && start > px(-17.), "{start:?}");
         cx.simulate_keystrokes("pagedown");
         cx.run_until_parked();
-        assert_eq!(card_offset_of(&view, cx).y, px(0.) - page);
+        assert_eq!(card_offset_of(&view, cx).y, start - page);
 
         // And with the focus in the line for words.
         cx.simulate_keystrokes("i");
@@ -47737,7 +47631,7 @@ yardr.dev
         assert!(in_line);
         cx.simulate_keystrokes("pagedown");
         cx.run_until_parked();
-        assert_eq!(card_offset_of(&view, cx).y, px(0.) - page - page);
+        assert_eq!(card_offset_of(&view, cx).y, start - page - page);
 
         // Down to its end, where further keys stop; with the modifier,
         // Home and End go to its top and its end.
@@ -48179,14 +48073,13 @@ yardr.dev
         );
     }
 
-    /// Decide shows the beads parked for the person's move in a section of
-    /// its own: under the open asks and above the dealt with, one row for
-    /// each, longest waiting first, with the title leading and the stage,
-    /// the group and the wait under it. A bead the person has a question on
-    /// stands among the asks alone. A yard from before the call has no
-    /// section, and nothing said of one.
+    /// Decide stands the beads parked for the person's move as bands among
+    /// the open asks, oldest first, above the dealt with in the column's
+    /// history; a bead the person has a question on stands among the asks
+    /// alone. A press on a parked bead's band opens it and reads the bead
+    /// whole. The column says what waits, by depot.
     #[gpui::test]
-    fn the_waiting_section_stands_under_the_asks_and_above_the_dealt_with(cx: &mut TestAppContext) {
+    fn the_parked_beads_stand_as_bands_among_the_asks(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
         let mut asks: Value = serde_json::from_str(&asks_three()).unwrap();
@@ -48199,113 +48092,376 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the section", |cx| {
-            drawn(cx, "section Beads to move") && drawn(cx, "waiting row bead-q")
+        // The oldest card stands open, the next closed under it.
+        wait(cx, "the bands", |cx| {
+            drawn(cx, "decide open bead-p") && drawn(cx, "decide band bead-q")
         });
-        assert!(drawn(cx, "section Decisions"));
-        // Asks first, the parked beads under them, the dealt with last.
-        let (asks_at, head, first, second, decided) = (
-            bounds_of(cx, "decision row bead-a"),
-            bounds_of(cx, "section Beads to move"),
-            bounds_of(cx, "waiting row bead-p"),
-            bounds_of(cx, "waiting row bead-q"),
-            bounds_of(cx, "decided toggle"),
-        );
-        // Half a pixel of a frame's rounding is no overlap.
-        let slack = px(1.);
-        assert!(
-            asks_at.bottom() <= head.top() + slack,
-            "{asks_at:?} {head:?}"
-        );
-        assert!(head.bottom() <= first.top() + slack, "{head:?} {first:?}");
-        assert!(
-            first.bottom() <= second.top() + slack,
-            "{first:?} {second:?}"
-        );
-        assert!(
-            second.bottom() <= decided.top() + slack,
-            "{second:?} {decided:?}"
-        );
-        // The head carries the number in quiet words, at its right: the
-        // fold's are of beads, and the Decisions head's of what is to
-        // decide, so that "waiting" names neither.
-        let count = bounds_of(cx, "section Beads to move count");
-        assert!(head.right() <= count.left() && count.right() <= second.right());
-        assert_eq!(words::bead_words(2), "2 beads");
-        assert_eq!(words::decide_words(1), "1 to decide");
+        assert!(drawn(cx, "decide waiting count"));
         // The bead with a question stands once, among the asks, though the
         // queue lists it too.
-        assert!(!drawn(cx, "waiting row bead-a"));
+        assert!(!drawn(cx, "decide band bead-a"));
         view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             assert_eq!((m.decisions_count(), m.parked_count()), (1, 2));
+            let cards = m.decide_cards();
+            assert_eq!(cards.iter().filter(|c| c.ask.is_none()).count(), 2);
         });
-        // The row leads with the title, the id small at the end of the
-        // line under it.
-        let (head, sub, id) = (
-            bounds_of(cx, "waiting head bead-p"),
-            bounds_of(cx, "waiting sub bead-p"),
-            bounds_of(cx, "waiting id bead-p"),
+        let (first, second) = (
+            bounds_of(cx, "decide open bead-p"),
+            bounds_of(cx, "decide band bead-q"),
         );
-        assert!(head.bottom() <= sub.top() + px(1.), "{head:?} {sub:?}");
-        assert!(sub.right() < id.left() && id.right() <= first.right());
-        assert!(head.right() <= id.right());
-        assert!(first.top() <= head.top() && sub.bottom() <= first.bottom());
+        assert!(first.bottom() <= second.top(), "{first:?} {second:?}");
 
-        // A press on the head folds the rows away: the head stays with its
-        // count, and the decided toggle comes up against it, where the two
-        // rows stood; the beads are parked and counted still. The test's
-        // frame keeps the bounds of what it drew once, so that the rows are
-        // gone is read from where what follows stands. Another press stands
-        // them again.
-        let before = bounds_of(cx, "decided toggle");
-        click_on(cx, "waiting toggle");
-        let folded = bounds_of(cx, "waiting toggle");
-        assert!(bounds_of(cx, "decided toggle").top() <= folded.bottom() + slack);
-        assert!(bounds_of(cx, "decided toggle").top() < before.top());
-        let (title, count) = (
-            bounds_of(cx, "section Beads to move"),
-            bounds_of(cx, "section Beads to move count"),
-        );
-        assert!(folded.left() <= title.left() && title.right() <= count.left());
-        assert!(count.right() <= folded.right() && count.top() >= folded.top());
-        view.read_with(cx, |v, _| {
-            let m = v.model.as_ref().unwrap();
-            assert!(m.waiting_folded());
-            assert_eq!(m.parked_count(), 2);
-        });
-        click_on(cx, "waiting toggle");
-        assert_eq!(bounds_of(cx, "decided toggle"), before);
-        view.read_with(cx, |v, _| {
-            assert!(!v.model.as_ref().unwrap().waiting_folded())
-        });
-
-        // Opening one reads the bead whole, and its row stands open.
-        click_on(cx, "waiting row bead-q");
+        // Opening one reads the bead whole, and its band stands open.
+        click_on(cx, "decide band bead-q");
         assert_eq!(
             open_row(&view, cx),
             Some(Selected::Waiting("bead-q".into()))
         );
         wait(cx, "bead-q read whole", |cx| has_bead(&view, cx, "bead-q"));
-        assert_eq!(yard.asked("Bead").len(), 2, "{:?}", yard.asked("Bead"));
+        wait(cx, "its band open", |cx| drawn(cx, "decide open bead-q"));
+    }
 
-        // A row fits the list at the window's floor, its title cut where it
-        // has to be and the id past the line under it.
-        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
-        for bead in ["bead-p", "bead-q"] {
-            let row = bounds_of(cx, &format!("waiting row {bead}"));
-            let head = bounds_of(cx, &format!("waiting head {bead}"));
-            let sub = bounds_of(cx, &format!("waiting sub {bead}"));
-            let id = bounds_of(cx, &format!("waiting id {bead}"));
-            assert!(
-                row.top() <= head.top() && sub.bottom() <= row.bottom(),
-                "{bead} {row:?} {head:?} {sub:?}"
-            );
-            assert!(
-                head.right() <= row.right() && sub.right() < id.left() && id.right() <= row.right(),
-                "{bead} {head:?} {sub:?} {id:?} {row:?}"
-            );
+    /// Thirty-six issues to triage in three depots, as the yard's own
+    /// triage stood on 3 Dec 2026: 19 in signalbox, 12 in yardr, 5 in
+    /// footplate.
+    fn triage_board() -> String {
+        let mut rows = Vec::new();
+        for (depot, n) in [("signalbox", 19), ("yardr", 12), ("footplate", 5)] {
+            for i in 0..n {
+                rows.push(json!({
+                    "bead": format!("{depot}-t{i:03}"),
+                    "title": format!("Wish: {depot} issue {i}"),
+                    "depot": depot, "stage": "triage", "group": "decisions",
+                    "since": format!("2026-11-{:02}T09:00:00Z", 1 + (i % 28)),
+                    "revision": format!("rev-{depot}-{i}"),
+                    "actions": [
+                        {"kind": "done", "label": "Accept", "outcome": "accepted", "to": "backlog"},
+                        {"kind": "done", "label": "Drop", "outcome": "dropped", "to": "closed"}]
+                }));
+            }
         }
+        json!({"result": rows}).to_string()
+    }
+
+    /// Decide counts the waiting cards by depot in its column and by kind in
+    /// its head; a depot's row filters the pane to its bands, and the pills
+    /// add up to the bands shown.
+    #[gpui::test]
+    fn decide_counts_its_cards_by_depot_and_kind_and_a_depot_filters_the_pane(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+        yard.answer("Waiting", &triage_board());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        to_decisions(&view, cx);
+        wait(cx, "the column", |cx| drawn(cx, "decide depot yardr count"));
+        let depots = view.read_with(cx, |v, _| v.model.as_ref().unwrap().decide_depots());
+        assert_eq!(
+            depots,
+            [
+                ("signalbox".to_string(), 19),
+                ("yardr".to_string(), 12),
+                ("footplate".to_string(), 5)
+            ]
+        );
+        let pills_add_up = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let cards = v.model.as_ref().unwrap().decide_cards();
+                let pills: usize = model::decide_kinds(&cards).iter().map(|(_, n)| n).sum();
+                (pills, cards.len())
+            })
+        };
+        assert_eq!(pills_add_up(&view, cx), (36, 36));
+        assert!(drawn(cx, "decide pill triage"));
+        assert!(!drawn(cx, "decide pill question"));
+        assert_eq!(
+            model::decide_line(
+                &view.read_with(cx, |v, _| v.model.as_ref().unwrap().decide_cards())
+            ),
+            "36 cards · all issues to triage"
+        );
+        click_on(cx, "decide depot yardr");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let m = v.model.as_ref().unwrap();
+            let cards = m.decide_cards();
+            assert_eq!(cards.len(), 12);
+            assert!(cards.iter().all(|c| c.depot == "yardr"));
+            assert!(m.open_card(&cards).is_some());
+        });
+        assert_eq!(pills_add_up(&view, cx), (12, 12));
+        assert!(drawn(cx, "decide band yardr-t001"));
+        // The row pressed again shows every card.
+        click_on(cx, "decide depot yardr");
+        assert_eq!(pills_add_up(&view, cx), (36, 36));
+    }
+
+    /// Two asks whose context runs past the fold, from the yard's own cards
+    /// of 3 Dec 2026, each told four times over to pass it.
+    fn long_asks() -> String {
+        json!({"result": {"open": [
+            {"bead": "yd-p1js", "bead_title": "The core", "ask": 31590,
+             "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
+             "asker": "yardmaster", "since": "2026-11-19T09:00:00Z"},
+            {"bead": "yardr-55a8", "bead_title": "Use a provider", "ask": 31600,
+             "question": "When you press \"Use\" on a provider's row, should the yard also send work to its new group?",
+             "asker": "yardmaster", "since": "2026-12-01T09:00:00Z"},
+        ], "decided": []}})
+        .to_string()
+    }
+
+    /// A bead with one long four-option ask.
+    fn long_bead(bead: &str, ask: u64, question: &str) -> String {
+        let told = [
+            "By the design's rule, 98,000 of 264,000 lines of Go are core. It falls between 33% and 41% depending on how the 32 mixed files are read, so it sits on the \"under a third\" guess and the share alone does not decide.",
+            "What does decide, in my reading: the packages that hold the core are already about three quarters core. About 35,000 lines must leave them.",
+            "The cost of cutting in place: the core gets no smaller than about 98,000 lines. It stops growing and loses its knowledge of harnesses, herdr and Google, but it does not become slim.",
+            "The count is not hard yet. 28 files are marked unsure, and 8,200 lines of record kinds the rule does not name were counted as core on my reading, not yours.",
+        ];
+        let context: Vec<&str> = told.iter().cycle().take(16).copied().collect();
+        json!({"result": {
+            "id": bead, "title": "The core", "body": "", "stage": "decide",
+            "labels": [], "notes": [],
+            "asks": [{
+                "ask": ask, "to": "jo", "asker": "yardmaster",
+                "since": "2026-11-19T09:00:00Z", "question": question,
+                "context": context,
+                "options": [
+                    {"label": "Cut in place", "consequence": "I file the norm pages first, then a second reading of the unsure rows."},
+                    {"label": "New core beside the old", "consequence": "I shape a design bead for the new core first."},
+                    {"label": "Second reading first", "consequence": "one bead reads the 28 unsure files again, about an hour."},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}
+                ],
+                "recommend": 1,
+                "why": "The foreign code is a small and separate part of the core's packages.",
+                "state": "open"
+            }]
+        }})
+        .to_string()
+    }
+
+    /// Whether the open band's top stands at the pane's top, or the first
+    /// band's under the pane's inset.
+    fn open_band_at_top(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        drawn(cx, "decide pane");
+        view.read_with(cx, |v, _| {
+            let m = v.model.as_ref().unwrap();
+            let cards = m.decide_cards();
+            let Some(band) = m
+                .open_card(&cards)
+                .and_then(|at| v.decision.bounds_for_item(at))
+            else {
+                return false;
+            };
+            // The first card keeps the pane's inset of 16 over it.
+            let gap = band.top() + v.decision.offset().y - v.decision.bounds().top();
+            gap > px(-1.) && gap < px(17.)
+        })
+    }
+
+    /// Whether the open band's answer row stands pinned at the pane's foot.
+    fn pinned(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        drawn(cx, "decide pane");
+        view.read_with(cx, |v, _| v.decide_pinned(v.model.as_ref().unwrap()))
+    }
+
+    /// A long ask in Decide: the open band is as tall as its content and
+    /// the pane scrolls it; while its foot is below the pane its answer row
+    /// stands pinned at the pane's foot with the next card's line over it,
+    /// and joins the band once the foot is in view. The page keys move the
+    /// pane by a page and keep the card; the arrows open the next and the
+    /// previous card, each at the pane's top, as a press on the next card's
+    /// line does; the last card draws no such line. A number picks, Enter
+    /// answers with the pick and opens the next card at the pane's top,
+    /// and cmd+z opens the answered one again. `x` puts the open ask aside,
+    /// and the menu's Copy copies its id.
+    #[gpui::test]
+    fn a_long_ask_pins_its_answers_and_the_keys_move_card_by_card(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("UserAsks", &long_asks());
+        let first = "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?";
+        let second = "When you press \"Use\" on a provider's row, should the yard also send work to its new group?";
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "yd-p1js",
+            &long_bead("yd-p1js", 31590, first),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "yardr-55a8",
+            &long_bead("yardr-55a8", 31600, second),
+        );
+        yard.answer("AnswerAsk", "{}");
+        yard.answer("DeferAsk", "{}");
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        to_decisions(&view, cx);
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "yd-p1js"));
+        wait(cx, "the open band", |cx| {
+            drawn(cx, "decide open yd-p1js 31590")
+        });
+        assert_eq!(current_ask_of(&view, cx), 31590);
+
+        // The band is as tall as its content: it overruns the pane, and the
+        // pane is what scrolls.
+        let (band, pane) = (
+            bounds_of(cx, "decide open yd-p1js 31590"),
+            view.read_with(cx, |v, _| v.decision.bounds()),
+        );
+        assert!(band.size.height > pane.size.height, "{band:?} {pane:?}");
+        assert!(drawn(cx, "decide thumb"));
+        // Its foot is below the pane: the answer row stands pinned, with the
+        // next card's line over it.
+        assert!(pinned(&view, cx));
+        wait(cx, "the pinned foot", |cx| {
+            drawn(cx, "decide pinned") && drawn(cx, "pinned send yd-p1js 31590")
+        });
+        assert!(drawn(cx, "decide next"));
+        let (next, answers) = (
+            bounds_of(cx, "decide next"),
+            bounds_of(cx, "pinned send yd-p1js 31590"),
+        );
+        assert!(next.bottom() <= answers.top(), "{next:?} {answers:?}");
+        assert!(answers.bottom() <= pane.bottom() + px(1.));
+        assert!(drawn(cx, "decide key pgup pgdn"));
+
+        // Page Down moves the pane by a page, and the card stays.
+        let line = cx.update(|window, _| window.line_height());
+        let page = pane.size.height - line - line;
+        let offset = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.decision.offset().y);
+        let at = offset(cx);
+        cx.simulate_keystrokes("pagedown");
+        cx.run_until_parked();
+        assert_eq!(offset(cx), at - page);
+        assert_eq!(current_ask_of(&view, cx), 31590);
+        // From the middle of the card the arrows open the next card, at the
+        // pane's top, and the previous one the same way.
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert_eq!(current_ask_of(&view, cx), 31600);
+        wait(cx, "the next card at the top", |cx| {
+            open_band_at_top(&view, cx)
+        });
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        assert_eq!(current_ask_of(&view, cx), 31590);
+        wait(cx, "the card at the top", |cx| open_band_at_top(&view, cx));
+        // A press on the next card's line does what down does.
+        wait(cx, "pinned again", |cx| pinned(&view, cx));
+        click_on(cx, "decide next");
+        cx.run_until_parked();
+        assert_eq!(current_ask_of(&view, cx), 31600);
+        wait(cx, "the next card at the top", |cx| {
+            open_band_at_top(&view, cx)
+        });
+        // The last card is pinned with no next card's line: nothing is after
+        // it.
+        wait(cx, "the last card pinned", |cx| pinned(&view, cx));
+        view.read_with(cx, |v, _| {
+            let m = v.model.as_ref().unwrap();
+            let cards = m.decide_cards();
+            assert_eq!(m.open_card(&cards), Some(cards.len() - 1));
+        });
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        wait(cx, "the first card pinned", |cx| pinned(&view, cx));
+
+        // Enough Page Downs bring the band's foot into view: the row joins
+        // the band, and the pinned copy goes. Page Up goes back by a page.
+        for _ in 0..20 {
+            cx.simulate_keystrokes("pagedown");
+        }
+        cx.run_until_parked();
+        wait(cx, "the foot in view", |cx| !pinned(&view, cx));
+        assert_eq!(current_ask_of(&view, cx), 31590);
+        let at = offset(cx);
+        cx.simulate_keystrokes("pageup");
+        cx.run_until_parked();
+        assert_eq!(offset(cx), at + page);
+
+        // The menu by `.`, and its Copy copies the id.
+        cx.simulate_keystrokes(".");
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |v, _| v.providers_menu.clone())
+                .as_deref(),
+            Some("decide yd-p1js 31590")
+        );
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(clipboard(cx).as_deref(), Some("yd-p1js"));
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
+
+        // A number picks, and Enter answers with the pick: the next card
+        // opens at the pane's top.
+        cx.simulate_keystrokes("3");
+        assert_eq!(chosen_of(&view, cx, "yd-p1js", 31590), 3);
+        let mut decided: Value = serde_json::from_str(&long_asks()).unwrap();
+        let answered = decided["result"]["open"][0].clone();
+        decided["result"]["open"].as_array_mut().unwrap().remove(0);
+        let mut done = answered.clone();
+        done["state"] = json!("answered");
+        done["option"] = json!(3);
+        done["option_label"] = json!("Second reading first");
+        decided["result"]["decided"] = json!([done]);
+        yard.answer("UserAsks", &decided.to_string());
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the answer", |_| !yard.asked("AnswerAsk").is_empty());
+        assert_eq!(
+            yard.asked("AnswerAsk")[0]["option"],
+            json!(3),
+            "{:?}",
+            yard.asked("AnswerAsk")
+        );
+        wait(cx, "the next card", |cx| current_ask_of(&view, cx) == 31600);
+        wait(cx, "the next card at the top", |cx| {
+            open_band_at_top(&view, cx)
+        });
+        // cmd+z opens the answered card again, where it can be picked again.
+        wait(cx, "the history", |cx| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().decided_count() == 1)
+        });
+        cx.simulate_keystrokes("secondary-z");
+        cx.run_until_parked();
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Decided("yd-p1js".into(), 31590))
+        );
+
+        // Back on the waiting card, `x` puts it aside, and it stands in Put
+        // aside.
+        click_on(cx, "decide waiting");
+        wait(cx, "the card", |cx| current_ask_of(&view, cx) == 31600);
+        let mut aside = decided.clone();
+        let mut put = aside["result"]["open"][0].clone();
+        aside["result"]["open"] = json!([]);
+        put["state"] = json!("put aside");
+        put["return_at"] = json!("2026-12-04T09:00:00Z");
+        aside["result"]["decided"].as_array_mut().unwrap().push(put);
+        yard.answer("UserAsks", &aside.to_string());
+        cx.simulate_keystrokes("x");
+        wait(cx, "put aside", |_| !yard.asked("DeferAsk").is_empty());
+        wait(cx, "in Put aside", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .unwrap()
+                    .put_aside()
+                    .iter()
+                    .any(|a| a.bead == "yardr-55a8")
+            })
+        });
+        assert!(drawn(cx, "decide aside count"));
+        click_on(cx, "decide aside");
+        wait(cx, "its band", |cx| {
+            drawn(cx, "decide done yardr-55a8 31600")
+        });
     }
 
     /// A parked bead's card names it, draws the bead whole and offers the
@@ -48324,8 +48480,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the section", |cx| drawn(cx, "waiting row bead-p"));
-        click_on(cx, "waiting row bead-p");
+        open_band(&view, cx, "bead-p");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
         assert_eq!(
             open_row(&view, cx),
@@ -48333,13 +48488,12 @@ yardr.dev
         );
         // Its keys are its own, in the cheatsheet too.
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Waiting);
-        // The yard first, then the title and the line that names the bead.
-        assert!(drawn(cx, "in this machine bead-p") || drawn(cx, "in  bead-p"));
-        let (title, line) = (
+        // The band's head line that names the bead, then its title.
+        let (line, title) = (
+            bounds_of(cx, "decide open head bead-p"),
             bounds_of(cx, "waiting title bead-p"),
-            bounds_of(cx, "waiting line bead-p"),
         );
-        assert!(title.bottom() <= line.top() + px(1.), "{title:?} {line:?}");
+        assert!(line.bottom() <= title.top() + px(1.), "{line:?} {title:?}");
         // The bead whole stands in the card as Lines draws it, and the
         // moves under it, one button each, then the line for the note.
         let (one, second, field) = (
@@ -48366,7 +48520,7 @@ yardr.dev
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-p")),
             Some(2)
         );
-        cx.simulate_keystrokes("up");
+        cx.simulate_keystrokes("1");
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-p")),
             Some(1)
@@ -48437,9 +48591,8 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the section", |cx| drawn(cx, "waiting row bead-m"));
         // The folded card shows the one control, and no move button.
-        click_on(cx, "waiting row bead-m");
+        open_band(&view, cx, "bead-m");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-m"));
         assert!(drawn(cx, "waiting moves bead-m"));
         assert!(!drawn(cx, "waiting move bead-m 1"));
@@ -48473,19 +48626,19 @@ yardr.dev
         );
         // A click unfolds another card the same way; the arrows pick from
         // there.
-        click_on(cx, "waiting row bead-n");
+        open_band(&view, cx, "bead-n");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-n"));
         assert!(drawn(cx, "waiting moves bead-n"));
         click_on(cx, "waiting moves bead-n");
         wait(cx, "the moves", |cx| drawn(cx, "waiting move bead-n 1"));
-        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("1");
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-n")),
             Some(1)
         );
         // Six moves and an outcome list never fold: their buttons stand.
         for bead in ["bead-s", "bead-o"] {
-            click_on(cx, &format!("waiting row {bead}"));
+            open_band(&view, cx, bead);
             wait(cx, "the bead", |cx| has_bead(&view, cx, bead));
             assert!(drawn(cx, &format!("waiting move {bead} 1")), "{bead}");
             assert!(!drawn(cx, &format!("waiting moves {bead}")), "{bead}");
@@ -48503,8 +48656,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the section", |cx| drawn(cx, "waiting row bead-p"));
-        click_on(cx, "waiting row bead-p");
+        open_band(&view, cx, "bead-p");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
 
         // The back move, picked, with no words: nothing is made.
@@ -48531,9 +48683,9 @@ yardr.dev
             typed(&view, cx),
             "the printed fares fail the check on page 2"
         );
-        click_on(cx, "waiting row bead-q");
+        open_band(&view, cx, "bead-q");
         assert_eq!(typed(&view, cx), "");
-        click_on(cx, "waiting row bead-p");
+        open_band(&view, cx, "bead-p");
         assert_eq!(
             typed(&view, cx),
             "the printed fares fail the check on page 2"
@@ -48553,7 +48705,9 @@ yardr.dev
         assert_eq!(typed(&view, cx), "");
         cx.simulate_keystrokes("i");
         cx.simulate_input("the printed fares fail the check on page 2");
-        cx.simulate_keystrokes("down down");
+        // A number in the line is its text: the pick is made with the
+        // window's keys, and `i` goes back to the words.
+        cx.simulate_keystrokes("escape 2 i");
         assert_eq!(
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().picked_move("bead-p")),
             Some(2)
@@ -48594,8 +48748,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the section", |cx| drawn(cx, "waiting row bead-q"));
-        click_on(cx, "waiting row bead-q");
+        open_band(&view, cx, "bead-q");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-q"));
         let (waiting, beads) = (yard.asked("Waiting").len(), yard.asked("Bead").len());
 
@@ -48679,8 +48832,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the section", |cx| drawn(cx, "waiting row bead-p"));
-        click_on(cx, "waiting row bead-p");
+        open_band(&view, cx, "bead-p");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
         assert!(drawn(cx, "waiting flow error bead-p"));
         assert!(!drawn(cx, "waiting move bead-p 1"));
@@ -48720,7 +48872,7 @@ yardr.dev
         );
         assert_eq!(refused_of(&view, cx, "bead-p", 0), "");
 
-        click_on(cx, "waiting row bead-q");
+        open_band(&view, cx, "bead-q");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-q"));
         let (error, button) = (
             bounds_of(cx, "waiting template error bead-q"),
@@ -48746,8 +48898,7 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the section", |cx| drawn(cx, "waiting row bead-q"));
-        click_on(cx, "waiting row bead-q");
+        open_band(&view, cx, "bead-q");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-q"));
         assert!(!drawn(cx, "waiting held bead-q"));
         yard.stop();
@@ -48795,9 +48946,7 @@ yardr.dev
             }
             let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
             to_decisions(&view, cx);
-            wait(cx, "the asks", |cx| drawn(cx, "decision row bead-a"));
-            assert!(!drawn(cx, "section Beads to move"));
-            assert!(!drawn(cx, "section Beads to move count"));
+            wait(cx, "the asks", |cx| drawn(cx, "decide waiting count"));
             assert!(drawn(cx, "waiting too old"));
             assert_eq!(notice(&view, cx), "");
             view.read_with(cx, |v, _| {
@@ -48805,17 +48954,13 @@ yardr.dev
                 assert!(m.waiting_too_old());
                 assert_eq!(m.parked_count(), 0);
             });
-            // A yard that serves it, with no bead parked, has the head and
-            // says so, and is no longer too old.
+            // A yard that serves it, with no bead parked, is no longer too
+            // old.
             yard.answer("Waiting", r#"{"result": []}"#);
             yard.emit(r#"{"seq": 30, "kind": "advanced", "actor": "yardmaster", "bead": "bead-z", "at": "2026-10-08T09:30:00Z", "data": {}}"#);
-            wait(cx, "the section's head", |cx| {
-                drawn(cx, "section Beads to move")
+            wait(cx, "the yard read again", |cx| {
+                view.read_with(cx, |v, _| !v.model.as_ref().unwrap().waiting_too_old())
             });
-            view.read_with(cx, |v, _| {
-                assert!(!v.model.as_ref().unwrap().waiting_too_old());
-            });
-            assert_eq!(words::bead_words(0), "0 beads");
         }
     }
 
@@ -49712,65 +49857,6 @@ yardr.dev
         });
         assert!(decided_detail_of(&view, cx, "bead-a", 3).expanded);
         view.read_with(cx, |v, _| assert!(v.returning.is_none()));
-    }
-
-    /// The Waiting section stays folded where the person folded it while
-    /// another yard is open and when this one is opened again, as the
-    /// history stays open: it is part of where the yard stood, and what
-    /// the window keeps of it for a model it makes anew.
-    #[gpui::test]
-    fn a_yard_opened_again_keeps_its_waiting_section_folded(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let near = Yard::start();
-        a_yard_with_parked_beads(&near);
-        // One dealt with ask, for the decided toggle to stand under the
-        // section: what the rows' going is read from.
-        let mut asks: Value = serde_json::from_str(&asks_three()).unwrap();
-        asks["result"]["decided"] = json!([
-            {"bead": "bead-d", "bead_title": "Old business", "ask": 2,
-             "question": "Done?", "asker": "yardmaster", "state": "answered",
-             "option": 1, "option_label": "Yes", "since": "2026-10-01T09:00:00Z"}
-        ]);
-        near.answer("UserAsks", &asks.to_string());
-        let second = Yard::start();
-        a_second_yard_of_jo(&second);
-        let far = Yard::start_tcp();
-        let file = three_yards(dir.path(), &second, &far);
-        let env = env_on(&near, &file);
-        let (view, cx) = opened_at(env, &file, cx);
-        wait(cx, "the yard's conversation", |cx| {
-            texts(&view, cx) == ["Shall I land it?"]
-        });
-        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
-        to_decisions(&view, cx);
-        wait(cx, "the section", |cx| drawn(cx, "waiting row bead-p"));
-        click_on(cx, "waiting toggle");
-        view.read_with(cx, |v, _| {
-            assert!(v.model.as_ref().unwrap().waiting_folded());
-            // What the window keeps of the yard it is left for, as a model
-            // made anew is given it back.
-            let kept = v.place(
-                Mode::Decisions,
-                Selected::Decision("bead-a".into()),
-                Default::default(),
-            );
-            assert!(kept.waiting_folded);
-        });
-
-        cx.simulate_keystrokes("secondary-2");
-        wait(cx, "the second home's yard", |cx| {
-            texts(&view, cx) == ["From the second home."]
-        });
-        cx.simulate_keystrokes("secondary-1");
-        wait(cx, "this machine's yard again, on its card", |cx| {
-            open_row(&view, cx) == Some(Selected::Decision("bead-a".into()))
-        });
-        view.read_with(cx, |v, _| {
-            assert!(v.model.as_ref().unwrap().waiting_folded())
-        });
-        // The head stands with the decided toggle against it, as folded.
-        let head = bounds_of(cx, "waiting toggle");
-        assert!(bounds_of(cx, "decided toggle").top() <= head.bottom() + px(1.));
     }
 
     /// A stage's group folded in a flow's list stays folded while another

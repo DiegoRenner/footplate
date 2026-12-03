@@ -205,6 +205,12 @@ pub const STATES: &[&str] = &[
     "run-pack-differs",
     "frame",
     "decide",
+    "decide-triage",
+    "decide-menu",
+    "decide-ask",
+    "decide-run",
+    "decide-many",
+    "decide-ask-long",
     "teammates",
     "teammates-list",
     "weighty",
@@ -298,7 +304,6 @@ pub const STATES: &[&str] = &[
     "decisions-filtered",
     "decisions-more",
     "waiting",
-    "waiting-folded",
     "waiting-end",
     "waiting-many",
     "waiting-many-open",
@@ -3520,9 +3525,8 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("Bead", &bead_links());
         }
-        "waiting" | "waiting-folded" | "waiting-end" | "old-waiting" | "lines-waiting"
-        | "lines-waiting-end" | "lines-help" | "lines-panel" | "lines-departures"
-        | "lines-siding" => {
+        "waiting" | "waiting-end" | "old-waiting" | "lines-waiting" | "lines-waiting-end"
+        | "lines-help" | "lines-panel" | "lines-departures" | "lines-siding" => {
             // The Decide list: one open ask, and under it three beads
             // parked for jo's move, the longest waiting first: a bead with
             // a move forward and a move back that wants a note, one with
@@ -4122,6 +4126,36 @@ fn populate(yard: &Yard, state: &str) {
                     ]}})
                 .to_string(),
             );
+        }
+        "decide-triage" | "decide-menu" | "decide-ask" | "decide-run" | "decide-many"
+        | "decide-ask-long" => {
+            // Decide's held frame (yardr-design-585f, b95y's pick B) on the
+            // yard's own cards of 3 Dec 2026: the 36 issues in triage, or 33
+            // of them with three asks (the core question, the security
+            // review's run with its real one-line command, the provider's
+            // Use question). The long ask's state tells its context four
+            // times over, to pass the fold.
+            let asks = state != "decide-triage" && state != "decide-menu";
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("Waiting", &decide_triage_shot(asks));
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": if asks { decide_asks_shot() } else { vec![] }, "decided": []}})
+                    .to_string(),
+            );
+            yard.answer_for("Bead", "bead", "footplate-s5b9", &decide_issue_bead());
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yd-p1js",
+                &decide_core_bead(state == "decide-ask-long"),
+            );
+            yard.answer_for("Bead", "bead", "yardr-qbhp", &decide_run_bead());
+            yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
         }
         "frame" | "decide" => {
             // The frame at 960x640: the open card's bead with two asks,
@@ -4955,6 +4989,277 @@ fn frame_run() -> serde_json::Value {
            "argv": ["land", "footplate-q2rd", "--onto", "main"],
            "does": ["Rebases onto main, runs .yardr/test, then fast-forwards main"],
            "back": ""})
+}
+
+/// The days a Decide card had waited on 3 Dec 2026, as a time that many
+/// days ago, so that the bands read the same whenever the shot runs.
+fn days_ago(days: i64) -> String {
+    (Local::now() - Duration::days(days)).to_rfc3339()
+}
+
+/// The yard's 36 issues in triage on 3 Dec 2026, longest waiting first, or
+/// the 33 that b95y's frames drew with three asks (`asks`): 19 of
+/// signalbox, 12 of yardr, 5 of footplate.
+fn decide_triage_shot(asks: bool) -> String {
+    let mut cards: Vec<(&str, &str, i64)> = vec![
+        (
+            "footplate-s5b9",
+            "Add a voice provider choice with isolated keys",
+            27,
+        ),
+        (
+            "footplate-w6yv",
+            "Run an ElevenAgents session from desktop through ordinary yard mail",
+            27,
+        ),
+        (
+            "footplate-sskg",
+            "Handle Agent refusal/quota and explain billing and privacy",
+            27,
+        ),
+        (
+            "yardr-1a5x",
+            "Bug: mail attachments show \"file <sha256>: not found\" on the user's client",
+            14,
+        ),
+        (
+            "yardr-kmvb",
+            "Wish: file paths and file:// links in mail clickable on the user's client",
+            14,
+        ),
+        (
+            "yardr-van0",
+            "Wish: the operator can answer a blocked crew member's question from footplate or yardr chat",
+            14,
+        ),
+        ("yardr-8gv4", "Bug: ctrl+r in yardr chat does nothing", 14),
+        (
+            "yardr-4zyg",
+            "Wish: a reviewer sandbox that can check what the brief asks it to check",
+            14,
+        ),
+        (
+            "yardr-cgyy",
+            "Bug: Claude Desktop's answer tool cannot find an ask by its title",
+            14,
+        ),
+        ("footplate-krwr", "Wish: show the yard's timers", 14),
+        (
+            "signalbox-cw5t",
+            "Wish: quota level as coloured rings on the silo",
+            14,
+        ),
+        (
+            "signalbox-ek8e",
+            "Wish: softer sounds, a volume control, and a quiet working sound per AI",
+            14,
+        ),
+        (
+            "signalbox-krtb",
+            "Wish: a sound when a question or mail for the operator arrives",
+            14,
+        ),
+        (
+            "signalbox-3za1",
+            "Wish: tint a depot's pad while something is open in it",
+            14,
+        ),
+        ("signalbox-t6aa", "Wish: a pad colour per state", 14),
+        (
+            "signalbox-rjw4",
+            "Wish: a mast per hook source, with birds that fly off on a message",
+            14,
+        ),
+        (
+            "signalbox-teww",
+            "Wish: the yardmaster figure shows its state",
+            14,
+        ),
+        (
+            "signalbox-sz43",
+            "Wish: a \"public\" view with no note texts for access from outside",
+            14,
+        ),
+        (
+            "signalbox-55kq",
+            "Wish: a supported way to reach the page from outside through a fixed link",
+            14,
+        ),
+        (
+            "signalbox-4gxr",
+            "Wish: each AI its own figure, hat colour by provider",
+            14,
+        ),
+        (
+            "signalbox-rehv",
+            "Bug: the access link opened from Mail or Telegram on iPhone shows \"not found\"",
+            14,
+        ),
+        (
+            "signalbox-29yz",
+            "Bug: /api/snapshot hangs 30 s and fails when the yard's newest event is a mail",
+            14,
+        ),
+        ("signalbox-t996", "Wish: show the yard's timers", 14),
+        (
+            "signalbox-rhmm",
+            "Bug: release v0.1.0 cannot follow a yard on yardr 0.18: its snapshot reads /peers",
+            13,
+        ),
+        (
+            "footplate-2b09",
+            "Wish: footplate updates itself to the latest signed release",
+            12,
+        ),
+        (
+            "yardr-tgwy",
+            "Server CPU: caller process-tree walk inside the read tx and repeated daemon-lock reads on every RPC",
+            11,
+        ),
+        (
+            "signalbox-ts3x",
+            "Bug: held beads stand on the \"decide\" siding, so it looks as if the operator must decide",
+            10,
+        ),
+        (
+            "signalbox-h474",
+            "Wish: show background processes that run outside an agent session",
+            10,
+        ),
+        (
+            "yardr-nn0p",
+            "Bug: an idle builder session never gets session_idle_nudge or session_idle",
+            10,
+        ),
+        (
+            "yardr-vhkv",
+            "Wish: wake a session when a background program it waits on ends",
+            10,
+        ),
+        (
+            "yardr-h7jj",
+            "Wish: show dependency-blocked beads as waiting (and on what) in bead list and footplate",
+            10,
+        ),
+        (
+            "yardr-ct8d",
+            "Bug: an expired Claude login in a running crew session goes unnoticed; nudges keep failing silently",
+            8,
+        ),
+        (
+            "yardr-26fw",
+            "Wish: keep what was asked, in the person's words, beside the shaped bead",
+            2,
+        ),
+    ];
+    if !asks {
+        cards.insert(23, ("signalbox-3j6v", "Contribution: A mast at the hooks wire for every hook, with birds that fly off at its hooks", 14));
+        cards.insert(24, ("signalbox-kczw", "Contribution: A crew member at its signal box shows its status: a lap round the box when idle", 14));
+        cards.insert(25, ("signalbox-fr8x", "Two drawings of the yard beside its picture, in yardr's own look: ?view=plan and ?view=graph", 14));
+    }
+    let rows: Vec<serde_json::Value> = cards
+        .into_iter()
+        .map(|(bead, title, days)| {
+            let depot = bead.rsplit_once('-').map_or(bead, |(depot, _)| depot);
+            json!({"bead": bead, "title": title, "depot": depot, "stage": "triage",
+                   "group": "decisions", "since": days_ago(days), "revision": format!("rev-{bead}"),
+                   "actions": [
+                       {"kind": "done", "label": "Accept", "outcome": "accepted", "to": "backlog"},
+                       {"kind": "done", "label": "Drop", "outcome": "dropped", "to": "closed"}]})
+        })
+        .collect();
+    json!({"result": rows}).to_string()
+}
+
+/// The three asks b95y's frames drew waiting, as the queue lists them.
+fn decide_asks_shot() -> Vec<serde_json::Value> {
+    vec![
+        json!({"bead": "yd-p1js", "bead_title": "The core's share", "topic": "", "ask": 31590,
+               "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
+               "asker": "yardmaster", "since": days_ago(14)}),
+        json!({"bead": "yardr-qbhp", "bead_title": "Security review for outside issues", "topic": "",
+               "ask": 31081, "question": "The security review for outside issues has landed. Switch it on in this yard?",
+               "asker": "yardmaster", "since": days_ago(8), "run": decide_run()}),
+        json!({"bead": "yardr-55a8", "bead_title": "Use a provider", "topic": "", "ask": 31600,
+               "question": "When you press \"Use\" on a provider's row, should the yard also send work to its new group?",
+               "asker": "yardmaster", "since": days_ago(2)}),
+    ]
+}
+
+/// yardr-qbhp's run: its real one-line command.
+fn decide_run() -> serde_json::Value {
+    json!({"command": "yardr pack apply contributors --depot signalbox --group security-reviewers=yardr-security",
+           "argv": ["pack", "apply", "contributors", "--depot", "signalbox", "--group", "security-reviewers=yardr-security"],
+           "does": ["Import a pack into depot signalbox: set the yard to what the pack says"],
+           "back": "no one command takes it back: read the standing state with yardr pack check contributors --depot signalbox in a terminal"})
+}
+
+/// footplate-s5b9, the oldest issue in triage, with its body's first words.
+fn decide_issue_bead() -> String {
+    json!({"result": {"id": "footplate-s5b9", "title": "Add a voice provider choice with isolated keys",
+        "body": "Add OpenAI GPT-Live and ElevenLabs Agent to Settings → Voice. Preserve OpenAI for existing settings and keep voice off by default.\n\nReuse the existing voice request/answer/stop seam.",
+        "stage": "triage", "labels": [], "notes": [], "asks": []}})
+    .to_string()
+}
+
+/// yd-p1js with its ask whole, its context told four times over where
+/// `long`.
+fn decide_core_bead(long: bool) -> String {
+    let told = [
+        "By the design's rule, 98,000 of 264,000 lines of Go are core. It falls between 33% and 41% depending on how the 32 mixed files are read, so it sits on the \"under a third\" guess and the share alone does not decide.",
+        "What does decide, in my reading: the packages that hold the core are already about three quarters core. About 35,000 lines must leave them (store 27,700, of which 18,900 are run-card rows in files of their own; dispatch 4,000; server 3,600). A new core would write 98,000 lines again, 11,000 of peering among them, to be rid of those 35,000.",
+        "The cost of cutting in place: the core gets no smaller than about 98,000 lines. It stops growing (a line ceiling per package) and loses its knowledge of harnesses, herdr and Google, but it does not become slim. A new core would be a chance to write it leaner, with no measure yet of how much.",
+        "The count is not hard yet. 28 files are marked unsure, and 8,200 lines of record kinds the rule does not name (timers, subscriptions, previews, delegations, devices) were counted as core on my reading, not yours. The brakeman read the count and agrees with cutting in place, on the condition that a second reader checks those rows before the first ceilings are fixed.",
+    ];
+    let context: Vec<&str> = told
+        .iter()
+        .cycle()
+        .take(if long { 16 } else { 4 })
+        .copied()
+        .collect();
+    json!({"result": {"id": "yd-p1js", "title": "The core's share", "body": "", "stage": "decide",
+        "labels": [], "notes": [],
+        "asks": [{"ask": 31590, "to": "jo", "asker": "yardmaster", "since": days_ago(14),
+            "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
+            "context": context,
+            "options": [
+                {"label": "Cut in place", "consequence": "I file the norm pages first, then a second reading of the unsure rows, then the ceilings and the may-not-name check, then one bead per contract that moves its part out. The run-card rows move last."},
+                {"label": "New core beside the old", "consequence": "I shape a design bead for the new core first (what it holds, how the old yard's data moves into it, when the old one stops). No code moves until you have read that design."},
+                {"label": "Second reading first", "consequence": "one bead reads the 28 unsure files and the unnamed record kinds again, about an hour, and this question comes back with a harder number. Nothing else starts meanwhile."},
+                {"label": "You decide", "consequence": "leave it to yardmaster"}],
+            "recommend": 1,
+            "why": "The foreign code is a small and separate part of the core's packages, so moving it out is cheaper and safer than writing the core again; the second reading can run beside the norm pages and need not hold them up.",
+            "state": "open"}]}})
+    .to_string()
+}
+
+/// yardr-qbhp with its run ask and the yardmaster's context.
+fn decide_run_bead() -> String {
+    json!({"result": {"id": "yardr-qbhp", "title": "Security review for outside issues", "body": "",
+        "stage": "decide", "labels": [], "notes": [],
+        "asks": [{"ask": 31081, "to": "jo", "asker": "yardmaster", "since": days_ago(8),
+            "question": "The security review for outside issues has landed. Switch it on in this yard?",
+            "context": [
+                "It is in the installed yardr but not live: issue beads here still go from one review straight to landing until the pack is applied again.",
+                "This applies the contributors pack to signalbox as before. The issue flow is shared, so yardr and footplate issues get the second review too.",
+                "The security review goes to the Claude security group (Sonnet), as your other security reviews do. Without that mapping the pack would make a new group on Codex, which is used up until Wed 08:47.",
+                "No issue bead is being built or reviewed right now. Pull requests are untouched: their flow still has no second review."],
+            "options": [], "recommend": 0, "why": "", "state": "open", "run": decide_run()}]}})
+    .to_string()
+}
+
+/// yardr-55a8, the newest ask.
+fn decide_use_bead() -> String {
+    json!({"result": {"id": "yardr-55a8", "title": "Use a provider", "body": "", "stage": "decide",
+        "labels": [], "notes": [],
+        "asks": [{"ask": 31600, "to": "jo", "asker": "yardmaster", "since": days_ago(2),
+            "question": "When you press \"Use\" on a provider's row, should the yard also send work to its new group?",
+            "context": ["Use makes the group; it sends no work to it until a route names it."],
+            "options": [
+                {"label": "Yes, add a route", "consequence": "the group takes plain tasks after the first link"},
+                {"label": "No, the group only", "consequence": "you add the route yourself"}],
+            "recommend": 1, "why": "Use is pressed to put the provider to work.", "state": "open"}]}})
+    .to_string()
 }
 
 /// The frame shot's open asks as the queue lists them, the open card's
@@ -5984,7 +6289,7 @@ mod tests {
                 "decisions" | "decisions-filtered" | "decisions-more" => {
                     assert_eq!(history(&loaded).len(), 156, "{state}")
                 }
-                "waiting" | "waiting-folded" | "waiting-end" | "old-waiting" | "lines-waiting"
+                "waiting" | "waiting-end" | "old-waiting" | "lines-waiting"
                 | "lines-waiting-end" | "lines-help" | "lines-panel" | "lines-departures"
                 | "lines-siding" | "frame" | "decide" => {
                     assert_eq!(history(&loaded).len(), 12, "{state}")
@@ -6730,6 +7035,23 @@ mod tests {
                     assert_eq!(bead.asks.len(), 1, "{state}");
                     assert_eq!(bead.asks[0].run.as_ref(), Some(run), "{state}");
                 }
+                "decide-triage" | "decide-menu" | "decide-ask" | "decide-run" | "decide-many"
+                | "decide-ask-long" => {
+                    // The yard's 36 cards of 3 Dec 2026: the issues in triage
+                    // alone, 19, 12 and 5 by depot, or 33 of them with the
+                    // three asks, the run's command one line.
+                    let asks = !matches!(*state, "decide-triage" | "decide-menu");
+                    assert_eq!(loaded.parked.len(), if asks { 33 } else { 36 }, "{state}");
+                    assert_eq!(loaded.asks.open.len(), if asks { 3 } else { 0 }, "{state}");
+                    if asks {
+                        let run = loaded.asks.open[1].run.as_ref().unwrap();
+                        assert!(!run.command.contains('\n'), "{state}");
+                        let core = yard.client().bead("yd-p1js").unwrap();
+                        assert_eq!(core.asks[0].options.len(), 4, "{state}");
+                        let told = if *state == "decide-ask-long" { 16 } else { 4 };
+                        assert_eq!(core.asks[0].context.len(), told, "{state}");
+                    }
+                }
                 "frame" | "decide" => {
                     assert_eq!(loaded.asks.open.len(), 5, "{state}");
                     let run = loaded.asks.open[0].run.as_ref().unwrap();
@@ -7184,8 +7506,8 @@ mod tests {
                     assert_eq!(telling.number("limit"), 30, "{state}");
                     assert!(!telling.text("until").is_empty(), "{state}");
                 }
-                "waiting" | "waiting-folded" | "waiting-end" | "lines-waiting"
-                | "lines-waiting-end" | "lines-panel" | "lines-departures" | "lines-siding" => {
+                "waiting" | "waiting-end" | "lines-waiting" | "lines-waiting-end"
+                | "lines-panel" | "lines-departures" | "lines-siding" => {
                     // One open ask, and three beads parked for jo's move,
                     // the longest waiting first, with the moves the yard
                     // offers each: the first open on its card, where the
