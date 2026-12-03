@@ -2477,6 +2477,10 @@ impl Footplate {
             self.switching = Some(at.saturating_add_signed(by).min(last));
             return cx.notify();
         }
+        // In an open Select's list the arrows walk its rows.
+        if let Some(which) = self.open_select() {
+            return self.walk_select(which, by, cx);
+        }
         // On the Agents view's Routing the arrows walk the stage's routes.
         if self.routes_walked() {
             return self.step_routes(by, cx);

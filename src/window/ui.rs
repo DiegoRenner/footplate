@@ -2,9 +2,14 @@
 //! top, its buttons, its field, its segments, its checkboxes and its
 //! selects.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, MouseButton, Pixels, Rgba,
-    SharedString, Stateful, Window, div, prelude::*, px, relative, rems,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FontWeight, MouseButton,
+    MouseDownEvent, Pixels, Rgba, ScrollHandle, SharedString, Stateful, Window, anchored, deferred,
+    div, point, prelude::*, px, relative, rems,
 };
 
 use super::Footplate;
@@ -675,20 +680,53 @@ pub(crate) fn field(focus: gpui::FocusHandle, input: Entity<Line>, palette: Pale
         .child(input)
 }
 
+/// Where each Select's field stood when the window last drew it, by its
+/// id, in the window's pixels: the list a Select opens floats over the page
+/// ([`select_over`]) and is placed from these, one frame late, as the Decide
+/// pane's pinned foot is. A list that opens over a field not yet drawn waits
+/// that one frame. Cloned, it is the same record.
+#[derive(Clone, Copy, PartialEq)]
+struct SelectSpot {
+    bounds: Bounds<Pixels>,
+    window_width: Pixels,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct SelectSpots(Rc<RefCell<HashMap<SharedString, SelectSpot>>>);
+
+impl SelectSpots {
+    /// Where the field `id` stood when last drawn.
+    fn at(&self, id: &str) -> Option<SelectSpot> {
+        self.0.borrow().get(id).copied()
+    }
+
+    /// Keeps where the field `id` stands now, and says whether that moved.
+    fn keep(&self, id: SharedString, spot: SelectSpot) -> bool {
+        self.0.borrow_mut().insert(id, spot) != Some(spot)
+    }
+}
+
 /// A Select's field, as the design system has it: 32 px high, the choice and
 /// a chevron that says it opens a list, brighter under the pointer. The
-/// caller adds the click that opens the list. A choice longer than
-/// [`SELECT_CHOICE`] chars ends in an ellipsis. `id` is its element id and,
-/// in a test, how it is found.
+/// caller adds the press that opens the list, and says whether it stands
+/// `open`. A choice longer than [`SELECT_CHOICE`] chars ends in an ellipsis.
+/// `id` is its element id and, in a test, how it is found. Where it stands
+/// is kept in `spots` at each frame, for its list to float from; a field
+/// that moves while its list is open draws once more, so that the list
+/// follows it.
 pub(crate) fn select_field(
     id: impl Into<SharedString>,
     choice: String,
+    open: bool,
+    spots: &SelectSpots,
     palette: Palette,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
+    let (spots, kept) = (spots.clone(), id.clone());
     div()
         .id(id.clone())
         .debug_selector(move || id.to_string())
+        .relative()
         .flex()
         .items_center()
         .justify_between()
@@ -702,6 +740,27 @@ pub(crate) fn select_field(
         .cursor_pointer()
         .hover(|style| style.bg(palette.hover))
         .child(
+            gpui::canvas(
+                move |bounds, window, _| {
+                    let spot = SelectSpot {
+                        bounds,
+                        window_width: window.viewport_size().width,
+                    };
+                    if spots.keep(kept.clone(), spot) && open {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            // Over the field's edge too, which an absolute child stands
+            // inside of: the list takes the field's outer width.
+            .absolute()
+            .top(px(-1.))
+            .right(px(-1.))
+            .bottom(px(-1.))
+            .left(px(-1.)),
+        )
+        .child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -711,10 +770,15 @@ pub(crate) fn select_field(
         .child(chevron(palette.faint))
 }
 
-/// The list a Select opens under its field: it stands inline, as the yard
-/// card's menu does, and scrolls past its height. The caller adds its rows
-/// ([`select_option`]).
-pub(crate) fn select_list(id: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
+/// The list a Select opens: its rows ([`select_option`]), which the caller
+/// adds, scrolling past its height. It floats under its field, over the
+/// page, by [`select_float`] or [`select_over`], so that opening it moves
+/// nothing.
+pub(crate) fn select_list(
+    id: impl Into<SharedString>,
+    palette: Palette,
+    scroll: &ScrollHandle,
+) -> Stateful<Div> {
     let id: SharedString = id.into();
     div()
         .id(id.clone())
@@ -723,6 +787,7 @@ pub(crate) fn select_list(id: impl Into<SharedString>, palette: Palette) -> Stat
         .flex_col()
         .max_h(rems(14.))
         .overflow_y_scroll()
+        .track_scroll(scroll)
         .rounded_md()
         .border_1()
         .border_color(palette.line)
@@ -730,10 +795,73 @@ pub(crate) fn select_list(id: impl Into<SharedString>, palette: Palette) -> Stat
         .p_1()
 }
 
-/// One row of a Select's list, `here` where it is the choice. `at` is its
-/// element id and, in a test, how it is found; the caller adds what it says
-/// and the click that picks it.
-pub(crate) fn select_option(at: String, here: bool, palette: Palette) -> Stateful<Div> {
+/// A Select's `list` floating under its field `field` (as `spots` last saw
+/// it), over everything drawn before it, at least the field's width and held
+/// inside the window: a list near the window's foot is lifted over its
+/// field until it is whole. A press outside it calls `shut`, but for a press
+/// on its field, whose own press shuts it. None until the field has been
+/// drawn once. This is for a list inside a panel that floats already
+/// (deferred, as `agents.rs`'s `hang` is), which gpui cannot defer once
+/// more: the caller makes it the panel's last child, so that it stands
+/// over the rest. Anywhere else it is [`select_float`].
+pub(crate) fn select_over(
+    field: &str,
+    list: Stateful<Div>,
+    spots: &SelectSpots,
+    palette: Palette,
+    shut: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
+    let spot = spots.at(field)?;
+    let under = spot.bounds;
+    let max_width = (spot.window_width - px(16.)).max(under.size.width);
+    Some(
+        anchored()
+            .position(point(under.left(), under.bottom() + px(4.)))
+            .snap_to_window_with_margin(px(8.))
+            .child(
+                list.occlude()
+                    .min_w(under.size.width)
+                    .max_w(max_width)
+                    .shadow(vec![gpui::BoxShadow {
+                        color: palette.shadow.into(),
+                        offset: point(px(0.), px(10.)),
+                        blur_radius: px(30.),
+                        spread_radius: px(0.),
+                    }])
+                    .on_mouse_down_out(move |event, window, cx| {
+                        if !under.contains(&window.mouse_position()) {
+                            shut(event, window, cx);
+                        }
+                    }),
+            )
+            .into_any_element(),
+    )
+}
+
+/// A Select's `list` floating under its field over the page, as
+/// [`select_over`] has it, drawn after the page, so that nothing on it
+/// moves for the list and nothing stands over it.
+pub(crate) fn select_float(
+    field: &str,
+    list: Stateful<Div>,
+    spots: &SelectSpots,
+    palette: Palette,
+    shut: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
+    select_over(field, list, spots, palette, shut)
+        .map(|list| deferred(list).with_priority(1).into_any_element())
+}
+
+/// One row of a Select's list, `here` where it is the choice, and on the
+/// hover ground where the keys have `walked` to it. `at` is its element id
+/// and, in a test, how it is found; the caller adds what it says and the
+/// click that picks it.
+pub(crate) fn select_option(
+    at: String,
+    here: bool,
+    walked: bool,
+    palette: Palette,
+) -> Stateful<Div> {
     div()
         .id(SharedString::from(at.clone()))
         .debug_selector(move || at.clone())
@@ -748,6 +876,7 @@ pub(crate) fn select_option(at: String, here: bool, palette: Palette) -> Statefu
         .when(here, |el| {
             el.bg(palette.open).font_weight(FontWeight::SEMIBOLD)
         })
+        .when(walked, |el| el.bg(palette.hover))
         .when(!here, |el| el.hover(|style| style.bg(palette.hover)))
 }
 

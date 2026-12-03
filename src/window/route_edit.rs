@@ -10,8 +10,8 @@
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
-    rems,
+    MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::*, px, rems,
 };
 
 use super::Footplate;
@@ -19,8 +19,9 @@ use super::agents::{
     AgentsEntry, DOTS, EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed,
     shown_stage, undo_key,
 };
+use super::chrome::OpenSelect;
 use super::ui::{
-    field, segment, segmented, select_field, select_list, select_option, small_button,
+    field, segment, segmented, select_field, select_list, select_option, select_over, small_button,
 };
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
 use crate::input::{Line, Submitted};
@@ -520,17 +521,35 @@ impl Footplate {
 
     /// A link's group picker opens, or shuts again; one at a time.
     fn toggle_link_pick(&mut self, at: usize, cx: &mut Context<Self>) {
-        if let Some(draft) = self.agents_route_editing.as_mut() {
-            draft.picking = match draft.picking == Some(at) {
-                true => None,
-                false => Some(at),
-            };
-            cx.notify();
+        let Some(draft) = self.agents_route_editing.as_mut() else {
+            return;
+        };
+        draft.picking = match draft.picking == Some(at) {
+            true => None,
+            false => Some(at),
+        };
+        match draft.picking {
+            Some(at) => self.start_select(OpenSelect::Link(at), cx),
+            None => self.select_at = None,
         }
+        cx.notify();
+    }
+
+    /// What the open route panel's link `at` offers in its list, in the
+    /// list's order, and the group it names now. The panel draws these and
+    /// the keys walk them.
+    pub(crate) fn link_pick_choices(&self, at: usize) -> Option<(Vec<String>, String)> {
+        let link = self.agents_route_editing.as_ref()?.links.get(at)?;
+        let groups: Vec<String> = (self.model.as_ref())
+            .and_then(Model::groups)
+            .map(|groups| groups.iter().map(|group| group.name.clone()).collect())
+            .unwrap_or_default();
+        Some((group_choices(&link.group, &groups), link.group.clone()))
     }
 
     /// A group picked for a link; its picker shuts.
-    fn pick_link_group(&mut self, at: usize, group: String, cx: &mut Context<Self>) {
+    pub(crate) fn pick_link_group(&mut self, at: usize, group: String, cx: &mut Context<Self>) {
+        self.select_at = None;
         if let Some(link) =
             (self.agents_route_editing.as_mut()).and_then(|draft| draft.links.get_mut(at))
         {
@@ -549,13 +568,19 @@ impl Footplate {
             return;
         }
         let when = self.condition_field("", cx);
-        if let Some(draft) = self.agents_route_editing.as_mut() {
+        let Some(draft) = self.agents_route_editing.as_mut() else {
+            return;
+        };
+        let at = {
             draft.links.push(LinkDraft {
                 group: String::new(),
                 when,
             });
-            draft.picking = Some(draft.links.len() - 1);
-        }
+            let at = draft.links.len() - 1;
+            draft.picking = Some(at);
+            at
+        };
+        self.start_select(OpenSelect::Link(at), cx);
         cx.notify();
     }
 
@@ -944,6 +969,9 @@ impl Footplate {
             }
         }
         let only = draft.links.len() == 1;
+        // The open link's list floats over the panel, drawn last so that it
+        // stands over the rest.
+        let mut float = None;
         for (at, link) in draft.links.iter().enumerate() {
             let picker = format!("agents edit link {at}");
             let list = format!("agents edit link {at} list");
@@ -951,30 +979,37 @@ impl Footplate {
                 true => NO_GROUP.to_string(),
                 false => link.group.clone(),
             };
-            let mut column = div()
-                .flex_none()
-                .w(px(PICKER_WIDE))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    select_field(picker.clone(), shown, palette)
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_link_pick(at, cx))),
-                );
-            if draft.picking == Some(at) {
-                let mut rows = select_list(list, palette);
-                for choice in group_choices(&link.group, &groups) {
+            let open = draft.picking == Some(at);
+            let column = div().flex_none().w(px(PICKER_WIDE)).child(
+                select_field(picker.clone(), shown, open, &self.select_spots, palette)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_link_pick(at, cx))),
+            );
+            if open {
+                let walked = self.select_walked(OpenSelect::Link(at));
+                let mut rows = select_list(list, palette, &self.select_scroll);
+                for (row, choice) in group_choices(&link.group, &groups).into_iter().enumerate() {
                     let here = choice == link.group;
                     rows = rows.child(
-                        select_option(format!("{picker} pick {choice}"), here, palette)
-                            .text_size(rems(TYPE_LABEL))
-                            .child(div().min_w_0().truncate().child(choice.clone()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.pick_link_group(at, choice.clone(), cx)
-                            })),
+                        select_option(
+                            format!("{picker} pick {choice}"),
+                            here,
+                            walked == Some(row),
+                            palette,
+                        )
+                        .text_size(rems(TYPE_LABEL))
+                        .child(div().min_w_0().truncate().child(choice.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pick_link_group(at, choice.clone(), cx)
+                        })),
                     );
                 }
-                column = column.child(rows);
+                float = select_over(
+                    &picker,
+                    rows,
+                    &self.select_spots,
+                    palette,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_select(cx)),
+                );
             }
             let condition_selector = format!("agents edit link {at} when");
             let condition = div()
@@ -1085,6 +1120,7 @@ impl Footplate {
         )
         .text_size(rems(TYPE_CODE))
         .font_weight(FontWeight::NORMAL)
+        .children(float)
     }
 }
 

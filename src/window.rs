@@ -59,7 +59,8 @@ use context::ContextOpen;
 use feedback::Feedback;
 use firstrun::{FirstRun, Means};
 use keys::{
-    AGENTS_CONTEXT, APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT,
+    AGENTS_CONTEXT, APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SELECT_CONTEXT, SETUP_SECRET_CONTEXT,
+    SWITCH_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 // The window's floor, which main.rs sets as the window's minimum.
@@ -248,6 +249,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("+", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("=", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(SWITCH_CONTEXT)),
+    ]);
+    cx.bind_keys([
+        KeyBinding::new("up", ChoiceUp, Some(SELECT_CONTEXT)),
+        KeyBinding::new("down", ChoiceDown, Some(SELECT_CONTEXT)),
+        KeyBinding::new("enter", Decide, Some(SELECT_CONTEXT)),
+        KeyBinding::new("escape", Leave, Some(SELECT_CONTEXT)),
     ]);
     // The away screen's details open on Enter from anywhere, as on a
     // click. The binding has no context, as the switcher's keys do, so it
@@ -445,6 +452,14 @@ pub struct Footplate {
     build_scroll: ScrollHandle,
     /// Whether the depot picker in Build's head stands open.
     build_depots: bool,
+    /// Where each Select's field was last drawn, for its list to float
+    /// from.
+    select_spots: ui::SelectSpots,
+    /// Scrolls a Select's open list to the row the keys walk to.
+    select_scroll: ScrollHandle,
+    /// The row of the open Select's list the arrows have walked to, with
+    /// the Select it is of; none until they walk, and again once it shuts.
+    select_at: Option<(chrome::OpenSelect, usize)>,
     /// Build's command editor, while one is open: the group whose `cmd` it
     /// proposes a change to, in its depot, and the field the command is
     /// typed in. One stands at a time, and the pick of another stage drops
@@ -1226,6 +1241,9 @@ impl Footplate {
             build_whole: HashSet::new(),
             build_scroll: ScrollHandle::new(),
             build_depots: false,
+            select_spots: ui::SelectSpots::default(),
+            select_scroll: ScrollHandle::new(),
+            select_at: None,
             build_cmd: None,
             build_plus: None,
             build_cards: None,
@@ -1468,6 +1486,9 @@ impl Render for Footplate {
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
+            // So has an open Select's list, over the panel or page it opens
+            // on.
+            _ if self.open_select().is_some() => SELECT_CONTEXT,
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
@@ -1592,6 +1613,12 @@ impl Render for Footplate {
             .on_action(
                 cx.listener(|this, _: &Decide, window, cx| match this.switching {
                     Some(at) => this.switch_nth(at, window, cx),
+                    // In an open Select's list Enter picks the row walked to.
+                    None if this.open_select().is_some() => {
+                        if let Some(which) = this.open_select() {
+                            this.pick_select(which, window, cx);
+                        }
+                    }
                     // The board's waits banner owns Enter with the focus
                     // on it: no card is open there, and the link opens
                     // the decisions mode, as a click does.
@@ -13595,6 +13622,22 @@ yardr.dev
                 .iter()
                 .all(|(_, note)| shorten(note, VOICE_NOTE) == *note)
         );
+        // The keys walk beyond the first rows by scrolling the walked row
+        // into view; Enter can then pick a voice the list had hidden.
+        for _ in 0..10 {
+            cx.simulate_keystrokes("down");
+        }
+        let (walked, row) = view.read_with(cx, |v, _| {
+            let at = v.select_at.unwrap().1;
+            (at, format!("voice pick {}", crate::voice::VOICES[at - 1].0))
+        });
+        assert_eq!(walked, 10);
+        let list = bounds_of(cx, "voice list");
+        let row = bounds_of(cx, &row);
+        assert!(
+            list.contains(&row.center()),
+            "the walked row {row:?} is outside the list {list:?}"
+        );
         cx.simulate_keystrokes("escape");
         assert!(!voice_menu(cx) && settings_open(&view, cx));
         // A click on the field again shuts it too, with nothing picked.
@@ -13627,9 +13670,15 @@ yardr.dev
         assert_eq!(settings_of(&view, cx).voice_name, "willow");
         assert!(kept().contains("\"voice_name\": \"willow\""));
         // `default` is the way back: the choice is left out of the file as
-        // it was before one was made.
+        // it was before one was made. The current voice is still willow, so
+        // opening starts at that row; ↑ walks it back to default.
         click_on(cx, "voice pick");
-        click_on(cx, "voice pick default");
+        let list = bounds_of(cx, "voice list");
+        assert!(list.contains(&bounds_of(cx, "voice pick willow").center()));
+        for _ in 0..31 {
+            cx.simulate_keystrokes("up");
+        }
+        cx.simulate_keystrokes("enter");
         assert_eq!(settings_of(&view, cx).voice_name, "");
         assert!(!voice_menu(cx));
         assert!(!kept().contains("voice_name"));
@@ -13706,6 +13755,17 @@ yardr.dev
         }
         cx.simulate_keystrokes("escape");
         assert!(!input_menu(cx) && settings_open(&view, cx));
+        // The list floats over the section, and a press outside it shuts
+        // it too, with nothing picked and the settings open.
+        click_on(cx, "voice microphone");
+        assert!(input_menu(cx));
+        assert!(
+            bounds_of(cx, "voice microphone list").top()
+                >= bounds_of(cx, "voice microphone").bottom()
+        );
+        click_on(cx, "voice state");
+        assert!(!input_menu(cx) && settings_open(&view, cx));
+        assert_eq!(settings_of(&view, cx).voice_microphone, "");
         // A click on the field again shuts it too, with nothing picked.
         click_on(cx, "voice microphone");
         assert!(input_menu(cx));
@@ -13716,6 +13776,10 @@ yardr.dev
         click_on(cx, "voice microphone");
         click_on(cx, "voice pick");
         assert!(voice_menu(cx) && !input_menu(cx));
+        // The list of voices floats over the microphone's field under it,
+        // so a press there is on the list: esc shuts it first.
+        cx.simulate_keystrokes("escape");
+        assert!(!voice_menu(cx) && settings_open(&view, cx));
         click_on(cx, "voice microphone");
         assert!(input_menu(cx) && !voice_menu(cx));
         // A pick keeps the microphone in the file by its host id, shuts the
@@ -25642,6 +25706,15 @@ yardr.dev
     fn an_agent_groups_edit_saves_at_once_and_its_undo_puts_it_back_once(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        let long_user = "yard-user-".repeat(30);
+        yard.answer(
+            "Users",
+            &json!({"result": [
+                {"name": "jo", "cursor": 5, "notification_cursor": 0},
+                {"name": long_user, "cursor": 0, "notification_cursor": 0}
+            ]})
+            .to_string(),
+        );
         yard.answer("Providers", &providers_answer(""));
         yard.answer(
             "ProviderStatus",
@@ -25651,7 +25724,13 @@ yardr.dev
         yard.answer("Routes", &routes_answer());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the reads", |cx| {
-            providers_of(&view, cx).is_some() && groups_of(&view, cx).is_some()
+            providers_of(&view, cx).is_some()
+                && groups_of(&view, cx).is_some()
+                && view.read_with(cx, |v, _| {
+                    v.model
+                        .as_ref()
+                        .is_some_and(|model| model.user_names().contains(&long_user))
+                })
         });
         click_on(cx, "agents tile");
         click_on(cx, "agents entry groups");
@@ -25711,6 +25790,115 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         assert_eq!(editing(cx).as_deref(), Some("builders"));
         assert_eq!(bounds_of(cx, "agents group gpt-reviewers"), under);
+
+        // A picker's list floats over the panel (look.md: a Select opens a
+        // floating list): opening it moves nothing, and the foot's Cancel
+        // and Save stand where they stood, for Model and for Login.
+        let picking = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.agents_editing.as_ref().and_then(|d| d.picking))
+        };
+        let foot = |cx: &mut VisualTestContext| {
+            (
+                bounds_of(cx, "agents edit cancel"),
+                bounds_of(cx, "agents edit save"),
+                bounds_of(cx, "agents edit login"),
+            )
+        };
+        let shut = foot(cx);
+        click_on(cx, "agents edit model");
+        assert_eq!(picking(cx), Some(agents::Pick::Model));
+        assert!(drawn(cx, "agents edit model list"));
+        assert_eq!(foot(cx), shut);
+        // It stands under its field, at least as wide, and whole in the
+        // window.
+        let (field, list) = (
+            bounds_of(cx, "agents edit model"),
+            bounds_of(cx, "agents edit model list"),
+        );
+        assert!(
+            list.top() >= field.bottom() && list.left() == field.left(),
+            "{list:?} under {field:?}"
+        );
+        assert!(list.size.width >= field.size.width);
+        let room = cx.update(|window, _| window.viewport_size());
+        assert!(list.bottom() <= room.height && list.right() <= room.width);
+        // Near the window's foot it is lifted until it is whole, with the
+        // window's margin under it.
+        let short = field.bottom() + list.size.height / 2.;
+        cx.simulate_resize(gpui::size(room.width, short));
+        let lifted = bounds_of(cx, "agents edit model list");
+        assert_eq!(lifted.size, list.size);
+        assert!(lifted.bottom() <= short - px(8.), "{lifted:?} in {short:?}");
+        cx.simulate_resize(room);
+        assert_eq!(bounds_of(cx, "agents edit model list"), list);
+        // A press on its field shuts it, with nothing picked.
+        click_on(cx, "agents edit model");
+        assert_eq!(picking(cx), None);
+        assert_eq!(foot(cx), shut);
+
+        // ↓ walks the list from the chosen model to the next, and ⏎ picks
+        // it: the list shuts and the panel stays.
+        click_on(cx, "agents edit model");
+        let (choices, chosen) = view
+            .read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx))
+            .unwrap();
+        let at = choices.iter().position(|choice| *choice == chosen).unwrap();
+        let next = choices[at + 1].clone();
+        cx.simulate_keystrokes("down");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.select_at),
+            Some((chrome::OpenSelect::Group(agents::Pick::Model), at + 1))
+        );
+        cx.simulate_keystrokes("enter");
+        assert_eq!(picking(cx), None);
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .agents_editing
+                .as_ref()
+                .unwrap()
+                .now
+                .model
+                .clone()),
+            next
+        );
+        // esc shuts an open list and leaves the panel; a second esc shuts
+        // the panel.
+        // The pick's change stands in the foot now, which Login's list
+        // moves no more than Model's did.
+        let picked = foot(cx);
+        click_on(cx, "agents edit login");
+        assert_eq!(picking(cx), Some(agents::Pick::Login));
+        assert_eq!(foot(cx), picked);
+        let login_list = bounds_of(cx, "agents edit login list");
+        let room = cx.update(|window, _| window.viewport_size());
+        assert!(login_list.left() >= px(8.) && login_list.right() <= room.width - px(8.));
+        assert!(login_list.size.width <= room.width - px(16.));
+        let long_row = bounds_of(cx, &format!("agents edit login pick {long_user}"));
+        assert!(
+            login_list.contains(&long_row.center()),
+            "the long login row {long_row:?} is outside {login_list:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(picking(cx), None);
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(editing(cx), None);
+        assert!(yard.asked("PutGroupSettings").is_empty());
+        // A press outside the open list shuts it, and the panel stays: a
+        // press outside the panel shuts what stands innermost first.
+        cx.simulate_keystrokes("enter");
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        click_on(cx, "agents edit model");
+        assert_eq!(picking(cx), Some(agents::Pick::Model));
+        click_on(cx, "agents content");
+        assert_eq!(picking(cx), None);
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        click_on(cx, "agents content");
+        assert_eq!(editing(cx), None);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+
         click_on(cx, "agents edit model");
         click_on(cx, "agents edit model pick sonnet");
         assert!(drawn_untick(cx, "agents edit change Model"));
@@ -26741,7 +26929,21 @@ yardr.dev
         cx.simulate_input("eyes");
         click_on(cx, "agents edit priority");
         cx.simulate_input("1");
+        // The link's list floats over the panel: its end and foot stand
+        // where they stood while it is open.
+        let shut = (
+            bounds_of(cx, "agents edit end wait"),
+            bounds_of(cx, "agents edit cancel"),
+        );
         click_on(cx, "agents edit link 0");
+        assert!(drawn(cx, "agents edit link 0 list"));
+        assert_eq!(
+            (
+                bounds_of(cx, "agents edit end wait"),
+                bounds_of(cx, "agents edit cancel"),
+            ),
+            shut
+        );
         click_on(cx, "agents edit link 0 pick builders");
         click_on(cx, "agents edit save");
         wait(cx, "the add", |cx| editing(cx).is_none());
@@ -28156,6 +28358,21 @@ yardr.dev
         click_on(cx, "build depot");
         wait(cx, "the depots", |cx| drawn(cx, "build depot notes"));
         assert!(drawn(cx, "build depot yardr"));
+        // The list floats over the pane: the track under it stands where it
+        // stood, a press outside it shuts it with nothing picked, and so
+        // does a second press on its field.
+        let depots = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.build_depots);
+        assert!(depots(cx));
+        click_on(cx, "build others head");
+        assert!(!depots(cx));
+        let track = bounds_of(cx, "build stage d");
+        click_on(cx, "build depot");
+        assert!(depots(cx));
+        assert_eq!(bounds_of(cx, "build stage d"), track);
+        click_on(cx, "build depot");
+        assert!(!depots(cx));
+        click_on(cx, "build depot");
+        assert!(depots(cx));
         click_on(cx, "build depot notes");
         wait(cx, "the refusal", |cx| drawn(cx, "build reading"));
         view.read_with(cx, |v, _| {

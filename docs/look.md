@@ -179,6 +179,16 @@ scale above.
   title, labels, lamps and states. A sentence of help goes in a tooltip
   or in docs/window.md.
 
+## How controls behave
+
+- **A Select opens a floating list.** The list stands under its field,
+  over the page and inside the window; opening it moves nothing.
+- **A control acts on the thing it sits on, or shows that thing.** None
+  only jumps to another view.
+- **What opens shuts innermost first.** A menu, a list and a popover each
+  shut on Esc and on a press outside; where one stands in another, the
+  inner one shuts first.
+
 ## Rows
 
 One shape for every list's row: a lamp dot of 8px where the row carries

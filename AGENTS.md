@@ -642,7 +642,11 @@ The window, its state and the yard:
     what the switch and the settings are asking or doing.
   - `src/window/ui.rs`: the small pieces the window draws with: glyphs, the
     band of its top (`ui::band`), buttons, segments, checkboxes and selects
-    (the field, list and option the Voice settings' two pickers are made of),
+    (the field, list and option every Select is made of; its list floats
+    under the field by `select_float`, or `select_over` inside a panel that
+    floats already, from where `SelectSpots` saw the field last frame, and
+    `chrome.rs`'s `OpenSelect` is the one open, which `SELECT_CONTEXT`'s keys
+    walk),
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.
@@ -1165,3 +1169,4 @@ Setup, release and tests:
   marks come from yardr's style guide, yardr-design.
 - The `eyes` rule in `.yardr/depot.md` still applies: a change that
   shows reads the yardr design system first.
+- A change that shows is read against docs/look.md's "How controls behave".

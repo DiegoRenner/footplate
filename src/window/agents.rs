@@ -32,6 +32,7 @@ use gpui::{
 use super::Footplate;
 use super::ask::card_button;
 use super::build::paint_notch;
+use super::chrome::OpenSelect;
 use super::chrome::row_shell;
 use super::metrics::{
     BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, RADIUS_CARD, RADIUS_CONTROL, RAIL_DOT, RAIL_LABEL,
@@ -42,7 +43,9 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, providers_available, quiet, when,
 };
 use super::rail::RailTip;
-use super::ui::{field, select_field, select_list, select_option, shorten, small_button};
+use super::ui::{
+    field, select_field, select_list, select_option, select_over, shorten, small_button,
+};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
@@ -2027,24 +2030,55 @@ impl Footplate {
 
     /// A picker of the Edit panel opens, or shuts again; one at a time.
     fn toggle_pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        if let Some(draft) = self.agents_editing.as_mut() {
-            draft.picking = match draft.picking == Some(pick) {
-                true => None,
-                false => Some(pick),
-            };
-            cx.notify();
+        let Some(draft) = self.agents_editing.as_mut() else {
+            return;
+        };
+        draft.picking = match draft.picking == Some(pick) {
+            true => None,
+            false => Some(pick),
+        };
+        match draft.picking {
+            Some(pick) => self.start_select(OpenSelect::Group(pick), cx),
+            None => self.select_at = None,
         }
+        cx.notify();
+    }
+
+    /// What a picker of the open Edit panel offers, in its list's order,
+    /// and what stands chosen: the models the group's harness lists, or the
+    /// yard's users, each with the group's own first where it is not
+    /// among them. The panel draws these and the keys walk them.
+    pub(crate) fn group_pick_choices(&self, pick: Pick, cx: &App) -> Option<(Vec<String>, String)> {
+        let draft = self.agents_editing.as_ref()?;
+        let now = self.draft_now(cx)?;
+        let model = self.model.as_ref()?;
+        Some(match pick {
+            Pick::Model => {
+                let listed = (model.groups())
+                    .and_then(|groups| groups.iter().find(|group| group.name == draft.group))
+                    .zip(model.providers())
+                    .and_then(|(group, providers)| group_kind(group, providers))
+                    .map(|kind| kind.models.clone())
+                    .unwrap_or_default();
+                (model_choices(&draft.read.model, &listed), now.model)
+            }
+            Pick::Login => (
+                login_choices(&draft.read.login_for, model.user_names()),
+                now.login_for,
+            ),
+        })
     }
 
     /// A choice of a picker of the Edit panel: the model or the login, empty
     /// for the harness's own or the yard's. The picker shuts.
-    fn pick_setting(&mut self, pick: Pick, value: String, cx: &mut Context<Self>) {
+    pub(crate) fn pick_setting(&mut self, pick: Pick, value: String, cx: &mut Context<Self>) {
         if let Some(draft) = self.agents_editing.as_mut() {
             match pick {
                 Pick::Model => draft.now.model = value,
                 Pick::Login => draft.now.login_for = value,
             }
             draft.picking = None;
+            self.select_at = None;
             cx.notify();
         }
     }
@@ -2182,16 +2216,25 @@ impl Footplate {
 
     /// The `agents-groups-edit` shot: builders' Edit panel open, its model
     /// changed to the frame's other Claude model, as a press would leave it
-    /// (a shot has no pointer). Posed once, when the groups are first read.
+    /// (a shot has no pointer); `agents-groups-edit-model` the same with
+    /// its Model's list open over the panel. Posed once, when the groups
+    /// are first read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_group_edit(&mut self, cx: &mut Context<Self>) {
-        if std::env::var("FOOTPLATE_SHOT").as_deref() != Ok("agents-groups-edit")
-            || self.agents_editing.is_some()
-        {
+        let state = std::env::var("FOOTPLATE_SHOT");
+        let open = match state.as_deref() {
+            Ok("agents-groups-edit") => false,
+            Ok("agents-groups-edit-model") => true,
+            _ => return,
+        };
+        if self.agents_editing.is_some() {
             return;
         }
         self.edit_group("builders", cx);
         self.pick_setting(Pick::Model, "claude-opus-5-5".to_string(), cx);
+        if open {
+            self.toggle_pick(Pick::Model, cx);
+        }
     }
 
     /// Copy command: `yardr group show <name>` on the clipboard.
@@ -3088,7 +3131,7 @@ impl Footplate {
             let name = name.clone();
             move |this, _, _, cx| this.toggle_group_menu(&name, cx)
         }));
-        let panel = editing.map(|draft| self.edit_panel(draft, group, palette, cx));
+        let panel = editing.map(|draft| self.edit_panel(draft, palette, cx));
         let dots = div()
             .relative()
             .flex_none()
@@ -3277,7 +3320,13 @@ pub(crate) fn edit_shell(
         .flex_col()
         .text_color(palette.faint)
         .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-            cancel_act(this, None, cx);
+            // A press outside the panel shuts its open list first, which
+            // the list's own press outside does (look.md: innermost first),
+            // and the panel stays. The list floats past the panel's edge,
+            // so a press on it is outside the panel too.
+            if this.open_select().is_none() {
+                cancel_act(this, None, cx);
+            }
         }))
         .child(lines.flex().flex_col().gap(px(10.)).px(px(14.)).py(px(12.)))
         .child(foot)
@@ -3322,77 +3371,63 @@ impl Footplate {
     /// the change is weighty, what the last save that did not go says, and
     /// Cancel and Save, the filled button, which stands disabled while
     /// nothing changed. A press outside it shuts it with nothing saved.
-    fn edit_panel(
-        &self,
-        draft: &GroupDraft,
-        group: &Group,
-        palette: Palette,
-        cx: &mut Context<Footplate>,
-    ) -> Div {
+    fn edit_panel(&self, draft: &GroupDraft, palette: Palette, cx: &mut Context<Footplate>) -> Div {
         let mono = select::mono(cx);
         let name = draft.group.clone();
         let now = self.draft_now(cx).unwrap_or_else(|| draft.now.clone());
         let edit = group_edit(&draft.read, &now);
-        let listed: Vec<String> = (self.model.as_ref())
-            .and_then(Model::providers)
-            .and_then(|providers| group_kind(group, providers))
-            .map(|kind| kind.models.clone())
-            .unwrap_or_default();
-        let users: Vec<String> = (self.model.as_ref())
-            .map(|model| model.user_names().to_vec())
-            .unwrap_or_default();
-        // A Select of the panel, and its list under it while it stands open.
-        let picker = |pick: Pick,
-                      field: &'static str,
-                      list: &'static str,
-                      chosen: &str,
-                      choices: Vec<String>,
-                      key: &'static str,
-                      cx: &mut Context<Footplate>| {
-            let mut column = div().flex().flex_col().gap_1().child(
-                select_field(field, setting_words(key, chosen), palette)
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(pick, cx))),
-            );
-            if draft.picking == Some(pick) {
-                let mut rows = select_list(list, palette);
-                for choice in choices {
-                    let at = match choice.is_empty() {
-                        true => format!("{field} pick default"),
-                        false => format!("{field} pick {choice}"),
-                    };
-                    let shown = setting_words(key, &choice);
-                    let here = choice == chosen;
-                    rows = rows.child(
-                        select_option(at, here, palette)
-                            .text_size(rems(TYPE_LABEL))
-                            .child(div().min_w_0().truncate().child(shown))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.pick_setting(pick, choice.clone(), cx)
-                            })),
-                    );
-                }
-                column = column.child(rows);
-            }
-            column
+        // A Select of the panel. Its list floats over the panel while it
+        // stands open (`float`), drawn last so that it stands over the rest.
+        let spots = self.select_spots.clone();
+        let picker = |pick: Pick, field: &'static str, chosen: &str, key: &'static str| {
+            select_field(
+                field,
+                setting_words(key, chosen),
+                draft.picking == Some(pick),
+                &spots,
+                palette,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(pick, cx)))
         };
-        let model = picker(
-            Pick::Model,
-            "agents edit model",
-            "agents edit model list",
-            &now.model,
-            model_choices(&draft.read.model, &listed),
-            "model",
-            cx,
-        );
+        let model = picker(Pick::Model, "agents edit model", &now.model, "model");
         let login = picker(
             Pick::Login,
             "agents edit login",
-            "agents edit login list",
             &now.login_for,
-            login_choices(&draft.read.login_for, &users),
             "login_for",
-            cx,
         );
+        let float = draft.picking.and_then(|pick| {
+            let (field, list, key) = match pick {
+                Pick::Model => ("agents edit model", "agents edit model list", "model"),
+                Pick::Login => ("agents edit login", "agents edit login list", "login_for"),
+            };
+            let (choices, chosen) = self.group_pick_choices(pick, cx)?;
+            let walked = self.select_walked(OpenSelect::Group(pick));
+            let mut rows = select_list(list, palette, &self.select_scroll);
+            for (at, choice) in choices.into_iter().enumerate() {
+                let id = match choice.is_empty() {
+                    true => format!("{field} pick default"),
+                    false => format!("{field} pick {choice}"),
+                };
+                let shown = setting_words(key, &choice);
+                let here = choice == chosen;
+                rows = rows.child(
+                    select_option(id, here, walked == Some(at), palette)
+                        .text_size(rems(TYPE_LABEL))
+                        .child(div().min_w_0().truncate().child(shown))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pick_setting(pick, choice.clone(), cx)
+                        })),
+                );
+            }
+            select_over(
+                field,
+                rows,
+                &self.select_spots,
+                palette,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_select(cx)),
+            )
+        });
         let effort = div()
             .debug_selector(|| "agents edit effort".to_string())
             .child(field(
@@ -3455,6 +3490,7 @@ impl Footplate {
             palette,
             cx,
         )
+        .children(float)
     }
 }
 

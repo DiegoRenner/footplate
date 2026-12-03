@@ -990,7 +990,9 @@ on its way the pane says "Reading the line…", where it fails the yard's
 words stand in their place, and a yard from before the call says its yardr
 is older than the Line window, in no red. In Build the head's crumbs give
 way to a depot picker, the window's Select over the depots that have a
-flow, and a pick opens that depot's own flow in Build.
+flow, and a pick opens that depot's own flow in Build. Its list floats
+over the pane, so nothing under it moves; `↑` and `↓` walk it, `⏎` picks,
+and `esc`, a press outside it or a second press on the field shut it.
 
 The flow's name stands over the track, with what it holds under it (where it
 is read from, the bead type it governs, how many stages and groups) and,
@@ -1480,7 +1482,10 @@ it), its Effort (a field: a level of the group's kind, empty for the
 harness's own; the yard refuses a level the kind lacks, naming those it has),
 At once (a stepper, 1 or more) and Login (a Select of `the yard's own` and the
 yard's users), with the prompt's path under them, read only (the Line window
-edits the prompt). Its foot lists each setting changed as it was → as it is,
+edits the prompt). A Select's list floats over the panel, so the panel and
+its foot stay where they stand while it is open; `↑` and `↓` walk it from
+the choice, `⏎` picks, and `esc` or a press outside it shuts the list
+alone, so that a second `esc` or press shuts the panel. Its foot lists each setting changed as it was → as it is,
 and where more than an effort alone or a limit alone changes, the line `code:
 changes what each session the group starts runs`; then Cancel and Save, which
 stands disabled while nothing changed. Save writes at once, with no card, no
@@ -1584,7 +1589,8 @@ person's gate, and each is held to the route as the page read it.
   stays while it is the only one). Under them the chain's end, `wait` or
   `nothing` (a bead no link takes then goes to the next route that matches),
   with `+ else` beside it, which adds a link before the end with its picker
-  open. The foot says the chain as it was and as it will be (`Links
+  open. A link's list floats over the panel and walks by keys, as the group
+  panel's do. The foot says the chain as it was and as it will be (`Links
   builders › wait → builders › muse-builders › wait`), the weight line
   `code: changes where the stage's beads go`, and Cancel and Save, which
   stands disabled while nothing changed or a link has no group. Save sends
@@ -1715,7 +1721,8 @@ folder. A change is drawn at once and kept for the next start:
   read. Under the field, one plain line says what a voice session
   sends to OpenAI and what is kept of it. The section's `voice` picker
   chooses which of OpenAI's voices speaks: a field with a chevron, which
-  opens the list of the thirty-one the Live reference gives, with a note of
+  opens, floating over the section and walked by `↑` `↓` and `⏎`, the list
+  of the thirty-one the Live reference gives, with a note of
   language and accent on each OpenAI's guide describes, and `default` first,
   which leaves the choice to OpenAI (marin at present) and keeps nothing in
   the settings file. OpenAI fixes a session's voice when it starts, so a pick

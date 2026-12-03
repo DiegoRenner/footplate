@@ -20,11 +20,12 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Rgba, SharedString, Window,
-    canvas, deferred, div, prelude::*, px, rems,
+    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, MouseDownEvent, Rgba,
+    SharedString, Window, canvas, div, prelude::*, px, rems,
 };
 
 use super::ask::card_button;
+use super::chrome::OpenSelect;
 use super::line::filed_said;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
@@ -35,7 +36,7 @@ use super::metrics::{
 };
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
-    bot_glyph, field, link_word, person_glyph, plus_glyph, select_field, select_list,
+    bot_glyph, field, link_word, person_glyph, plus_glyph, select_field, select_float, select_list,
     select_option, shorten, small_button, terminal_glyph_at, track_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
@@ -170,7 +171,11 @@ impl Footplate {
 
     /// The depot picker's field: it opens its list, or shuts it again.
     fn build_toggle_depots(&mut self, cx: &mut Context<Self>) {
+        self.select_at = None;
         self.build_depots = !self.build_depots;
+        if self.build_depots {
+            self.start_select(OpenSelect::BuildDepots, cx);
+        }
         cx.notify();
     }
 
@@ -739,8 +744,14 @@ impl Footplate {
 
     /// A pick in the depot picker opens that depot's own flow in Build,
     /// where it has one: the flow with no type, else its first.
-    fn build_pick_depot(&mut self, depot: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn build_pick_depot(
+        &mut self,
+        depot: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.build_depots = false;
+        self.select_at = None;
         let Some(to) = self.model.as_ref().and_then(|model| {
             let flows = &model.depot(depot)?.flows;
             let flow = flows
@@ -758,9 +769,18 @@ impl Footplate {
         self.select(to, window, cx);
     }
 
+    /// The depots Build's depot picker offers, in its list's order: those
+    /// with a flow to draw.
+    pub(crate) fn build_depot_choices(model: &Model) -> Vec<String> {
+        (model.depots().iter())
+            .filter(|depot| !depot.flows.is_empty())
+            .map(|depot| depot.name.clone())
+            .collect()
+    }
+
     /// The depot picker in Build's head, in the crumbs' place: the window's
-    /// Select over the depots that have a flow to draw, its list under the
-    /// field where it is open.
+    /// Select over the depots that have a flow to draw, its list floating
+    /// under the field where it is open.
     pub(crate) fn build_depot_picker(
         &self,
         model: &Model,
@@ -768,16 +788,22 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let field = select_field("build depot", depot.to_string(), palette)
-            .on_click(cx.listener(|this, _, _, cx| this.build_toggle_depots(cx)));
-        let mut picker = div().relative().w(rems(7.5)).flex_none().child(field);
+        let field = select_field(
+            "build depot",
+            depot.to_string(),
+            self.build_depots,
+            &self.select_spots,
+            palette,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.build_toggle_depots(cx)));
+        let mut picker = div().w(rems(7.5)).flex_none().child(field);
         if self.build_depots {
-            let mut list = select_list("build depot list", palette);
-            for listed in model.depots().iter().filter(|d| !d.flows.is_empty()) {
-                let name = listed.name.clone();
-                let at = format!("build depot {name}");
+            let walked = self.select_walked(OpenSelect::BuildDepots);
+            let mut list = select_list("build depot list", palette, &self.select_scroll);
+            for (at, name) in Self::build_depot_choices(model).into_iter().enumerate() {
+                let id = format!("build depot {name}");
                 list = list.child(
-                    select_option(at, name == depot, palette)
+                    select_option(id, name == depot, walked == Some(at), palette)
                         .child(div().min_w_0().truncate().child(shorten(&name, 24)))
                         .on_click(cx.listener({
                             let name = name.clone();
@@ -785,21 +811,12 @@ impl Footplate {
                         })),
                 );
             }
-            picker = picker.child(deferred(
-                div()
-                    .id("build depots")
-                    .absolute()
-                    .top(px(36.))
-                    .left_0()
-                    .w(rems(9.))
-                    .occlude()
-                    .bg(palette.ground)
-                    .rounded_md()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.build_depots = false;
-                        cx.notify();
-                    }))
-                    .child(list),
+            picker = picker.children(select_float(
+                "build depot",
+                list,
+                &self.select_spots,
+                palette,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_select(cx)),
             ));
         }
         picker
