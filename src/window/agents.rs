@@ -605,12 +605,14 @@ pub(crate) fn login_choices(current: &str, users: &[String]) -> Vec<String> {
 /// Where a save of a group's settings did not go, as the Edit panel's foot
 /// says it, and whether it is a refusal (in red): the yard's words where it
 /// said no or the call was never sent; where the call got no answer, that it
-/// may or may not have saved.
+/// may or may not have saved. The edge's `no_answer` is a `Refused` too, but
+/// it sent the call down the link and heard nothing back, so it is the
+/// second kind: away and busy, answered before the call was sent, are the
+/// first.
 pub(crate) fn save_failed_words(err: &crate::api::Error) -> (String, bool) {
     match err {
-        crate::api::Error::Refused { .. } | crate::api::Error::Slow { sent: false, .. } => {
-            (err.to_string(), true)
-        }
+        crate::api::Error::Refused { .. } if !err.may_have_run() => (err.to_string(), true),
+        crate::api::Error::Slow { sent: false, .. } => (err.to_string(), true),
         _ => (
             format!("{err}: it may or may not have saved; the group is read again"),
             false,
@@ -1916,7 +1918,10 @@ impl Footplate {
 
     /// The yard's answer to a pull of the open yard's: the switch stands as
     /// the group now reads; a refusal, or a call that got no answer, leaves
-    /// it as it was read and says why at the band, until the next act.
+    /// it as it was read and says why at the band, until the next act. A
+    /// call the edge sent and heard nothing back from may have run, so the
+    /// groups are read again, as a save's are, and the switch stands as they
+    /// say; the band keeps the error's words.
     pub(crate) fn group_pulled(
         &mut self,
         session: u64,
@@ -1936,6 +1941,9 @@ impl Footplate {
         }
         if let Some(err) = refused {
             self.agents_failed = Some((name.to_string(), err.to_string()));
+            if err.may_have_run() {
+                self.change(cx, Model::reread_groups);
+            }
         }
         cx.notify();
     }
@@ -5210,5 +5218,29 @@ mod tests {
             sent: true,
         });
         assert!(!unsure.1 && unsure.0.contains("may or may not have saved"));
+        // The edge's no answer comes as a `Refused`, but it sent the call and
+        // heard nothing back: it says what a timeout does, with the edge's
+        // words in front. Away and busy were answered before anything was
+        // sent, and a connect that gave up sent nothing, so those stay red
+        // with their own words.
+        let no_answer = save_failed_words(&crate::api::Error::Refused {
+            code: "no_answer".into(),
+            message: "the yard did not answer".into(),
+        });
+        assert!(!no_answer.1);
+        assert!(no_answer.0.starts_with("the yard did not answer: "));
+        assert!(no_answer.0.contains("may or may not have saved"));
+        for (code, message) in [("away", "the yard is away"), ("busy", "the link is busy")] {
+            let edge = crate::api::Error::Refused {
+                code: code.into(),
+                message: message.into(),
+            };
+            assert_eq!(save_failed_words(&edge), (message.to_string(), true));
+        }
+        let unsent = crate::api::Error::Slow {
+            idempotent: false,
+            sent: false,
+        };
+        assert_eq!(save_failed_words(&unsent), (unsent.to_string(), true));
     }
 }

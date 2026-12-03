@@ -24244,6 +24244,18 @@ yardr.dev
         })
     }
 
+    /// Waits until no read of the groups is out: where a test that scripts
+    /// the yard's next `Groups` answer and counts its calls starts from, since
+    /// a read still on its way, from an earlier write's answer, would take
+    /// that answer and be taken for the one the test asks about.
+    fn groups_quiet(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        wait(cx, "no read of the groups out", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().is_some_and(|m| !m.groups_asking())
+            })
+        });
+    }
+
     /// The routes the window last read of the open yard.
     fn routes_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<Vec<api::Route>> {
         view.read_with(cx, |v, _| {
@@ -25163,7 +25175,11 @@ yardr.dev
     /// Show its routes (R) and Copy command over the page with nothing under
     /// it moved; and tab walks the bands, space pulls the one walked to, R
     /// shows its routes and Copy copies its command. Another pull cannot
-    /// replace the pending switch, and a yard switch clears it.
+    /// replace the pending switch, and a yard switch clears it. A pull the
+    /// edge sent and heard nothing back from (`no_answer`) may have run: the
+    /// popover keeps the edge's words and the groups are read again, which
+    /// the edge's `away` and `busy`, answered before the call was sent, do
+    /// not ask.
     #[gpui::test]
     fn an_agent_groups_switch_pauses_and_resumes_it_at_once_and_fails_at_the_band(
         cx: &mut TestAppContext,
@@ -25413,6 +25429,81 @@ yardr.dev
                         .any(|group| group.name == "builders" && group.limit == 1)
                 })
         });
+        // A pull the edge sent and heard nothing back from may have run: the
+        // call goes once, the switch stands as read and the popover keeps the
+        // edge's words, and the groups are read again. Here the yard did take
+        // it, which the window was not told (the yard is made to take it
+        // before the window's call, whose answer is then the edge's): the read
+        // shows the group paused, the lamp and edge still red.
+        groups_quiet(&view, cx);
+        yard.client()
+            .put_group_settings(
+                "gpt-reviewers",
+                &[],
+                &[],
+                Some(0),
+                json!({"limit": 1}),
+                "jo",
+                false,
+            )
+            .unwrap();
+        let no_answer = json!({"error": {"code": "no_answer",
+            "message": "the yard did not answer in time"}});
+        yard.answer_once_status("PutGroupSettings", 200, &no_answer.to_string());
+        let (pulls, reads) = (
+            yard.asked("PutGroupSettings").len(),
+            yard.asked("Groups").len(),
+        );
+        click_on(cx, "agents group gpt-reviewers switch");
+        wait(cx, "the groups read again", |cx| {
+            yard.asked("Groups").len() > reads
+                && view.read_with(cx, |v, _| v.agents_pulled.is_none())
+                && groups_of(&view, cx).is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .any(|group| group.name == "gpt-reviewers" && group.limit == 0)
+                })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            yard.asked("PutGroupSettings")[pulls..],
+            [
+                json!({"group": "gpt-reviewers", "limit": 0, "expect": {"limit": 1},
+                "actor": "jo"})
+            ]
+        );
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_failed.clone()),
+            Some((
+                "gpt-reviewers".to_string(),
+                "the yard did not answer in time".to_string()
+            ))
+        );
+        assert!(drawn(cx, "agents group gpt-reviewers why words"));
+        assert!(drawn(cx, "agents group gpt-reviewers switch off"));
+        // The edge's other two answers were given before the call was sent:
+        // nothing may have run, so no read is made. A read made asks at once,
+        // which the model says before any answer comes.
+        let session = view.read_with(cx, |v, _| v.session);
+        for code in ["away", "busy"] {
+            let said = crate::api::Error::Refused {
+                code: code.into(),
+                message: "the link says no".into(),
+            };
+            view.update(cx, |v, cx| {
+                v.group_pulled(session, "gpt-reviewers", Some(said), cx)
+            });
+            assert!(
+                !view.read_with(cx, |v, _| v.model.as_ref().unwrap().groups_asking()),
+                "{code}"
+            );
+            assert_eq!(
+                view.read_with(cx, |v, _| v.agents_failed.clone()),
+                Some(("gpt-reviewers".to_string(), "the link says no".to_string())),
+                "{code}"
+            );
+        }
+
         // A pending answer belongs to the yard that received it. Switching
         // yards drops both optimistic switches; the late answers cannot
         // leave one pulled in the next yard.
@@ -25455,7 +25546,9 @@ yardr.dev
     /// foot's line says; ⌘Z puts the last save back once, by its `was` over
     /// its `is`; a read of the group that differs from the save drops the
     /// undo; a refusal keeps the panel with the yard's words; Cancel and esc
-    /// save nothing.
+    /// save nothing. A save, or an undo, that the edge sent and heard nothing
+    /// back from (`no_answer`) says it may or may not have saved, not in red,
+    /// asks once, and reads the groups again.
     #[gpui::test]
     fn an_agent_groups_edit_saves_at_once_and_its_undo_puts_it_back_once(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -25737,6 +25830,89 @@ yardr.dev
                 })
         });
         view.update(cx, |v, cx| v.shut_group_edit(None, cx));
+
+        // A save the edge sent and heard nothing back from may have run: the
+        // call goes once, the panel stays open with words that say it may or
+        // may not have saved (not a refusal's), and the groups are read
+        // again. Here the yard did take it, which the window was not told (it
+        // is made to take it before the window's call, whose answer is then
+        // the edge's): the band reads fable where it read sonnet.
+        groups_quiet(&view, cx);
+        yard.client()
+            .put_group_settings(
+                "builders",
+                &[("model", "fable")],
+                &[],
+                None,
+                json!({"model": "sonnet"}),
+                "jo",
+                true,
+            )
+            .unwrap();
+        let no_answer = json!({"error": {"code": "no_answer",
+            "message": "the yard did not answer in time"}});
+        yard.answer_once_status("PutGroupSettings", 200, &no_answer.to_string());
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit model");
+        click_on(cx, "agents edit model pick fable");
+        let (puts, reads) = (
+            yard.asked("PutGroupSettings").len(),
+            yard.asked("Groups").len(),
+        );
+        click_on(cx, "agents edit save");
+        wait(cx, "the groups read again", |cx| {
+            yard.asked("Groups").len() > reads && group(cx, "builders").config.model == "fable"
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            yard.asked("PutGroupSettings")[puts..],
+            [json!({"group": "builders", "set": {"model": "fable"},
+                "expect": {"model": "sonnet"}, "actor": "jo", "weighed": true})]
+        );
+        assert_eq!(editing(cx).as_deref(), Some("builders"));
+        let said = view.read_with(cx, |v, _| v.agents_editing.as_ref().unwrap().said.clone());
+        let (words, refused) = said.unwrap();
+        assert!(!refused);
+        assert!(words.starts_with("the yard did not answer in time: "));
+        assert!(words.contains("may or may not have saved"));
+        assert!(drawn(cx, "agents edit said"));
+        view.update(cx, |v, cx| v.shut_group_edit(None, cx));
+
+        // The undo of a save is a save: it says the same at the band's
+        // switch, and reads the groups again.
+        click_on(cx, "agents group builders menu");
+        click_on(cx, "agents group builders menu edit");
+        click_on(cx, "agents edit model");
+        click_on(cx, "agents edit model pick opus");
+        click_on(cx, "agents edit save");
+        wait(cx, "the save", |cx| {
+            editing(cx).is_none() && group(cx, "builders").config.model == "opus"
+        });
+        assert!(view.read_with(cx, |v, _| v.agents_saved.is_some()));
+        groups_quiet(&view, cx);
+        yard.answer_once_status("PutGroupSettings", 200, &no_answer.to_string());
+        let (puts, reads) = (
+            yard.asked("PutGroupSettings").len(),
+            yard.asked("Groups").len(),
+        );
+        cx.simulate_keystrokes("secondary-z");
+        wait(cx, "the undo's groups read again", |cx| {
+            yard.asked("Groups").len() > reads
+                && view.read_with(cx, |v, _| v.agents_undo_failed.is_some())
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            yard.asked("PutGroupSettings")[puts..],
+            [json!({"group": "builders", "set": {"model": "fable"},
+                "expect": {"model": "opus"}, "actor": "jo", "weighed": true})]
+        );
+        let (named, words) = view
+            .read_with(cx, |v, _| v.agents_undo_failed.clone())
+            .unwrap();
+        assert_eq!(named, "builders");
+        assert!(words.contains("may or may not have saved"));
+        assert!(drawn(cx, "agents group builders why"));
     }
 
     /// The second entry is the agent groups: a band for each group the yard

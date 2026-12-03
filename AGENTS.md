@@ -108,7 +108,10 @@ The window, its state and the yard:
     refusal or no answer into `Footplate::agents_failed`, which draws the red
     lamp and edge and `why_panel` at the switch (`went_back`, the yard's
     words, `group_fix`: the Providers step its harness needs, by `row_state`)
-    until the next act (`next_act`), esc or the view shut. Its ⋯ floats
+    until the next act (`next_act`), esc or the view shut, and reads the
+    groups again (`Model::reread_groups`) where the call may have run (the
+    edge's `no_answer`, `Error::may_have_run`; its `away` and `busy` were
+    answered before the call was sent, and stay refusals). Its ⋯ floats
     `group_menu` as `providers.rs`'s menus float, kept in
     `Footplate::providers_menu` by `menu_key` (`menu_items`: Edit…, Show its
     routes, `routes_stage`, and Copy command, `group_command`). Edit… (and
@@ -118,8 +121,9 @@ The window, its state and the yard:
     Save (`save_group_edit`) sends `group_edit`'s changed keys alone through
     `Client::put_group_settings` by `ask_in`, no Effect, held to what was read
     and weighed past an effort or a limit alone (`WEIGHT_LINE`); a refusal
-    stays in the panel's foot (`save_failed_words`), no answer reads the
-    groups again (`Model::reread_groups`). The answer is kept as
+    stays in the panel's foot (`save_failed_words`), no answer (a timeout
+    after the call was sent, or the edge's `no_answer`) reads the groups
+    again (`Model::reread_groups`). The answer is kept as
     `Footplate::agents_saved`, which ⌘Z (`TakeBack` in `AGENTS_CONTEXT`,
     `undo_group_save`) writes back once by `undo_edit`, and which a Groups
     read that differs drops (`drop_stale_undo`, from `chrome.rs`'s Groups

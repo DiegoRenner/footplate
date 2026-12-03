@@ -1454,7 +1454,11 @@ says where the group went back to (`kimi-builders went back to paused`), the
 yard's words under it, and, where the group's harness needs a sign-in or an
 install, a button (`Sign in to Kimi…`, `Install Kimi…`) that takes the step
 its Providers band offers, filing its card and opening it in Decide. The
-popover stays until the next act on the page or `esc`.
+popover stays until the next act on the page or `esc`. A pull the edge sent
+down the link and heard nothing back from (`no_answer`) may have run all the
+same, so the groups are read again and the switch stands as they say; the
+popover keeps the edge's words. The edge's `away` and `busy` were answered
+before the call was sent, and read nothing again.
 
 The ⋯ opens a menu that floats over the page under it, nothing under it
 moving, with each item's key at its right: Edit… (`⏎`, below), Show its routes (`r`) opens
@@ -1480,15 +1484,17 @@ review and no unlock: `PutGroupSettings` with the changed keys alone, held to
 the values the panel read (`expect`), and `weighed` where that line stands.
 The panel shuts and the band reads the group as the yard answers it. A
 refusal (the group changed since it was read, a bad value) keeps the panel
-open with the yard's words in red in its foot; a call that got no answer says
-it may or may not have saved, and the groups are read again. Cancel, `esc`,
+open with the yard's words in red in its foot; a call that got no answer (it
+timed out, or the edge sent it and heard nothing back) says it may or may not
+have saved, not in red, and the groups are read again. Cancel, `esc`,
 a press outside the panel and any other act on the page shut it with nothing
 saved; `⏎` in it, or in its Effort field, saves. After a save the key hint
 bar adds `⌘Z undo <group>` (`Ctrl+Z` on Linux and Windows): `⌘Z` writes the
 settings it changed back as they were, once, held to the group as the save
 left it, and the key goes. A read of the group that differs from what was
 saved drops it. An undo the yard refuses, or that gets no answer, is said in
-the popover at the band's switch (`<group> was not put back`).
+the popover at the band's switch (`<group> was not put back`); one that got no
+answer reads the groups again.
 
 The keys: `tab` and `shift+tab` walk the bands in order, the band walked to
 edged in the accent, and past the last or the first go on to the next or the
