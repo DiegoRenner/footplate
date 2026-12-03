@@ -13,13 +13,18 @@
 # scripts/hand-out'; origin where it is not).
 #
 # Where the depot has no yard/<bead> it makes it at the bead's base (a bead
-# may come straight from backlog, with no builder before it). It pushes that
-# branch to the remote under the same name, never forced, then writes on the
-# bead the head it pushed and the two commands that fetch it, and reports
-# done. A branch of that name on the remote that the one here does not
-# descend from is work this depot does not hold (a person's that hand-back
-# has not taken, or someone else's): it stays, nothing is pushed, and the
-# outcome is failed, with both heads.
+# may come straight from backlog, with no builder before it). Where it has
+# one that nobody committed on (its head an ancestor of the base, and not the
+# base) it moves it up to the base as it is now, so that a bead the person
+# shelved and that is handed out again does not go out from an old main; a
+# branch with commits of its own goes out as it stands. It pushes that branch
+# to the remote under the same name, never forced (a branch moved up is a
+# fast-forward of what the remote has), then writes on the bead the head it
+# pushed and the commands that fetch and fast-forward it, and reports done. A
+# branch of that name on the remote that the one here does not descend from is work this
+# depot does not hold (a person's that hand-back has not taken, or someone
+# else's): it stays, nothing is pushed, nothing is moved up, and the outcome
+# is failed, with both heads.
 #
 # Every path ends in an outcome or a hold, never a bare exit, as
 # release-stage's do: has_outcome asks prime before moving, so only moves the
@@ -108,8 +113,23 @@ url=$(git -C "$REPO" remote get-url "$REMOTE" 2>&1) ||
 # depot has it. The base is a branch, a remote's or a commit (a bead from a
 # linked yard names where its work starts), and is made a commit first, so
 # that the new branch follows nothing.
+#
+# A branch that is there and that nobody committed on is behind once the base
+# has moved on: handed out as it stands, it would send the person off from the
+# main of the first time. Its head is then an ancestor of the base, and not the
+# base, and `up` is the commit it is moved to below, once the remote has been
+# looked at. Where the base is no commit here the branch stays as it stands, as
+# it did before.
+up=
 if sha=$(git -C "$REPO" rev-parse --verify -q "refs/heads/$BR^{commit}"); then
   echo "== $BEAD: $BR is at $sha"
+  base=
+  [ -z "$BASE" ] || base=$(git -C "$REPO" rev-parse --verify -q "$BASE^{commit}") || base=
+  if [ -z "$base" ]; then
+    echo "== $BEAD: the base (${BASE:-none}) is no commit in $REPO, so $BR is left as it stands"
+  elif [ "$base" != "$sha" ] && git -C "$REPO" merge-base --is-ancestor "$sha" "$base" 2>/dev/null; then
+    up=$base
+  fi
 else
   [ -n "$BASE" ] || fail failed "$BR does not exist in $REPO and the bead has no base to make it at; nothing was pushed"
   sha=$(git -C "$REPO" rev-parse --verify -q "$BASE^{commit}") ||
@@ -122,7 +142,11 @@ fi
 # Never over work this branch does not hold. Asked before the push so that
 # the note can name both heads; git refuses the same push, and is still the
 # one that enforces it. A head here that the remote does not have is no
-# ancestor either, so a remote with commits this depot lacks fails too.
+# ancestor either, so a remote with commits this depot lacks fails too. A
+# branch to be moved up is judged by the head it will go out at, and is moved
+# only once this has passed: moved first, and then refused, it would stand
+# beside the commits a person pushed to the remote as no fast-forward of them,
+# which hand-back could not take.
 out=$(git -C "$REPO" ls-remote --heads "$REMOTE" "refs/heads/$BR" 2>&1) ||
   fail failed "reading the branches of $REMOTE failed; nothing was pushed" "$out"
 there=
@@ -131,8 +155,43 @@ while read -r s r; do
 done <<EOF
 $out
 EOF
-if [ -n "$there" ] && ! git -C "$REPO" merge-base --is-ancestor "$there" "$sha" 2>/dev/null; then
+if [ -n "$there" ] && ! git -C "$REPO" merge-base --is-ancestor "$there" "${up:-$sha}" 2>/dev/null; then
   fail failed "$REMOTE has $BR at $there, which the branch here ($sha) does not descend from, so nothing was pushed (it is never forced); those commits are not here: take them back with hand-back, or find out whose they are, before handing the branch out again"
+fi
+
+# Moving the branch up to the base, the way hand-back moves it to what it took:
+# where git has it checked out, in that worktree (a worktree list's blocks, each
+# a "worktree <path>" line and, for a branch, a "branch <ref>" line), so that
+# the tree goes with it, and git itself refuses what would overwrite files
+# there; where it is checked out nowhere, its ref, from the head it was read at,
+# so that a branch that moved meanwhile is not overwritten.
+was=
+if [ -n "$up" ]; then
+  list=$(git -C "$REPO" worktree list --porcelain 2>&1) ||
+    fail failed "listing the worktrees of $REPO failed; nothing was pushed" "$list"
+  at=
+  path=
+  while IFS= read -r line; do
+    case $line in
+    "worktree "*) path=${line#worktree } ;;
+    "branch refs/heads/$BR") at=$path ;;
+    esac
+  done <<EOF
+$list
+EOF
+  moved_in=
+  if [ -n "$at" ] && [ -d "$at" ]; then
+    out=$(git -C "$at" merge --ff-only "$up" 2>&1) ||
+      fail failed "moving $BR at $at up from $sha to $up failed; nothing was pushed" "$out"
+    moved_in=$at
+  else
+    out=$(git -C "$REPO" update-ref -m "$NAME: move $BR up to $up" "refs/heads/$BR" "$up" "$sha" 2>&1) ||
+      fail failed "moving $BR up from $sha to $up failed; nothing was pushed" "$out"
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
+  echo "== $BEAD: refreshed $BR from $sha to $up"
+  was=$sha
+  sha=$up
 fi
 
 if out=$(git -C "$REPO" push "$REMOTE" "refs/heads/$BR:refs/heads/$BR" 2>&1); then
@@ -140,14 +199,42 @@ if out=$(git -C "$REPO" push "$REMOTE" "refs/heads/$BR:refs/heads/$BR" 2>&1); th
   echo "== $BEAD: pushed $BR at $sha to $REMOTE"
 else
   printf '%s\n' "$out"
+  if [ -n "$was" ]; then
+    restored=
+    restore_reason=
+    if [ -n "$moved_in" ] && [ -d "$moved_in" ]; then
+      current=$(git -C "$moved_in" rev-parse --verify -q HEAD 2>/dev/null || true)
+      if [ "$current" = "$sha" ]; then
+        restore_out=$(git -C "$moved_in" reset --merge "$was" 2>&1) && restored=yes ||
+          restore_reason="the checked-out branch could not be moved back from $sha to $was: $restore_out"
+      else
+        restore_reason="the checked-out branch moved again (it is at ${current:-no readable head})"
+      fi
+    else
+      restore_out=$(git -C "$REPO" update-ref -m "$NAME: undo refresh $BR after push failure" "refs/heads/$BR" "$was" "$sha" 2>&1) && restored=yes ||
+        restore_reason="the branch could not be moved back from $sha to $was: $restore_out"
+    fi
+    if [ "$restored" = yes ]; then
+      echo "== $BEAD: restored $BR from $sha to $was after the push failed"
+      fail failed "pushing $BR at $sha to $REMOTE failed (it is never forced); the local refresh was undone and $BR is back at $was" "$out"
+    fi
+    fail failed "pushing $BR at $sha to $REMOTE failed (it is never forced); $restore_reason" "$out"
+  fi
   fail failed "pushing $BR at $sha to $REMOTE failed (it is never forced)" "$out"
 fi
 
 short=$(git -C "$REPO" rev-parse --short "$sha")
-printf '%s\n' "$NAME: $BR is on $REMOTE at $sha. To work on it on your own machine, run these two lines in your clone of the repository:
+# A branch moved up says so: the person who handed it back to the backlog may
+# still have its earlier head.
+fresh=
+if [ -n "$was" ]; then
+  fresh=" Nobody had committed on the branch, which stood at $was, so it was moved up to $BASE as it is now."
+fi
+printf '%s\n' "$NAME: $BR is on $REMOTE at $sha.$fresh To work on it on your own machine, run these three lines in your clone of the repository:
 
 git fetch $REMOTE $BR
 git switch $BR
+git merge --ff-only FETCH_HEAD
 
 Then commit on top of it, push the branch back to $REMOTE (git push $REMOTE $BR) and say done on the card; scripts/hand-back fetches what you pushed. It takes only a fast-forward of $sha, so do not rebase, amend or reset commits that are already pushed." | "$Y" bead note "$BEAD" - ||
   hold "pushed $BR at $short to $REMOTE, but could not write that on the bead; unhold to run this stage again"

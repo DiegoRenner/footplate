@@ -4,7 +4,9 @@ A hand bead waits here, where `yardr bead create -t hand` puts it, until it is
 shaped. No agent works this stage.
 
 A hand bead names the view and what the person wants to polish in it. Shaping
-is checking that it does.
+is checking that it does. A bead the person shelved from `hand` waits here too,
+and when it is moved to `out` again, `scripts/hand-out` moves a branch nobody
+committed on up to the base as it is then.
 
 The stage has no outcomes; whoever shapes the bead moves it:
 

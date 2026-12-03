@@ -1451,17 +1451,21 @@ the moment it is pulled and the window writes `PutGroupSettings` with the
 group's limit alone (0 to pause; to resume, the limit `yardr provider off`
 remembered, or 1 where it remembers none, since a pause by the switch
 remembers nothing), over the limit it was read at, and stands the group the
-yard answers. A pull the yard refuses, or that gets no answer, springs back:
-the band's lamp and edge turn red and a popover opens at the switch, which
-says where the group went back to (`kimi-builders went back to paused`), the
-yard's words under it, and, where the group's harness needs a sign-in or an
-install, a button (`Sign in to Kimi…`, `Install Kimi…`) that takes the step
-its Providers band offers, filing its card and opening it in Decide. The
-popover stays until the next act on the page or `esc`. A pull the edge sent
-down the link and heard nothing back from (`no_answer`) may have run all the
-same, so the groups are read again and the switch stands as they say; the
-popover keeps the edge's words. The edge's `away` and `busy` were answered
-before the call was sent, and read nothing again.
+yard answers. A pull the yard refuses springs back: the band's lamp and edge
+turn red and a popover opens at the switch, which says where the group went
+back to (`kimi-builders went back to paused`), the yard's words under it,
+and, where the group's harness needs a sign-in or an install, a button (`Sign
+in to Kimi…`, `Install Kimi…`) that takes the step its Providers band offers,
+filing its card and opening it in Decide. The popover stays until the next act
+on the page or `esc`. A pull whose answer was lost may have run all the same:
+the edge sent it down the link and heard nothing back (`no_answer`), the wait
+ran out after it was sent, the connection went, or what came back could not
+be read. It springs back and turns the band red too, but the popover's first
+line says `kimi-builders may not have changed; reading it again`, with the
+error's words under it, while the groups are read again and the switch comes
+to stand as they say. The edge's `away` and `busy` (answered before the call
+was sent) and a connect that gave up (which sent nothing) are refusals too:
+the popover says where the group went back to, and nothing is read again.
 
 The ⋯ opens a menu that floats over the page under it, nothing under it
 moving, with each item's key at its right: Edit… (`⏎`, below), Show its routes (`r`) opens

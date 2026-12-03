@@ -143,7 +143,10 @@ scale above.
   popover at the control that failed. The popover has the make of
   Build's panel: `raised`, a 1px `line` edge, the popover's shadow and
   an 8px notch toward the control. Its first line says what went back
-  (`<name> went back to paused`), in the label role and `warn`. The
+  (`<name> went back to paused`), in the label role and `warn`; where
+  the answer was lost, so that the act may have run, it says instead
+  that the thing may not have changed (`<name> may not have changed;
+  reading it again`) and the page reads it again. The
   next says why, in the body role and the yard's words. Where there is
   a fix, a small button under the words offers it
   (`Sign in to <harness>…`). The popover stays until the next act or

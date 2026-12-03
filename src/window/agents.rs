@@ -334,6 +334,13 @@ pub(crate) fn went_back(name: &str, on: bool) -> String {
     }
 }
 
+/// What the popover of a pull whose answer was lost says first: the call may
+/// have reached the yard, so the group is not said to have gone back, and the
+/// groups are read again to see where it stands.
+pub(crate) fn may_not_have_changed(name: &str) -> String {
+    format!("{name} may not have changed; reading it again")
+}
+
 /// The command the menu's Copy command puts on the clipboard. The name is
 /// the yard's text and the command is pasted into a shell, so a name with
 /// anything but letters, digits and `._-` is single-quoted (and one that
@@ -1919,9 +1926,12 @@ impl Footplate {
     /// The yard's answer to a pull of the open yard's: the switch stands as
     /// the group now reads; a refusal, or a call that got no answer, leaves
     /// it as it was read and says why at the band, until the next act. A
-    /// call the edge sent and heard nothing back from may have run, so the
-    /// groups are read again, as a save's are, and the switch stands as they
-    /// say; the band keeps the error's words.
+    /// call whose answer was lost (`model::answer_lost`: the edge heard
+    /// nothing back, the wait ran out after the call went, the connection
+    /// went, the answer could not be read) may have run, so the groups are
+    /// read again, as a save's are, and the switch stands as they say; the
+    /// band keeps the error's words, under a first line that says the group
+    /// may not have changed.
     pub(crate) fn group_pulled(
         &mut self,
         session: u64,
@@ -1940,8 +1950,9 @@ impl Footplate {
             self.agents_pulled = None;
         }
         if let Some(err) = refused {
-            self.agents_failed = Some((name.to_string(), err.to_string()));
-            if err.may_have_run() {
+            let lost = crate::model::answer_lost(&err);
+            self.agents_failed = Some((name.to_string(), err.to_string(), lost));
+            if lost {
                 self.change(cx, Model::reread_groups);
             }
         }
@@ -3007,11 +3018,13 @@ impl Footplate {
             .iter()
             .map(|group| {
                 let on = switch_on(group, status, self.agents_pulled.as_ref());
-                let failed = self
-                    .agents_failed
-                    .as_ref()
-                    .or(self.agents_undo_failed.as_ref())
-                    .filter(|(name, _)| *name == group.name)
+                let failed = (self.agents_failed.as_ref())
+                    .map(|(name, words, _)| (name, words))
+                    .or(self
+                        .agents_undo_failed
+                        .as_ref()
+                        .map(|(name, words)| (name, words)))
+                    .filter(|(name, _)| **name == group.name)
                     .map(|(_, words)| words.as_str());
                 let fix =
                     failed.and_then(|_| group_fix(group, providers, &needing, status, &cards));
@@ -3081,6 +3094,22 @@ impl Footplate {
         body
     }
 
+    /// What the popover at a group's switch says first: for an undo the yard
+    /// refused or did not answer, that it was not put back; for a pull whose
+    /// answer was lost, that the group may not have changed (it may have run,
+    /// and the groups are read again, so no rollback is claimed); for any
+    /// other refused pull, where the group went back to.
+    pub(crate) fn refused_heading(&self, name: &str, on: bool) -> String {
+        match (
+            self.agents_undo_failed.as_ref(),
+            self.agents_failed.as_ref(),
+        ) {
+            (Some((undone, _)), _) if undone == name => format!("{name} was not put back"),
+            (_, Some((lost, _, true))) if lost == name => may_not_have_changed(name),
+            _ => went_back(name, on),
+        }
+    }
+
     /// An agent group's right end: its ⋯, with its menu floating under it
     /// while it stands open, and its switch, with the popover of a refused
     /// pull floating under it while it stands. Nothing of the page moves for
@@ -3137,12 +3166,7 @@ impl Footplate {
                     SWITCH_HIGH,
                     why_panel(
                         format!("agents group {name}"),
-                        match self.agents_undo_failed.as_ref() {
-                            Some((undone, _)) if *undone == name => {
-                                format!("{name} was not put back")
-                            }
-                            _ => went_back(&name, on),
-                        },
+                        self.refused_heading(&name, on),
                         words,
                         fix,
                         SWITCH_WIDE / 2.,
@@ -4484,6 +4508,10 @@ mod tests {
             "kimi-builders went back to paused"
         );
         assert_eq!(went_back("builders", true), "builders went back to running");
+        assert_eq!(
+            may_not_have_changed("builders"),
+            "builders may not have changed; reading it again"
+        );
         assert_eq!(group_command("reviewers"), "yardr group show reviewers");
         assert_eq!(
             group_command("a; rm -rf ~"),

@@ -105,13 +105,17 @@ The window, its state and the yard:
     `Model::pull_group`'s `Effect::PutGroupLimit` (`Client::put_group_settings`,
     the limit alone over the one read, unweighed), whose answer
     `Model::group_settings_read` stands in the groups; `group_pulled` takes a
-    refusal or no answer into `Footplate::agents_failed`, which draws the red
-    lamp and edge and `why_panel` at the switch (`went_back`, the yard's
-    words, `group_fix`: the Providers step its harness needs, by `row_state`)
-    until the next act (`next_act`), esc or the view shut, and reads the
-    groups again (`Model::reread_groups`) where the call may have run (the
-    edge's `no_answer`, `Error::may_have_run`; its `away` and `busy` were
-    answered before the call was sent, and stay refusals). Its ⋯ floats
+    refusal or no answer into `Footplate::agents_failed` (the group, the
+    words, and whether the answer was lost), which draws the red lamp and
+    edge and `why_panel` at the switch (`refused_heading`: `went_back`, or
+    `may_not_have_changed` where the answer was lost, the yard's words,
+    `group_fix`: the Providers step its harness needs, by `row_state`) until
+    the next act (`next_act`), esc or the view shut, and reads the groups
+    again (`Model::reread_groups`) where the call may have run
+    (`model::answer_lost`: the edge's `no_answer`, a wait that ran out after
+    the call was sent, a connection that went, an answer that could not be
+    read; the edge's `away` and `busy`, answered before the call was sent,
+    and the yard's own refusals stay refusals). Its ⋯ floats
     `group_menu` as `providers.rs`'s menus float, kept in
     `Footplate::providers_menu` by `menu_key` (`menu_items`: Edit…, Show its
     routes, `routes_stage`, and Copy command, `group_command`). Edit… (and
@@ -1077,18 +1081,23 @@ Setup, release and tests:
   Windows zip is zipped in the workflow, checked in `scripts/release.sh` and
   `scripts/test-release.sh`, and added to `sync-release` the same way.
 - A bead's branch to a person's own machine and back: `scripts/hand-out`
-  makes `yard/<bead>` at the base where the depot has none, pushes it to
+  makes `yard/<bead>` at the base where the depot has none, moves one that
+  nobody committed on (its head an ancestor of the base, and not the base) up
+  to the base as it is then, in its worktree where git has it checked out and
+  by its ref where not, once the remote has been looked at, pushes it to
   `HAND_REMOTE` (default `origin`) never forced, and notes the head and the
-  two commands that fetch it; `scripts/hand-back` fetches it again and takes
-  it as a fast-forward only, in the branch's worktree where git has it checked
-  out and by its ref where not, and fails on a head that is not one, on a dirty
+  commands that fetch and fast-forward it; `scripts/hand-back` fetches it again
+  and takes it as a fast-forward only, in the branch's worktree where git has
+  it checked out and by its ref where not, and fails on a head that is not one, on a dirty
   worktree and on a remote without the branch. Each is the cmd of an exec
   group and ends in the flow's `done` or `failed`, or holds the bead where it
   names neither, as `scripts/release-stage` does. `scripts/test-hand.sh`
   runs them against a bare remote and a stand-in yardr. The flow that uses
   them is `.yardr/flows/type/hand.flow` (type `hand`, its stage files in
-  `.yardr/flows/type/hand/`); the groups and routes are the yard's, not this
-  repository's.
+  `.yardr/flows/type/hand/`; the card at `hand` answers done, to hand-back, or
+  shelve, back to backlog, so that the next hand-out starts a branch with no
+  commits of the person's from the base as it is then); the groups and routes
+  are the yard's, not this repository's.
 
 ## Conventions
 

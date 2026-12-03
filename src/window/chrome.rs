@@ -1717,6 +1717,7 @@ impl Footplate {
                             self.agents_failed = Some((
                                 "kimi-builders".to_string(),
                                 "Kimi is not signed in on this machine.".to_string(),
+                                false,
                             ));
                         }
                         // Decide's menu frame: yardr-kmvb's ⋯ open, as a

@@ -147,6 +147,14 @@ person() {
     git -C "$LAPTOP" push -q origin "$BR"
 }
 
+# moves_on: main moves on by a commit in the depot, as it does when a bead
+# lands there.
+moves_on() {
+    printf 'later\n' >"$DEPOT/later"
+    git -C "$DEPOT" add -A
+    git -C "$DEPOT" commit -qm later
+}
+
 # rewritten: what a person does that hand-back does not take: the head that
 # was handed out amended, and pushed over.
 rewritten() {
@@ -210,6 +218,17 @@ lack() {
     if log | grep -q -F -- "$1"; then fail "$name: want no [$1] in: $(log)"; fi
 }
 
+# said <text>: the last run's own output has the text, and unsaid: it has not.
+said() {
+    grep -q -F -- "$1" "$casedir/out.log" || fail "$name: want [$1] in the output: $(tail -n 20 "$casedir/out.log")"
+}
+
+unsaid() {
+    if grep -q -F -- "$1" "$casedir/out.log"; then
+        fail "$name: want no [$1] in the output: $(tail -n 20 "$casedir/out.log")"
+    fi
+}
+
 # before <first> <second>: the first call is logged above the second. A move
 # ends the session, so a note is always written before it.
 before() {
@@ -256,11 +275,12 @@ want "yardr bead note $BEAD -"
 want "$BR is on origin at $base"
 want_line "git fetch origin $BR"
 want_line "git switch $BR"
+want_line "git merge --ff-only FETCH_HEAD"
 want "yardr bead done $BEAD --note -"
 lack "--outcome"
 lack "yardr bead hold"
 before "yardr bead note $BEAD -" "yardr bead done $BEAD --note -"
-ok "hand-out makes the branch at the base, pushes it and notes the head and the two lines"
+ok "hand-out makes the branch at the base, pushes it and notes the head and the three lines"
 
 # The base may be a remote's branch or a commit, as a bead from a linked yard
 # names it, and the commit need not be a branch's tip.
@@ -316,6 +336,122 @@ want "yardr bead done $BEAD --note -"
 lack "--outcome"
 ok "hand-out pushes the builder's branch, fast-forwards it and is done at the same head"
 
+# A branch nobody committed on is behind once main has moved on: a bead handed
+# out, shelved and handed out again would go out from the main of the first
+# time. It goes out at main as it is now, moved up (its ref where it is checked
+# out nowhere, its tree where it is checked out in a worktree) and pushed over
+# the head the remote has as a fast-forward, which a remote that takes no other
+# push shows; the note names the new head. Handed out once more with main where
+# it was, nothing moves and the run is done at the same head.
+for where in nowhere worktree; do
+    begin "out-moves-up-$where"
+    git --git-dir="$ORIGIN" config receive.denyNonFastForwards true
+    old=$(head_of "$DEPOT" main)
+    run "$hand_out"
+    is "the branch handed out" "$(head_of "$ORIGIN" "refs/heads/$BR")" "$old"
+    if [ "$where" = worktree ]; then
+        git -C "$DEPOT" worktree add -q "$WORKTREE" "$BR"
+    else
+        laptop
+    fi
+    moves_on
+    new=$(head_of "$DEPOT" main)
+    forget
+    run "$hand_out"
+    said "refreshed $BR from $old to $new"
+    is "the branch" "$(head_of "$DEPOT" "refs/heads/$BR")" "$new"
+    is "the branch pushed" "$(head_of "$ORIGIN" "refs/heads/$BR")" "$new"
+    git --git-dir="$ORIGIN" merge-base --is-ancestor "$old" "$new" ||
+        fail "$name: the branch went out over $old as no fast-forward"
+    is "the depot's checkout" "$(git -C "$DEPOT" symbolic-ref HEAD)" "refs/heads/main"
+    if [ "$where" = worktree ]; then
+        is "the worktree" "$(head_of "$WORKTREE" HEAD)" "$new"
+        [ -f "$WORKTREE/later" ] || fail "$name: main's file did not come with the branch"
+        is "the worktree's status" "$(git -C "$WORKTREE" status --porcelain)" ""
+    fi
+    want "$BR is on origin at $new"
+    want "which stood at $old, so it was moved up to main as it is now"
+    if [ "$where" = nowhere ]; then
+        commands=$(log | grep -E '^git (fetch|switch|merge) ')
+        [ "$(printf '%s\n' "$commands" | grep -c .)" -eq 3 ] ||
+            fail "$name: want fetch, switch and fast-forward commands, got: $commands"
+        while IFS= read -r line; do
+            (cd "$LAPTOP" && sh -c "$line") >"$casedir/laptop.log" 2>&1 ||
+                fail "$name: [$line] failed on the laptop: $(cat "$casedir/laptop.log")"
+        done <<EOF
+$commands
+EOF
+        is "the laptop's branch" "$(head_of "$LAPTOP" "refs/heads/$BR")" "$new"
+    fi
+    want "yardr bead done $BEAD --note -"
+    lack "--outcome"
+    before "yardr bead note $BEAD -" "yardr bead done $BEAD --note -"
+    forget
+    run "$hand_out"
+    unsaid "refreshed"
+    is "the branch pushed again" "$(head_of "$ORIGIN" "refs/heads/$BR")" "$new"
+    want "yardr bead done $BEAD --note -"
+    lack "--outcome"
+    ok "hand-out moves a branch nobody committed on up to main ($where) and pushes it as a fast-forward"
+done
+
+# A tree that cannot take the move keeps the branch where it is: git refuses to
+# overwrite the file, nothing is pushed, and the person's files stay as they were.
+begin out-move-up-refused
+old=$(head_of "$DEPOT" main)
+run "$hand_out"
+git -C "$DEPOT" worktree add -q "$WORKTREE" "$BR"
+moves_on
+new=$(head_of "$DEPOT" main)
+printf 'mine\n' >"$WORKTREE/later"
+kept=$(state)
+forget
+run "$hand_out"
+want "yardr bead done $BEAD --outcome failed --note -"
+want "up from $old to $new failed; nothing was pushed"
+want "untracked working tree files would be overwritten"
+lack "yardr bead hold"
+unsaid "refreshed"
+moved_nothing "$kept"
+ok "hand-out fails and moves nothing where the branch's tree cannot take the move"
+
+# A branch with a commit of its own goes out as it stands, whatever main did:
+# nothing of main is merged into it, nothing rebased, and its worktree stays
+# where it was.
+begin out-keeps-own-commits
+builder
+built=$(head_of "$WORKTREE" HEAD)
+moves_on
+run "$hand_out"
+is "the branch" "$(head_of "$DEPOT" "refs/heads/$BR")" "$built"
+is "the worktree" "$(head_of "$WORKTREE" HEAD)" "$built"
+is "the branch pushed" "$(head_of "$ORIGIN" "refs/heads/$BR")" "$built"
+unsaid "refreshed"
+want "$BR is on origin at $built"
+lack "moved up"
+want "yardr bead done $BEAD --note -"
+lack "--outcome"
+ok "hand-out sends a branch with commits of its own as it stands, whatever main did"
+
+# Where the base is no commit here (or the bead names none) the branch goes out
+# as it stands, as it did before the base was read for a branch that was there.
+begin out-base-unknown-keeps-branch
+old=$(head_of "$DEPOT" main)
+run "$hand_out"
+moves_on
+for base_is in YARDR_BASE=nowhere YARDR_BASE=; do
+    forget
+    run "$hand_out" "$base_is"
+    said "so $BR is left as it stands"
+    unsaid "refreshed"
+    is "the branch" "$(head_of "$DEPOT" "refs/heads/$BR")" "$old"
+    is "the branch pushed" "$(head_of "$ORIGIN" "refs/heads/$BR")" "$old"
+    want "$BR is on origin at $old"
+    want "yardr bead done $BEAD --note -"
+    lack "--outcome"
+done
+ok "hand-out leaves a branch as it stands where its base is no commit here"
+
 # Never over what the remote has and the branch here does not: a person's
 # commits that were not taken back, or an unrelated branch of that name. Both
 # heads are in the note, and nothing moves, nowhere.
@@ -346,6 +482,77 @@ want "origin has $BR at $theirs"
 want "the branch here ($mine)"
 moved_nothing "$kept"
 ok "hand-out fails with both heads when the remote's branch is another's"
+
+# An untouched branch that is behind main stays where it is when the remote has
+# commits beyond it: hand-back takes a person's commits as a fast-forward of
+# the head that was handed out, and could not once the branch had been moved up
+# to the new main. Both heads are in the note, nothing moves, and hand-back
+# still takes the commit.
+begin out-remote-ahead-of-untouched-branch
+run "$hand_out"
+person polished "by hand"
+mine=$(head_of "$DEPOT" "refs/heads/$BR")
+theirs=$(head_of "$ORIGIN" "refs/heads/$BR")
+moves_on
+kept=$(state)
+forget
+run "$hand_out"
+want "yardr bead done $BEAD --outcome failed --note -"
+want "origin has $BR at $theirs"
+want "the branch here ($mine)"
+lack "yardr bead hold"
+lack "yardr bead note"
+unsaid "refreshed"
+moved_nothing "$kept"
+forget
+run "$hand_back"
+is "the branch" "$(head_of "$DEPOT" "refs/heads/$BR")" "$theirs"
+want "took 1 commit of $BR"
+lack "--outcome"
+ok "hand-out does not move a branch up past commits the remote has, and hand-back takes them"
+
+# The remote can gain a person's commit between the check and the push. Even
+# though the branch was moved up locally before that push, a rejected
+# non-fast-forward push puts the branch back where it stood, so hand-back can
+# still take the person's commit.
+begin out-remote-moves-meanwhile-untouched-branch
+run "$hand_out"
+old=$(head_of "$DEPOT" "refs/heads/$BR")
+git -C "$DEPOT" worktree add -q "$WORKTREE" "$BR"
+person polished "by hand"
+theirs=$(head_of "$ORIGIN" "refs/heads/$BR")
+git --git-dir="$ORIGIN" update-ref "refs/heads/$BR" "$old" "$theirs"
+moves_on
+mkdir "$casedir/race"
+cat >"$casedir/race/git" <<EOF
+#!/bin/sh
+case "\$*" in
+*ls-remote*)
+  out=\$("$gitdir/git" "\$@") || exit \$?
+  "$gitdir/git" --git-dir="$ORIGIN" update-ref "refs/heads/$BR" "$theirs" "$old" || exit \$?
+  printf '%s\\n' "\$out"
+  exit 0
+  ;;
+esac
+exec "$gitdir/git" "\$@"
+EOF
+chmod +x "$casedir/race/git"
+forget
+run "$hand_out" "PATH=$casedir/race:$bin:$gitdir:/usr/bin:/bin"
+want "yardr bead done $BEAD --outcome failed --note -"
+want "pushing $BR at"
+want "the local refresh was undone"
+want "rejected"
+is "the branch after the rejected push" "$(head_of "$DEPOT" "refs/heads/$BR")" "$old"
+is "the worktree after the rejected push" "$(head_of "$WORKTREE" HEAD)" "$old"
+is "the worktree status after the rejected push" "$(git -C "$WORKTREE" status --porcelain)" ""
+is "the remote's branch" "$(head_of "$ORIGIN" "refs/heads/$BR")" "$theirs"
+forget
+run "$hand_back"
+is "the branch after hand-back" "$(head_of "$DEPOT" "refs/heads/$BR")" "$theirs"
+want "took 1 commit of $BR"
+lack "--outcome"
+ok "hand-out restores an untouched branch after a racing remote commit, so hand-back can take it"
 
 # Never forced, whatever the check saw: the remote moves after hand-out has read
 # it (a git that finds the branch gone from the remote stands in for that), and
@@ -406,6 +613,7 @@ git --git-dir="$ORIGIN" rev-parse --verify -q "refs/heads/$BR" >/dev/null &&
     fail "out-other-remote: the branch went to origin as well"
 want_line "git fetch upstream $BR"
 want_line "git switch $BR"
+want_line "git merge --ff-only FETCH_HEAD"
 want "yardr bead done $BEAD --note -"
 ok "hand-out pushes to HAND_REMOTE"
 
@@ -661,14 +869,14 @@ EOF
 
 # ---------------------------------------------------------- both, together
 
-# The whole round: a bead from backlog is handed out, the person runs the two
+# The whole round: a bead from backlog is handed out, the person runs the three
 # lines of the note in their clone, commits and pushes, and it comes back to a
 # branch that is checked out nowhere.
 begin round
 run "$hand_out"
 git clone -q -b main "$ORIGIN" "$LAPTOP"
-fetch_switch=$(log | grep -E '^git (fetch|switch) ')
-[ "$(printf '%s\n' "$fetch_switch" | grep -c .)" -eq 2 ] || fail "round: want two commands in the note, got: $fetch_switch"
+fetch_switch=$(log | grep -E '^git (fetch|switch|merge) ')
+[ "$(printf '%s\n' "$fetch_switch" | grep -c .)" -eq 3 ] || fail "round: want three commands in the note, got: $fetch_switch"
 while IFS= read -r line; do
     (cd "$LAPTOP" && sh -c "$line") >"$casedir/laptop.log" 2>&1 ||
         fail "round: [$line] failed on the laptop: $(cat "$casedir/laptop.log")"

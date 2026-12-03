@@ -720,9 +720,12 @@ pub struct Footplate {
     /// clears it.
     agents_pulled: Option<(String, bool)>,
     /// The agent group whose last pull the yard refused or did not answer,
-    /// with the words that say why: its band stands red with the popover at
-    /// its switch until the next act on the page, esc, or the view shut.
-    agents_failed: Option<(String, String)>,
+    /// with the words that say why and whether the answer was lost
+    /// (`model::answer_lost`: the call may have run, so the groups are read
+    /// again and the popover says the group may not have changed, where a
+    /// plain refusal says it went back): its band stands red with the popover
+    /// at its switch until the next act on the page, esc, or the view shut.
+    agents_failed: Option<(String, String, bool)>,
     /// The agent group whose last save's undo the yard refused or did not
     /// answer, with the words that say why: drawn as `agents_failed` is,
     /// under its own head.
@@ -25334,7 +25337,12 @@ yardr.dev
         assert_eq!(workers.limit, 0);
         assert_eq!(
             view.read_with(cx, |v, _| v.agents_failed.clone()),
-            Some(("workers".to_string(), refusal.to_string()))
+            Some(("workers".to_string(), refusal.to_string(), false))
+        );
+        // A plain refusal says where the group went back to.
+        assert_eq!(
+            view.read_with(cx, |v, _| v.refused_heading("workers", false)),
+            "workers went back to paused"
         );
         assert!(drawn(cx, "agents group workers why words"));
         // The sign-in takes Codex's Providers step.
@@ -25482,33 +25490,97 @@ yardr.dev
             view.read_with(cx, |v, _| v.agents_failed.clone()),
             Some((
                 "gpt-reviewers".to_string(),
-                "the yard did not answer in time".to_string()
+                "the yard did not answer in time".to_string(),
+                true
             ))
         );
         assert!(drawn(cx, "agents group gpt-reviewers why words"));
         assert!(drawn(cx, "agents group gpt-reviewers switch off"));
-        // The edge's other two answers were given before the call was sent:
-        // nothing may have run, so no read is made. A read made asks at once,
-        // which the model says before any answer comes.
+        // Every answer that was lost may have run all the same: the call went
+        // and nothing readable came back (the edge's `no_answer`, a wait that
+        // ran out after it was sent, a connection that went, an answer that
+        // could not be read). Each reads the groups again and says the group
+        // may not have changed. The edge's `away` and `busy` were answered
+        // before the call was sent, and a refusal is the yard's own no: nothing
+        // may have run, so no read is made and the group went back. A read
+        // made asks at once, which the model says before any answer comes, so
+        // each row starts from a read that has come back.
         let session = view.read_with(cx, |v, _| v.session);
-        for code in ["away", "busy"] {
-            let said = crate::api::Error::Refused {
-                code: code.into(),
-                message: "the link says no".into(),
-            };
+        let edge = |code: &str| crate::api::Error::Refused {
+            code: code.into(),
+            message: "the link says no".into(),
+        };
+        let rows: Vec<(&str, crate::api::Error, bool)> = vec![
+            ("away", edge("away"), false),
+            ("busy", edge("busy"), false),
+            ("a refusal", edge("error"), false),
+            ("no_answer", edge("no_answer"), true),
+            (
+                "a wait that ran out after the call went",
+                crate::api::Error::Slow {
+                    idempotent: false,
+                    sent: true,
+                },
+                true,
+            ),
+            (
+                "a wait that ran out before it went",
+                crate::api::Error::Slow {
+                    idempotent: false,
+                    sent: false,
+                },
+                false,
+            ),
+            (
+                "a connection that went",
+                crate::api::Error::Down(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "connection reset",
+                )),
+                true,
+            ),
+            (
+                "an answer that could not be read",
+                crate::api::Error::Protocol("not what the yard says".into()),
+                true,
+            ),
+        ];
+        for (label, err, lost) in rows {
+            groups_quiet(&view, cx);
+            let words = err.to_string();
             view.update(cx, |v, cx| {
-                v.group_pulled(session, "gpt-reviewers", Some(said), cx)
+                v.group_pulled(session, "gpt-reviewers", Some(err), cx)
             });
-            assert!(
-                !view.read_with(cx, |v, _| v.model.as_ref().unwrap().groups_asking()),
-                "{code}"
+            assert_eq!(
+                view.read_with(cx, |v, _| v.model.as_ref().unwrap().groups_asking()),
+                lost,
+                "{label}"
             );
             assert_eq!(
                 view.read_with(cx, |v, _| v.agents_failed.clone()),
-                Some(("gpt-reviewers".to_string(), "the link says no".to_string())),
-                "{code}"
+                Some(("gpt-reviewers".to_string(), words, lost)),
+                "{label}"
+            );
+            let heading = view.read_with(cx, |v, _| v.refused_heading("gpt-reviewers", false));
+            assert_eq!(
+                heading,
+                match lost {
+                    true => "gpt-reviewers may not have changed; reading it again",
+                    false => "gpt-reviewers went back to paused",
+                },
+                "{label}"
             );
         }
+        // An undo the yard refused is told first, over a lost pull's words.
+        view.update(cx, |v, _| {
+            v.agents_undo_failed = Some(("gpt-reviewers".to_string(), "no".to_string()));
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| v.refused_heading("gpt-reviewers", false)),
+            "gpt-reviewers was not put back"
+        );
+        view.update(cx, |v, _| v.agents_undo_failed = None);
+        groups_quiet(&view, cx);
 
         // A pending answer belongs to the yard that received it. Switching
         // yards drops both optimistic switches; the late answers cannot
