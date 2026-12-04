@@ -1600,6 +1600,7 @@ impl Render for Footplate {
         self.sync_voice_fields(window, cx);
         self.sync_build_fields(window, cx);
         self.sync_menus(window, cx);
+        self.sync_dialogs(window, cx);
         self.reconcile_scroll(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -1965,17 +1966,8 @@ impl Render for Footplate {
             Some(open) => shown.child(self.screen_layer(open, window, cx)),
             None => shown,
         };
-        // The Feedback form over that, the About card over it, which the
-        // application menu opens from anywhere, and the cheatsheet over
-        // everything else, as esc shuts it first.
-        let shown = match &self.feedback {
-            Some(form) => shown.child(self.feedback_layer(form, top, palette, cx)),
-            None => shown,
-        };
-        let shown = match &self.about {
-            Some(about) => shown.child(self.about_layer(about, top, palette, cx)),
-            None => shown,
-        };
+        // The cheatsheet stands over the window (About and Feedback stand in
+        // the kit's Dialog layer, synced at the start of the frame).
         let keys = self.show_keys.then(|| self.keys_view());
         shown
             .children(keys.map(|view| self.keys_layer(view, palette, cx)))
@@ -3756,16 +3748,23 @@ mod tests {
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         // The kit first, as main puts it in: the Agents view's Edit panel
-        // draws its controls.
+        // draws its controls, and the kit's Root draws its dialogs.
         cx.update(|cx| {
             crate::theme::kit_ensure(cx);
+            cx.set_reduce_motion(true);
             bind_keys(cx);
         });
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx), cx);
-            view
+        let mut built = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+                window.focus(&view.line.focus_handle(cx), cx);
+                view
+            });
+            built = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
         });
+        let view = built.expect("opened built Footplate");
         wait(cx, "the yardmaster's conversation", |cx| {
             texts(&view, cx) == shown
         });
@@ -4342,7 +4341,7 @@ mod tests {
         assert!(reacting(&view, cx));
 
         view.update_in(cx, |v, window, cx| v.show_about(window, cx));
-        assert!(drawn(cx, "about"));
+        assert!(drawn(cx, "about card"));
         assert!(!reacting(&view, cx));
         view.update(cx, |v, cx| v.shut_about(cx));
         assert!(reacting(&view, cx));
@@ -23526,7 +23525,7 @@ yardr.dev
                 ..Machine::default()
             }
         });
-        assert!(!drawn(cx, "about"));
+        assert!(!drawn(cx, "about card"));
 
         // The application menu's door, with no yardr there. A second use
         // of it leaves the card as it is.
@@ -23579,14 +23578,16 @@ yardr.dev
         });
 
         // A click inside leaves the card. A click outside shuts it, and
-        // does not reach the rail's chip under it, which opens the
-        // switcher.
+        // does not reach the settings tile under it. (The kit's Dialog
+        // ignores backdrop presses in the top TITLE_BAR_HEIGHT=34px strip,
+        // where the unbanded yard chip stands, so click a rail control
+        // below that strip.)
         click_on(cx, "about yardr");
         assert!(drawn(cx, "about card"));
-        click_on(cx, "yard chip");
+        click_on(cx, "settings");
         assert_eq!(kept_of(&view, cx), None);
         assert!(
-            view.read_with(cx, |v, _| v.switching.is_none()),
+            !settings_open(&view, cx),
             "the click went through the card's overlay"
         );
 
@@ -23609,12 +23610,10 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
 
-        // The cheatsheet over the card goes first.
+        // With About open, Escape shuts it (the kit's Dialog holds focus
+        // while it stands, so window keys like `?` do not reach Footplate).
         cx.dispatch_action(OpenAbout);
-        view.update(cx, |v, cx| v.toggle_keys(cx));
-        cx.simulate_keystrokes("escape");
-        assert!(!view.read_with(cx, |v, _| v.show_keys));
-        assert!(kept_of(&view, cx).is_some());
+        assert!(drawn(cx, "about card"));
         cx.simulate_keystrokes("escape");
         assert_eq!(kept_of(&view, cx), None);
     }
@@ -23805,9 +23804,11 @@ yardr.dev
             form_of(&view, cx),
             Some((String::new(), String::new(), None))
         );
+        // Click outside the kit Dialog's padded surface (content is inset
+        // 16px from the dialog border) shuts the form.
         let card = bounds_of(cx, "feedback card");
         cx.simulate_click(
-            gpui::point(card.left() - px(4.), card.top() - px(4.)),
+            gpui::point(card.left() - px(24.), card.top() - px(24.)),
             gpui::Modifiers::default(),
         );
         assert_eq!(form_of(&view, cx), None);
@@ -23906,13 +23907,21 @@ yardr.dev
         yard.answer("AnswerAsk", "{}");
         yard.answer("DeclineAsk", "{}");
         cx.update(|cx| {
+            crate::theme::kit_ensure(cx);
+            cx.set_reduce_motion(true);
             bind_keys(cx);
         });
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
-            window.focus(&view.line.focus_handle(cx), cx);
-            view
+        let mut built = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+                window.focus(&view.line.focus_handle(cx), cx);
+                view
+            });
+            built = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
         });
+        let view = built.expect("built Footplate");
         wait(cx, "the decision", |cx| {
             to_decisions(&view, cx);
             view.read_with(cx, |v, _| {
@@ -33647,8 +33656,9 @@ yardr.dev
         cx.simulate_mouse_up(at(780., 40.), MouseButton::Left, none);
         assert_eq!(asked.borrow().len(), 2);
 
-        // The About card stands over the window, and its overlay leaves the
-        // strip alone: a drag there still moves the window.
+        // The About card is the kit's modal Dialog, whose full-viewport
+        // overlay covers the top strip while open; once it shuts, a drag on
+        // the strip moves the window again.
         cx.update(|window, _| window.toggle_fullscreen());
         view.update_in(cx, |v, window, cx| v.show_about(window, cx));
         cx.run_until_parked();
@@ -33657,11 +33667,16 @@ yardr.dev
         cx.simulate_mouse_move(at(730., 14.), MouseButton::Left, none);
         cx.simulate_mouse_move(at(780., 40.), MouseButton::Left, none);
         cx.simulate_mouse_up(at(780., 40.), MouseButton::Left, none);
-        assert_eq!(
-            asked.borrow().len(),
-            3,
-            "the About card's overlay took the drag"
-        );
+        assert_eq!(asked.borrow().len(), 2);
+
+        view.update(cx, |v, cx| v.shut_about(cx));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.simulate_mouse_down(empty, MouseButton::Left, none);
+        cx.simulate_mouse_move(at(730., 14.), MouseButton::Left, none);
+        cx.simulate_mouse_move(at(780., 40.), MouseButton::Left, none);
+        cx.simulate_mouse_up(at(780., 40.), MouseButton::Left, none);
+        assert_eq!(asked.borrow().len(), 3);
     }
 
     /// Where the title bar is the desktop's, which is everywhere but a Mac,
@@ -35240,13 +35255,21 @@ yardr.dev
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         let file = file.to_path_buf();
         cx.update(|cx| {
+            crate::theme::kit_ensure(cx);
+            cx.set_reduce_motion(true);
             bind_keys(cx);
         });
-        cx.add_window_view(|window, cx| {
-            let view = Footplate::opened(env, "jo".into(), Some(file), window, cx);
-            window.focus(&view.line.focus_handle(cx), cx);
-            view
-        })
+        let mut built = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let view = Footplate::opened(env, "jo".into(), Some(file), window, cx);
+                window.focus(&view.line.focus_handle(cx), cx);
+                view
+            });
+            built = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        (built.expect("opened_at built Footplate"), cx)
     }
 
     /// As [`opened_at`], with each yard tried again after a breath: the

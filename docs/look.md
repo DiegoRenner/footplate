@@ -203,6 +203,9 @@ scale above.
   window, without moving anything underneath; menus take focus when they
   open so ↑↓ and ⏎ walk their items. The kit does not show shortcut hints
   for these press-handler items.
+- **The About card and the Feedback form are the kit's Dialog.** Each is
+  modal, takes focus while open and restores it on close, and shuts on
+  Esc, its Close or Cancel button, or a click on the backdrop.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view.
 - **What opens shuts innermost first.** A menu, a list and a popover each

@@ -18,9 +18,12 @@ use std::time::Duration;
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Div, Focusable, FontWeight, ListOffset,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, ScrollHandle, SharedString,
-    Stateful, Task, Window, div, img, prelude::*, px, relative, rems, rgba,
+    Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, relative, rems, rgba,
 };
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    dialog::{Dialog, DialogFooter},
+    tooltip::Tooltip,
+};
 
 use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
 use crate::draft;
@@ -58,9 +61,9 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, band, card_layer, checkbox, gear_glyph, input as kit_input,
-    keys_hint, lamp_glyph, segment, segmented, select as kit_select, semaphore_glyph,
-    set_input_placeholder, set_input_value, shorten, small_button, track_glyph,
+    Choice, Picker, SEARCH_AT, band, checkbox, gear_glyph, input as kit_input, keys_hint,
+    lamp_glyph, segment, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
+    set_input_value, shorten, small_button, track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
@@ -4552,13 +4555,9 @@ impl Footplate {
     }
 
     pub(crate) fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        // The Feedback form's keys are its own: Tab moves between its fields.
-        if self.feedback.is_some() {
-            return self.feedback_step(window, cx);
-        }
-        // So are the editor's, a stage file's or a prompt's: a text is no
-        // list to step, and Tab in its field does nothing. Nor is Build's
-        // command field's.
+        // The editor's keys are its own, a stage file's or a prompt's: a text
+        // is no list to step, and Tab in its field does nothing. Nor is
+        // Build's command field's.
         if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
             return;
         }
@@ -7280,19 +7279,17 @@ impl Footplate {
             )
     }
 
-    /// The About card over the window: which footplate this is, and which
+    /// The About card as the kit's Dialog: which footplate this is, and which
     /// yardr is on this machine, with its version and path, beside the icon. A
-    /// click outside it shuts it, as esc and its button do. Where the
-    /// content reaches up into the title bar (`top` pixels) the overlay
-    /// starts under that strip, which stays the window's handle: a drag
-    /// there still moves it.
-    pub(crate) fn about_layer(
+    /// click outside it shuts it, as esc and its button do.
+    pub(crate) fn about_dialog(
         &self,
+        dialog: Dialog,
         about: &About,
-        top: f32,
+        weak: WeakEntity<Self>,
         palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        window: &Window,
+    ) -> Dialog {
         // The yardr's line is the colour of what it says: the program's own
         // words are text, there being none is quiet, and its not saying
         // warns.
@@ -7322,63 +7319,77 @@ impl Footplate {
                         .child(words),
                 )
         };
-        card_layer(
-            "about",
-            top,
-            palette,
-            cx.listener(|this, _, _, cx| this.shut_about(cx)),
-            vec![
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .child(img(self.icon.clone()).size(rems(4.5)).flex_none())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("About footplate"),
-                            )
-                            .child(row(
-                                "footplate",
-                                "about footplate",
-                                footplate_words(),
-                                palette.text,
-                            ))
-                            // Windows has no yardr of its own, so "not
-                            // installed" would promise one.
-                            .when(!cfg!(windows), |lines| {
-                                lines.child(row(
-                                    "yardr",
-                                    "about yardr",
-                                    yardr_words(about.seen.as_ref()),
-                                    seen_color,
+        let icon = self.icon.clone();
+        let seen = about.seen.clone();
+        let close_weak = weak.clone();
+        let button_weak = weak;
+        dialog
+            .w(rems(28.).to_pixels(window.rem_size()))
+            .close_button(false)
+            .overlay_closable(true)
+            .keyboard(true)
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, _, cx| {
+                let _ = close_weak.update(cx, |this, cx| this.shut_about(cx));
+            })
+            .content(move |content, _, _| {
+                content.child(
+                    div()
+                        .debug_selector(|| "about card".to_string())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .child(img(icon.clone()).size(rems(4.5)).flex_none())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("About footplate"),
+                                )
+                                .child(row(
+                                    "footplate",
+                                    "about footplate",
+                                    footplate_words(),
+                                    palette.text,
                                 ))
-                            })
-                            .when_some(yardr_place(about.seen.as_ref()), |lines, place| {
-                                lines.child(row("path", "about yardr path", place, palette.faint))
-                            }),
-                    )
-                    .into_any_element(),
-                div()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        small_button("close (esc)".to_string(), palette)
-                            .id("about close")
-                            .debug_selector(|| "about close".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.shut_about(cx))),
-                    )
-                    .into_any_element(),
-            ],
-        )
+                                // Windows has no yardr of its own, so "not
+                                // installed" would promise one.
+                                .when(!cfg!(windows), |lines| {
+                                    lines.child(row(
+                                        "yardr",
+                                        "about yardr",
+                                        yardr_words(seen.as_ref()),
+                                        seen_color,
+                                    ))
+                                })
+                                .when_some(yardr_place(seen.as_ref()), |lines, place| {
+                                    lines.child(row(
+                                        "path",
+                                        "about yardr path",
+                                        place,
+                                        palette.faint,
+                                    ))
+                                }),
+                        ),
+                )
+            })
+            .footer(
+                DialogFooter::new().child(
+                    small_button("close (esc)".to_string(), palette)
+                        .id("about close")
+                        .debug_selector(|| "about close".to_string())
+                        .on_click(move |_, _, cx| {
+                            let _ = button_weak.update(cx, |this, cx| this.shut_about(cx));
+                        }),
+                ),
+            )
     }
 
     /// Opens the away screen's details, or shuts them again.

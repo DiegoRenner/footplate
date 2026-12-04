@@ -5,10 +5,10 @@
 //! outside it; what is typed in it is kept nowhere, so shutting it loses it.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, Window, div,
-    prelude::*, px,
+    App, ClickEvent, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
+    dialog::{Dialog, DialogFooter},
     input::{Enter, InputEvent, InputState, TextareaState},
     tooltip::Tooltip,
 };
@@ -17,8 +17,7 @@ use super::Footplate;
 use super::ask::{SEND_WORDS, card_button};
 use super::metrics::{RAIL_LABEL, RAIL_TILE};
 use super::ui::{
-    card_layer, input as kit_input, set_input_value, set_textarea_value, small_button,
-    textarea as kit_textarea,
+    input as kit_input, set_input_value, set_textarea_value, small_button, textarea as kit_textarea,
 };
 use crate::feedback;
 use crate::theme::Palette;
@@ -44,6 +43,8 @@ pub(crate) struct Feedback {
     /// says thanks instead.
     pub(crate) sent: bool,
     pub(crate) back: Option<FocusHandle>,
+    /// Focus held inside the dialog once the fields give way to the thanks.
+    pub(crate) thanks_focus: FocusHandle,
 }
 
 impl Footplate {
@@ -99,7 +100,7 @@ impl Footplate {
         )
         .detach();
         let back = window.focused(cx);
-        window.focus(&message.focus_handle(cx), cx);
+        let thanks_focus = cx.focus_handle();
         self.feedback = Some(Feedback {
             message,
             email,
@@ -107,6 +108,7 @@ impl Footplate {
             said: None,
             sent: false,
             back,
+            thanks_focus,
         });
         cx.notify();
     }
@@ -115,26 +117,15 @@ impl Footplate {
     /// opened. What was typed goes with it. A send that is on its way is
     /// not recalled; its answer finds the form gone and tells no one.
     pub(crate) fn shut_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(form) = self.feedback.take() {
+        if let Some(form) = self.feedback.take()
+            && window.focused(cx).is_none()
+        {
             match form.back {
                 Some(back) => window.focus(&back, cx),
                 None => window.focus(&self.focus.clone(), cx),
             }
         }
         cx.notify();
-    }
-
-    /// Tab moves between the form's two fields, and shift+Tab back: while it
-    /// stands the keys step nothing behind it.
-    pub(crate) fn feedback_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = self.feedback.as_ref().filter(|form| !form.sent) else {
-            return;
-        };
-        let to = match form.message.focus_handle(cx).is_focused(window) {
-            true => form.email.focus_handle(cx),
-            false => form.message.focus_handle(cx),
-        };
-        window.focus(&to, cx);
     }
 
     /// Sends what is typed: off the window's thread, and once at a time. A
@@ -186,8 +177,9 @@ impl Footplate {
                         set_textarea_value(this.handle, &message, String::new(), cx);
                         set_input_value(this.handle, &email, String::new(), cx);
                         // The fields held the focus and are not drawn
-                        // any more: esc is the window's.
-                        let (focus, handle) = (this.focus.clone(), this.handle);
+                        // any more: keep focus inside the dialog so esc
+                        // shuts it and the window behind keeps no keys.
+                        let (focus, handle) = (form.thanks_focus.clone(), this.handle);
                         cx.defer(move |cx| {
                             let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                         });
@@ -238,121 +230,136 @@ impl Footplate {
             )
     }
 
-    /// The form over the window: the message, the email, what is sent said
-    /// plainly under them, and Cancel and Send. A send that did not go says
-    /// why in red under that, with the fields as they were; one that went
-    /// leaves the card to say thanks, with Close.
-    pub(crate) fn feedback_layer(
+    /// The form over the window as the kit's Dialog: the message, the email,
+    /// what is sent said plainly under them, and Cancel and Send. A send that
+    /// did not go says why in red under that, with the fields as they were;
+    /// one that went leaves the card to say thanks, with Close.
+    pub(crate) fn feedback_dialog(
         &self,
+        dialog: Dialog,
         form: &Feedback,
-        top: f32,
+        weak: WeakEntity<Self>,
         palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let head = div().font_weight(FontWeight::SEMIBOLD).child("Feedback");
-        let mut rows = vec![head.into_any_element()];
+        window: &Window,
+        cx: &App,
+    ) -> Dialog {
+        let close_weak = weak.clone();
+        let dialog = dialog
+            .w(rems(28.).to_pixels(window.rem_size()))
+            .title("Feedback")
+            .close_button(false)
+            .overlay_closable(true)
+            .keyboard(true)
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, window, cx| {
+                let _ = close_weak.update(cx, |this, cx| this.shut_feedback(window, cx));
+            });
         if form.sent {
-            rows.push(
-                div()
-                    .debug_selector(|| "feedback thanks".to_string())
-                    .child(THANKS)
-                    .into_any_element(),
-            );
-            rows.push(
-                div()
-                    .flex()
-                    .justify_end()
-                    .child(
+            let thanks_focus = form.thanks_focus.clone();
+            let button_weak = weak;
+            return dialog
+                .content(move |content, _, _| {
+                    content.child(
+                        div()
+                            .debug_selector(|| "feedback card".to_string())
+                            .track_focus(&thanks_focus)
+                            .child(
+                                div()
+                                    .debug_selector(|| "feedback thanks".to_string())
+                                    .child(THANKS),
+                            ),
+                    )
+                })
+                .footer(
+                    DialogFooter::new().child(
                         small_button("Close (esc)".to_string(), palette)
                             .id("feedback close")
                             .debug_selector(|| "feedback close".to_string())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.shut_feedback(window, cx)),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-            return card_layer(
-                "feedback",
-                top,
-                palette,
-                cx.listener(|this: &mut Footplate, _: &ClickEvent, window, cx| {
-                    this.shut_feedback(window, cx)
-                }),
-                rows,
-            )
-            .into_any_element();
+                            .on_click(move |_, window, cx| {
+                                let _ = button_weak
+                                    .update(cx, |this, cx| this.shut_feedback(window, cx));
+                            }),
+                    ),
+                );
         }
         let blank = form.message.read(cx).value().trim().is_empty();
         let send = match (form.sending, blank) {
             (true, _) => "Sending…".to_string(),
             _ => SEND_WORDS.to_string(),
         };
-        let click =
-            (!form.sending && !blank).then(|| cx.listener(|this, _, _, cx| this.send_feedback(cx)));
-        rows.extend([
-            feedback_field(MESSAGE_WORDS, "feedback message", &form.message, palette)
-                .into_any_element(),
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_sm().text_color(palette.faint).child(EMAIL_WORDS))
-                .child(
-                    div()
-                        .debug_selector(|| "feedback email".to_string())
-                        .child(kit_input(&form.email)),
-                )
-                .into_any_element(),
-            div()
-                .debug_selector(|| "feedback plain".to_string())
-                .pr_4()
-                .text_sm()
-                .text_color(palette.faint)
-                .child(feedback::PLAIN)
-                .into_any_element(),
-        ]);
-        if let Some(said) = &form.said {
-            rows.push(
-                div()
-                    .debug_selector(|| "feedback said".to_string())
-                    .text_sm()
-                    .text_color(palette.warn)
-                    .child(said.clone())
-                    .into_any_element(),
-            );
-        }
-        rows.push(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    small_button("Cancel (esc)".to_string(), palette)
-                        .id("feedback cancel")
-                        .debug_selector(|| "feedback cancel".to_string())
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.shut_feedback(window, cx)),
-                        ),
-                )
-                .child(card_button(
-                    "feedback send".to_string(),
-                    send,
-                    palette,
-                    click,
-                ))
-                .into_any_element(),
+        let send_weak = weak.clone();
+        let click = (!form.sending && !blank).then_some(
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = send_weak.update(cx, |this, cx| this.send_feedback(cx));
+            },
         );
-        card_layer(
-            "feedback",
-            top,
-            palette,
-            cx.listener(|this: &mut Footplate, _: &ClickEvent, window, cx| {
-                this.shut_feedback(window, cx)
-            }),
-            rows,
-        )
-        .into_any_element()
+        let cancel_weak = weak;
+        let message = form.message.clone();
+        let email = form.email.clone();
+        let said = form.said.clone();
+        dialog
+            .content(move |content, _, _| {
+                content.child(
+                    div()
+                        .debug_selector(|| "feedback card".to_string())
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(feedback_field(
+                            MESSAGE_WORDS,
+                            "feedback message",
+                            &message,
+                            palette,
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().text_sm().text_color(palette.faint).child(EMAIL_WORDS))
+                                .child(
+                                    div()
+                                        .debug_selector(|| "feedback email".to_string())
+                                        .child(kit_input(&email)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "feedback plain".to_string())
+                                .pr_4()
+                                .text_sm()
+                                .text_color(palette.faint)
+                                .child(feedback::PLAIN),
+                        )
+                        .when_some(said.clone(), |el, said| {
+                            el.child(
+                                div()
+                                    .debug_selector(|| "feedback said".to_string())
+                                    .text_sm()
+                                    .text_color(palette.warn)
+                                    .child(said),
+                            )
+                        }),
+                )
+            })
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        small_button("Cancel (esc)".to_string(), palette)
+                            .id("feedback cancel")
+                            .debug_selector(|| "feedback cancel".to_string())
+                            .on_click(move |_, window, cx| {
+                                let _ = cancel_weak
+                                    .update(cx, |this, cx| this.shut_feedback(window, cx));
+                            }),
+                    )
+                    .child(card_button(
+                        "feedback send".to_string(),
+                        send,
+                        palette,
+                        click,
+                    )),
+            )
     }
 }
 

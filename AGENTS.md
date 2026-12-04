@@ -411,8 +411,9 @@ The window, its state and the yard:
     (`Model::put_aside`) and Answered (`Model::answered_today`), the last
     two a pane of read-only bands (`talk_decided_bands`, `DecideSection`);
     cmd+z (`answer_back` in `asks.rs`) opens the last answered ask there.
-  - `src/window/feedback.rs`: the Feedback form over the window; what it
-    sends is `src/feedback.rs`'s.
+  - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
+    with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
+    what it sends is `src/feedback.rs`'s.
   - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
     yard will be; each step is a command of the yardr on this machine, made
     through `src/setup.rs`.

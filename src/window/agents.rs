@@ -35,7 +35,7 @@ use gpui::{
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled,
+    ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled, WindowExt as _,
     button::{Button, ButtonVariants},
     input::{InputEvent, InputState},
     kbd::Kbd,
@@ -4042,6 +4042,52 @@ impl Footplate {
                         _sub: sub,
                     });
                 }
+            }
+        }
+    }
+
+    /// At the start of each frame: keeps the kit's modal `Dialog` in sync with
+    /// footplate's own `about` and `feedback` state.
+    pub(crate) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Bare test windows without the kit's Root have no dialog layer.
+        if window.root::<gpui_kit::base::Root>().flatten().is_none() {
+            return;
+        }
+        let want = self.about.is_some() || self.feedback.is_some();
+        let open = window.has_active_dialog(cx);
+        if want && !open {
+            let weak = cx.entity().downgrade();
+            let focus_message = self
+                .about
+                .is_none()
+                .then(|| {
+                    self.feedback
+                        .as_ref()
+                        .filter(|form| !form.sent)
+                        .map(|form| form.message.focus_handle(cx))
+                })
+                .flatten();
+            window.open_dialog(cx, move |dialog, window, cx| {
+                let Some(view) = weak.upgrade() else {
+                    return dialog;
+                };
+                let palette = Palette::now(window, cx);
+                let this = view.read(cx);
+                if let Some(about) = this.about.as_ref() {
+                    this.about_dialog(dialog, about, weak.clone(), palette, window)
+                } else if let Some(form) = this.feedback.as_ref() {
+                    this.feedback_dialog(dialog, form, weak.clone(), palette, window, cx)
+                } else {
+                    dialog
+                }
+            });
+            if let Some(focus) = focus_message {
+                window.focus(&focus, cx);
+            }
+        } else if !want && open {
+            window.close_dialog(cx);
+            if window.focused(cx).is_none() {
+                window.focus(&self.focus, cx);
             }
         }
     }
