@@ -57,12 +57,12 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb1-dev libx11-dev libvulkan-dev libasound2-dev
 
-      # The image has no Rust, and the edition is 2024: rustup installs the
-      # current stable as linux_provision does, and the steps after this one
-      # find cargo through GITHUB_PATH.
+      # The image has no Rust: rustup installs the toolchain pinned by
+      # rust-toolchain.toml on the first rustc call, and the steps after this
+      # one find cargo through GITHUB_PATH.
       - name: Rust
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable -q
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none -q
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/rustc" --version
           "$HOME/.cargo/bin/cargo" --version

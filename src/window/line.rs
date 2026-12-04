@@ -2201,24 +2201,27 @@ impl Footplate {
                     flow_type: String::new(),
                     stage: stage.into(),
                 });
-                let found = self
-                    .model
-                    .as_ref()
-                    .and_then(|m| m.line_read_for("yardr"))
-                    .and_then(|line| {
-                        let flow = line.flows.iter().find(|flow| flow.name == "default")?;
-                        let file = flow.stages.get(2)?.stage_file.clone()?;
-                        Some((StageAt::of("yardr", flow, "review"), file))
-                    });
-                if let (Some((at, file)), "build-agent-edit") = (found, shot) {
-                    self.edit_stage_file(at, Some(&file), false, window, cx);
-                    let typed = crate::shot::build_review_edited();
-                    if let Some(edit) = self.stage_edit.as_ref() {
-                        edit.field.update(cx, |line, cx| {
-                            line.set_text(&typed, cx);
-                            // Read from its top, as an editor opens.
-                            line.set_cursor(0, cx);
+                #[cfg(unix)]
+                {
+                    let found = self
+                        .model
+                        .as_ref()
+                        .and_then(|m| m.line_read_for("yardr"))
+                        .and_then(|line| {
+                            let flow = line.flows.iter().find(|flow| flow.name == "default")?;
+                            let file = flow.stages.get(2)?.stage_file.clone()?;
+                            Some((StageAt::of("yardr", flow, "review"), file))
                         });
+                    if let (Some((at, file)), "build-agent-edit") = (found, shot) {
+                        self.edit_stage_file(at, Some(&file), false, window, cx);
+                        let typed = crate::shot::build_review_edited();
+                        if let Some(edit) = self.stage_edit.as_ref() {
+                            edit.field.update(cx, |line, cx| {
+                                line.set_text(&typed, cx);
+                                // Read from its top, as an editor opens.
+                                line.set_cursor(0, cx);
+                            });
+                        }
                     }
                 }
                 if matches!(shot, "build-command-edit" | "build-command-proposed") {

@@ -37,11 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The edition is 2024, which wants a newer Rust than an image may carry.
+      # rust-toolchain.toml pins the Rust version gpui-pre needs; running
+      # rustc in the checkout lets rustup install it on first use.
       - name: Rust
         run: |
-          rustup update stable --no-self-update
-          rustup default stable
           rustc --version
           cargo --version
 
@@ -63,8 +62,6 @@ jobs:
 
       - name: Rust
         run: |
-          rustup update stable --no-self-update
-          rustup default stable
           rustc --version
           cargo --version
 

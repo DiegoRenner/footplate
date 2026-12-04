@@ -3849,6 +3849,7 @@ impl Footplate {
             return;
         }
         self.build_pick_type(StageType::Ai, window, cx);
+        #[cfg(unix)]
         if shot == "build-plus-pick" {
             let rows: Vec<ReadyStage> =
                 serde_json::from_value(crate::shot::ready_stages()["result"].clone())

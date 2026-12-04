@@ -1635,8 +1635,8 @@ impl Footplate {
                     // view, as a press on Build does: the depot's line is
                     // read, and the pane draws it once the call answers (the
                     // panel shots then pick their stage, as `shot_line_window`
-                    // does). A debug build's alone, as above.
-                    #[cfg(debug_assertions)]
+                    // does). A debug build's alone, as above, and a unix one's.
+                    #[cfg(all(debug_assertions, unix))]
                     if std::env::var("FOOTPLATE_SHOT")
                         .as_deref()
                         .is_ok_and(crate::shot::builds)
@@ -8474,6 +8474,7 @@ fn shot_selected() -> Option<Selected> {
                 "design".into(),
             ));
         }
+        #[cfg(unix)]
         Ok(shot) if crate::shot::builds(shot) => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }

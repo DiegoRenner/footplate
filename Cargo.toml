@@ -58,7 +58,7 @@ socket2 = { version = "0.6", features = ["all"] }
 sha2 = "0.10"
 # The voice socket's upgrade checks Sec-WebSocket-Accept, the SHA-1 of the
 # client's key and a fixed string (voice.rs): no security in it, and the one
-# use. In gpui's tree on Linux alone; footplate's own on the Mac and Windows.
+# use. In gpui's tree on Linux and Windows; footplate's own on the Mac.
 sha1_smol = "1"
 flate2 = "1"
 # A session's screen arrives with the terminal's ANSI styling, which is
@@ -169,14 +169,8 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 # gpui's tree already.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
-# Used by footplate for getuid alone (unlock.rs): this holds libc back for
-# gpui's tree. gpui 0.2.2
-# unpacks archives with zed-async-tar, whose xattr 0.2 wants libc::ENOATTR,
-# and libc 0.2.190 no longer has it on Linux: the Linux build fails there
-# ("cannot find value `ENOATTR` in crate `libc`"), and the gate, on a Mac,
-# does not see it. Drop this when a libc has it again or gpui's tree no
-# longer asks.
-libc = ">=0.2.170, <0.2.190"
+# Used by footplate for getuid (unlock.rs). In gpui's tree already.
+libc = ">=0.2.170"
 # The item in a desktop's tray (tray.rs) is a StatusNotifierItem, spoken
 # over D-Bus by ksni, in Rust alone: no library of the system's is built
 # against. It speaks through zbus, which is in gpui's tree already, and
@@ -193,14 +187,14 @@ async-io = "2"
 
 # A login shell that hangs is stopped with its process group (fetch.rs).
 [target.'cfg(unix)'.dependencies]
-libc = ">=0.2.170, <0.2.190"
+libc = ">=0.2.170"
 
 # Stopping an event stream (api.rs) cancels the read that waits on it, since
 # shutting the socket down does not wake that read on Windows: CancelIoEx. A
 # release has no console of its own, and `--version` attaches to its prompt's
 # to print there (main.rs): AttachConsole. Two calls of windows-sys 0.61,
-# with the three features they need; footplate's own, since gpui-pre brings
-# another windows-sys.
+# with the three features they need: in gpui-kit's tree already (gpui-pre
+# itself uses windows 0.62, not this).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_IO"] }
 
@@ -216,8 +210,7 @@ pakery-spake2 = { version = "=0.6.2", default-features = false, features = ["std
 # socket2's "all" calls do. Nothing of it is in the built footplate.
 socket2 = { version = "0.6", features = ["all"] }
 
-# The root guards use geteuid in tests on macOS too; the libc dependency
-# above is Linux-only, where it also pins gpui's build tree. Windows has
-# no geteuid, and the tests that need one are unix-only.
+# The root guards use geteuid in tests on macOS too; Windows has no
+# geteuid, and the tests that need one are unix-only.
 [target.'cfg(unix)'.dev-dependencies]
-libc = ">=0.2.170, <0.2.190"
+libc = ">=0.2.170"
