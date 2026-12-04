@@ -549,7 +549,7 @@ impl Footplate {
             })
             .child(
                 key_bar_fitted("decide", &keys, palette)
-                    .child(keys_hint("keys hint card", palette, cx).flex_none()),
+                    .child(keys_hint("keys hint card", cx).flex_none()),
             )
     }
 
@@ -1067,7 +1067,6 @@ impl Footplate {
                 },
                 how.chosen || (!picked && at == 0),
                 palette,
-                cx,
                 click,
             ));
         }

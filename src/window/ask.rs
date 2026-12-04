@@ -5,13 +5,16 @@ use gpui::{
     App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
     rems,
 };
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    kbd::Kbd,
+};
 
-use super::metrics::RADIUS_CONTROL;
 use super::words::plural;
-use super::{APPROVE_KEY, Footplate, small_button};
+use super::{APPROVE_KEY, Footplate};
 use crate::api;
 use crate::model::{self, DecidedDetail, DecisionAsk};
-use crate::select;
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META, TYPE_SECTION};
 
 /// A section's head in the left list: its title on the left, its count
@@ -985,15 +988,25 @@ pub(crate) fn decided_keys(detail: &DecidedDetail) -> String {
 /// Disabled while its field is empty: drawn faint, and no click. A pick
 /// button is never disabled: a pick alone sends. The option is the pick,
 /// else the recommendation, which stands preselected.
+/// A card button that stays out of tab order so clicks that leave the card
+/// open keep focus where it stood.
+pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
+    Button::new(SharedString::from(id.clone()))
+        .debug_selector(move || id.clone())
+        .disabled(!enabled)
+        .tab_stop(false)
+}
+
 pub(crate) fn send_button(
     id: String,
     text: String,
     enabled: bool,
-    palette: Palette,
     cx: &mut Context<Footplate>,
-) -> impl IntoElement {
-    let click = enabled.then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-    card_button(id, text, palette, click)
+) -> Button {
+    card_kit_button(id, enabled)
+        .primary()
+        .label(text)
+        .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx)))
 }
 
 /// The button that approves a run ask, exactly as its key does, which it
@@ -1006,15 +1019,16 @@ pub(crate) fn approve_button(
     yard: &str,
     unlock: bool,
     enabled: bool,
-    palette: Palette,
     cx: &mut Context<Footplate>,
-) -> impl IntoElement {
-    let click = enabled.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+) -> Button {
     let label = match unlock {
         true => approve_unlock_label(yard),
         false => approve_label(yard),
     };
-    card_button(id, label, palette, click)
+    card_kit_button(id, enabled)
+        .primary()
+        .label(label)
+        .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
 }
 
 /// What a run or setup card's Approve move reads beside its key chip:
@@ -1037,84 +1051,20 @@ pub(crate) fn move_button(
     label: String,
     key: String,
     filled: bool,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Stateful<Div> {
+) -> Button {
     let enabled = click.is_some();
-    let mut chip = div()
-        .px(px(2.))
-        .py(px(1.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(match filled {
-            true => palette.on_button,
-            false => palette.strong,
-        })
-        .text_size(rems(TYPE_META))
-        .text_color(match filled {
-            true => palette.on_button,
-            false => palette.faint,
-        })
-        .child(key);
-    if let Some(mono) = select::mono(cx) {
-        chip = chip.font_family(mono);
-    }
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .px_1()
-        .py_1()
-        .rounded(px(RADIUS_CONTROL))
-        .border_1()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .when(filled && enabled, |el| {
-            el.bg(palette.button)
-                .border_color(palette.button)
-                .text_color(palette.on_button)
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.button_hover))
-                .active(|style| style.bg(palette.button_pressed))
-        })
-        .when(filled && !enabled, |el| {
-            el.bg(palette.button)
-                .border_color(palette.button)
-                .text_color(palette.on_button)
-                .opacity(0.5)
-        })
-        .when(!filled && enabled, |el| {
-            el.bg(palette.raised)
-                .border_color(palette.strong)
-                .text_color(palette.text)
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-        })
-        .when(!filled && !enabled, |el| {
-            el.bg(palette.raised)
-                .border_color(palette.line)
-                .text_color(palette.disabled)
-                .opacity(0.5)
-        })
+    card_kit_button(id, enabled)
+        .map(|el| if filled { el.primary() } else { el.outline() })
+        .label(label)
+        .child(Kbd::label(key))
         .when_some(click, |el, click| el.on_click(click))
-        .child(
-            div()
-                .text_size(rems(TYPE_LABEL))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-        )
-        .child(chip)
 }
 
 /// A parked bead's move in Decide's answer row, as the held frame draws
 /// it: its key on a chip first, its label, then the small words of what it
 /// does (`1 Accept to the backlog`). Filled is the row's one fill; without
 /// a click it stands disabled, as `move_button`'s do.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn answer_move_button(
     id: String,
     key: String,
@@ -1122,74 +1072,20 @@ pub(crate) fn answer_move_button(
     small: String,
     filled: bool,
     palette: Palette,
-    cx: &mut Context<Footplate>,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Stateful<Div> {
+) -> Button {
     let enabled = click.is_some();
-    let (ink, quiet) = match filled {
-        true => (palette.on_button, palette.on_button),
-        false => (palette.text, palette.faint),
-    };
-    let mut chip = div()
-        .flex_none()
-        .px(px(4.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(match filled {
-            true => palette.on_button,
-            false => palette.strong,
-        })
-        .text_size(rems(TYPE_META))
-        .text_color(ink)
-        .child(key);
-    if let Some(mono) = select::mono(cx) {
-        chip = chip.font_family(mono);
-    }
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .px_3()
-        .rounded(px(RADIUS_CONTROL))
-        .border_1()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.))
-        .when(filled, |el| {
-            el.bg(palette.button)
-                .border_color(palette.button)
-                .text_color(ink)
-        })
-        .when(filled && enabled, |el| {
-            el.cursor_pointer()
-                .hover(|style| style.bg(palette.button_hover))
-                .active(|style| style.bg(palette.button_pressed))
-        })
-        .when(!filled, |el| {
-            el.bg(palette.raised)
-                .border_color(palette.strong)
-                .text_color(ink)
-        })
-        .when(!filled && enabled, |el| {
-            el.cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-                .active(|style| style.bg(palette.open))
-        })
-        .when(!enabled, |el| el.opacity(0.5))
+    card_kit_button(id, enabled)
+        .map(|el| if filled { el.primary() } else { el.outline() })
+        .accessibility_label(label.clone())
         .when_some(click, |el, click| el.on_click(click))
-        .child(chip)
-        .child(
-            div()
-                .text_size(rems(TYPE_LABEL))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label),
-        )
+        .child(Kbd::label(key))
+        .child(label)
         .when(!small.is_empty(), |el| {
             el.child(
                 div()
                     .text_size(rems(TYPE_META))
-                    .text_color(quiet)
+                    .when(!filled && enabled, |el| el.text_color(palette.faint))
                     .child(small),
             )
         })
@@ -1286,16 +1182,11 @@ pub(crate) fn candidate_choice_line(candidate: &api::SetupCandidate, taken: &str
 /// The toggle beside a secret ask's field: `Show` draws what is typed as
 /// typed, for a look, `Hide` draws marks again. The value is unchanged
 /// either way: it goes in its call as ever.
-pub(crate) fn show_button(
-    id: String,
-    shown: bool,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> impl IntoElement {
-    let text = if shown { "Hide" } else { "Show" }.to_string();
-    small_button(text, palette)
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
+pub(crate) fn show_button(id: String, shown: bool, cx: &mut Context<Footplate>) -> Button {
+    let text = if shown { "Hide" } else { "Show" };
+    card_kit_button(id, true)
+        .outline()
+        .label(text)
         .on_click(cx.listener(|this, _, window, cx| this.toggle_secret(window, cx)))
 }
 

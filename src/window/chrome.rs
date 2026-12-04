@@ -6286,7 +6286,7 @@ impl Footplate {
                     .text_color(palette.faint)
                     .child(format!("{SECONDARY}+, or esc goes back"))
                     .child("·")
-                    .child(keys_hint("keys hint settings", palette, cx)),
+                    .child(keys_hint("keys hint settings", cx)),
             );
         // The sheet stands centred in the window, over whatever stood
         // open: its own sections, not the timetable's rows beside them.
@@ -8322,7 +8322,7 @@ impl Footplate {
                         .flex_row()
                         .justify_end()
                         .text_xs()
-                        .child(keys_hint("keys hint drawer", palette, cx)),
+                        .child(keys_hint("keys hint drawer", cx)),
                 ),
         )
     }

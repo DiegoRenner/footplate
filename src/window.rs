@@ -10497,15 +10497,17 @@ yardr.dev
             .unwrap_or_else(|| panic!("nothing is drawn for {selector}"))
     }
 
-    /// Opens one dealt with: "Decided" unfolded, its row selected.
+    /// Opens one dealt with: "Decided" unfolded, its row selected, with the
+    /// window holding focus as `Footplate::select` leaves it.
     fn open_decided(view: &Entity<Footplate>, cx: &mut VisualTestContext, bead: &str, ask: u64) {
-        view.update(cx, |v, cx| {
+        view.update_in(cx, |v, window, cx| {
             v.change(cx, |m| {
                 if !m.decided_expanded() {
                     m.toggle_decided();
                 }
-                m.select(Selected::Decided(bead.into(), ask))
-            })
+                Vec::new()
+            });
+            v.select(Selected::Decided(bead.into(), ask), window, cx);
         });
         cx.run_until_parked();
     }
@@ -48795,6 +48797,13 @@ yardr.dev
         click_on(cx, "show bead-s 7");
         assert_eq!(secret_field(&view, cx).0, VALUE);
         assert_eq!(secret_field(&view, cx).1, VALUE);
+        // Clicking Show leaves the card open and keeps focus in the secret
+        // field, so typing still goes straight into it.
+        cx.simulate_input("!");
+        assert_eq!(secret_field(&view, cx).0, format!("{VALUE}!"));
+        assert_eq!(secret_field(&view, cx).1, format!("{VALUE}!"));
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(secret_field(&view, cx).0, VALUE);
         click_on(cx, "secret bead-s 7");
         cx.write_to_clipboard(ClipboardItem::new_string("before".to_string()));
         cx.simulate_keystrokes("secondary-a secondary-c secondary-x");
@@ -51041,9 +51050,13 @@ yardr.dev
         open_band(&view, cx, "bead-p");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
 
-        // The back move, picked, with no words: nothing is made.
+        // The back move with no words stands disabled and takes no click
+        // (neither making the move nor setting a notice); Enter says why.
         cx.simulate_keystrokes("2");
         click_on(cx, "decide move bead-p 2");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
+        assert_eq!(notice(&view, cx), "");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
@@ -51504,6 +51517,12 @@ yardr.dev
         // The moves, not the line of a yard without the call.
         assert!(!drawn(cx, "stage help bead-p"));
 
+        // A move that wants a note stands disabled and takes no click.
+        assert!(!drawn(cx, "kbd:↵"));
+        click_on(cx, "waiting move bead-p 2");
+        cx.run_until_parked();
+        assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
+        assert_eq!(notice(&view, cx), "");
         // Enter with two moves and none picked makes none, and says so; the
         // move back wants its note.
         cx.simulate_keystrokes("enter");
@@ -51512,6 +51531,7 @@ yardr.dev
         assert_eq!(notice(&view, cx), "pick a move first: 1-2, or the arrows");
         cx.simulate_keystrokes("2 enter");
         cx.run_until_parked();
+        assert!(drawn(cx, "kbd:↵"));
         assert_eq!(yard.asked("MoveBead"), Vec::<Value>::new());
         assert!(
             notice(&view, cx).ends_with("needs a note: say what should change in the line (i)")

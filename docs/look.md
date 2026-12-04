@@ -204,6 +204,14 @@ scale above.
 - **The About card and the Feedback form are the kit's Dialog.** Each is
   modal, takes focus while open and restores it on close, and shuts on
   Esc, its Close or Cancel button, or a click on the backdrop.
+- **A card's move, send, Approve and Show buttons are the kit's Button, with
+  key chips as the kit's Kbd, and `? all keys` is the kit's Link.** The card's
+  one filled button (Answer, Give, Approve, or a chosen move) uses `.primary()`
+  and the rest `.outline()`. Buttons whose action is unavailable use the kit's
+  disabled state; Show stays enabled. All stay out of tab order so clicks that
+  leave the card open keep focus where it stood. Each move button carries its
+  key on a `Kbd` inside the button; `? all keys` opens the cheatsheet as a
+  `Link`.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view.
 - **What opens shuts innermost first.** A menu, a list and a popover each

@@ -12,6 +12,7 @@ use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable,
     input::{Input, InputState, Textarea, TextareaState},
+    link::Link,
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
 };
 
@@ -433,18 +434,14 @@ pub(crate) fn link_word(id: String, label: String, palette: Palette) -> Stateful
 /// line's text. It takes its size from where it stands. `id` names
 /// the place, one per hint, and the test finds it by that name: two
 /// hints can stand at once, as the switcher's does over a card's.
-pub(crate) fn keys_hint(
-    id: &'static str,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .text_color(palette.link)
-        .cursor_pointer()
+pub(crate) fn keys_hint(id: &'static str, cx: &mut Context<Footplate>) -> Link {
+    Link::new(id)
         .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx)))
-        .child("? all keys")
+        .child(
+            div()
+                .debug_selector(move || id.to_string())
+                .child("? all keys"),
+        )
 }
 
 /// The row of keys under a card: its `keys` in words, a dot, and the
@@ -480,7 +477,7 @@ pub(crate) fn keys_row(
                 .child(keys)
         }))
         .children(prose.then(|| div().child("·")))
-        .child(keys_hint(hint, palette, cx))
+        .child(keys_hint(hint, cx))
 }
 
 /// One segment of a segmented control: the choice `label`, filled with

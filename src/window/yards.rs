@@ -2238,7 +2238,7 @@ impl Footplate {
                         .items_center()
                         .gap_1()
                         .child("·")
-                        .child(keys_hint("keys hint switch", palette, cx).flex_none()),
+                        .child(keys_hint("keys hint switch", cx).flex_none()),
                 ),
         );
         // The list between its narrowest and its widest, capped at the
@@ -2805,7 +2805,7 @@ impl Footplate {
                     .text_color(palette.faint)
                     .child(keys)
                     .child("·")
-                    .child(keys_hint("keys hint yard", palette, cx)),
+                    .child(keys_hint("keys hint yard", cx)),
             )
     }
 }

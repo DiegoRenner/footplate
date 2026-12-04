@@ -3,15 +3,17 @@
 //! flow is broken; otherwise that band draws its own answer row), and what
 //! the moves do: pick one, write its note, make it.
 
-use gpui::{
-    ClickEvent, Context, Div, Focusable, FontWeight, SharedString, Stateful, Window, div,
-    prelude::*, px,
+use gpui::{ClickEvent, Context, Div, Focusable, Window, div, prelude::*, rems};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    kbd::Kbd,
 };
 
 use super::Footplate;
+use super::ask::card_kit_button;
 use super::ui::keys_hint;
 use crate::model::{self, Effect, Selected, WaitingDetail, WaitingMove};
-use crate::theme::Palette;
+use crate::theme::{Palette, TYPE_META};
 
 /// What the card says under its moves while the yard is reconnecting, which
 /// stand faint: nothing is queued, and the move is made by hand once the
@@ -187,7 +189,7 @@ impl Footplate {
                         this.make_move(bead.clone(), number, cx)
                     })
                 });
-                buttons = buttons.child(move_button(&bead, how, waits, click, palette));
+                buttons = buttons.child(move_button(&bead, how, waits, click));
             }
         }
         block = block.child(buttons);
@@ -237,7 +239,7 @@ impl Footplate {
                     false => waiting_keys(detail.moves.len()),
                 }))
                 .child(div().child("·"))
-                .child(keys_hint("keys hint waiting", palette, cx)),
+                .child(keys_hint("keys hint waiting", cx)),
         )
     }
 
@@ -419,57 +421,37 @@ fn move_button(
     how: &WaitingMove,
     waits: bool,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>,
-    palette: Palette,
-) -> Stateful<Div> {
+) -> Button {
     let id = format!("waiting move {bead} {}", how.number);
     let enabled = click.is_some();
-    let label = match how.chosen {
-        true => format!("{} ↵", how.label),
-        false => how.label.clone(),
-    };
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .px_3()
-        .py_1()
-        .rounded_md()
-        // The label keeps the button's width and the words that wait for a
-        // note drop under it where both do not fit: the yard's label is
-        // never squeezed to make room for them.
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_x_2()
-        .border_1()
-        .when(how.chosen && enabled, |el| {
-            el.bg(palette.button)
-                .border_color(palette.button)
-                .text_color(palette.on_button)
-                .hover(|style| style.bg(palette.button_hover))
-                .active(|style| style.bg(palette.button_pressed))
+    card_kit_button(id, enabled)
+        .map(|el| {
+            if how.chosen {
+                el.primary()
+            } else {
+                el.outline()
+            }
         })
-        .when(!how.chosen && enabled, |el| {
-            el.bg(palette.raised)
-                .border_color(palette.strong)
-                .text_color(palette.text)
-                .hover(|style| style.bg(palette.hover))
-                .active(|style| style.bg(palette.open))
-        })
-        .when(!enabled, |el| {
-            el.border_color(palette.line).text_color(palette.disabled)
-        })
-        .when(enabled, |el| el.cursor_pointer())
+        .accessibility_label(how.label.clone())
         .when_some(click, |el, click| el.on_click(click))
-        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
-        .children(waits.then(|| {
+        .child(
             div()
-                .flex_none()
-                .text_sm()
-                .text_color(palette.faint)
-                .child(NEEDS_NOTE)
-        }))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().min_w_0().truncate().child(how.label.clone()))
+                .when(how.chosen, |el| el.child(Kbd::label("↵"))),
+        )
+        .when(waits, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .child(NEEDS_NOTE),
+            )
+        })
 }
 
 /// A folded list's one control: the yard's "Move to ..." words with how
@@ -480,37 +462,17 @@ fn folded_moves_button(
     count: usize,
     click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     palette: Palette,
-) -> Stateful<Div> {
+) -> Button {
     let id = format!("waiting moves {bead}");
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_x_2()
-        .border_1()
-        .bg(palette.raised)
-        .border_color(palette.strong)
-        .text_color(palette.text)
-        .hover(|style| style.bg(palette.hover))
-        .active(|style| style.bg(palette.open))
-        .cursor_pointer()
+    card_kit_button(id, true)
+        .outline()
+        .accessibility_label(format!("{MOVE_TO} {}", folded_count(count)))
         .on_click(click)
-        .child(
-            div()
-                .min_w_0()
-                .font_weight(FontWeight::MEDIUM)
-                .child(MOVE_TO),
-        )
+        .child(div().flex_1().min_w_0().text_left().child(MOVE_TO))
         .child(
             div()
                 .flex_none()
-                .text_sm()
+                .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
                 .child(folded_count(count)),
         )

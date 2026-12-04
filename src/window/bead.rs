@@ -2891,11 +2891,12 @@ impl Footplate {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
-                                    .child(div().flex_none().text_xs().child(keys_hint(
-                                        "keys hint line",
-                                        palette,
-                                        cx,
-                                    )))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_xs()
+                                            .child(keys_hint("keys hint line", cx)),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()

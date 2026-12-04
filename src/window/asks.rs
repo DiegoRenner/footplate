@@ -10,10 +10,7 @@ use gpui::{
     MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
     rems, rgba,
 };
-use gpui_kit::component::{
-    input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _},
-    tooltip::Tooltip,
-};
+use gpui_kit::component::input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _};
 
 use super::Expanded;
 use super::Footplate;
@@ -4038,12 +4035,8 @@ impl Footplate {
                         // again.
                         let boxed = self
                             .secret_box(format!("secret {bead_id} {ask_seq}"), ask.setup.is_some());
-                        let toggle = show_button(
-                            format!("show {bead_id} {ask_seq}"),
-                            self.secret_shown,
-                            palette,
-                            cx,
-                        );
+                        let toggle =
+                            show_button(format!("show {bead_id} {ask_seq}"), self.secret_shown, cx);
                         card.child(
                             div()
                                 .flex()
@@ -4238,8 +4231,6 @@ impl Footplate {
                 "Ask about this".to_string(),
                 "a".to_string(),
                 false,
-                palette,
-                cx,
                 Some(cx.listener(|this, _, window, cx| this.ask_about_now(window, cx))),
             )
         });
@@ -4278,8 +4269,6 @@ impl Footplate {
                     approve_move_label(&self.yard, matches!(approval, Approval::Unlock)),
                     APPROVE_KEY.to_string(),
                     true,
-                    palette,
-                    cx,
                     approve_click,
                 ))
                 .child(move_button(
@@ -4287,8 +4276,6 @@ impl Footplate {
                     "Ask about this".to_string(),
                     "a".to_string(),
                     false,
-                    palette,
-                    cx,
                     ask_click,
                 ))
                 .child(move_button(
@@ -4296,8 +4283,6 @@ impl Footplate {
                     PUT_ASIDE.to_string(),
                     "x".to_string(),
                     false,
-                    palette,
-                    cx,
                     later_click,
                 ))
                 .child(move_button(
@@ -4305,8 +4290,6 @@ impl Footplate {
                     "Decline".to_string(),
                     "d".to_string(),
                     false,
-                    palette,
-                    cx,
                     decline_click,
                 ))
         } else {
@@ -4321,24 +4304,10 @@ impl Footplate {
                 .when_some(answer, |el, (id, text, enabled)| {
                     let click = (enabled && !held && !waiting)
                         .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                    el.child(move_button(
-                        id,
-                        text,
-                        "↵".to_string(),
-                        true,
-                        palette,
-                        cx,
-                        click,
-                    ))
+                    el.child(move_button(id, text, "↵".to_string(), true, click))
                 })
                 .when_some(give, |el, (id, text, enabled)| {
-                    el.child(send_button(
-                        id,
-                        text,
-                        enabled && !held && !waiting,
-                        palette,
-                        cx,
-                    ))
+                    el.child(send_button(id, text, enabled && !held && !waiting, cx))
                 })
                 .when(held, |el| el.child(send_held(palette)))
                 // Under the control, as the held words are: where the
@@ -4348,37 +4317,27 @@ impl Footplate {
                     |el, words| el.child(words),
                 )
                 .children(ask_about)
-                .child(
-                    move_button(
-                        format!("{prefix}later {bead_id} {ask_seq}"),
-                        PUT_ASIDE.to_string(),
-                        "x".to_string(),
-                        false,
-                        palette,
-                        cx,
-                        Some(cx.listener(|this, _, _, cx| this.later_now(cx))),
-                    )
-                    .when(waiting, |el| el.opacity(0.5)),
-                )
+                .child(move_button(
+                    format!("{prefix}later {bead_id} {ask_seq}"),
+                    PUT_ASIDE.to_string(),
+                    "x".to_string(),
+                    false,
+                    (!waiting).then(|| cx.listener(|this, _, _, cx| this.later_now(cx))),
+                ))
                 .child(
                     move_button(
                         format!("{prefix}decline {bead_id} {ask_seq}"),
                         "Decline".to_string(),
                         "d".to_string(),
                         false,
-                        palette,
-                        cx,
-                        Some(cx.listener(|this, _, window, cx| this.decline_now(window, cx))),
+                        (!waiting).then(|| {
+                            cx.listener(|this, _, window, cx| this.decline_now(window, cx))
+                        }),
                     )
-                    .when(waiting, |el| el.opacity(0.5))
                     // Declining is not a pick, and a run ask has no
                     // pick to take it for: only another ask's button
                     // says so.
-                    .when(ask.run.is_none(), |el| {
-                        el.tooltip(move |window, cx| {
-                            Tooltip::new(DECLINE_IS_NO_PICK).build(window, cx)
-                        })
-                    }),
+                    .when(ask.run.is_none(), |el| el.tooltip(DECLINE_IS_NO_PICK)),
                 )
         }
     }
@@ -5840,7 +5799,6 @@ impl Footplate {
                         self.approving.is_none()
                             && !self.reconnecting()
                             && self.write_sending(bead, ask).is_none(),
-                        palette,
                         cx,
                     )));
                 }
@@ -5879,7 +5837,6 @@ impl Footplate {
                             self.approving.is_none()
                                 && !self.reconnecting()
                                 && self.write_sending(bead, ask).is_none(),
-                            palette,
                             cx,
                         )));
                     }
@@ -5924,8 +5881,7 @@ impl Footplate {
                     // A secret's field stands beside its toggle, as on an open
                     // card.
                     let boxed = self.secret_box(format!("secret {bead} {ask}"), setup_field);
-                    let toggle =
-                        show_button(format!("show {bead} {ask}"), self.secret_shown, palette, cx);
+                    let toggle = show_button(format!("show {bead} {ask}"), self.secret_shown, cx);
                     body.child(
                         div()
                             .flex()
@@ -5998,13 +5954,7 @@ impl Footplate {
                 || (detail.run.is_some() && approving && sends)
                 || (detail.setup.is_some() && setup_approving && sends);
             body = body.when_some(send, |body, (id, text, enabled)| {
-                body.child(send_button(
-                    id,
-                    text,
-                    enabled && !held && !waiting,
-                    palette,
-                    cx,
-                ))
+                body.child(send_button(id, text, enabled && !held && !waiting, cx))
             });
             body = body.when(held && sendable, |body| body.child(send_held(palette)));
             let run_approval = match approving {
