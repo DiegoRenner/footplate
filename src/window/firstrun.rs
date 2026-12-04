@@ -26,9 +26,11 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString,
     Stateful, Task, Window, div, prelude::*, rems,
 };
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::ask::card_button;
 use super::small_button;
+use super::ui::{input as kit_input, set_input_value};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
@@ -276,10 +278,10 @@ pub struct FirstRun {
     /// The yard as it was created: the commands after it are its
     /// operator's.
     form: Form,
-    operator: Entity<Line>,
-    yardmaster: Entity<Line>,
-    model: Entity<Line>,
-    about: Entity<Line>,
+    operator: Entity<InputState>,
+    yardmaster: Entity<InputState>,
+    model: Entity<InputState>,
+    about: Entity<InputState>,
     /// The harness and the style chosen in the form.
     harness: Option<String>,
     /// The model picked from the chosen harness's offers: None is the
@@ -300,13 +302,13 @@ pub struct FirstRun {
     _again: Option<Task<()>>,
     again_in: Option<u64>,
     again_after: u64,
-    folder: Entity<Line>,
-    depot: Entity<Line>,
-    base: Entity<Line>,
+    folder: Entity<InputState>,
+    depot: Entity<InputState>,
+    base: Entity<InputState>,
     /// The depot that was set up, which the first bead is of.
     made: String,
-    title: Entity<Line>,
-    goal: Entity<Line>,
+    title: Entity<InputState>,
+    goal: Entity<InputState>,
     /// Whether the person is told when a bead lands.
     tell: bool,
     focus: FocusHandle,
@@ -338,9 +340,10 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.find(cx);
         this
     }
@@ -355,9 +358,10 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.doctor = Some(crate::shot::setup_doctor());
         let harness = this.doctor.as_ref().and_then(|doctor| {
             doctor
@@ -380,9 +384,10 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.doctor = Some(crate::shot::setup_doctor());
         let home = PathBuf::from("/Users/jo");
         this.reach = Some(Reach {
@@ -403,6 +408,7 @@ impl FirstRun {
     /// next look counting down. A debug build's alone, and a unix one's:
     /// nothing is fetched or read, and no command runs, and no timer ticks.
     #[cfg(all(debug_assertions, unix))]
+    #[allow(clippy::too_many_arguments)]
     pub fn shot_needs(
         means: Means,
         socket: &Path,
@@ -410,9 +416,10 @@ impl FirstRun {
         handle: AnyWindowHandle,
         doctor: Doctor,
         said: Option<&str>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.shadowed = doctor.shadowed(|_| true);
         this.doctor = Some(doctor);
         this.step = Step::Needs;
@@ -428,20 +435,34 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = |hint: &'static str, text: &str, cx: &mut Context<Self>| {
-            let field = cx.new(|cx| {
-                let mut field = Line::new(cx);
-                field.set_placeholder(hint, cx);
-                field.set_text(text, cx);
-                field
-            });
-            // Enter in a field is the step's own button.
-            cx.subscribe(&field, |this, _, _: &Submitted, cx| this.submit(cx))
+        let field =
+            |hint: &'static str, text: &str, window: &mut Window, cx: &mut Context<Self>| {
+                let text = text.to_string();
+                let field = cx.new(|cx| {
+                    let input = InputState::new(window, cx).placeholder(hint);
+                    match text.is_empty() {
+                        true => input,
+                        false => input.default_value(text),
+                    }
+                });
+                // Enter in a field is the step's own button.
+                cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        this.submit(cx);
+                    }
+                })
                 .detach();
-            field
-        };
+                field
+            };
         let code = cx.new(Line::masked);
         cx.subscribe(&code, |this, _, _: &Submitted, cx| this.give_code(cx))
             .detach();
@@ -457,10 +478,10 @@ impl FirstRun {
             shadowed: Vec::new(),
             existing: false,
             form: Form::default(),
-            operator: field("Jo", name, cx),
-            yardmaster: field("yardmaster", "yardmaster", cx),
-            model: field("the pick above stands", "", cx),
-            about: field("I teach history and do not read code", "", cx),
+            operator: field("Jo", name, window, cx),
+            yardmaster: field("yardmaster", "yardmaster", window, cx),
+            model: field("the pick above stands", "", window, cx),
+            about: field("I teach history and do not read code", "", window, cx),
             harness: None,
             model_pick: None,
             style: 0,
@@ -472,14 +493,15 @@ impl FirstRun {
             _again: None,
             again_in: None,
             again_after: AGAIN_FIRST,
-            folder: field("/Users/jo/essays", "", cx),
-            depot: field("essays", "", cx),
-            base: field("main", "", cx),
+            folder: field("/Users/jo/essays", "", window, cx),
+            depot: field("essays", "", window, cx),
+            base: field("main", "", window, cx),
             made: String::new(),
-            title: field("A first draft of the essay on 1848", "", cx),
+            title: field("A first draft of the essay on 1848", "", window, cx),
             goal: field(
                 "Done when it reads well aloud and is under 800 words.",
                 "",
+                window,
                 cx,
             ),
             tell: true,
@@ -843,7 +865,7 @@ impl FirstRun {
         let (Some(mut yardr), Some(harness)) = (self.yardr.clone(), self.harness.clone()) else {
             return;
         };
-        let typed = |line: &Entity<Line>| line.read(cx).text().trim().to_string();
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let form = Form {
             operator: typed(&self.operator),
             harness,
@@ -1122,12 +1144,12 @@ impl FirstRun {
     /// it, each to be changed.
     fn folder_is(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let text = dir.to_string_lossy().into_owned();
-        self.folder.update(cx, |line, cx| line.set_text(&text, cx));
+        set_input_value(self.handle, &self.folder, text, cx);
         let name = setup::depot_name(dir);
-        self.depot.update(cx, |line, cx| line.set_text(&name, cx));
+        set_input_value(self.handle, &self.depot, name, cx);
         let path = self.yardr.as_ref().map(|yardr| yardr.path.clone());
         let branch = setup::branch_of(dir, &path.unwrap_or_default()).unwrap_or_default();
-        self.base.update(cx, |line, cx| line.set_text(&branch, cx));
+        set_input_value(self.handle, &self.base, branch, cx);
         cx.notify();
     }
 
@@ -1137,7 +1159,7 @@ impl FirstRun {
         let Some(yardr) = self.yardr.clone() else {
             return;
         };
-        let typed = |line: &Entity<Line>| line.read(cx).text().trim().to_string();
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let (folder, name, base) = (typed(&self.folder), typed(&self.depot), typed(&self.base));
         let dir = PathBuf::from(&folder);
         if !dir.is_absolute() || !dir.is_dir() {
@@ -1185,7 +1207,7 @@ impl FirstRun {
         let Some(yardr) = self.yardr.clone() else {
             return;
         };
-        let typed = |line: &Entity<Line>| line.read(cx).text().trim().to_string();
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let (title, goal) = (typed(&self.title), typed(&self.goal));
         if title.is_empty() {
             self.said =
@@ -1386,6 +1408,30 @@ impl FirstRun {
 
     /// A field with its name before it.
     fn typed(
+        &self,
+        name: &'static str,
+        input: &Entity<InputState>,
+        _palette: Palette,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().w(rems(6.)).flex_none().child(name))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(move || format!("setup {name}"))
+                    .child(kit_input(input)),
+            )
+            .into_any_element()
+    }
+
+    /// The masked code field with its name before it (stays on footplate's
+    /// `Line` until footplate-v2ht).
+    fn typed_masked(
         &self,
         name: &'static str,
         line: &Entity<Line>,
@@ -1947,7 +1993,7 @@ impl FirstRun {
                         .child("If the page gives you a code, put it in here. It is passed on to the harness and kept nowhere.")
                         .into_any_element(),
                 );
-                asks.push(self.typed("code", &self.code, palette, cx));
+                asks.push(self.typed_masked("code", &self.code, palette, cx));
                 asks.push(
                     div()
                         .flex()
@@ -2160,12 +2206,15 @@ impl FirstRun {
 
     /// What a test types in the field `name`.
     pub fn type_in(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
+        if name == "code" {
+            self.code.update(cx, |line, cx| line.set_text(text, cx));
+            return;
+        }
         let field = match name {
             "your name" => &self.operator,
             "yardmaster" => &self.yardmaster,
             "another model id" => &self.model,
             "about you" => &self.about,
-            "code" => &self.code,
             "folder" => &self.folder,
             "name" => &self.depot,
             "base branch" => &self.base,
@@ -2173,19 +2222,21 @@ impl FirstRun {
             "done when" => &self.goal,
             other => panic!("the first run has no field {other}"),
         };
-        field.update(cx, |line, cx| line.set_text(text, cx));
+        set_input_value(self.handle, field, text.to_string(), cx);
     }
 
     /// What stands in the field `name`.
     pub fn typed_in(&self, name: &str, cx: &App) -> String {
+        if name == "code" {
+            return self.code.read(cx).text().to_string();
+        }
         let field = match name {
             "your name" => &self.operator,
-            "code" => &self.code,
             "name" => &self.depot,
             "base branch" => &self.base,
             other => panic!("the first run has no field {other}"),
         };
-        field.read(cx).text().to_string()
+        field.read(cx).value().to_string()
     }
 
     /// The folder is `dir`, as the system's chooser gives one.

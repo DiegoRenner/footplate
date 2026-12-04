@@ -5,13 +5,14 @@
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
-    FontWeight, MouseButton, Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*,
-    px, relative, rems,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, DismissEvent, Div, Entity, FocusHandle,
+    Focusable, FontWeight, MouseButton, Pixels, Rgba, SharedString, Stateful, Task, Window, div,
+    prelude::*, px, relative, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable,
+    input::{Input, InputState},
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
 };
 
@@ -826,6 +827,64 @@ impl SelectDelegate for ChoiceList {
 /// window instead of covering its own field.
 pub(crate) fn select(picker: &Picker) -> Select<ChoiceList> {
     Select::new(&picker.state).menu_max_h(rems(14.))
+}
+
+/// The kit's one-line Input element over an [`InputState`].
+pub(crate) fn input(state: &Entity<InputState>) -> Input {
+    Input::new(state)
+}
+
+/// Sets a kit [`InputState`]'s text where the caller has no `&mut Window` in
+/// hand (an async callback or a model change): updates the window at once
+/// where it is not borrowed on the call stack, else defers until the current
+/// update finishes.
+pub(crate) fn set_input_value(
+    handle: AnyWindowHandle,
+    field: &Entity<InputState>,
+    text: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = text.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| input.set_value(text, window, cx))
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_value(again, window, cx))
+            });
+        });
+    }
+}
+
+/// Sets a kit [`InputState`]'s placeholder where the caller has no
+/// `&mut Window` in hand: updates the window at once where it is not
+/// borrowed, else defers until the current update finishes.
+pub(crate) fn set_input_placeholder(
+    handle: AnyWindowHandle,
+    field: &Entity<InputState>,
+    placeholder: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = placeholder.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            })
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_placeholder(again, window, cx))
+            });
+        });
+    }
 }
 
 /// The kit's Select state for every picker in footplate.

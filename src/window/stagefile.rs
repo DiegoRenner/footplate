@@ -38,11 +38,12 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, FontWeight, SharedString,
     Stateful, Window, div, prelude::*, px, rems,
 };
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::Footplate;
 use super::ask::card_button;
 use super::line::{remap_flow_text_reads, sendable};
-use super::ui::{field, small_button};
+use super::ui::{field, input as kit_input, set_input_value, small_button};
 use super::words::plural;
 use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
 use crate::input;
@@ -362,7 +363,7 @@ pub(crate) struct StageEdit {
     pub(crate) review: Reviewed,
     /// The stage's, group's or member's name typed back, where this window
     /// has no gate.
-    pub(crate) typeback: Entity<input::Line>,
+    pub(crate) typeback: Entity<InputState>,
     /// A save is on its way: no second one goes after it.
     pub(crate) sending: bool,
     /// A save after a repository copy failed: read the copied file again
@@ -395,7 +396,7 @@ pub(crate) struct StageCopy {
     /// goes to the copy, as the drawer's does.
     pub(crate) from_window: bool,
     /// The depot's name typed back, where this window has no gate.
-    pub(crate) typeback: Entity<input::Line>,
+    pub(crate) typeback: Entity<InputState>,
     pub(crate) sending: bool,
     pub(crate) said: Option<String>,
 }
@@ -865,9 +866,17 @@ impl Footplate {
         // Save is dim while there is nothing to save: the window is drawn
         // again with what is typed.
         cx.observe(&field, |_, _, cx| cx.notify()).detach();
-        let typeback = cx.new(input::Line::new);
-        cx.subscribe(&typeback, |this, _, _: &input::Submitted, cx| {
-            this.confirm_stage_edit(cx)
+        let typeback = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&typeback, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                }
+            ) {
+                this.confirm_stage_edit(cx);
+            }
         })
         .detach();
         let (step, shown) = match review {
@@ -1123,7 +1132,7 @@ impl Footplate {
         let copies = self.edit_copies_first(&edit.at);
         let gated = edit.at.gated();
         let typed_back = gated && !self.unlock_available();
-        if typed_back && edit.typeback.read(cx).text().trim() != edit.at.typeback_name() {
+        if typed_back && edit.typeback.read(cx).value().trim() != edit.at.typeback_name() {
             let said = match &edit.at {
                 EditAt::StageFile(at) => typeback_stage_mismatch(&at.stage, copies),
                 EditAt::Prompt { owner, .. } | EditAt::RoleFile { owner, .. } => {
@@ -1181,7 +1190,7 @@ impl Footplate {
             // The name is used up: each weighty change asks again, as the
             // system's unlock does.
             (true, true) => {
-                typeback.update(cx, |field, cx| field.set_text("", cx));
+                set_input_value(self.handle, &typeback, String::new(), cx);
                 go(self, session, cx);
             }
             // The system's unlock first: its cancel sends nothing, and the
@@ -1521,9 +1530,17 @@ impl Footplate {
         if self.stage_copy.as_ref().is_some_and(|copy| copy.sending) {
             return;
         }
-        let typeback = cx.new(input::Line::new);
-        cx.subscribe(&typeback, |this, _, _: &input::Submitted, cx| {
-            this.confirm_copy_flow(cx)
+        let typeback = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&typeback, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                }
+            ) {
+                this.confirm_copy_flow(cx);
+            }
         })
         .detach();
         if !self.unlock_available() {
@@ -1587,7 +1604,7 @@ impl Footplate {
             return cx.notify();
         }
         let typed_back = !self.unlock_available();
-        if typed_back && copy.typeback.read(cx).text().trim() != copy.at.depot {
+        if typed_back && copy.typeback.read(cx).value().trim() != copy.at.depot {
             let said = typeback_depot_mismatch(&copy.at.depot);
             if let Some(copy) = self.stage_copy.as_mut() {
                 copy.said = Some(said);
@@ -1607,7 +1624,7 @@ impl Footplate {
         };
         match typed_back {
             true => {
-                typeback.update(cx, |field, cx| field.set_text("", cx));
+                set_input_value(self.handle, &typeback, String::new(), cx);
                 go(self, session, cx);
             }
             false => self.unlock_then(session, reason, cx, go, |this, session, cx| {
@@ -2213,12 +2230,12 @@ impl Footplate {
     /// stage's or the depot's own, drawn as typed.
     fn stage_typeback(
         &self,
-        input: &Entity<input::Line>,
+        input: &Entity<InputState>,
         words: String,
         selector: &str,
         drawer: bool,
         palette: Palette,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Div {
         div()
             .flex()
@@ -2231,10 +2248,12 @@ impl Footplate {
                 drawer,
             ))
             .child(
-                field(input.focus_handle(cx), input.clone(), palette).debug_selector({
-                    let selector = format!("{selector} typeback");
-                    move || selector.clone()
-                }),
+                div()
+                    .debug_selector({
+                        let selector = format!("{selector} typeback");
+                        move || selector.clone()
+                    })
+                    .child(kit_input(input)),
             )
     }
 

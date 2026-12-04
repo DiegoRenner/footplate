@@ -10,6 +10,7 @@ use gpui::{
     MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
     rems, rgba,
 };
+use gpui_kit::component::input::InputState;
 
 use super::Expanded;
 use super::Footplate;
@@ -35,7 +36,10 @@ use super::metrics::{
 };
 use super::rail::{Picture, RailTip, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
-use super::ui::{field, keys_row, link_word, outcome_glyph, send_held, shorten, small_button};
+use super::ui::{
+    field, input as kit_input, keys_row, link_word, outcome_glyph, send_held,
+    set_input_placeholder, set_input_value, shorten, small_button,
+};
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
 use crate::api::{self};
@@ -150,7 +154,7 @@ impl Footplate {
             .as_ref()
             .map(|(bead, ask)| (self.session, bead.clone(), *ask));
         if typeback_for != self.typeback_for {
-            self.typeback.update(cx, |field, cx| field.set_text("", cx));
+            set_input_value(self.handle, &self.typeback, String::new(), cx);
             self.typeback_for = typeback_for;
         }
         // What is typed of a host is for the ask it was typed on, and is
@@ -162,14 +166,18 @@ impl Footplate {
             .as_ref()
             .map(|(bead, ask)| (self.session, bead.clone(), *ask));
         if host_for != self.host_for {
-            self.host.update(cx, |field, cx| field.set_text("", cx));
+            set_input_value(self.handle, &self.host, String::new(), cx);
             self.host_for = host_for;
             // The setup-host shot poses a host in the field: a debug
             // build's alone, as the secret shots pose a value.
             #[cfg(debug_assertions)]
             if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-host") {
-                self.host
-                    .update(cx, |field, cx| field.set_text("courier.example.net", cx));
+                set_input_value(
+                    self.handle,
+                    &self.host,
+                    "courier.example.net".to_string(),
+                    cx,
+                );
             }
         }
         let hosted = ask.as_ref().and_then(|(bead, ask)| {
@@ -180,9 +188,7 @@ impl Footplate {
                 .filter(|template| !template.is_empty())
         });
         let hosted = hosted.map(|template| format!("Host of a server of your own: {template}"));
-        self.host.update(cx, |field, cx| {
-            field.set_placeholder(hosted.as_deref().unwrap_or_default(), cx)
-        });
+        set_input_placeholder(self.handle, &self.host, hosted.unwrap_or_default(), cx);
         // A pairing approval's sitting is for the card it was approved
         // on, and is kept for no other and for no return to this one:
         // leaving the screen drops the transient, and the ended state
@@ -339,7 +345,7 @@ impl Footplate {
     /// Nothing typed of a host stays in the window once its approval
     /// went: the card leaves with it.
     pub(crate) fn forget_host(&mut self, cx: &mut Context<Self>) {
-        self.host.update(cx, |field, cx| field.set_text("", cx));
+        set_input_value(self.handle, &self.host, String::new(), cx);
     }
 
     /// Draws the secret as typed, for a look, or as marks again: the
@@ -602,13 +608,13 @@ impl Footplate {
     /// ends in a line break, which is trimmed as a value's is; anything
     /// else but the number is no number typed back, as at a terminal.
     pub(crate) fn typeback_ok(&self, ask: u64, cx: &gpui::App) -> bool {
-        self.typeback.read(cx).text().trim() == ask.to_string()
+        self.typeback.read(cx).value().trim() == ask.to_string()
     }
 
     /// The typed-back number is used up: each weighty card asks again, as
     /// the system unlock does.
     pub(crate) fn clear_typeback(&mut self, cx: &mut Context<Self>) {
-        self.typeback.update(cx, |field, cx| field.set_text("", cx));
+        set_input_value(self.handle, &self.typeback, String::new(), cx);
     }
 
     /// The approval of the following `session` is no longer with the
@@ -1612,7 +1618,7 @@ impl Footplate {
         if !offered {
             return;
         }
-        let name = self.device_name.read(cx).text().trim().to_string();
+        let name = self.device_name.read(cx).value().trim().to_string();
         if name.is_empty() {
             return;
         }
@@ -1628,8 +1634,7 @@ impl Footplate {
                 this.pairing_opening = false;
                 match opened {
                     Ok(pairing) => {
-                        this.device_name
-                            .update(cx, |line, cx| line.set_text("", cx));
+                        set_input_value(this.handle, &this.device_name, String::new(), cx);
                         this.change_in(session, cx, |m| m.pairing_opened(pairing));
                         this.schedule_pairing_end_in(session, cx);
                     }
@@ -1714,7 +1719,7 @@ impl Footplate {
         let host = match setup.host_template.is_empty() {
             true => None,
             false => {
-                let typed = self.host.read(cx).text().trim().to_string();
+                let typed = self.host.read(cx).value().trim().to_string();
                 (!typed.is_empty()).then_some(typed)
             }
         };
@@ -3056,17 +3061,15 @@ impl Footplate {
     /// matches a row's question, asker or outcome.
     pub(crate) fn decided_filter(
         &self,
-        palette: Palette,
-        cx: &mut Context<Self>,
+        _palette: Palette,
+        _cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let input = self.filter.clone();
-        let focus = input.focus_handle(cx);
-        field(focus, input, palette)
+        div()
             .id("decided filter")
             .debug_selector(|| "decided filter".to_string())
             .mx_1()
             .mt_1()
-            .text_sm()
+            .child(kit_input(&self.filter))
     }
 
     /// The history's chips: All with the four outcomes after it, each with
@@ -4005,7 +4008,6 @@ impl Footplate {
                 .setup
                 .as_ref()
                 .is_some_and(|setup| !setup.host_template.is_empty());
-            let host_focus = self.host.focus_handle(cx);
             let host = self.host.clone();
             // A secret's field stands beside its toggle: Show draws what
             // is typed as typed, for a look, Hide draws marks again.
@@ -4019,12 +4021,13 @@ impl Footplate {
             });
             card = card.when(hosted && !declining && sends, |card| {
                 card.child(
-                    field(host_focus, host, palette)
+                    div()
                         .debug_selector(|| format!("host {bead_id} {ask_seq}"))
                         // A setup ask's host field takes its approval's
                         // key too, with what the field holds, as the
                         // account field does.
-                        .key_context(SETUP_SECRET_CONTEXT),
+                        .key_context(SETUP_SECRET_CONTEXT)
+                        .child(kit_input(&host)),
                 )
             });
             card = card.when(
@@ -5457,20 +5460,20 @@ impl Footplate {
         bead: &str,
         ask: u64,
         verb: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
+        _palette: Palette,
+        _cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let input = self.typeback.clone();
-        let focus = input.focus_handle(cx);
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(div().child(typeback_line(ask, verb)))
             .child(
-                field(focus, input, palette)
+                div()
                     .debug_selector(|| format!("typeback {bead} {ask}"))
-                    .key_context(SETUP_SECRET_CONTEXT),
+                    .key_context(SETUP_SECRET_CONTEXT)
+                    .child(kit_input(&input)),
             )
     }
 
@@ -5904,7 +5907,6 @@ impl Footplate {
                     .setup
                     .as_ref()
                     .is_some_and(|setup| !setup.host_template.is_empty());
-            let host_focus = self.host.focus_handle(cx);
             let host = self.host.clone();
             // A secret's field stands beside its toggle, as on an open
             // card.
@@ -5912,11 +5914,12 @@ impl Footplate {
                 .then(|| show_button(format!("show {bead} {ask}"), self.secret_shown, palette, cx));
             body = body.when(hosted, |body| {
                 body.child(
-                    field(host_focus, host, palette)
+                    div()
                         .debug_selector(|| format!("host {bead} {ask}"))
                         // A setup's host field takes its approval's key
                         // too, as on an open card.
-                        .key_context(SETUP_SECRET_CONTEXT),
+                        .key_context(SETUP_SECRET_CONTEXT)
+                        .child(kit_input(&host)),
                 )
             });
             body = body.when(fielded, |body| {
@@ -6868,7 +6871,6 @@ impl Footplate {
     /// The form where no pairing is open: the device's name with Open.
     /// Open is dimmed with no name typed, and while an opening is away.
     fn pairing_form(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let focus = self.device_name.focus_handle(cx);
         let mut form = div()
             .flex()
             .flex_col()
@@ -6884,19 +6886,9 @@ impl Footplate {
                             .flex_1()
                             .min_w_0()
                             .max_w(rems(28.))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(palette.line)
-                            .bg(palette.side)
                             .id("pairing name")
                             .debug_selector(|| "pairing name".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.focus(&focus, cx);
-                                window.prevent_default();
-                            })
-                            .child(self.device_name.clone()),
+                            .child(kit_input(&self.device_name)),
                     ),
             )
             .child(
@@ -6916,7 +6908,7 @@ impl Footplate {
                     .child("Opening…"),
             );
         } else {
-            let empty = self.device_name.read(cx).text().trim().is_empty();
+            let empty = self.device_name.read(cx).value().trim().is_empty();
             let click = (!empty).then(|| cx.listener(|this, _, _, cx| this.open_phone_pairing(cx)));
             let mut open = small_button("Open".to_string(), palette)
                 .id("pairing open")
@@ -6958,22 +6950,43 @@ fn gone_from(kept: &mut HashMap<(String, u64), String>, at: &(String, u64), word
     };
 }
 
+/// A field drawn by [`yard_field`]: the kit's [`InputState`] for plain
+/// fields, or footplate's masked [`Line`] for `password` until footplate-v2ht.
+pub(crate) enum YardField<'a> {
+    Input(&'a Entity<InputState>),
+    Line(&'a Entity<Line>),
+}
+
+impl<'a> From<&'a Entity<InputState>> for YardField<'a> {
+    fn from(input: &'a Entity<InputState>) -> Self {
+        Self::Input(input)
+    }
+}
+
+impl<'a> From<&'a Entity<Line>> for YardField<'a> {
+    fn from(line: &'a Entity<Line>) -> Self {
+        Self::Line(line)
+    }
+}
+
 /// A field of a yard that is asked for, with its name beside it: the
 /// focus moves to it on a click. Under the yards with the other
 /// fields, or in the renamed card with its form.
-pub(crate) fn yard_field(
+pub(crate) fn yard_field<'a>(
     name: &'static str,
-    line: &Entity<Line>,
+    field: impl Into<YardField<'a>>,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
-    let focus = line.focus_handle(cx);
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().w(rems(5.)).flex_none().child(name))
-        .child(
+    let control = match field.into() {
+        YardField::Input(state) => div()
+            .flex_1()
+            .min_w_0()
+            .max_w(rems(28.))
+            .debug_selector(move || format!("yard {name}"))
+            .child(kit_input(state)),
+        YardField::Line(line) => {
+            let focus = line.focus_handle(cx);
             div()
                 .flex_1()
                 .min_w_0()
@@ -6989,8 +7002,15 @@ pub(crate) fn yard_field(
                     window.focus(&focus, cx);
                     window.prevent_default();
                 })
-                .child(line.clone()),
-        )
+                .child(line.clone())
+        }
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().w(rems(5.)).flex_none().child(name))
+        .child(control)
 }
 
 /// The button under a yard's fields: Enter in a field presses it too.

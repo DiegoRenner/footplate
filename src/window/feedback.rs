@@ -8,12 +8,13 @@ use gpui::{
     AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
     Window, div, prelude::*, px, rems,
 };
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::Footplate;
 use super::ask::{SEND_WORDS, card_button};
 use super::metrics::{RAIL_LABEL, RAIL_TILE};
 use super::rail::RailTip;
-use super::ui::{card_layer, small_button};
+use super::ui::{card_layer, input as kit_input, set_input_value, small_button};
 use crate::feedback;
 use crate::input::{Line, Submitted};
 use crate::theme::Palette;
@@ -29,7 +30,7 @@ const MESSAGE_WANTED: &str = "A message is wanted: write something to send.";
 /// when it shuts.
 pub(crate) struct Feedback {
     pub(crate) message: Entity<Line>,
-    pub(crate) email: Entity<Line>,
+    pub(crate) email: Entity<InputState>,
     /// A send is on its way: no second one goes after it.
     pub(crate) sending: bool,
     /// Why the last send did not go, in the form's words, with what was
@@ -49,17 +50,26 @@ impl Footplate {
             return;
         }
         let message = cx.new(Line::new);
-        let email = cx.new(|cx| {
-            let mut field = Line::new(cx);
-            field.set_placeholder("jo@example.net", cx);
-            field
-        });
-        for field in [&message, &email] {
-            // Enter in either field sends, as it does in the composer;
-            // shift+Enter breaks the message's line.
-            cx.subscribe(field, |this, _, _: &Submitted, cx| this.send_feedback(cx))
-                .detach();
-        }
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder("jo@example.net"));
+        // Enter in either field sends, as it does in the composer;
+        // shift+Enter breaks the message's line.
+        cx.subscribe(&message, |this, _, _: &Submitted, cx| {
+            this.send_feedback(cx)
+        })
+        .detach();
+        cx.subscribe_in(
+            &email,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.send_feedback(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
         // Send is dim while the message is blank: the window is drawn again
         // with what is typed, and a message that is wanted is not said to
         // be once it is typed.
@@ -74,7 +84,6 @@ impl Footplate {
             cx.notify();
         })
         .detach();
-        cx.observe(&email, |_, _, cx| cx.notify()).detach();
         let back = window.focused(cx);
         window.focus(&message.focus_handle(cx), cx);
         self.feedback = Some(Feedback {
@@ -133,7 +142,7 @@ impl Footplate {
             cx.notify();
             return;
         }
-        let email = form.email.read(cx).text().trim().to_string();
+        let email = form.email.read(cx).value().trim().to_string();
         form.sending = true;
         form.said = None;
         let form_id = form.message.entity_id();
@@ -158,10 +167,10 @@ impl Footplate {
                     Ok(()) => {
                         form.sent = true;
                         // Gone with the card's fields: nothing of it stays.
-                        let fields = [form.message.clone(), form.email.clone()];
-                        for field in fields {
-                            field.update(cx, |line, cx| line.set_text("", cx));
-                        }
+                        let message = form.message.clone();
+                        let email = form.email.clone();
+                        message.update(cx, |line, cx| line.set_text("", cx));
+                        set_input_value(this.handle, &email, String::new(), cx);
                         // The fields held the focus and are not drawn
                         // any more: esc is the window's.
                         let (focus, handle) = (this.focus.clone(), this.handle);
@@ -275,20 +284,21 @@ impl Footplate {
                 MESSAGE_WORDS,
                 "feedback message",
                 &form.message,
-                true,
                 palette,
                 cx,
             )
             .into_any_element(),
-            feedback_field(
-                EMAIL_WORDS,
-                "feedback email",
-                &form.email,
-                false,
-                palette,
-                cx,
-            )
-            .into_any_element(),
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_sm().text_color(palette.faint).child(EMAIL_WORDS))
+                .child(
+                    div()
+                        .debug_selector(|| "feedback email".to_string())
+                        .child(kit_input(&form.email)),
+                )
+                .into_any_element(),
             div()
                 .debug_selector(|| "feedback plain".to_string())
                 .pr_4()
@@ -341,14 +351,13 @@ impl Footplate {
     }
 }
 
-/// One field of the form with its words over it. A press anywhere in its
-/// frame is for the line, as the composer's is; the message's frame is tall
-/// enough for several rows, and the line grows past that.
+/// The message field of the form with its words over it. A press anywhere in
+/// its frame is for the line, as the composer's is; its frame is tall enough
+/// for several rows, and the line grows past that.
 fn feedback_field(
     words: &'static str,
     selector: &'static str,
     line: &Entity<Line>,
-    tall: bool,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> impl IntoElement {
@@ -367,7 +376,7 @@ fn feedback_field(
                 .border_1()
                 .border_color(palette.line)
                 .bg(palette.ground)
-                .when(tall, |el| el.min_h(rems(6.)))
+                .min_h(rems(6.))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     window.focus(&focus, cx);
                     window.prevent_default();

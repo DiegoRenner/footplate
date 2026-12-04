@@ -12,6 +12,7 @@ use gpui::{
     App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rems,
 };
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::Footplate;
 use super::agents::{
@@ -19,10 +20,10 @@ use super::agents::{
     undo_key,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, field, segment, segmented, select as kit_select, small_button,
+    Choice, Picker, SEARCH_AT, input as kit_input, segment, segmented, select as kit_select,
+    small_button,
 };
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
-use crate::input::{Line, Submitted};
 use crate::model::Model;
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
@@ -277,41 +278,45 @@ pub(crate) fn group_choices(current: &str, groups: &[String]) -> Vec<String> {
 #[derive(Clone)]
 pub(crate) struct LinkDraft {
     pub group: String,
-    pub when: Entity<Line>,
+    pub when: Entity<InputState>,
 }
 
 /// The New route… panel's filters, each a field of the window's: a bead
 /// type, a label and a priority, empty for none.
 pub(crate) struct RouteFilters {
-    pub bead_type: Entity<Line>,
-    pub label: Entity<Line>,
-    pub priority: Entity<Line>,
+    pub bead_type: Entity<InputState>,
+    pub label: Entity<InputState>,
+    pub priority: Entity<InputState>,
 }
 
 impl RouteFilters {
     /// The three fields, each saving on Enter as Save does.
-    pub fn new(cx: &mut Context<Footplate>) -> RouteFilters {
-        let make = |hint: &str, cx: &mut Context<Footplate>| {
-            let field = cx.new(|cx| {
-                let mut field = Line::new(cx);
-                field.set_placeholder(hint, cx);
-                field
-            });
-            cx.subscribe(&field, |this, _, _: &Submitted, cx| {
-                this.save_route_edit(cx)
-            })
+    pub fn new(window: &mut Window, cx: &mut Context<Footplate>) -> RouteFilters {
+        let make = |hint: &'static str, window: &mut Window, cx: &mut Context<Footplate>| {
+            let field = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+            cx.subscribe_in(
+                &field,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => this.save_route_edit(cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            )
             .detach();
-            cx.observe(&field, |_, _, cx| cx.notify()).detach();
             field
         };
         RouteFilters {
-            bead_type: make("any type", cx),
-            label: make("no label", cx),
-            priority: make("any priority", cx),
+            bead_type: make("any type", window, cx),
+            label: make("no label", window, cx),
+            priority: make("any priority", window, cx),
         }
     }
 
-    fn all(&self) -> [&Entity<Line>; 3] {
+    fn all(&self) -> [&Entity<InputState>; 3] {
         [&self.bead_type, &self.label, &self.priority]
     }
 }
@@ -387,25 +392,46 @@ impl Footplate {
     }
 
     /// A condition field of the panel, holding `when`; Enter in it saves.
-    fn condition_field(&mut self, when: &str, cx: &mut Context<Self>) -> Entity<Line> {
+    fn condition_field(
+        &mut self,
+        when: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let initial = when.to_string();
         let field = cx.new(|cx| {
-            let mut field = Line::new(cx);
-            field.set_placeholder("always", cx);
-            field.set_text(when, cx);
-            field
+            let input = InputState::new(window, cx).placeholder("always");
+            match initial.is_empty() {
+                true => input,
+                false => input.default_value(initial),
+            }
         });
-        cx.subscribe(&field, |this, _, _: &Submitted, cx| {
-            this.save_route_edit(cx)
-        })
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.save_route_edit(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
         .detach();
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
         field
     }
 
     /// The panel opens over `read` (Edit links…) or empty for `stage` (New
     /// route…), its links each a field of their own. Nothing where the
     /// window is not the operator's.
-    fn open_route_panel(&mut self, read: Option<Route>, stage: String, cx: &mut Context<Self>) {
+    fn open_route_panel(
+        &mut self,
+        read: Option<Route>,
+        stage: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.next_act();
         if !self.model.as_ref().is_some_and(Model::is_operator) {
             return;
@@ -420,11 +446,11 @@ impl Footplate {
         let links = (chain.links.iter())
             .map(|(group, when)| LinkDraft {
                 group: group.clone(),
-                when: self.condition_field(when, cx),
+                when: self.condition_field(when, window, cx),
             })
             .collect();
         for field in self.agents_route_filters.all() {
-            field.update(cx, |field, cx| field.set_text("", cx));
+            field.update(cx, |field, cx| field.set_value("", window, cx));
         }
         self.agents_edit_generation = self.agents_edit_generation.wrapping_add(1);
         self.agents_route_editing = Some(RouteDraft {
@@ -441,20 +467,20 @@ impl Footplate {
     }
 
     /// Edit links… on a route: its panel floats under its band's ⋯.
-    pub(crate) fn edit_route(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn edit_route(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((route, stage)) = self.shown_route(id) {
-            self.open_route_panel(Some(route), stage, cx);
+            self.open_route_panel(Some(route), stage, window, cx);
         }
     }
 
     /// New route…: the panel floats under the head's button, with the
     /// filters over the links, for the stage shown.
-    pub(crate) fn new_route(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn new_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.agents_entry != AgentsEntry::Routing {
             return;
         }
         if let Some(stage) = self.routing_stage() {
-            self.open_route_panel(None, stage, cx);
+            self.open_route_panel(None, stage, window, cx);
         }
     }
 
@@ -465,16 +491,23 @@ impl Footplate {
         let draft = self.agents_route_editing.as_ref()?;
         let chain = Chain {
             links: (draft.links.iter())
-                .map(|link| (link.group.clone(), link.when.read(cx).text().to_string()))
+                .map(|link| (link.group.clone(), link.when.read(cx).value().to_string()))
                 .collect(),
             wait: draft.wait,
         };
-        let filters = match draft.read {
-            Some(_) => ["", "", ""],
-            None => self
-                .agents_route_filters
-                .all()
-                .map(|field| field.read(cx).text()),
+        let filter_values = match draft.read {
+            Some(_) => None,
+            None => Some(
+                self.agents_route_filters
+                    .all()
+                    .map(|field| field.read(cx).value()),
+            ),
+        };
+        let filters = match filter_values.as_ref() {
+            Some([bead_type, label, priority]) => {
+                [bead_type.as_str(), label.as_str(), priority.as_str()]
+            }
+            None => ["", "", ""],
         };
         let mut now = route_of(&draft.stage, &chain, filters)?;
         if let Some(read) = draft.read.as_ref() {
@@ -632,11 +665,11 @@ impl Footplate {
 
     /// `+ else`: one more link at the chain's end, before its `wait`, with
     /// its group to pick and no condition, its picker opening once drawn.
-    fn add_link(&mut self, cx: &mut Context<Self>) {
+    fn add_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.agents_route_editing.is_none() {
             return;
         }
-        let when = self.condition_field("", cx);
+        let when = self.condition_field("", window, cx);
         let Some(draft) = self.agents_route_editing.as_mut() else {
             return;
         };
@@ -830,7 +863,7 @@ impl Footplate {
     /// Enter on Routing: the panel's Save where one stands, the popover's
     /// Delete where it stands, else Edit links… on the route walked to (or
     /// whose menu stands open).
-    pub(crate) fn route_enter(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn route_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.agents_route_editing.is_some() {
             return self.save_route_edit(cx);
         }
@@ -838,7 +871,7 @@ impl Footplate {
             return self.delete_route(&id, cx);
         }
         if let Some((route, _)) = self.acted_route() {
-            self.edit_route(&route.id, cx);
+            self.edit_route(&route.id, window, cx);
         }
     }
 
@@ -959,7 +992,7 @@ impl Footplate {
             .min_h(px(28.))
             .py_0()
             .text_size(rems(TYPE_META))
-            .on_click(cx.listener(|this, _, _, cx| this.new_route(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.new_route(window, cx)));
         let panel = (self.agents_route_editing.as_ref())
             .filter(|draft| draft.read.is_none())
             .cloned()
@@ -978,17 +1011,17 @@ impl Footplate {
     /// Delete route… popover, as a press would leave either (a shot has no
     /// pointer). Posed once, when the routes are first read.
     #[cfg(debug_assertions)]
-    pub(crate) fn shot_route_edit(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn shot_route_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The shot's yard is a unix one's alone.
         #[cfg(unix)]
         {
             let id = crate::shot::FRAME_ROUTE_EDIT;
             match std::env::var("FOOTPLATE_SHOT").as_deref() {
                 Ok("agents-routing-edit") if self.agents_route_editing.is_none() => {
-                    self.edit_route(id, cx);
+                    self.edit_route(id, window, cx);
                 }
                 Ok("agents-routing-edit-pick") if self.agents_route_editing.is_none() => {
-                    self.edit_route(id, cx);
+                    self.edit_route(id, window, cx);
                     if let Some(draft) = self.agents_route_editing.as_mut() {
                         draft.open_asked = Some(0);
                     }
@@ -1000,7 +1033,7 @@ impl Footplate {
             }
         }
         #[cfg(not(unix))]
-        let _ = cx;
+        let _ = (window, cx);
     }
 
     /// The route's panel (the Edit panel a group's Edit… floats): for New
@@ -1031,7 +1064,7 @@ impl Footplate {
                     label,
                     div()
                         .debug_selector(move || selector.to_string())
-                        .child(field(line.focus_handle(cx), line.clone(), palette)),
+                        .child(kit_input(line)),
                     palette,
                 ));
             }
@@ -1051,11 +1084,7 @@ impl Footplate {
                 .min_w_0()
                 .text_size(rems(TYPE_CODE))
                 .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                .child(field(
-                    link.when.focus_handle(cx),
-                    link.when.clone(),
-                    palette,
-                ));
+                .child(kit_input(&link.when));
             let remove_selector = format!("agents edit link {at} remove");
             let removable = !only;
             let remove = div()
@@ -1096,7 +1125,7 @@ impl Footplate {
             .min_h(px(26.))
             .py_0()
             .text_size(rems(TYPE_META))
-            .on_click(cx.listener(|this, _, _, cx| this.add_link(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx)));
         let end = segmented(
             [(WAIT, true), (END_NONE, false)]
                 .into_iter()

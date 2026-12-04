@@ -23,6 +23,7 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Rgba, SharedString, Window,
     canvas, div, prelude::*, px, rems,
 };
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::ask::card_button;
 use super::line::filed_said;
@@ -35,12 +36,11 @@ use super::metrics::{
 };
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
-    Choice, Picker, SEARCH_AT, bot_glyph, field, link_word, person_glyph, plus_glyph,
+    Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, link_word, person_glyph, plus_glyph,
     select as kit_select, shorten, small_button, terminal_glyph_at, track_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
 use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
-use crate::input;
 use crate::model::{
     self, BuildCard, BuildStop, Change, ChangeKey, ChangeNow, FlowDoor, FlowView, Model,
     PromptOwner, ReadyPick, ReadyWorks, Selected, StageNameHeld, StageType, TextHeld,
@@ -69,7 +69,7 @@ pub(crate) type BuildOpen = (String, String, String);
 pub(crate) struct BuildCmd {
     pub(crate) depot: String,
     pub(crate) group: String,
-    pub(crate) field: Entity<input::Line>,
+    pub(crate) field: Entity<InputState>,
 }
 
 /// The question a "+" was pressed for: the depot and flow, the stage the
@@ -81,7 +81,7 @@ pub(crate) struct BuildPlus {
     pub(crate) flow: String,
     pub(crate) flow_type: String,
     pub(crate) after: String,
-    pub(crate) field: Entity<input::Line>,
+    pub(crate) field: Entity<InputState>,
     pub(crate) kind: Option<StageType>,
     pub(crate) ready: Option<BuildReady>,
 }
@@ -94,7 +94,7 @@ pub(crate) struct BuildReady {
     pub(crate) row: ReadyStage,
     pub(crate) outcomes: Vec<(String, Option<String>)>,
     pub(crate) works: Option<BuildWorks>,
-    pub(crate) group: Entity<input::Line>,
+    pub(crate) group: Entity<InputState>,
 }
 
 /// Who works a ready stage, as picked: a group the line has, by name, or
@@ -227,14 +227,17 @@ impl Footplate {
     /// stage's name): its keys are text, as the editor's are. The prompt's
     /// and the stage file's fields are the editor's (`stage_field_focused`).
     pub(crate) fn build_field_focused(&self, window: &Window, cx: &App) -> bool {
-        let focused = |field: &Entity<input::Line>| field.focus_handle(cx).is_focused(window);
+        let focused = |field: &Entity<InputState>| field.focus_handle(cx).is_focused(window);
         self.build_cmd
             .as_ref()
             .is_some_and(|edit| focused(&edit.field))
-            || self
-                .build_plus
-                .as_ref()
-                .is_some_and(|edit| focused(&edit.field))
+            || self.build_plus.as_ref().is_some_and(|edit| {
+                focused(&edit.field)
+                    || edit
+                        .ready
+                        .as_ref()
+                        .is_some_and(|ready| focused(&ready.group))
+            })
     }
 
     /// The command the line was read with for `group` and the one the line
@@ -269,14 +272,28 @@ impl Footplate {
             window.focus(&open.field.focus_handle(cx), cx);
             return;
         }
-        let field = cx.new(input::Line::new);
-        field.update(cx, |line, cx| line.set_text(text, cx));
-        // Propose is held or not by what is typed: drawn again with it.
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        let initial = text.to_string();
+        let field = cx.new(|cx| {
+            let input = InputState::new(window, cx);
+            match initial.is_empty() {
+                true => input,
+                false => input.default_value(initial),
+            }
+        });
+        // Propose is held or not by what is typed: drawn again with it;
         // Enter proposes, where Propose is not held.
-        cx.subscribe(&field, |this, _, _: &input::Submitted, cx| {
-            this.build_propose_cmd(cx)
-        })
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.build_propose_cmd(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
         .detach();
         window.focus(&field.focus_handle(cx), cx);
         self.build_cmd = Some(BuildCmd {
@@ -294,7 +311,7 @@ impl Footplate {
         let Some(edit) = self.build_cmd.as_ref() else {
             return;
         };
-        let typed = edit.field.read(cx).text().to_string();
+        let typed = edit.field.read(cx).value().to_string();
         let (depot, group) = (edit.depot.clone(), edit.group.clone());
         let Some((read, held)) = self.build_cmd_texts(&depot, &group) else {
             return;
@@ -425,13 +442,21 @@ impl Footplate {
             window.focus(&open.field.focus_handle(cx), cx);
             return;
         }
-        let field = cx.new(input::Line::new);
-        // Add is dim while the name is held: drawn again with what is typed.
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        let field = cx.new(|cx| InputState::new(window, cx));
+        // Add is dim while the name is held: drawn again with what is typed;
         // Enter adds, where Add is not held.
-        cx.subscribe(&field, |this, _, _: &input::Submitted, cx| {
-            this.build_add_plus(cx)
-        })
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.build_add_plus(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
         .detach();
         // The type tiles stand first, with no field: the window keeps the
         // focus, so that esc shuts the question.
@@ -468,7 +493,8 @@ impl Footplate {
         };
         match plus.ready.take() {
             Some(_) => {
-                plus.field.update(cx, |field, cx| field.set_text("", cx));
+                plus.field
+                    .update(cx, |field, cx| field.set_value("", window, cx));
                 window.focus(&plus.field.focus_handle(cx), cx);
             }
             None => {
@@ -493,12 +519,22 @@ impl Footplate {
             (None, Some(_)) => Some(BuildWorks::New),
             (None, None) => None,
         };
-        let group = cx.new(input::Line::new);
         let name = row.group.as_ref().map_or(String::new(), |g| g.name.clone());
-        group.update(cx, |field, cx| field.set_text(&name, cx));
-        cx.observe(&group, |_, _, cx| cx.notify()).detach();
+        let group = cx.new(|cx| {
+            let input = InputState::new(window, cx);
+            match name.is_empty() {
+                true => input,
+                false => input.default_value(name),
+            }
+        });
+        cx.subscribe_in(&group, window, |_, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         plus.field
-            .update(cx, |field, cx| field.set_text(&row.stage, cx));
+            .update(cx, |field, cx| field.set_value(&row.stage, window, cx));
         window.focus(&plus.field.focus_handle(cx), cx);
         plus.ready = Some(BuildReady {
             outcomes: row.outcomes.iter().map(|o| (o.clone(), None)).collect(),
@@ -573,7 +609,7 @@ impl Footplate {
                 let Some(mut group) = model::ready_new_group(&ready.row) else {
                     return (None, Some(WORKS_UNCHOSEN.to_string()));
                 };
-                group.name = ready.group.read(cx).text().trim().to_string();
+                group.name = ready.group.read(cx).value().trim().to_string();
                 let line = model.line_read_for(&plus.depot);
                 if let Some(held) =
                     line.and_then(|line| model.build_group_held(&plus.depot, line, &group.name))
@@ -607,7 +643,7 @@ impl Footplate {
             .flows
             .iter()
             .find(|flow| flow.name == plus.flow && flow.flow_type == plus.flow_type)?;
-        let typed = plus.field.read(cx).text().to_string();
+        let typed = plus.field.read(cx).value().to_string();
         let held = model::build_stage_held(&typed, &model.build_flow(&plus.depot, read).stages);
         Some((read.clone(), typed, held))
     }
@@ -2370,16 +2406,17 @@ impl Footplate {
                 // The window's field, in the code face, over the command the
                 // line holds; what Propose does is said under it, and why it
                 // is held where several words are typed.
-                let typed = edit.field.read(cx).text().to_string();
+                let typed = edit.field.read(cx).value().to_string();
                 let held = model::build_cmd_held(&typed, &[read, shown]);
                 let (says, at) = match (held, model::build_cmd_general(&typed)) {
                     (Some(TextHeld::Lines), _) => (CMD_LINES, "build cmd editor lines"),
                     (_, true) => (CMD_GENERAL, "build cmd editor general"),
                     _ => (CMD_SAYS, "build cmd editor words"),
                 };
-                let mut input = field(edit.field.focus_handle(cx), edit.field.clone(), palette)
+                let mut input = div()
                     .debug_selector(|| "build cmd editor".to_string())
-                    .text_size(rems(TYPE_CODE));
+                    .text_size(rems(TYPE_CODE))
+                    .child(kit_input(&edit.field));
                 if let Some(mono) = mono {
                     input = input.font_family(mono);
                 }
@@ -3064,7 +3101,7 @@ impl Footplate {
                 ),
             ),
             (Some(kind), None) => {
-                let typed = plus.field.read(cx).text().to_string();
+                let typed = plus.field.read(cx).value().to_string();
                 let held = model::build_stage_held(&typed, &flow.stages);
                 let says = match held {
                     Some(held @ (StageNameHeld::Malformed | StageNameHeld::Taken)) => {
@@ -3084,8 +3121,9 @@ impl Footplate {
                             .child("Write a new one"),
                     )
                     .child(
-                        field(plus.field.focus_handle(cx), plus.field.clone(), palette)
-                            .debug_selector(|| "build naming field".to_string()),
+                        div()
+                            .debug_selector(|| "build naming field".to_string())
+                            .child(kit_input(&plus.field)),
                     )
                     .child(self.build_naming_foot(says, add, palette, cx))
                     .children(self.build_ready_list(kind, palette, cx))
@@ -3308,7 +3346,7 @@ impl Footplate {
                 .font_weight(FontWeight::MEDIUM)
                 .child(words.to_string())
         };
-        let typed = plus.field.read(cx).text().trim().to_string();
+        let typed = plus.field.read(cx).value().trim().to_string();
         let leads: Vec<String> = flow
             .stages
             .iter()
@@ -3418,8 +3456,9 @@ impl Footplate {
                         ),
                 )
                 .child(
-                    field(ready.group.focus_handle(cx), ready.group.clone(), palette)
-                        .debug_selector(|| "build works name".to_string()),
+                    div()
+                        .debug_selector(|| "build works name".to_string())
+                        .child(kit_input(&ready.group)),
                 );
         }
         let (pick, held) = self.build_ready_pick(plus, ready, cx);
@@ -3430,8 +3469,9 @@ impl Footplate {
         block
             .child(label("Name"))
             .child(
-                field(plus.field.focus_handle(cx), plus.field.clone(), palette)
-                    .debug_selector(|| "build naming field".to_string()),
+                div()
+                    .debug_selector(|| "build naming field".to_string())
+                    .child(kit_input(&plus.field)),
             )
             .child(outcomes)
             .child(works)

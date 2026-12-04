@@ -131,9 +131,9 @@ The window, its state and the yard:
     and Copy command, `group_command`). Edit… (and
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
-    edited, the Effort being the window's field), the first view drawn by
+    edited, the Effort being the kit's `Input`), the first view drawn by
     gpui-kit: its Model and Login the kit's `Select` over `SelectState`, its
-    Effort the kit's `Input`, its − and + and Cancel and Save the kit's
+    Effort `ui::input` over `InputState`, its − and + and Cancel and Save the kit's
     `Button` (`Footplate::agents_fields`, a `GroupFields`, made when a panel
     is first drawn and told its choices, chosen rows and effort at the start
     of each frame by `sync_group_fields`; a pick is `pick_setting`, the open
@@ -300,7 +300,7 @@ The window, its state and the yard:
     At the floor the panel is a page
     with a way back (`build_page`) and the sheet covers the pane. A script's
     command has an Edit too (`build_command`), whose editor stands in the
-    panel in the read's place: the window's field in the code face
+    panel in the read's place: the kit's `Input` (`ui::input`) in the code face
     (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
     `model::build_cmd_held` (several words are taken: a general card files
     them). A prompt a card can carry, or a depot's own role file, has an Edit
@@ -666,7 +666,10 @@ The window, its state and the yard:
     `Choice` `SelectItem`, `ChoiceList` delegate and `Picker` wrapper around
     gpui-kit's `Select` (`SelectState<ChoiceList>`, searchable past ten items,
     used by every Select in the window: group Edit, Routing links, Voice,
-    Microphone and Build's depot picker),
+    Microphone and Build's depot picker), `ui::input` around gpui-kit's
+    `Input` over `InputState` (used by every plain one-line field in the
+    window, with `set_input_value` and `set_input_placeholder` for async and
+    window-less updates), `ui::field` for the remaining `Line` fields,
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.
@@ -938,7 +941,10 @@ Text and drawing helpers:
   a file, a folder or a link to one stands there). The folder is
   `Means::downloads`; under test it is none, so a test never writes the
   person's own Downloads, and one that saves points it at a temp folder.
-- `src/input.rs`: the line typed in (gpui has no text field).
+- `src/input.rs`: footplate's own `Line` text control, now used by the
+  composer `line`, Feedback's `message`, the four masked fields (until
+  footplate-v2ht) and `Line::editor` (until footplate-018e); plain one-line
+  fields use gpui-kit's `Input` through `ui::input`.
   `Line::editor` is the same line for a long text that a button sends,
   where Enter breaks the line, and which takes the height a flex column of
   its own gives it (Build's sheet), scrolling inside. An empty line's

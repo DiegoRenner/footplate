@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Rgba, SharedString, Window, div,
-    img, prelude::*, px, rems,
+    AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Window, div, img,
+    prelude::*, px, rems,
 };
 
 use super::Footplate;
@@ -19,7 +19,10 @@ use super::state::{
     Adding, AgentsBusy, Away, Counts, LoginDid, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
 };
-use super::ui::{keys_hint, link_word, quiet_button, segment, segmented, small_button};
+use super::ui::{
+    input as kit_input, keys_hint, link_word, quiet_button, segment, segmented, set_input_value,
+    small_button,
+};
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
@@ -556,8 +559,7 @@ impl Footplate {
                         // Unset, or newer than this footplate: the setup's
                         // default, the most guidance.
                         this.agents_style = setup::style_at(&operator.style).unwrap_or(0);
-                        this.agents_about
-                            .update(cx, |line, cx| line.set_text(&operator.note, cx));
+                        set_input_value(this.handle, &this.agents_about, operator.note, cx);
                         this.agents_read = true;
                     }
                     Err(why) => this.agents_said = Some(why),
@@ -579,7 +581,7 @@ impl Footplate {
             return;
         };
         let style = setup::STYLES[self.agents_style].0.to_string();
-        let note = self.agents_about.read(cx).text().trim().to_string();
+        let note = self.agents_about.read(cx).value().trim().to_string();
         self.agents_busy = Some(AgentsBusy::Saving);
         self.agents_said = None;
         cx.notify();
@@ -618,8 +620,7 @@ impl Footplate {
     /// is gone, and the yard's own are read anew once the settings show.
     pub(crate) fn agents_reset(&mut self, cx: &mut Context<Self>) {
         self.agents_style = 0;
-        self.agents_about
-            .update(cx, |line, cx| line.set_text("", cx));
+        set_input_value(self.handle, &self.agents_about, String::new(), cx);
         self.agents_busy = None;
         self.agents_read = false;
         self.agents_said = None;
@@ -669,7 +670,8 @@ impl Footplate {
         self.shut_menu();
         self.adding = Some(Adding::Again(name.unwrap_or_else(|| self.yard.clone())));
         self.yard_said = None;
-        self.code.update(cx, |line, cx| line.set_text("", cx));
+        self.code
+            .update(cx, |input, cx| input.set_value("", window, cx));
         window.focus(&self.code.focus_handle(cx), cx);
         cx.notify();
     }
@@ -715,7 +717,7 @@ impl Footplate {
             .map(|yard| yard.account.clone())
             .unwrap_or_default();
         self.email
-            .update(cx, |line, cx| line.set_text(&account, cx));
+            .update(cx, |input, cx| input.set_value(&account, window, cx));
         self.password.update(cx, |line, cx| line.set_text("", cx));
         window.focus(&self.email.focus_handle(cx), cx);
         cx.notify();
@@ -740,7 +742,8 @@ impl Footplate {
         };
         cx.notify();
         let kept = self.kept.clone();
-        let (address, code) = (self.address.read(cx).text(), self.code.read(cx).text());
+        let (address, code) = (self.address.read(cx).value(), self.code.read(cx).value());
+        let (address, code) = (address.as_str(), code.as_str());
         // Which of the account's yards a pairing of a hosted yard is for,
         // where what was typed for its code holds the edge QR code's
         // third segment. A pairing that fails names nothing.
@@ -826,7 +829,7 @@ impl Footplate {
             (None, Adding::Far) => {
                 let (address, code) = yard::typed(address, code);
                 // Called by its address's host where no name is typed.
-                let name = match self.yard_name.read(cx).text().trim() {
+                let name = match self.yard_name.read(cx).value().trim() {
                     "" => settings::host_of(&address),
                     name => name.to_string(),
                 };
@@ -1014,7 +1017,7 @@ impl Footplate {
                 match answer {
                     Ok(said) => {
                         // The code is used up.
-                        this.code.update(cx, |line, cx| line.set_text("", cx));
+                        set_input_value(this.handle, &this.code, String::new(), cx);
                         this.yard_said = Some(said);
                         this.shut_adding(cx);
                         // Pairing took place in the captured yard, but
@@ -1136,9 +1139,9 @@ impl Footplate {
                     })
             }
             (None, Adding::Hosted) => {
-                let address = self.address.read(cx).text().trim().to_string();
+                let address = self.address.read(cx).value().trim().to_string();
                 // Called by its address's host where no name is typed.
-                let name = match self.yard_name.read(cx).text().trim() {
+                let name = match self.yard_name.read(cx).value().trim() {
                     "" => settings::host_of(&address),
                     name => name.to_string(),
                 };
@@ -1148,7 +1151,7 @@ impl Footplate {
                 // Which of the account's yards at the edge; empty is the
                 // account's own yard. The pairing's QR code may name one
                 // still, when the device is paired next.
-                yard.edge_yard = self.edge_yard.read(cx).text().trim().to_string();
+                yard.edge_yard = self.edge_yard.read(cx).value().trim().to_string();
                 let settings = self.settings.clone();
                 settings
                     .with_yard(None, yard, kept.as_deref())
@@ -1167,7 +1170,7 @@ impl Footplate {
                 return;
             }
         };
-        let email = self.email.read(cx).text().trim().to_string();
+        let email = self.email.read(cx).value().trim().to_string();
         if email.is_empty() {
             self.yard_said =
                 Some("An email is wanted: the Kratos account to sign in as.".to_string());
@@ -1216,7 +1219,7 @@ impl Footplate {
                         return;
                     }
                 };
-                this.email.update(cx, |line, cx| line.set_text("", cx));
+                set_input_value(this.handle, &this.email, String::new(), cx);
                 match &adding {
                     Adding::Hosted => {
                         // The account stands with the added yard, and the
@@ -1721,7 +1724,6 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let focus = self.agents_about.focus_handle(cx);
         let help = "how this yard's agents work with you, and the line they know about you";
         match self.switch_for() {
             SwitchFor::Far => setting("Agents & you".to_string(), help.to_string()).child(
@@ -1826,18 +1828,8 @@ impl Footplate {
                                     .flex_1()
                                     .min_w_0()
                                     .max_w(rems(28.))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(palette.line)
-                                    .bg(palette.side)
                                     .debug_selector(|| "agents about".to_string())
-                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                        window.focus(&focus, cx);
-                                        window.prevent_default();
-                                    })
-                                    .child(self.agents_about.clone()),
+                                    .child(kit_input(&self.agents_about)),
                             ),
                     )
                     .child(

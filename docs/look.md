@@ -174,6 +174,12 @@ scale above.
 
 ## How controls behave
 
+- **A plain one-line field is the kit's Input.** Every plain one-line field
+  draws through `ui::input` over `InputState` (Enter submits as before,
+  shift+Enter does nothing, Esc leaves as before; cmd/ctrl+Enter still
+  approves from a card's typeback and host fields). The masked fields stay on
+  footplate's `Line` until footplate-v2ht, and the composer, Feedback's
+  message and the editors (`Line::editor`) stay on `Line` until footplate-018e.
 - **A Select is the kit's Select.** Its list floats under its field, over
   the page and inside the window (flipping upward where the window has no
   room below), and opens without moving anything; lists longer than ten

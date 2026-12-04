@@ -37,7 +37,7 @@ use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
     ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled,
     button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     menu::{PopupMenu, PopupMenuItem},
 };
 
@@ -50,7 +50,7 @@ use super::providers::{
     quiet, when,
 };
 use super::rail::RailTip;
-use super::ui::{Choice, Picker, select as kit_select, shorten};
+use super::ui::{Choice, Picker, input as kit_input, select as kit_select, shorten};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
@@ -2161,7 +2161,10 @@ impl Footplate {
             &effort,
             window,
             |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter { .. } => this.save_group_edit(cx),
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.save_group_edit(cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             },
@@ -3552,7 +3555,7 @@ impl Footplate {
         };
         let effort = div()
             .debug_selector(|| "agents edit effort".to_string())
-            .child(Input::new(&fields.effort));
+            .child(kit_input(&fields.effort));
         let step = |selector: &'static str, glyph: &'static str| {
             Button::new(selector)
                 .debug_selector(move || selector.to_string())
@@ -3868,7 +3871,7 @@ impl Footplate {
                                 separated,
                                 danger: word == "delete",
                                 disabled: false,
-                                act: Box::new(move |this, _, cx| match word {
+                                act: Box::new(move |this, window, cx| match word {
                                     "group" => {
                                         let group = this.model.as_ref().and_then(|model| {
                                             let stages = routed(model);
@@ -3887,7 +3890,7 @@ impl Footplate {
                                             this.show_group(&group, cx);
                                         }
                                     }
-                                    "edit" => this.edit_route(&route_id, cx),
+                                    "edit" => this.edit_route(&route_id, window, cx),
                                     "delete" => this.confirm_delete_route(&route_id, cx),
                                     _ => this.copy_route_command(&stage, cx),
                                 }),

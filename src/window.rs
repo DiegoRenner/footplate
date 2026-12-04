@@ -13,6 +13,7 @@ use gpui::{
     ImageFormat, KeyBinding, ListAlignment, ListState, Pixels, ScrollHandle, Size, Task, Window,
     actions, div, prelude::*, rems,
 };
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use crate::api::{self, Address, Client};
 use crate::audio::Input;
@@ -504,7 +505,7 @@ pub struct Footplate {
     line_refused: Option<String>,
     /// The Add stage field of the Line window, while it stands open
     /// under a flow's Stages row, over the flow it would add to.
-    line_new_stage: Option<Entity<input::Line>>,
+    line_new_stage: Option<Entity<InputState>>,
     /// The New group form of the Line window, while it stands open:
     /// its name field and the runner chosen for its card.
     line_new_group: Option<line::LineNewGroup>,
@@ -595,7 +596,7 @@ pub struct Footplate {
     secret: Entity<Line>,
     /// The history's filter field. The model holds what is typed, as it is
     /// typed; the field is the editor alone.
-    filter: Entity<Line>,
+    filter: Entity<InputState>,
     /// The values typed so far for an ask of several names, in the order
     /// of its names: they go together, with the last.
     secret_typed: Vec<String>,
@@ -612,7 +613,7 @@ pub struct Footplate {
     /// is offered: the ask's number, drawn as typed. It is another than
     /// the secret field: a secret ask's value and its number are typed
     /// apart, and the number never carries the value.
-    typeback: Entity<Line>,
+    typeback: Entity<InputState>,
     /// The session and ask the number field is for: bead IDs and ask
     /// numbers can be the same in different yards.
     typeback_for: Option<(u64, String, u64)>,
@@ -621,7 +622,7 @@ pub struct Footplate {
     /// clear as the terminal flag is. It is another than the secret
     /// field: the host stands above the unseen account. Enter in it
     /// submits nothing: the approval reads it.
-    host: Entity<Line>,
+    host: Entity<InputState>,
     /// The session and ask the host field is for.
     host_for: Option<(u64, String, u64)>,
     /// The run ask whose approval is with the yard and not answered yet:
@@ -642,7 +643,7 @@ pub struct Footplate {
     /// opened for. It is another than the line: what is typed here is in
     /// no draft and with no ask's words, and it is gone when a pairing
     /// opens.
-    device_name: Entity<Line>,
+    device_name: Entity<InputState>,
     /// A pairing's opening is with the yard and not answered yet: no
     /// second one goes after it, and no ending either.
     pairing_opening: bool,
@@ -809,12 +810,12 @@ pub struct Footplate {
     /// the edge, a pairing's code and a sign-in's email and password as
     /// they are typed, which of them show, whether a code or a sign-in is
     /// on its way to the yard, and what came of the last.
-    yard_name: Entity<Line>,
-    socket: Entity<Line>,
-    address: Entity<Line>,
-    edge_yard: Entity<Line>,
-    code: Entity<Line>,
-    email: Entity<Line>,
+    yard_name: Entity<InputState>,
+    socket: Entity<InputState>,
+    address: Entity<InputState>,
+    edge_yard: Entity<InputState>,
+    code: Entity<InputState>,
+    email: Entity<InputState>,
     password: Entity<Line>,
     adding: Option<Adding>,
     pairing: bool,
@@ -822,9 +823,9 @@ pub struct Footplate {
     yard_said: Option<String>,
     /// The web view's base address as it is typed: what opens a note's
     /// pages in the browser, and what a typed one that is none says.
-    view: Entity<Line>,
+    view: Entity<InputState>,
     view_said: Option<String>,
-    run: Entity<Line>,
+    run: Entity<InputState>,
     run_said: Option<String>,
     /// The voice key as it is typed: what talking with the yard by voice
     /// is spoken to OpenAI with, and what a typed one that is none says.
@@ -890,7 +891,7 @@ pub struct Footplate {
     /// typed, what of the two is underway, whether the yard's own stand
     /// in them, and what came of the last read or save.
     agents_style: usize,
-    agents_about: Entity<Line>,
+    agents_about: Entity<InputState>,
     agents_busy: Option<AgentsBusy>,
     agents_read: bool,
     agents_said: Option<String>,
@@ -987,14 +988,37 @@ impl Footplate {
         // A weighty card's typed-back number, where no unlock is offered:
         // drawn as typed, as a terminal echoes it. Enter in it submits
         // nothing: the approval or the give reads it, and Enter alone
-        // approves nothing still.
-        let typeback = cx.new(Line::new);
+        // approves nothing still; cmd/ctrl+Enter approves.
+        let typeback = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&typeback, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: true,
+                    ..
+                }
+            ) {
+                this.approve(cx);
+            }
+        })
+        .detach();
         // A setup card's host, where the ask carries a template for one:
         // drawn as typed, as a terminal echoes its flag. Enter in it
         // submits nothing: the approval reads it, and Enter alone
-        // approves nothing still.
-        let host = cx.new(Line::new);
-        cx.observe(&host, |_, _, cx| cx.notify()).detach();
+        // approves nothing still; cmd/ctrl+Enter approves.
+        let host = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(
+            &host,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: true, ..
+                } => this.approve(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
         // The card's Give and Send buttons are disabled while their field
         // is empty: the window is drawn again with what is typed.
         cx.observe(&line, |_, _, cx| cx.notify()).detach();
@@ -1012,53 +1036,66 @@ impl Footplate {
         .detach();
         // The history's filter: what is typed is the model's, as it is
         // typed, and the window draws the rows again only when it changed.
-        let filter = cx.new(|cx| {
-            let mut filter = Line::new(cx);
-            filter.set_placeholder("Filter decided ( / )", cx);
-            filter
-        });
-        cx.observe(&filter, |this, filter, cx| {
-            let typed = filter.read(cx).text().to_string();
-            let changed = this
-                .model
-                .as_mut()
-                .is_some_and(|m| m.set_decided_filter(&typed));
-            if changed {
-                cx.notify();
-            }
-        })
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter decided ( / )"));
+        cx.subscribe_in(
+            &filter,
+            window,
+            |this, filter, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let typed = filter.read(cx).value().to_string();
+                let changed = this
+                    .model
+                    .as_mut()
+                    .is_some_and(|m| m.set_decided_filter(&typed));
+                if changed {
+                    cx.notify();
+                }
+            },
+        )
         .detach();
         // The Pair a phone pane's device field: Enter in it opens the
         // pairing for the name typed. The Open button is dimmed while it
         // is empty: the window is drawn again with what is typed.
-        let device_name = cx.new(|cx| {
-            let mut field = Line::new(cx);
-            field.set_placeholder("iphone", cx);
-            field
-        });
-        cx.subscribe(&device_name, |this, _, _: &Submitted, cx| {
-            this.open_phone_pairing(cx)
-        })
+        let device_name = cx.new(|cx| InputState::new(window, cx).placeholder("iphone"));
+        cx.subscribe_in(
+            &device_name,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.open_phone_pairing(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
         .detach();
-        cx.observe(&device_name, |_, _, cx| cx.notify()).detach();
-        let agents_route_filters = route_edit::RouteFilters::new(cx);
+        let agents_route_filters = route_edit::RouteFilters::new(window, cx);
         // Enter in a field of a yard adds it, or sends the pairing's code.
-        let field = |hint: &'static str, cx: &mut Context<Self>| {
-            let field = cx.new(|cx| {
-                let mut field = Line::new(cx);
-                field.set_placeholder(hint, cx);
-                field
-            });
-            cx.subscribe(&field, |this, _, _: &Submitted, cx| this.submit_yard(cx))
-                .detach();
+        let field = |hint: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            let field = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+            cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    }
+                ) {
+                    this.submit_yard(cx);
+                }
+            })
+            .detach();
             field
         };
-        let yard_name = field("plantime", cx);
-        let socket = field("/Users/plantime/.yardr/yard.sock", cx);
-        let address = field("https://mac.example.net", cx);
-        let edge_yard = field("airy", cx);
-        let code = field("K7QM-2XPD", cx);
-        let email = field("jo@example.net", cx);
+        let yard_name = field("plantime", window, cx);
+        let socket = field("/Users/plantime/.yardr/yard.sock", window, cx);
+        let address = field("https://mac.example.net", window, cx);
+        let edge_yard = field("airy", window, cx);
+        let code = field("K7QM-2XPD", window, cx);
+        let email = field("jo@example.net", window, cx);
         // The password shows marks, as a secret ask's field does: what is
         // typed is in no draft and with no ask's words.
         let password = cx.new(Line::masked);
@@ -1066,22 +1103,34 @@ impl Footplate {
             .detach();
         // Enter in the web view's address keeps it: a note's pages open
         // through it.
-        let view = cx.new(|cx| {
-            let mut field = Line::new(cx);
-            field.set_placeholder(settings::WEB_VIEW, cx);
-            field
-        });
-        cx.subscribe(&view, |this, _, _: &Submitted, cx| this.submit_view(cx))
-            .detach();
+        let view = cx.new(|cx| InputState::new(window, cx).placeholder(settings::WEB_VIEW));
+        cx.subscribe_in(&view, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                }
+            ) {
+                this.submit_view(window, cx);
+            }
+        })
+        .detach();
         // Enter in the run base keeps it: a note's pages run through
         // it. Empty is the view's host on the sandbox port.
-        let run = cx.new(|cx| {
-            let mut field = Line::new(cx);
-            field.set_placeholder("http://127.0.0.1:8789/", cx);
-            field
-        });
-        cx.subscribe(&run, |this, _, _: &Submitted, cx| this.submit_run(cx))
-            .detach();
+        let run = cx.new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:8789/"));
+        cx.subscribe_in(&run, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                }
+            ) {
+                this.submit_run(window, cx);
+            }
+        })
+        .detach();
         // Enter in the voice key keeps it beside the settings and clears
         // the field. The key shows marks, as the Kratos password does:
         // what is typed is in no draft.
@@ -1093,13 +1142,23 @@ impl Footplate {
         // Enter in the line about the operator saves it with the chosen
         // style: the next session picks both up.
         let agents_about = cx.new(|cx| {
-            let mut field = Line::new(cx);
-            field.set_placeholder("I teach history and do not read code", cx);
-            field
+            InputState::new(window, cx).placeholder("I teach history and do not read code")
         });
-        cx.subscribe(&agents_about, |this, _, _: &Submitted, cx| {
-            this.save_agents(cx)
-        })
+        cx.subscribe_in(
+            &agents_about,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    }
+                ) {
+                    this.save_agents(cx);
+                }
+            },
+        )
         .detach();
         let selection = cx.new(|_| Selection::default());
         cx.observe(&selection, |_, _, cx| cx.notify()).detach();
@@ -1415,7 +1474,12 @@ impl Footplate {
     /// yards, which is where a change of them is kept from here on. The
     /// yard that is open stays open: [`Footplate::opened`] opens the kept
     /// one.
-    pub fn kept_in(mut self, file: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+    pub fn kept_in(
+        mut self,
+        file: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         if let Some(file) = &file {
             self.settings = Settings::read(file);
         }
@@ -1428,19 +1492,19 @@ impl Footplate {
             .unwrap_or_else(|| self.settings.opened())
             .clone();
         self.view
-            .update(cx, |line, cx| line.set_text(&entry.web_view, cx));
+            .update(cx, |input, cx| input.set_value(&entry.web_view, window, cx));
         self.run
-            .update(cx, |line, cx| line.set_text(&entry.run_base, cx));
+            .update(cx, |input, cx| input.set_value(&entry.run_base, window, cx));
         let usual = entry.view(&self.env.socket).unwrap_or("").to_string();
         self.view
-            .update(cx, |line, cx| line.set_placeholder(&usual, cx));
+            .update(cx, |input, cx| input.set_placeholder(usual, window, cx));
         let run_usual = entry
             .view(&self.env.socket)
             .and_then(|view| Address::parse_view(view).ok())
             .map(|view| view.run_base().to_string())
             .unwrap_or_default();
         self.run
-            .update(cx, |line, cx| line.set_placeholder(&run_usual, cx));
+            .update(cx, |input, cx| input.set_placeholder(run_usual, window, cx));
         cx.set_global(self.settings.look);
         self.kept = file;
         if self.settings.notifications.on {
@@ -1684,16 +1748,16 @@ impl Render for Footplate {
                     this.walked_limits(cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &EditGroup, _, cx| {
+            .on_action(cx.listener(|this, _: &EditGroup, window, cx| {
                 match (this.agents_shown(), this.routes_walked()) {
-                    (true, true) => this.route_enter(cx),
+                    (true, true) => this.route_enter(window, cx),
                     (true, false) => this.edit_walked(cx),
                     _ => {}
                 }
             }))
-            .on_action(cx.listener(|this, _: &NewRoute, _, cx| {
+            .on_action(cx.listener(|this, _: &NewRoute, window, cx| {
                 if this.routes_walked() {
-                    this.new_route(cx);
+                    this.new_route(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &RemoveSignIn, _, cx| {
@@ -2607,17 +2671,19 @@ mod tests {
 
     /// What a weighty card's number field holds.
     fn typeback_text(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.typeback.read(cx).text().to_string())
+        view.read_with(cx, |v, cx| v.typeback.read(cx).value().to_string())
     }
 
     /// What a setup card's host field holds.
     fn host_text(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.host.read(cx).text().to_string())
+        view.read_with(cx, |v, cx| v.host.read(cx).value().to_string())
     }
 
     /// What a setup card's host field says it takes.
     fn host_placeholder(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.host.read(cx).placeholder().to_string())
+        view.read_with(cx, |v, cx| {
+            v.host.read(cx).presentation().placeholder().to_string()
+        })
     }
 
     fn placeholder(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
@@ -8577,7 +8643,12 @@ yardr.dev
             texts(&view, cx) == ["From afar."]
         });
         assert_eq!(
-            view.read_with(cx, |v, cx| v.run.read(cx).placeholder().to_string()),
+            view.read_with(cx, |v, cx| v
+                .run
+                .read(cx)
+                .presentation()
+                .placeholder()
+                .to_string()),
             ""
         );
         // The file's row says the view is not set, with the way to set
@@ -12677,8 +12748,11 @@ yardr.dev
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(yard.client(), "jo".into(), window, cx)
-                .kept_in(Some(file.clone()), cx);
+            let view = Footplate::new(yard.client(), "jo".into(), window, cx).kept_in(
+                Some(file.clone()),
+                window,
+                cx,
+            );
             window.focus(&view.line.focus_handle(cx), cx);
             view
         });
@@ -12763,7 +12837,8 @@ yardr.dev
         });
         let (client, file) = (yard.client(), file.to_path_buf());
         let (view, cx) = cx.add_window_view(|window, cx| {
-            let view = Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), cx);
+            let view =
+                Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), window, cx);
             window.focus(&view.line.focus_handle(cx), cx);
             view
         });
@@ -12843,7 +12918,7 @@ yardr.dev
     /// What "Agents and you" holds of the line about the operator, and
     /// what came of its last read or save.
     fn agents_about(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.agents_about.read(cx).text().to_string())
+        view.read_with(cx, |v, cx| v.agents_about.read(cx).value().to_string())
     }
 
     fn agents_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
@@ -13092,17 +13167,18 @@ yardr.dev
         // No override, no reset: only the address in effect, the default.
         assert!(!drawn(cx, "view reset"));
         // What is no address is said, and nothing changed.
-        view.update(cx, |v, cx| {
-            v.view.update(cx, |line, cx| line.set_text("plantime", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.view
+                .update(cx, |input, cx| input.set_value("plantime", window, cx))
         });
         click_on(cx, "view save");
         assert_eq!(entry_of(&view, cx).web_view, "");
         assert!(drawn(cx, "view said"));
         // The edge's `?yard=<name>` is the one query a view's address
         // takes: another is said in the view's words, and nothing changed.
-        view.update(cx, |v, cx| {
-            v.view.update(cx, |line, cx| {
-                line.set_text("https://my.yardr.dev/?x=1", cx)
+        view.update_in(cx, |v, window, cx| {
+            v.view.update(cx, |input, cx| {
+                input.set_value("https://my.yardr.dev/?x=1", window, cx)
             })
         });
         click_on(cx, "view save");
@@ -13115,8 +13191,9 @@ yardr.dev
         // Kept, it is the yard's, and the file has it on its entry, with
         // a reset beside the save from now on.
         let base = view_up();
-        view.update(cx, |v, cx| {
-            v.view.update(cx, |line, cx| line.set_text(&base, cx))
+        view.update_in(cx, |v, window, cx| {
+            v.view
+                .update(cx, |input, cx| input.set_value(&base, window, cx))
         });
         click_on(cx, "view save");
         assert_eq!(entry_of(&view, cx).web_view, base);
@@ -13134,8 +13211,9 @@ yardr.dev
         // The browser's own address of a yard behind the edge is kept as
         // it is typed, its query with it, and the view is asked there.
         let edge = format!("{base}/?yard=mac");
-        view.update(cx, |v, cx| {
-            v.view.update(cx, |line, cx| line.set_text(&edge, cx))
+        view.update_in(cx, |v, window, cx| {
+            v.view
+                .update(cx, |input, cx| input.set_value(&edge, window, cx))
         });
         click_on(cx, "view save");
         assert_eq!(entry_of(&view, cx).web_view, edge);
@@ -13185,21 +13263,23 @@ yardr.dev
         // No override, no reset: only the address in effect, the default.
         assert!(!drawn(cx, "run reset"));
         // What is no address is said, and nothing changed.
-        view.update(cx, |v, cx| {
-            v.run.update(cx, |line, cx| line.set_text("plantime", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.run
+                .update(cx, |input, cx| input.set_value("plantime", window, cx))
         });
         click_on(cx, "run save");
         assert_eq!(entry_of(&view, cx).run_base, "");
         assert!(drawn(cx, "run said"));
         assert_eq!(
-            view.read_with(cx, |v, cx| v.run.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.run.read(cx).value().to_string()),
             "plantime"
         );
         // Kept, it is the yard's, and the file has it on its entry, with
         // a reset beside the save from now on.
         let base = view_up();
-        view.update(cx, |v, cx| {
-            v.run.update(cx, |line, cx| line.set_text(&base, cx))
+        view.update_in(cx, |v, window, cx| {
+            v.run
+                .update(cx, |input, cx| input.set_value(&base, window, cx))
         });
         click_on(cx, "run save");
         assert_eq!(entry_of(&view, cx).run_base, base);
@@ -13244,8 +13324,8 @@ yardr.dev
             .unwrap();
         let (view, cx) = opened_kept(&yard, &file, cx);
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.view.read(cx).text().to_string(), base);
-            assert_eq!(v.run.read(cx).text().to_string(), run);
+            assert_eq!(v.view.read(cx).value().to_string(), base);
+            assert_eq!(v.run.read(cx).value().to_string(), run);
         });
     }
 
@@ -13307,9 +13387,9 @@ yardr.dev
         // Another style and another line are the two commands, and the
         // next session picks them up.
         click_on(cx, "agents style report");
-        view.update(cx, |v, cx| {
-            v.agents_about.update(cx, |line, cx| {
-                line.set_text("I review every merge myself", cx)
+        view.update_in(cx, |v, window, cx| {
+            v.agents_about.update(cx, |input, cx| {
+                input.set_value("I review every merge myself", window, cx)
             })
         });
         let calls = standin::calls(&program).len();
@@ -13327,8 +13407,9 @@ yardr.dev
         );
 
         // An emptied line unsets the note; the style is set as chosen.
-        view.update(cx, |v, cx| {
-            v.agents_about.update(cx, |line, cx| line.set_text("", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.agents_about
+                .update(cx, |input, cx| input.set_value("", window, cx))
         });
         let calls = standin::calls(&program).len();
         click_on(cx, "agents save");
@@ -16420,7 +16501,7 @@ yardr.dev
         cx.simulate_input("iphone");
         view.read_with(cx, |v, cx| {
             assert_eq!(
-                v.device_name.read(cx).text().to_string(),
+                v.device_name.read(cx).value().to_string(),
                 "iphone",
                 "typed text lands in the device field"
             );
@@ -23511,7 +23592,7 @@ yardr.dev
             v.feedback.as_ref().map(|form| {
                 (
                     form.message.read(cx).text().to_string(),
-                    form.email.read(cx).text().to_string(),
+                    form.email.read(cx).value().to_string(),
                     form.said.clone(),
                 )
             })
@@ -23580,6 +23661,10 @@ yardr.dev
         cx.simulate_keystrokes("tab");
         assert_eq!(form_focus(&view, cx), "email");
         cx.simulate_input("ada@example.com");
+        // Shift+Enter does nothing in a one-line field (sends nothing, adds no line).
+        cx.simulate_keystrokes("shift-enter");
+        cx.run_until_parked();
+        assert!(posthog.sent().is_empty());
         cx.simulate_keystrokes("shift-tab");
         assert_eq!(form_focus(&view, cx), "message");
         assert_eq!(
@@ -28961,7 +29046,7 @@ yardr.dev
             view.read_with(cx, |v, cx| {
                 v.build_plus
                     .as_ref()
-                    .map(|plus| plus.field.read(cx).text().to_string())
+                    .map(|plus| plus.field.read(cx).value().to_string())
             })
         };
         assert_eq!(typed(&view, cx).as_deref(), Some("check"));
@@ -28975,7 +29060,7 @@ yardr.dev
         });
         view.read_with(cx, |v, cx| {
             let ready = v.build_plus.as_ref().unwrap().ready.as_ref().unwrap();
-            assert_eq!(ready.group.read(cx).text(), "checkers");
+            assert_eq!(ready.group.read(cx).value(), "checkers");
             assert_eq!(
                 ready.outcomes,
                 [
@@ -29323,7 +29408,7 @@ yardr.dev
             view.read_with(cx, |v, cx| {
                 v.build_cmd
                     .as_ref()
-                    .map(|edit| edit.field.read(cx).text().to_string())
+                    .map(|edit| edit.field.read(cx).value().to_string())
             })
         };
         let counts = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
@@ -33964,7 +34049,7 @@ yardr.dev
         let told = Told::new();
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(yard.client(), "jo".into(), window, cx)
-                .kept_in(Some(file.clone()), cx)
+                .kept_in(Some(file.clone()), window, cx)
                 .notified_by(Box::new(told.clone()), cx);
             window.focus(&view.line.focus_handle(cx), cx);
             view
@@ -34155,7 +34240,7 @@ yardr.dev
             let (again, cx) = cx.add_window_view(|window, cx| {
                 Footplate::new(client, "jo".into(), window, cx)
                     .notified_by(Box::new(told.clone()), cx)
-                    .kept_in(Some(file), cx)
+                    .kept_in(Some(file), window, cx)
             });
             assert_eq!(told.asked.get(), asked + 1);
             (again, cx)
@@ -35206,10 +35291,13 @@ yardr.dev
         address: &str,
         code: &str,
     ) {
-        view.update(cx, |v, cx| {
-            v.yard_name.update(cx, |line, cx| line.set_text(name, cx));
-            v.address.update(cx, |line, cx| line.set_text(address, cx));
-            v.code.update(cx, |line, cx| line.set_text(code, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.yard_name
+                .update(cx, |input, cx| input.set_value(name, window, cx));
+            v.address
+                .update(cx, |input, cx| input.set_value(address, window, cx));
+            v.code
+                .update(cx, |input, cx| input.set_value(code, window, cx));
         });
     }
 
@@ -35224,11 +35312,15 @@ yardr.dev
         email: &str,
         password: &str,
     ) {
-        view.update(cx, |v, cx| {
-            v.yard_name.update(cx, |line, cx| line.set_text(name, cx));
-            v.address.update(cx, |line, cx| line.set_text(address, cx));
-            v.edge_yard.update(cx, |line, cx| line.set_text(yard, cx));
-            v.email.update(cx, |line, cx| line.set_text(email, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.yard_name
+                .update(cx, |input, cx| input.set_value(name, window, cx));
+            v.address
+                .update(cx, |input, cx| input.set_value(address, window, cx));
+            v.edge_yard
+                .update(cx, |input, cx| input.set_value(yard, window, cx));
+            v.email
+                .update(cx, |input, cx| input.set_value(email, window, cx));
             v.password
                 .update(cx, |line, cx| line.set_text(password, cx));
         });
@@ -35685,7 +35777,7 @@ yardr.dev
         // with the reason, and nothing is sent anywhere.
         cx.simulate_input("far");
         assert_eq!(
-            view.read_with(cx, |v, cx| v.yard_name.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.yard_name.read(cx).value().to_string()),
             "far"
         );
         type_in(&view, cx, "far", "http://mac.example.net", "K7QM-2XPD");
@@ -35702,10 +35794,10 @@ yardr.dev
         assert_eq!(Settings::read(&file), before_pairing);
         view.read_with(cx, |v, cx| {
             assert_eq!(
-                v.address.read(cx).text().to_string(),
+                v.address.read(cx).value().to_string(),
                 "http://mac.example.net"
             );
-            assert_eq!(v.code.read(cx).text().to_string(), "K7QM-2XPD");
+            assert_eq!(v.code.read(cx).value().to_string(), "K7QM-2XPD");
         });
         // No code: one is wanted.
         type_in(&view, cx, "far", far.address(), "");
@@ -35773,7 +35865,7 @@ yardr.dev
                 .contains("yardr-dev")
         );
         assert_eq!(
-            view.read_with(cx, |v, cx| v.code.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.code.read(cx).value().to_string()),
             ""
         );
         // Every call there is the device's.
@@ -36694,10 +36786,12 @@ yardr.dev
         // A second home's yard, by its socket: no code, and it is opened.
         click_on(cx, "add near");
         assert!(drawn(cx, "yard name") && drawn(cx, "yard socket"));
-        view.update(cx, |v, cx| {
-            v.yard_name.update(cx, |line, cx| line.set_text("far", cx));
+        view.update_in(cx, |v, window, cx| {
+            v.yard_name
+                .update(cx, |input, cx| input.set_value("far", window, cx));
             let socket = second.socket().to_str().unwrap().to_string();
-            v.socket.update(cx, |line, cx| line.set_text(&socket, cx));
+            v.socket
+                .update(cx, |input, cx| input.set_value(&socket, window, cx));
         });
         // The name is another yard's: said, and nothing changed.
         click_on(cx, "yard pair");
@@ -36707,9 +36801,9 @@ yardr.dev
             yard_said(&view, cx)
         );
         assert_eq!(Settings::read(&file), set);
-        view.update(cx, |v, cx| {
+        view.update_in(cx, |v, window, cx| {
             v.yard_name
-                .update(cx, |line, cx| line.set_text("second home", cx));
+                .update(cx, |input, cx| input.set_value("second home", window, cx));
         });
         click_on(cx, "yard pair");
         wait(cx, "the second home's yard", |cx| {
@@ -36845,13 +36939,13 @@ yardr.dev
         assert!(form.top() >= card.top() && save.bottom() <= card.bottom());
         assert!(save.bottom() <= bounds_now(cx, "yard row second").top());
         assert_eq!(
-            view.read_with(cx, |v, cx| v.yard_name.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.yard_name.read(cx).value().to_string()),
             "this machine"
         );
         // Another yard's name is refused, and nothing changed.
-        view.update(cx, |v, cx| {
+        view.update_in(cx, |v, window, cx| {
             v.yard_name
-                .update(cx, |line, cx| line.set_text("second", cx))
+                .update(cx, |input, cx| input.set_value("second", window, cx))
         });
         click_on(cx, "yard rename save");
         assert!(
@@ -36867,8 +36961,9 @@ yardr.dev
         assert_eq!(open_yard(&view, cx), settings::HERE);
         // Renamed: the list and the file have the new name, the yard that
         // is open is still open, as it stands, and the draft moved with it.
-        view.update(cx, |v, cx| {
-            v.yard_name.update(cx, |line, cx| line.set_text("shop", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.yard_name
+                .update(cx, |input, cx| input.set_value("shop", window, cx))
         });
         click_on(cx, "yard rename save");
         assert_eq!(yard_said(&view, cx), "");
@@ -36989,7 +37084,8 @@ yardr.dev
         let pair = |cx: &mut VisualTestContext| {
             view.update_in(cx, |v, window, cx| {
                 v.pair_again(Some("far".into()), window, cx);
-                v.code.update(cx, |line, cx| line.set_text("K7QM-2XPD", cx));
+                v.code
+                    .update(cx, |input, cx| input.set_value("K7QM-2XPD", window, cx));
                 v.pair(cx);
             });
         };
@@ -37012,7 +37108,7 @@ yardr.dev
         // the pairing once the file can be written.
         assert!(drawn(cx, "yard said"));
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.code.read(cx).text().to_string(), "K7QM-2XPD");
+            assert_eq!(v.code.read(cx).value().to_string(), "K7QM-2XPD");
         });
 
         // A file where its directory would be.
@@ -37147,8 +37243,9 @@ yardr.dev
         // into the environment's file: no yard's of the settings.
         click_on(cx, "yard again");
         far.pair("K7QM-2XPD");
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text("K7QM-2XPD", cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value("K7QM-2XPD", window, cx));
         });
         click_on(cx, "yard pair");
         wait(cx, "the pairing", |cx| {
@@ -37218,8 +37315,9 @@ yardr.dev
         click_on(cx, "settings section yards");
         click_on(cx, "yard again");
         far_b.pair("K7QM-2XPD");
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text("K7QM-2XPD", cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value("K7QM-2XPD", window, cx));
         });
         click_on(cx, "yard pair");
         cx.run_until_parked();
@@ -38037,8 +38135,9 @@ yardr.dev
         // PAKE, which a yard with no channel key cannot take: that is said,
         // and nothing plain follows it. The code stays good.
         let typed = format!("{}#abcd efgh#airy", edge.address());
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text(&typed, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value(&typed, window, cx));
         });
         cx.simulate_keystrokes("enter");
         wait(cx, "the yard that takes no typed code", |cx| {
@@ -38056,8 +38155,9 @@ yardr.dev
         // pairing stands.
         let yard_key = crate::e2e::parse_channel_public(&far.channel_public()).unwrap();
         let member = format!("{}#ABCD-EFGH#alice/lab", edge.address());
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text(&member, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value(&member, window, cx));
         });
         cx.simulate_keystrokes("enter");
         wait(cx, "the member yard the pairing names refused", |cx| {
@@ -38067,8 +38167,9 @@ yardr.dev
         assert!(far.pairing_open());
         // The yard's own name runs, with no fourth field wanted, and the
         // code and the name stand as they stood.
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text(&typed, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value(&typed, window, cx));
         });
         cx.simulate_keystrokes("enter");
         wait(cx, "the pairing", |cx| {
@@ -38316,8 +38417,9 @@ yardr.dev
         // code out, so a PAKE run on it would not seal this device. It is
         // refused before anything is sent, and the pairing stands.
         far.pair_for("eve", "test-mac", "ABCD-EFGH");
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text("ABCD-EFGH", cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value("ABCD-EFGH", window, cx));
         });
         click_on(cx, "yard pair");
         wait(cx, "the typed code refused for a member", |cx| {
@@ -38335,8 +38437,9 @@ yardr.dev
             edge.address(),
             far.channel_public()
         );
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text(&qr, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value(&qr, window, cx));
         });
         click_on(cx, "yard pair");
         wait(cx, "the sealed member pairing", |cx| {
@@ -38621,7 +38724,7 @@ yardr.dev
         // setting. The session is in its file alone.
         view.read_with(cx, |v, cx| {
             assert_eq!(v.password.read(cx).text().to_string(), "");
-            assert_eq!(v.email.read(cx).text().to_string(), "");
+            assert_eq!(v.email.read(cx).value().to_string(), "");
         });
         let kept = std::fs::read_to_string(&file).unwrap();
         assert!(kept.contains(&format!("\"account\": \"{KRATOS_EMAIL}\"")));
@@ -38639,8 +38742,9 @@ yardr.dev
         // the right one in it seals the redemption.
         far.pair("K7QM-2XPD");
         let wrong_qr = format!("{}#WXYZ-2345#airy#{}", edge.address(), far.channel_public());
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text(&wrong_qr, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value(&wrong_qr, window, cx));
         });
         click_on(cx, "yard pair");
         wait(cx, "that hosted pairing rejected the code", |cx| {
@@ -38651,8 +38755,9 @@ yardr.dev
         assert!(!token.exists());
 
         let qr = format!("{}#K7QM-2XPD#airy#{}", edge.address(), far.channel_public());
-        view.update(cx, |v, cx| {
-            v.code.update(cx, |line, cx| line.set_text(&qr, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value(&qr, window, cx));
         });
         click_on(cx, "yard pair");
         wait(cx, "the yard at the origin", |cx| {
@@ -38718,7 +38823,7 @@ yardr.dev
             Some(Adding::Hosted)
         );
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.email.read(cx).text().to_string(), KRATOS_EMAIL);
+            assert_eq!(v.email.read(cx).value().to_string(), KRATOS_EMAIL);
             assert_eq!(v.password.read(cx).text().to_string(), "");
         });
         assert!(!file.exists());
@@ -38794,7 +38899,7 @@ yardr.dev
         // The email stands filled with the yard's account; the password is
         // typed.
         assert_eq!(
-            view.read_with(cx, |v, cx| v.email.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.email.read(cx).value().to_string()),
             KRATOS_EMAIL
         );
         view.update(cx, |v, cx| {
@@ -39252,12 +39357,12 @@ yardr.dev
         // This run's socket stands in the field, and the name is typed:
         // every letter of it, with no card whose keys `e` and `d` are.
         assert_eq!(
-            view.read_with(cx, |v, cx| v.socket.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.socket.read(cx).value().to_string()),
             dir.path().join("yard.sock").to_str().unwrap()
         );
         cx.simulate_input("second home");
         assert_eq!(
-            view.read_with(cx, |v, cx| v.yard_name.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.yard_name.read(cx).value().to_string()),
             "second home"
         );
         // Esc leaves the fields, and the window is as it was.
@@ -39276,11 +39381,12 @@ yardr.dev
         );
         assert!(!file.exists());
         // The second home's socket in place of this run's, and Enter.
-        view.update(cx, |v, cx| {
+        view.update_in(cx, |v, window, cx| {
             v.yard_name
-                .update(cx, |line, cx| line.set_text("second home", cx));
+                .update(cx, |input, cx| input.set_value("second home", window, cx));
             let socket = second.socket().to_str().unwrap().to_string();
-            v.socket.update(cx, |line, cx| line.set_text(&socket, cx));
+            v.socket
+                .update(cx, |input, cx| input.set_value(&socket, window, cx));
         });
         cx.simulate_keystrokes("enter");
         wait(cx, "the second home's yard", |cx| {
@@ -42012,10 +42118,10 @@ yardr.dev
         // The fields stay filled, so the address can be fixed where it is.
         view.read_with(cx, |v, cx| {
             assert_eq!(
-                v.address.read(cx).text().to_string(),
+                v.address.read(cx).value().to_string(),
                 "http://droplet-yard.tail5cf2e8.ts.net:8790"
             );
-            assert_eq!(v.code.read(cx).text().to_string(), "K7QM-2XPD");
+            assert_eq!(v.code.read(cx).value().to_string(), "K7QM-2XPD");
         });
     }
 
@@ -42041,8 +42147,8 @@ yardr.dev
         assert!(drawn(cx, "yard said"));
         assert!(!file.exists());
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.address.read(cx).text().to_string(), address);
-            assert_eq!(v.code.read(cx).text().to_string(), "K7QM-2XPD");
+            assert_eq!(v.address.read(cx).value().to_string(), address);
+            assert_eq!(v.code.read(cx).value().to_string(), "K7QM-2XPD");
         });
     }
 
@@ -42085,7 +42191,7 @@ yardr.dev
         // yard that came back has no mail.
         cx.simulate_input("hello");
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.yard_name.read(cx).text().to_string(), "second homehello");
+            assert_eq!(v.yard_name.read(cx).value().to_string(), "second homehello");
         });
         assert_eq!(typed(&view, cx), "");
         assert_eq!(near.asked("Mail"), Vec::<Value>::new());
@@ -42139,7 +42245,7 @@ yardr.dev
         assert!(view.read_with(cx, |v, _| v.answers_under_adding()));
         cx.simulate_input("hello");
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.yard_name.read(cx).text().to_string(), "second homehello");
+            assert_eq!(v.yard_name.read(cx).value().to_string(), "second homehello");
         });
         assert_eq!(typed(&view, cx), "");
         assert_eq!(near.asked("Mail"), Vec::<Value>::new());
@@ -42172,7 +42278,7 @@ yardr.dev
         // the yard that came back has neither mail nor an answer.
         cx.simulate_input("2XPD");
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.code.read(cx).text().to_string(), "K7QM-2XPD");
+            assert_eq!(v.code.read(cx).value().to_string(), "K7QM-2XPD");
         });
         assert_eq!(typed(&view, cx), "");
         cx.simulate_keystrokes("enter");
@@ -42181,7 +42287,7 @@ yardr.dev
         });
         assert!(drawn(cx, "yard said"));
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.code.read(cx).text().to_string(), "K7QM-2XPD");
+            assert_eq!(v.code.read(cx).value().to_string(), "K7QM-2XPD");
         });
         assert_eq!(typed(&view, cx), "");
         assert_eq!(near.asked("Mail"), Vec::<Value>::new());
@@ -43542,8 +43648,9 @@ yardr.dev
         // The yard is slow to answer: the card says the approval is with
         // it, and no word of failure stands, until the call is let go.
         unlock_as(&view, cx, false, false);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         yard.hold_calls("ApproveAsk");
         view.update_in(cx, |v, _, cx| v.approve(cx));
@@ -43626,8 +43733,9 @@ yardr.dev
         yard.answer("UserAsks", &queue_after_the_weighty_run_ran());
         yard.answer_nothing("ApproveAsk");
         unlock_as(&view, cx, false, false);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         cx.simulate_keystrokes("secondary-enter");
 
@@ -43673,8 +43781,9 @@ yardr.dev
         // The yard goes away as the approval is pressed: the window has
         // not been told yet, so the call goes, and its answer is lost.
         unlock_as(&view, cx, false, false);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         yard.stop();
         view.update_in(cx, |v, _, cx| v.approve(cx));
@@ -43750,8 +43859,9 @@ yardr.dev
         // offered. The approval answers the transient beside the safe
         // sentence, and the queue reads the ask decided.
         unlock_as(&view, cx, false, false);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         let ends =
             (chrono::Utc::now() + chrono::TimeDelta::minutes(9) + chrono::TimeDelta::seconds(30))
@@ -43855,8 +43965,9 @@ yardr.dev
         let yard = Yard::start();
         let (view, cx) = opened_on_a_pair_ask(&yard, &file, cx);
         unlock_as(&view, cx, false, false);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         let ends = (chrono::Utc::now() + chrono::TimeDelta::minutes(10)).to_rfc3339();
         yard.answer(
@@ -43956,8 +44067,9 @@ yardr.dev
         let yard = Yard::start();
         let (view, cx) = opened_on_a_pair_ask(&yard, &file, cx);
         unlock_as(&view, cx, false, false);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         let ends = (chrono::Utc::now() + chrono::TimeDelta::minutes(10)).to_rfc3339();
         yard.answer(
@@ -45077,8 +45189,9 @@ yardr.dev
 
         // A number belongs to this yard's ask. Another yard may have the
         // same bead and ask IDs, but must ask for its own number.
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         // After a switch the card names the other yard, and its key and
         // its button approve there. A yard not opened before opens in
@@ -45804,8 +45917,9 @@ yardr.dev
             "ask 7's number was not typed back, so nothing was done"
         );
         assert!(drawn(cx, "typeback bead-s 7"));
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("8", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("8", window, cx))
         });
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
@@ -45826,8 +45940,9 @@ yardr.dev
             &json!({"result": {"open": [queued_mapping(8), queued_mapping(9)], "decided": [answered]}})
                 .to_string(),
         );
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         cx.simulate_keystrokes("enter");
         wait(cx, "the weighed pick", |_| {
@@ -46709,8 +46824,9 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(yard.asked("ApproveSetup"), Vec::<Value>::new());
         unlock_as(&view, cx, false, false);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         cx.simulate_keystrokes("secondary-enter");
         wait(cx, "approved", |cx| {
@@ -48264,8 +48380,9 @@ yardr.dev
         // The number typed back, the value given, and the answer lost; the
         // queue still lists the ask open.
         yard.answer_nothing("GiveSecret");
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         cx.simulate_keystrokes("i");
         cx.simulate_input(VALUE);
@@ -48297,8 +48414,9 @@ yardr.dev
             r#"{"result": {"given": ["BOOKS_TOKEN"], "file": "/home/jo/.yardr/sources/books.env",
                 "credential": "BOOKS_TOKEN is set in /home/jo/.yardr/sources/books.env"}}"#,
         );
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         cx.simulate_keystrokes("enter");
         wait(cx, "the give sent again", |_| {
@@ -48442,8 +48560,9 @@ yardr.dev
         );
         assert!(!notice(&view, cx).contains(VALUE));
         assert_eq!(secret_field(&view, cx).0, VALUE);
-        view.update(cx, |v, cx| {
-            v.typeback.update(cx, |field, cx| field.set_text("7", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.typeback
+                .update(cx, |field, cx| field.set_value("7", window, cx))
         });
         click_on(cx, "give bead-s 7");
         wait(cx, "given again by the button", |_| {

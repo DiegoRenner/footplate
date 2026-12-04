@@ -58,8 +58,9 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, band, card_layer, checkbox, gear_glyph, keys_hint, lamp_glyph,
-    segment, segmented, select as kit_select, semaphore_glyph, shorten, small_button, track_glyph,
+    Choice, Picker, SEARCH_AT, band, card_layer, checkbox, gear_glyph, input as kit_input,
+    keys_hint, lamp_glyph, segment, segmented, select as kit_select, semaphore_glyph,
+    set_input_placeholder, set_input_value, shorten, small_button, track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Dismiss, JumpNewest, JumpOldest, Leave};
@@ -157,7 +158,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::bare(env, name, window, cx).kept_in(file, cx);
+        let mut this = Self::bare(env, name, window, cx).kept_in(file, window, cx);
         this.watch = watch;
         this.retry = retry;
         this.reopen(cx);
@@ -245,12 +246,12 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("refusal") {
             this.adding = Some(Adding::Far);
             this.yard_name
-                .update(cx, |line, cx| line.set_text("droplet", cx));
-            this.address.update(cx, |line, cx| {
-                line.set_text("http://droplet-yard.tail5cf2e8.ts.net:8790", cx)
+                .update(cx, |input, cx| input.set_value("droplet", window, cx));
+            this.address.update(cx, |input, cx| {
+                input.set_value("http://droplet-yard.tail5cf2e8.ts.net:8790", window, cx)
             });
             this.code
-                .update(cx, |line, cx| line.set_text("K7QM-2XPD", cx));
+                .update(cx, |input, cx| input.set_value("K7QM-2XPD", window, cx));
             this.pair(cx);
         }
         // The member pairing shot opens its QR form: it tells the member
@@ -271,10 +272,10 @@ impl Footplate {
         ) {
             this.adding = Some(Adding::Near);
             this.yard_name
-                .update(cx, |line, cx| line.set_text("second home", cx));
+                .update(cx, |input, cx| input.set_value("second home", window, cx));
             let socket = this.env.socket.to_string_lossy().into_owned();
             this.socket
-                .update(cx, |line, cx| line.set_text(&socket, cx));
+                .update(cx, |input, cx| input.set_value(&socket, window, cx));
         }
         // The hosted shot is the first screen with the hosted way's fields
         // open and filled: the origin, which of the account's yards, and
@@ -284,13 +285,15 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("hosted") {
             this.adding = Some(Adding::Hosted);
             this.yard_name
-                .update(cx, |line, cx| line.set_text("trial", cx));
-            this.address
-                .update(cx, |line, cx| line.set_text("https://my.yardr.dev", cx));
+                .update(cx, |input, cx| input.set_value("trial", window, cx));
+            this.address.update(cx, |input, cx| {
+                input.set_value("https://my.yardr.dev", window, cx)
+            });
             this.edge_yard
-                .update(cx, |line, cx| line.set_text("airy", cx));
-            this.email
-                .update(cx, |line, cx| line.set_text("jo@example.net", cx));
+                .update(cx, |input, cx| input.set_value("airy", window, cx));
+            this.email.update(cx, |input, cx| {
+                input.set_value("jo@example.net", window, cx)
+            });
             this.password
                 .update(cx, |line, cx| line.set_text("joes-password", cx));
         }
@@ -301,7 +304,7 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-yards-rename") {
             this.adding = Some(Adding::Rename("far".to_string()));
             this.yard_name
-                .update(cx, |line, cx| line.set_text("far", cx));
+                .update(cx, |input, cx| input.set_value("far", window, cx));
         }
         // The setup shot is step 2 of setting up a yard here, posed: no
         // yard answers, and the first run stands at the yard's form. A
@@ -315,6 +318,7 @@ impl Footplate {
                     &this.env.socket,
                     &this.name,
                     this.handle,
+                    window,
                     cx,
                 )
             });
@@ -331,6 +335,7 @@ impl Footplate {
                     &this.env.socket,
                     &this.name,
                     this.handle,
+                    window,
                     cx,
                 )
             });
@@ -360,6 +365,7 @@ impl Footplate {
                     this.handle,
                     doctor,
                     said,
+                    window,
                     cx,
                 )
             });
@@ -825,13 +831,11 @@ impl Footplate {
             ),
             None => (String::new(), String::new(), String::new()),
         };
-        self.view.update(cx, |line, cx| line.set_text(&view, cx));
-        self.run.update(cx, |line, cx| line.set_text(&run, cx));
-        self.view
-            .update(cx, |line, cx| line.set_placeholder(&usual, cx));
+        set_input_value(self.handle, &self.view, view, cx);
+        set_input_value(self.handle, &self.run, run, cx);
+        set_input_placeholder(self.handle, &self.view, usual, cx);
         let run_usual = self.run_usual();
-        self.run
-            .update(cx, |line, cx| line.set_placeholder(&run_usual, cx));
+        set_input_placeholder(self.handle, &self.run, run_usual, cx);
         self.view_said = None;
         self.run_said = None;
     }
@@ -1093,7 +1097,7 @@ impl Footplate {
         model.show_folds(&kept.decided_folds);
         // The filter's field is the window's, not the yard's: what is
         // typed is this yard's filter again.
-        let typed = self.filter.read(cx).text().to_string();
+        let typed = self.filter.read(cx).value().to_string();
         model.set_decided_filter(&typed);
         // Back on Timetable: it is looked at again, and the dot clears.
         let looked = (mode == Mode::Timetable).then(|| model.timetable_visited(true));
@@ -1377,7 +1381,7 @@ impl Footplate {
                 }
                 // The model read again has no filter yet: what the field
                 // holds is its filter, as on a yard switched to.
-                let typed = self.filter.read(cx).text().to_string();
+                let typed = self.filter.read(cx).value().to_string();
                 model.set_decided_filter(&typed);
                 if fresh {
                     // The dot starts from when Timetable was last open,
@@ -1792,7 +1796,7 @@ impl Footplate {
                         let _ = model.toggle_decided();
                         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decisions-filtered") {
                             model.set_decided_filter("docs");
-                            self.filter.update(cx, |line, cx| line.set_text("docs", cx));
+                            set_input_value(self.handle, &self.filter, "docs".to_string(), cx);
                         }
                     }
                     // The pair-qr shot stands on the decided pairing card
@@ -4148,7 +4152,17 @@ impl Footplate {
                             if session == this.session {
                                 this.drop_stale_route_undo();
                                 #[cfg(debug_assertions)]
-                                this.shot_route_edit(cx);
+                                {
+                                    let handle = this.handle;
+                                    let entity = cx.entity();
+                                    cx.defer(move |cx| {
+                                        let _ = handle.update(cx, |_, window, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                this.shot_route_edit(window, cx)
+                                            })
+                                        });
+                                    });
+                                }
                             }
                         }
                         Err(err) => {
@@ -4935,24 +4949,21 @@ impl Footplate {
                 .yard(&shown)
                 .map(|yard| yard.web_view.clone())
                 .unwrap_or_default();
-            self.view.update(cx, |line, cx| line.set_text(&base, cx));
+            set_input_value(self.handle, &self.view, base, cx);
             let effect = self
                 .settings
                 .yard(&shown)
                 .and_then(|yard| yard.view(&self.env.socket))
                 .unwrap_or("")
                 .to_string();
-            self.view
-                .update(cx, |line, cx| line.set_placeholder(&effect, cx));
+            set_input_placeholder(self.handle, &self.view, effect, cx);
             self.view_probe(cx);
         }
         if run_moved {
             let base = self.run_set();
             let usual = self.run_usual();
-            self.run.update(cx, |line, cx| {
-                line.set_text(&base, cx);
-                line.set_placeholder(&usual, cx);
-            });
+            set_input_value(self.handle, &self.run, base, cx);
+            set_input_placeholder(self.handle, &self.run, usual, cx);
             self.run_probe(cx);
         }
         cx.notify();
@@ -5102,8 +5113,8 @@ impl Footplate {
     /// Keeps the web view's base address that is typed, on the yard
     /// the window shows: its pages open in the browser through it. What
     /// is no address is said, and nothing changed.
-    pub(crate) fn submit_view(&mut self, cx: &mut Context<Self>) {
-        let address = self.view.read(cx).text().to_string();
+    pub(crate) fn submit_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let address = self.view.read(cx).value().to_string();
         cx.notify();
         match self.settings.clone().with_yard_view(&self.yard, &address) {
             Ok(settings) => {
@@ -5115,9 +5126,10 @@ impl Footplate {
     }
 
     /// The shown yard's web view is unset again: its usual.
-    pub(crate) fn usual_view(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn usual_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.view_said = None;
-        self.view.update(cx, |line, cx| line.set_text("", cx));
+        self.view
+            .update(cx, |input, cx| input.set_value("", window, cx));
         let yard = self.yard.clone();
         if let Ok(settings) = self.settings.clone().with_yard_view(&yard, "") {
             self.set(settings, cx);
@@ -5128,8 +5140,8 @@ impl Footplate {
     /// its pages run in the browser through it. What is no address is
     /// said, and nothing changed; empty is the yard's view, where it has
     /// one, on the sandbox port again.
-    pub(crate) fn submit_run(&mut self, cx: &mut Context<Self>) {
-        let address = self.run.read(cx).text().to_string();
+    pub(crate) fn submit_run(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let address = self.run.read(cx).value().to_string();
         cx.notify();
         match self.settings.clone().with_yard_run(&self.yard, &address) {
             Ok(settings) => {
@@ -5167,9 +5179,10 @@ impl Footplate {
 
     /// The shown yard's run base is empty again: its view, where it has
     /// one, on the sandbox port.
-    pub(crate) fn usual_run(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn usual_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.run_said = None;
-        self.run.update(cx, |line, cx| line.set_text("", cx));
+        self.run
+            .update(cx, |input, cx| input.set_value("", window, cx));
         let yard = self.yard.clone();
         if let Ok(settings) = self.settings.clone().with_yard_run(&yard, "") {
             self.set(settings, cx);
@@ -5322,7 +5335,7 @@ impl Footplate {
             self.name.clone(),
         );
         let handle = self.handle;
-        let first_run = cx.new(|cx| FirstRun::new(means, &socket, &name, handle, cx));
+        let first_run = cx.new(|cx| FirstRun::new(means, &socket, &name, handle, window, cx));
         cx.subscribe(&first_run, |this, _, ended: &Ended, cx| {
             this.first_run = None;
             // The switch stood aside while the first run owned fetching:
@@ -5547,14 +5560,14 @@ impl Footplate {
             &self.edge_yard,
             &self.code,
             &self.email,
-            &self.password,
         ] {
-            field.update(cx, |line, cx| line.set_text("", cx));
+            field.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        self.password.update(cx, |line, cx| line.set_text("", cx));
         if near {
             let socket = self.env.socket.to_string_lossy().into_owned();
             self.socket
-                .update(cx, |line, cx| line.set_text(&socket, cx));
+                .update(cx, |input, cx| input.set_value(&socket, window, cx));
         }
         window.focus(&self.yard_name.focus_handle(cx), cx);
         cx.notify();
@@ -5710,7 +5723,7 @@ impl Footplate {
         self.adding = Some(Adding::Rename(name.to_string()));
         self.yard_said = None;
         self.yard_name
-            .update(cx, |line, cx| line.set_text(name, cx));
+            .update(cx, |input, cx| input.set_value(name, window, cx));
         window.focus(&self.yard_name.focus_handle(cx), cx);
         cx.notify();
     }
@@ -5734,8 +5747,9 @@ impl Footplate {
         if self.pairing || self.signing_in {
             return;
         }
-        let name = self.yard_name.read(cx).text().trim().to_string();
-        let yard = settings::Yard::near(&name, self.socket.read(cx).text());
+        let name = self.yard_name.read(cx).value().trim().to_string();
+        let socket = self.socket.read(cx).value().to_string();
+        let yard = settings::Yard::near(&name, &socket);
         cx.notify();
         match self.settings.clone().with_yard(None, yard, None) {
             Ok(settings) => {
@@ -5759,7 +5773,7 @@ impl Footplate {
         let Some(Adding::Rename(from)) = self.adding.clone() else {
             return;
         };
-        let name = self.yard_name.read(cx).text().trim().to_string();
+        let name = self.yard_name.read(cx).value().trim().to_string();
         cx.notify();
         let Some(mut yard) = self.settings.yard(&from).cloned() else {
             self.yard_said = Some(format!("The yard {from} is no longer one of the list."));
@@ -6395,7 +6409,6 @@ impl Footplate {
                 "Where a note's pages open. A yard behind the edge takes its browser address, with ?yard=<name>. Empty means no web view."
             }
         };
-        let focus = self.view.focus_handle(cx);
         let overridden = !entry.web_view.trim().is_empty();
         let effect = match entry.view(&self.env.socket) {
             Some(base) => format!("in effect: {base}"),
@@ -6417,18 +6430,8 @@ impl Footplate {
                             .flex_1()
                             .min_w_0()
                             .max_w(rems(28.))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(palette.line)
-                            .bg(palette.side)
                             .debug_selector(|| "view address".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.focus(&focus, cx);
-                                window.prevent_default();
-                            })
-                            .child(self.view.clone()),
+                            .child(kit_input(&self.view)),
                     ),
             )
             .child(
@@ -6448,7 +6451,9 @@ impl Footplate {
                         small_button("save (enter)".to_string(), palette)
                             .id("view save")
                             .debug_selector(|| "view save".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.submit_view(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.submit_view(window, cx)),
+                            ),
                     )
                     .when_some(overridden.then_some(()), |el, _| {
                         el.child(
@@ -6459,7 +6464,9 @@ impl Footplate {
                                 .text_color(palette.link)
                                 .cursor_pointer()
                                 .child("reset")
-                                .on_click(cx.listener(|this, _, _, cx| this.usual_view(cx))),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.usual_view(window, cx)),
+                                ),
                         )
                     }),
             );
@@ -6491,7 +6498,6 @@ impl Footplate {
                     .child("FOOTPLATE_YARD is set, and this window is of the one yard it names: its run base is not kept"),
             );
         };
-        let focus = self.run.focus_handle(cx);
         let overridden = !entry.run_base.trim().is_empty();
         let usual = self.run_usual();
         let base = match overridden {
@@ -6521,18 +6527,8 @@ impl Footplate {
                         .flex_1()
                         .min_w_0()
                         .max_w(rems(28.))
-                        .px_3()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(palette.line)
-                        .bg(palette.side)
                         .debug_selector(|| "run address".to_string())
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.focus(&focus, cx);
-                            window.prevent_default();
-                        })
-                        .child(self.run.clone()),
+                        .child(kit_input(&self.run)),
                 ),
         )
         .child(
@@ -6552,7 +6548,7 @@ impl Footplate {
                     small_button("save (enter)".to_string(), palette)
                         .id("run save")
                         .debug_selector(|| "run save".to_string())
-                        .on_click(cx.listener(|this, _, _, cx| this.submit_run(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.submit_run(window, cx))),
                 )
                 .when_some(overridden.then_some(()), |el, _| {
                     el.child(
@@ -6563,7 +6559,9 @@ impl Footplate {
                             .text_color(palette.link)
                             .cursor_pointer()
                             .child("reset")
-                            .on_click(cx.listener(|this, _, _, cx| this.usual_run(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.usual_run(window, cx)),
+                            ),
                     )
                 }),
         );

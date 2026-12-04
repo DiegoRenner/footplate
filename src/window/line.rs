@@ -23,6 +23,7 @@ use gpui::{
     AnyElement, Context, Div, Entity, Focusable, FontWeight, SharedString, div, prelude::*, px,
     rems,
 };
+use gpui_kit::component::input::InputState;
 
 use super::Footplate;
 use super::ask::card_button;
@@ -33,7 +34,7 @@ use super::metrics::{
 };
 use super::panel::{buffer_stop, panel_track_line};
 use super::stagefile::StageAt;
-use super::ui::{field, fold_chevron, shorten, small_button};
+use super::ui::{fold_chevron, input as kit_input, shorten, small_button};
 use crate::api::{Event, Line, LineFlow, LinePrompt, LineStage};
 use crate::input;
 use crate::model::{self, Model, PromptOwner, Selected};
@@ -62,7 +63,7 @@ pub(crate) struct LineFiled {
 /// The New group form, while it stands open: the name typed for the
 /// group and the runner chosen first for its card.
 pub(crate) struct LineNewGroup {
-    pub(crate) name: Entity<input::Line>,
+    pub(crate) name: Entity<InputState>,
     pub(crate) runner: String,
 }
 
@@ -1218,7 +1219,7 @@ impl Footplate {
                     .debug_selector(|| "line newgroup open".to_string())
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.line_new_group.is_none() {
-                            let name = cx.new(input::Line::new);
+                            let name = cx.new(|cx| InputState::new(window, cx));
                             window.focus(&name.focus_handle(cx), cx);
                             this.line_new_group = Some(LineNewGroup {
                                 name,
@@ -1343,8 +1344,9 @@ impl Footplate {
                     .child("New group"),
             )
             .child(
-                field(form.name.focus_handle(cx), form.name.clone(), palette)
-                    .debug_selector(|| "line newgroup name".to_string()),
+                div()
+                    .debug_selector(|| "line newgroup name".to_string())
+                    .child(kit_input(&form.name)),
             )
             .child(runners)
             .child(
@@ -1368,7 +1370,7 @@ impl Footplate {
                                 let Some(form) = this.line_new_group.as_ref() else {
                                     return;
                                 };
-                                let name = form.name.read(cx).text().trim().to_string();
+                                let name = form.name.read(cx).value().trim().to_string();
                                 if name.is_empty() {
                                     return this.notice(
                                         "a new group wants a name".to_string(),
@@ -1503,7 +1505,7 @@ impl Footplate {
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.line_new_stage.is_none() {
-                            let field = cx.new(input::Line::new);
+                            let field = cx.new(|cx| InputState::new(window, cx));
                             window.focus(&field.focus_handle(cx), cx);
                             this.line_new_stage = Some(field);
                         }
@@ -1590,10 +1592,12 @@ impl Footplate {
                     .flex_col()
                     .gap_2()
                     .child(
-                        field(input.focus_handle(cx), input.clone(), palette).debug_selector({
-                            let stage = stage_name.clone();
-                            move || format!("line stages {stage} newname")
-                        }),
+                        div()
+                            .debug_selector({
+                                let stage = stage_name.clone();
+                                move || format!("line stages {stage} newname")
+                            })
+                            .child(kit_input(input)),
                     )
                     .child(
                         div()
@@ -1626,8 +1630,7 @@ impl Footplate {
                                         let Some(field) = this.line_new_stage.as_ref() else {
                                             return;
                                         };
-                                        let name =
-                                            field.read(cx).text().trim().to_string();
+                                        let name = field.read(cx).value().trim().to_string();
                                         if name.is_empty()
                                             || flow.stages.iter().any(|s| s.stage == name)
                                         {
@@ -2228,7 +2231,7 @@ impl Footplate {
                     self.build_edit_cmd("yardr", "assembly", "scripts/assemble", window, cx);
                     if let Some(edit) = self.build_cmd.as_ref() {
                         edit.field
-                            .update(cx, |line, cx| line.set_text("scripts/land", cx));
+                            .update(cx, |input, cx| input.set_value("scripts/land", window, cx));
                     }
                     if shot == "build-command-proposed" {
                         self.build_propose_cmd(cx);
