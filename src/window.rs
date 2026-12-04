@@ -2248,20 +2248,39 @@ mod tests {
         let setup = api::Setup::default();
         let terminal = "or in a terminal: yardr bead answer bead-s 7 <n> --secret";
         assert_eq!(
-            setup_keys("bead-s", 7, &setup, Approval::Direct),
+            setup_keys("bead-s", 7, &setup, Approval::Direct, false),
             format!("enter alone approves nothing · i types the account · {terminal}")
         );
         assert_eq!(
-            setup_keys("bead-s", 7, &setup, Approval::Unlock),
+            setup_keys("bead-s", 7, &setup, Approval::Unlock, false),
             format!("enter alone approves nothing · i types the account · {terminal}")
         );
         assert_eq!(
-            setup_keys("bead-s", 7, &setup, Approval::TypeBack),
+            setup_keys("bead-s", 7, &setup, Approval::TypeBack, false),
             format!(
                 "enter alone approves nothing · i types the number, then the account · {terminal}"
             )
         );
-        assert_eq!(setup_keys("bead-s", 7, &setup, Approval::Nowhere), "");
+        assert_eq!(
+            setup_keys("bead-s", 7, &setup, Approval::Nowhere, false),
+            ""
+        );
+        // Where the yard takes no typed account from this window, the
+        // card has no account field: `i` types no account, and the
+        // terminal's answer stands.
+        assert_eq!(
+            setup_keys("bead-s", 7, &setup, Approval::Direct, true),
+            format!("enter alone approves nothing · {terminal}")
+        );
+        assert_eq!(
+            setup_keys("bead-s", 7, &setup, Approval::Unlock, true),
+            format!("enter alone approves nothing · {terminal}")
+        );
+        assert_eq!(
+            setup_keys("bead-s", 7, &setup, Approval::TypeBack, true),
+            format!("enter alone approves nothing · i types the number · {terminal}")
+        );
+        assert_eq!(setup_keys("bead-s", 7, &setup, Approval::Nowhere, true), "");
     }
 
     /// The secret's button names the value the field takes now.
@@ -47751,6 +47770,172 @@ yardr.dev
             detail.state_line,
             "approved, being carried out: setup of connector courier, preset everything to crew yardmaster; gave COURIER_ACCOUNT"
         );
+    }
+
+    /// The window on that setup ask, opened by `client` on `yard`, whose
+    /// Settings say `hosted`.
+    fn setup_ask_through<'a>(
+        yard: &Yard,
+        client: impl FnOnce() -> api::Client,
+        hosted: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer(
+            "Settings",
+            &json!({"result": {"operator": "jo", "hosted": hosted}}).to_string(),
+        );
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [queued_setup(&["COURIER_ACCOUNT"], true)], "decided": []}})
+                .to_string(),
+        );
+        yard.answer("Bead", &bead_setup(&["COURIER_ACCOUNT"], true, 1));
+        yard.answer(
+            "ApproveSetup",
+            &json!({"result": {"bead": "bead-s", "ask": 7, "asker": "yardmaster",
+                "pack": "courier", "preset": "read", "given": ["COURIER_ACCOUNT"],
+                "result": "approved, to be carried out"}})
+            .to_string(),
+        );
+        let client = client();
+        cx.update(|cx| {
+            bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let view = Footplate::new(client, "jo".into(), window, cx);
+            window.focus(&view.line.focus_handle(cx), cx);
+            view
+        });
+        wait(cx, "the decision", |cx| {
+            to_decisions(&view, cx);
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-s".into())))
+            })
+        });
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    /// Down the edge link, plainly, to a yard its operator runs, a setup
+    /// card draws no account field: the yard takes no typed account from
+    /// there. In the field's place it says that pairing with the QR seals
+    /// the device, over the command that approves on the yard's machine.
+    /// A listed account taken is approved from here, and with nothing
+    /// taken the approval sends nothing and says where to approve.
+    #[gpui::test]
+    fn a_setup_ask_down_the_edge_link_to_a_yard_not_hosted_is_typed_on_its_machine(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::fake::{Router, SESSION, TOKEN};
+
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, SESSION);
+        let (view, cx) = setup_ask_through(&far, || edge.client_with(TOKEN, SESSION), "false", cx);
+        assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().account_on_the_yard()));
+        assert!(drawn(cx, "approve bead-s 7"));
+        assert!(drawn(cx, "account on the yard bead-s 7"));
+        assert!(!drawn(cx, "secret bead-s 7"));
+        assert!(!drawn(cx, "approve elsewhere bead-s 7"));
+        // The command that approves there, copied to the letter.
+        let terminal = "yardr bead answer bead-s 7 <n> --secret, or <n> --account <source>";
+        let setup: api::Setup =
+            serde_json::from_value(setup_of(&["COURIER_ACCOUNT"], true)).unwrap();
+        assert_eq!(model::setup_approve_command("bead-s", 7, &setup), terminal);
+        let chip = run_chip(&view, cx, run_text("approve", terminal)).unwrap();
+        cx.simulate_click(chip, gpui::Modifiers::default());
+        assert_eq!(clipboard(cx).as_deref(), Some(terminal));
+
+        // `i` focuses no field: the card has none.
+        cx.simulate_keystrokes("i");
+        assert!(!cx.update(|window, cx| view.read(cx).secret.focus_handle(cx).is_focused(window)));
+        // With nothing taken, nothing is sent, and the card says where.
+        cx.simulate_keystrokes("secondary-enter");
+        cx.run_until_parked();
+        assert_eq!(
+            notice(&view, cx),
+            "take a listed account, or approve on the yard's machine"
+        );
+        assert_eq!(far.asked("ApproveSetup"), Vec::<Value>::new());
+
+        // A listed account taken crosses: it carries no value.
+        click_on(cx, "account bead-s 7 courier-existing");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-enter");
+        wait(cx, "approved", |_| !far.asked("ApproveSetup").is_empty());
+        assert_eq!(
+            far.asked("ApproveSetup"),
+            [json!({"bead": "bead-s", "ask": 7, "option": 1,
+                     "account": "courier-existing", "actor": "jo"})]
+        );
+    }
+
+    /// Wherever the yard takes a typed account (a sealed call down the
+    /// edge link, a hosted yard, a yard at its own address), the setup
+    /// card draws the account field and the approval sends what is typed.
+    fn a_typed_account_is_sent(
+        yard: &Yard,
+        client: impl FnOnce() -> api::Client,
+        hosted: &str,
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = setup_ask_through(yard, client, hosted, cx);
+        assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().account_on_the_yard()));
+        assert!(drawn(cx, "secret bead-s 7"));
+        assert!(!drawn(cx, "account on the yard bead-s 7"));
+        cx.simulate_keystrokes("i");
+        cx.simulate_input(VALUE);
+        cx.simulate_keystrokes("secondary-enter");
+        wait(cx, "approved", |_| !yard.asked("ApproveSetup").is_empty());
+        assert_eq!(
+            yard.asked("ApproveSetup"),
+            [json!({"bead": "bead-s", "ask": 7, "option": 1,
+                     "values": {"COURIER_ACCOUNT": VALUE}, "actor": "jo"})]
+        );
+    }
+
+    #[gpui::test]
+    fn a_setup_ask_sealed_down_the_edge_link_takes_a_typed_account(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION};
+
+        let far = Yard::start_tcp();
+        let yard_key = crate::e2e::parse_channel_public(&far.channel_public()).unwrap();
+        far.pair("K7QM-2XPD");
+        let edge = Router::start(&far, SESSION);
+        let device = crate::e2e::ChannelKey::generate().unwrap();
+        let paired = api::pair_hosted_sealed(
+            &api::Address::parse(edge.address()).unwrap(),
+            "K7QM-2XPD",
+            SESSION,
+            "",
+            &device.private,
+            &yard_key,
+        )
+        .unwrap();
+        a_typed_account_is_sent(
+            &far,
+            || edge.client_sealed(&paired.token, SESSION, device.private, yard_key),
+            "false",
+            cx,
+        );
+    }
+
+    #[gpui::test]
+    fn a_setup_ask_of_a_hosted_yard_takes_a_typed_account(cx: &mut TestAppContext) {
+        use crate::fake::{Router, SESSION, TOKEN};
+
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, SESSION);
+        a_typed_account_is_sent(&far, || edge.client_with(TOKEN, SESSION), "true", cx);
+    }
+
+    #[gpui::test]
+    fn a_setup_ask_of_a_yard_at_its_own_address_takes_a_typed_account(cx: &mut TestAppContext) {
+        let far = Yard::start_tcp();
+        a_typed_account_is_sent(&far, || far.client(), "false", cx);
     }
 
     /// Against a yard that does not have the call, the setup card says to

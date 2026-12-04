@@ -414,6 +414,11 @@ pub(crate) const SETUP_TAKE: &str = "take one with a tap, or type another below:
 pub(crate) const APPROVE_ELSEWHERE: &str =
     "this yard takes no approval from footplate. Approve in a terminal on the yard's machine:";
 
+/// What a setup ask's card says in place of its account field, where the
+/// yard is one its operator runs, reached plainly down the edge link: it
+/// takes no typed account from there, and says how it would.
+pub(crate) const SETUP_ACCOUNT_ON_THE_YARD: &str = "a typed account crosses the edge only from a sealed device, and pairing this one with the QR makes it sealed. Until then, take a listed account, or type it in a terminal on the yard's machine:";
+
 /// What a weighty card says over its number field where this window has
 /// no gate: what to type and why, in the terminal's words. `verb` is what
 /// the number lets through: approving a run or setup ask, giving a secret.
@@ -448,14 +453,26 @@ pub(crate) fn run_keys(approval: Approval) -> String {
 /// line names only the field that types the account and the same answer
 /// in a terminal on the yard's machine. Where the yard takes no approval
 /// from this window, the card says where it does in place of the
-/// control, and lists no keys.
-pub(crate) fn setup_keys(bead: &str, ask: u64, setup: &api::Setup, approval: Approval) -> String {
+/// control, and lists no keys. Where it takes no typed account from this
+/// window (`account_on_the_yard`), the card has no account field, and `i`
+/// types the number alone where the card takes it back.
+pub(crate) fn setup_keys(
+    bead: &str,
+    ask: u64,
+    setup: &api::Setup,
+    approval: Approval,
+    account_on_the_yard: bool,
+) -> String {
     let mut keys: Vec<String> = Vec::new();
     if !matches!(approval, Approval::Nowhere) {
         keys.push("enter alone approves nothing".to_string());
-        match approval {
-            Approval::TypeBack => keys.push("i types the number, then the account".to_string()),
-            _ => keys.push("i types the account".to_string()),
+        match (approval, account_on_the_yard) {
+            (Approval::TypeBack, false) => {
+                keys.push("i types the number, then the account".to_string())
+            }
+            (Approval::TypeBack, true) => keys.push("i types the number".to_string()),
+            (_, false) => keys.push("i types the account".to_string()),
+            (_, true) => {}
         }
         keys.push(format!(
             "or in a terminal: {}",

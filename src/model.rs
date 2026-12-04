@@ -144,6 +144,13 @@ pub struct State {
     /// link from its edge: it is read on the yard's machine. The grants
     /// pane says so, and the call is not made, nor a notice raised.
     pub grants_on_the_yard: bool,
+    /// A typed account is approved on the yard's machine alone: the yard
+    /// is one its operator runs, reached plainly down the edge link,
+    /// which takes no typed account. A setup card draws no account field,
+    /// and says where it is typed instead. A sealed call, a hosted yard,
+    /// the socket, a yard at its own address and a yard that does not say
+    /// whether it is hosted keep the field.
+    pub account_on_the_yard: bool,
     /// A session's screen is known to be read on the yard's machine alone:
     /// the window offers no Screen, and the call is not made. `load` says
     /// it of no client, since the yard serves the screen down the link from
@@ -2212,6 +2219,10 @@ pub struct Model {
     /// A window reached by the edge starts so; a refusal that says the
     /// request came down the link sets it, and grants read clear it.
     grants_on_the_yard: bool,
+    /// A setup card's typed account is approved on the yard's machine:
+    /// the window reaches a yard its operator runs plainly down the edge
+    /// link, which takes no typed account ([`State::account_on_the_yard`]).
+    account_on_the_yard: bool,
     /// A session's screen is read on the yard's machine, since this yard
     /// serves it down no link: the window offers no Screen, and no call is
     /// made for one. A window starts with the Screen offered, whichever way
@@ -2556,6 +2567,7 @@ impl Model {
             pairing: state.pairing,
             pairing_too_old: state.pairing_too_old,
             grants_on_the_yard: state.grants_on_the_yard,
+            account_on_the_yard: state.account_on_the_yard,
             screen_on_the_yard: state.screen_on_the_yard,
             telemetry: state.telemetry,
             telemetry_notice: state.telemetry_notice,
@@ -4394,6 +4406,13 @@ impl Model {
     /// says so.
     pub fn grants_on_the_yard(&self) -> bool {
         self.grants_on_the_yard
+    }
+
+    /// Whether a setup card's typed account is approved on the yard's
+    /// machine alone: the yard takes none plainly down the edge link, so
+    /// the card draws no account field and says where to approve.
+    pub fn account_on_the_yard(&self) -> bool {
+        self.account_on_the_yard
     }
 
     /// The call for the grants where the yard serves them to this window,

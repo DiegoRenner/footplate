@@ -17,15 +17,15 @@ use super::Footplate;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
     DECLINE_IS_NO_PICK, OutsideKind, PLAN_CHANGES, PLAN_DIFFERS, PLAN_MATCHES, PLAN_ROWS_SHOWN,
-    PlanRow, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, SETUP_PROPOSED, SETUP_TAKE,
-    TEAMMATE_CORRECTION, Teammate, answer_label, approval, approve_button, approve_move_label,
-    ask_line, candidate_choice_line, card_head, carried_texts, decided_keys, description_line,
-    fenced, fold_head, fold_label, give_label, give_unlock_label, is_device_pair_run, lever_plate,
-    lever_words, move_button, pair_door, plan_mark, plan_matches_count, plan_more_label, plan_rows,
-    plan_summary, read_label, recommended_line, run_keys, run_runs, run_texts, secret_goes,
-    secret_keys, send_button, setup_keys, setup_runs, show_button, take_back_label, teammate_email,
-    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
-    typeback_mismatch, words_send,
+    PlanRow, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, SETUP_ACCOUNT_ON_THE_YARD,
+    SETUP_PROPOSED, SETUP_TAKE, TEAMMATE_CORRECTION, Teammate, answer_label, approval,
+    approve_button, approve_move_label, ask_line, candidate_choice_line, card_head, carried_texts,
+    decided_keys, description_line, fenced, fold_head, fold_label, give_label, give_unlock_label,
+    is_device_pair_run, lever_plate, lever_words, move_button, pair_door, plan_mark,
+    plan_matches_count, plan_more_label, plan_rows, plan_summary, read_label, recommended_line,
+    run_keys, run_runs, run_texts, secret_goes, secret_keys, send_button, setup_keys, setup_runs,
+    show_button, take_back_label, teammate_email, teammate_kind, teammate_of, teammate_role,
+    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -184,10 +184,13 @@ impl Footplate {
         if host_for != self.host_for {
             set_input_value(self.handle, &self.host, String::new(), cx);
             self.host_for = host_for;
-            // The setup-host shot poses a host in the field: a debug
+            // The setup-host and setup-edge shots pose a host in the field: a debug
             // build's alone, as the secret shots pose a value.
             #[cfg(debug_assertions)]
-            if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-host") {
+            if matches!(
+                std::env::var("FOOTPLATE_SHOT").as_deref(),
+                Ok("setup-host") | Ok("setup-edge")
+            ) {
                 set_input_value(
                     self.handle,
                     &self.host,
@@ -591,6 +594,12 @@ impl Footplate {
             .is_some_and(|m| !m.weight(bead, ask).is_empty());
         let elsewhere = self.approve_elsewhere.contains(&(bead.to_string(), ask));
         approval(weighty, self.unlock_available(), elsewhere)
+    }
+
+    /// Whether a setup card's typed account is approved on the yard's
+    /// machine alone: the card draws no account field there.
+    pub(crate) fn account_on_the_yard(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.account_on_the_yard())
     }
 
     /// Where the ask's card stands with the yard for a write, while it is
@@ -1773,10 +1782,22 @@ impl Footplate {
             let keep = have == 0 && model::setup_keepable(&setup);
             if !keep {
                 if have == 0 {
+                    // Where the yard takes no typed account from this
+                    // window, the card has no field: the account is taken
+                    // from the list, or typed on the yard's machine.
+                    let on_the_yard = self.account_on_the_yard();
                     return self.notice(
-                        match setup.candidates.is_empty() {
-                            true => "type the account".to_string(),
-                            false => "take a candidate, or type the account".to_string(),
+                        match (setup.candidates.is_empty(), on_the_yard) {
+                            (true, false) => "type the account".to_string(),
+                            (false, false) => "take a candidate, or type the account".to_string(),
+                            (true, true) => {
+                                "approve on the yard's machine: the command is on the card"
+                                    .to_string()
+                            }
+                            (false, true) => {
+                                "take a listed account, or approve on the yard's machine"
+                                    .to_string()
+                            }
                         },
                         cx,
                     );
@@ -2668,6 +2689,14 @@ impl Footplate {
         // approval goes in a terminal, and a decline's words take the
         // line.
         if self.declining.is_none() && matches!(self.card_approval(&bead, ask), Approval::Nowhere) {
+            return;
+        }
+        // A setup ask's card has no account field where the yard takes no
+        // typed account from this window: nothing to type in.
+        if self.declining.is_none()
+            && self.setup_approvable().is_some()
+            && self.account_on_the_yard()
+        {
             return;
         }
         // A setup ask's card has the secret field for its account, as a
@@ -3979,7 +4008,11 @@ impl Footplate {
             // setup ask's account is typed in the secret field too. A card
             // that sends nowhere draws no field: its approval goes in a
             // terminal, and a decline's words take the line.
-            let secret_field = (ask.secret.is_some() || ask.setup.is_some()) && !declining && sends;
+            // A yard that takes no typed account from this window has
+            // the card say where to approve in the field's place.
+            let account_on_the_yard = self.account_on_the_yard();
+            let setup_field = ask.setup.is_some() && !account_on_the_yard;
+            let secret_field = (ask.secret.is_some() || setup_field) && !declining && sends;
             // Where this yard takes no approval from this window, the
             // card says where it does, in place of the control. Where a
             // weighty card has no gate, the card takes the ask's number
@@ -4029,7 +4062,15 @@ impl Footplate {
             card = card.when(
                 (ask.run.is_none() || ask.setup.is_some() || declining) && (sends || declining),
                 |card| {
-                    if secret_field {
+                    if let Some(setup) = ask
+                        .setup
+                        .as_ref()
+                        .filter(|_| account_on_the_yard && !declining && sends)
+                    {
+                        card.child(
+                            self.account_on_the_yard_lines(&bead_id, ask_seq, setup, palette),
+                        )
+                    } else if secret_field {
                         // A secret's field stands beside its toggle: Show draws
                         // what is typed as typed, for a look, Hide draws marks
                         // again.
@@ -4119,7 +4160,13 @@ impl Footplate {
             // key bar says a pick's and a run's.
             let keys = match (&ask.secret, &ask.run, &ask.setup) {
                 (Some(_), _, _) => secret_keys(&bead_id, ask_seq, approval, unwritable.is_none()),
-                (None, None, Some(setup)) => setup_keys(&bead_id, ask_seq, setup, approval),
+                (None, None, Some(setup)) => setup_keys(
+                    &bead_id,
+                    ask_seq,
+                    setup,
+                    approval,
+                    self.account_on_the_yard(),
+                ),
                 _ => String::new(),
             };
             if !keys.is_empty() {
@@ -5402,12 +5449,54 @@ impl Footplate {
         command: String,
         palette: Palette,
     ) -> impl IntoElement + use<> {
+        self.warn_over_command(
+            format!("approve elsewhere {bead} {ask}"),
+            APPROVE_ELSEWHERE,
+            bead,
+            ask,
+            command,
+            palette,
+        )
+    }
+
+    /// Where a setup card's account is typed when the yard takes none
+    /// from this window: it is one its operator runs, reached plainly
+    /// down the edge link. In place of the account field, as the yard
+    /// would take one, with the command that approves on its machine.
+    pub(crate) fn account_on_the_yard_lines(
+        &self,
+        bead: &str,
+        ask: u64,
+        setup: &api::Setup,
+        palette: Palette,
+    ) -> impl IntoElement + use<> {
+        self.warn_over_command(
+            format!("account on the yard {bead} {ask}"),
+            SETUP_ACCOUNT_ON_THE_YARD,
+            bead,
+            ask,
+            model::setup_approve_command(bead, ask, setup),
+            palette,
+        )
+    }
+
+    /// A warn line over a command in a block that copies it: what a card
+    /// says where its answer goes in a terminal on the yard's machine.
+    fn warn_over_command(
+        &self,
+        selector: String,
+        header: &'static str,
+        bead: &str,
+        ask: u64,
+        command: String,
+        palette: Palette,
+    ) -> Div {
         div()
-            .debug_selector(|| format!("approve elsewhere {bead} {ask}"))
+            .debug_selector(move || selector)
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_color(palette.warn).child(APPROVE_ELSEWHERE))
+            .child(div().text_color(palette.warn).child(header))
             .child(select::text(
                 expanded_text_key(select::key((bead, ask)), "approve", 0, &command),
                 fenced(&command),
@@ -5853,14 +5942,18 @@ impl Footplate {
             // account: a declined one takes none, one taken back has
             // neither, and no line for words stands where a value could be
             // typed in sight. A card that sends nowhere draws no field.
-            let setup_field = setup_approving && detail.setup.is_some() && sends;
+            // A yard that takes no typed account from this window has the
+            // card say where to approve in the field's place.
+            let account_on_the_yard = self.account_on_the_yard();
+            let setup_held = setup_approving && detail.setup.is_some() && sends;
+            let setup_field = setup_held && !account_on_the_yard;
             let secret_field = (detail.secret.is_some() && sends) || setup_field;
             let words = detail.secret.is_none() && detail.run.is_none() && detail.setup.is_none();
-            let fielded = !taken_back && sends && (words || giving.is_some() || setup_field);
+            let fielded = !taken_back && sends && (words || giving.is_some() || setup_held);
             // A setup the card can still approve takes the host above
             // the account where its ask carries a template, as on an
             // open card.
-            let hosted = setup_field
+            let hosted = setup_held
                 && detail
                     .setup
                     .as_ref()
@@ -5877,7 +5970,9 @@ impl Footplate {
                 )
             });
             body = body.when(fielded, |body| {
-                if secret_field {
+                if let Some(setup) = detail.setup.as_ref().filter(|_| setup_held && !setup_field) {
+                    body.child(self.account_on_the_yard_lines(bead, ask, setup, palette))
+                } else if secret_field {
                     // A secret's field stands beside its toggle, as on an open
                     // card.
                     let boxed = self.secret_box(format!("secret {bead} {ask}"), setup_field);
@@ -5970,7 +6065,9 @@ impl Footplate {
                 Some(_) => String::new(),
                 None if detail.run.is_some() => run_keys(run_approval),
                 None => match &detail.setup {
-                    Some(setup) => setup_keys(bead, ask, setup, setup_approval),
+                    Some(setup) => {
+                        setup_keys(bead, ask, setup, setup_approval, self.account_on_the_yard())
+                    }
                     None => decided_keys(&detail),
                 },
             };

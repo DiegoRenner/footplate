@@ -6186,7 +6186,9 @@ impl Client {
     /// yard reached down its edge link that is not hosted: a value-free
     /// read first meets the edge's session refusal, or the yard says it
     /// is no hosted one, the call sends nothing, and the card answers it
-    /// at the yard instead, in the yard's words. `host` is the host of a
+    /// at the yard instead, in the yard's words. A sealed call carries
+    /// them to any yard, since the yard takes a sealed device's typed
+    /// account. `host` is the host of a
     /// server of the operator's own the card asked for above the account
     /// ([`Setup::host_template`]): it goes beside the typed values, the
     /// candidate taken, or a bare pick that keeps the standing account,
@@ -6223,7 +6225,7 @@ impl Client {
         // to the call, which arrives after they crossed. A yard of this
         // machine takes typed values as ever, and a candidate taken or
         // an account kept types nothing.
-        if values.is_some_and(|values| !values.is_empty()) && self.is_remote() {
+        if values.is_some_and(|values| !values.is_empty()) && self.is_remote() && !self.sealed() {
             let linked = match self.hosted() {
                 false => matches!(self.head(), Err(Error::NotSignedIn)),
                 true => self
@@ -8552,6 +8554,35 @@ mod tests {
             .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
             .unwrap();
         assert_eq!(yard.asked("ApproveSetup").len(), approvals + 3);
+        // A sealed call carries the typed account to a yard that is not
+        // hosted too: the yard takes a sealed device's typed account, so
+        // nothing is held back and no read of Settings goes first.
+        yard.answer("Settings", r#"{"result": {"hosted": "false"}}"#);
+        let yard_key = crate::e2e::parse_channel_public(&yard.channel_public()).unwrap();
+        yard.pair("K7QM-2XPD");
+        let device = crate::e2e::ChannelKey::generate().unwrap();
+        let paired = pair_hosted_sealed(
+            &Address::parse(edge.address()).unwrap(),
+            "K7QM-2XPD",
+            SESSION,
+            "",
+            &device.private,
+            &yard_key,
+        )
+        .unwrap();
+        let sealed = edge.client_sealed(&paired.token, SESSION, device.private, yard_key);
+        let reads = yard.asked("Settings").len();
+        let approved = sealed
+            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
+            .unwrap();
+        assert_eq!(approved.given, ["COURIER_ACCOUNT"]);
+        assert_eq!(
+            yard.asked("ApproveSetup").last(),
+            Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
+                         "values": {"COURIER_ACCOUNT": VALUE}, "actor": "jo"}))
+        );
+        assert_eq!(yard.asked("ApproveSetup").len(), approvals + 4);
+        assert_eq!(yard.asked("Settings").len(), reads);
     }
 
     #[test]

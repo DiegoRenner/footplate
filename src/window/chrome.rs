@@ -1446,13 +1446,15 @@ impl Footplate {
                         self.returning =
                             Some(((Selected::Decision(bead.clone()), px(1_000_000.)), false));
                     }
-                    // The setup-host shot stands at the card's end, so the
-                    // host field above the account's shows with the host
+                    // The setup-host and setup-edge shots stand at the
+                    // card's end, so the host field above the account's shows with the host
                     // posed in it: as above, past its end, where the
                     // layout stops. A debug build's alone.
                     #[cfg(debug_assertions)]
-                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-host")
-                        && let Some(Selected::Decision(bead)) = model.selected()
+                    if matches!(
+                        std::env::var("FOOTPLATE_SHOT").as_deref(),
+                        Ok("setup-host") | Ok("setup-edge")
+                    ) && let Some(Selected::Decision(bead)) = model.selected()
                     {
                         self.returning =
                             Some(((Selected::Decision(bead.clone()), px(1_000_000.)), false));
@@ -8386,7 +8388,7 @@ fn shot_section() -> Option<Section> {
 /// refused mail's conversation for the undelivered shot, the open card
 /// for the plain, plain-select, page, run, run-pack, run-pack-differs, frame, teammates,
 /// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card,
-/// setup-host and pair-ask shots (the refused shot's with its refusal), the decided
+/// setup-host, setup-edge and pair-ask shots (the refused shot's with its refusal), the decided
 /// pairing card for the pair-qr and pair-ended shots, the board for the arrivals
 /// and departures shots, one arrival's bead for the arrival shot, yardr's line
 /// for the flow shot, the first parked bead's card for the waiting shots,
@@ -8453,6 +8455,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("secret-harness-empty")
         | Ok("code-card")
         | Ok("setup-host")
+        | Ok("setup-edge")
         | Ok("pair-ask") => {
             return Some(Selected::Decision("bead-s".into()));
         }

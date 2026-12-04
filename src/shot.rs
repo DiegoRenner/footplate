@@ -295,6 +295,7 @@ pub const STATES: &[&str] = &[
     "secret-harness-empty",
     "code-card",
     "setup-host",
+    "setup-edge",
     "switcher",
     "switcher-shut",
     "switcher-member",
@@ -1283,10 +1284,10 @@ const PAGE_UNSET_HASH_2: &str = "34343434343434343434343434343434343434343434343
 pub(super) struct ShotYard {
     yard: std::sync::Arc<Yard>,
     directory: PathBuf,
-    /// The hosted yard and the edge in front of it, for `signedout` and
-    /// `screen-hosted` alone: the window opens the hosted yard through
-    /// the edge, whose session is none the edge knows for the first, and
-    /// one it still knows for the second.
+    /// The hosted yard and the edge in front of it, for `signedout`,
+    /// `screen-hosted` and `setup-edge` alone: the window opens the yard
+    /// through the edge, whose session is none the edge knows for the
+    /// first, and one it still knows for the others.
     edge: Option<(Yard, Router)>,
     /// The switcher's other live yards, for `switcher` and `switcher-shut`
     /// alone: adventuretime and plantime at their listeners, held from the
@@ -1585,12 +1586,14 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             std::process::exit(1);
         }
     };
-    if state == "signedout" || state == "screen-hosted" {
+    if matches!(state, "signedout" | "screen-hosted" | "setup-edge") {
         // The window opens south through the edge, as the sign-in-again
         // test has it: the session stands in its file, and the edge
         // knows it until it is revoked there. Signedout's is revoked,
         // so the window opens on the away screen; the hosted screen's
-        // stands, so the window opens on the yard.
+        // stands, so the window opens on the yard. The setup-edge shot's
+        // yard says it is no hosted one: the device is paired plainly, so
+        // its setup card takes no typed account.
         let hosted = Yard::start_tcp();
         populate(&hosted, state);
         let edge = Router::start(&hosted, crate::fake::SESSION);
@@ -1728,7 +1731,7 @@ fn look_named(name: &str) -> crate::theme::Look {
     }
 }
 
-/// The settings the `signedout` and `screen-hosted` shots open: the
+/// The settings the `signedout`, `screen-hosted` and `setup-edge` shots open: the
 /// hosted yard south at the edge's address, with the account it was
 /// signed in as, its device token and the session in files beside them,
 /// as the sign-in-again test keeps them. The shot script runs against a
@@ -3751,11 +3754,20 @@ fn populate(yard: &Yard, state: &str) {
             yard.emit(r#"{"seq": 21, "kind": "peer_message_failed", "actor": "yard", "data": {"peer": "north", "kind": "mail", "id": "m1", "attempts": 1, "reason": "peer north: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
             yard.emit(r#"{"seq": 22, "kind": "mail", "actor": "yard", "at": "2026-10-13T20:31:00Z", "data": {"to": "jo", "to_user": true, "undelivered": "m1", "limit": 30, "until": "2026-10-13T21:00:00Z", "text": "your mail to clerk@north of 10-13 20:31 was not delivered: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
         }
-        "setup-host" => {
+        "setup-host" | "setup-edge" => {
             // An open card of a setup ask whose account stands, with a
             // host template: the host field above the account's, posed
             // with a host typed, and the yard's host line among the
-            // Does lines.
+            // Does lines. The setup-edge shot opens it plainly through
+            // the edge on a yard its operator runs, which takes no typed
+            // account from there: the card says to approve on the yard's
+            // machine in the account field's place.
+            if state == "setup-edge" {
+                yard.answer(
+                    "Settings",
+                    r#"{"result": {"operator": "jo", "hosted": "false"}}"#,
+                );
+            }
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
@@ -7604,6 +7616,26 @@ mod tests {
                     assert_eq!(bead.asks[0].options.len(), 3, "{state}");
                     assert!(bead.asks[0].setup.is_some(), "{state}");
                 }
+                "setup-edge" => {
+                    // The setup-host card, opened plainly through the edge
+                    // on a yard that says it is no hosted one: the state
+                    // says the account is typed on the yard's machine.
+                    assert_eq!(loaded.asks.open.len(), 1, "{state}");
+                    let setup = loaded.asks.open[0].setup.as_ref().unwrap();
+                    assert_eq!(setup.host_template, SETUP_HOST_TEMPLATE, "{state}");
+                    assert!(!loaded.account_on_the_yard, "{state}");
+                    let south = Yard::start_tcp();
+                    populate(&south, state);
+                    let edge = Router::start(&south, crate::fake::SESSION);
+                    let hosted = session::load(
+                        &edge.client_with(crate::fake::TOKEN, crate::fake::SESSION),
+                        "shot",
+                    )
+                    .unwrap();
+                    assert_eq!(hosted.me, "jo", "{state}");
+                    assert_eq!(hosted.asks.open.len(), 1, "{state}");
+                    assert!(hosted.account_on_the_yard, "{state}");
+                }
                 "secret" | "secret-shown" | "secret-refused" => {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     // The card is drawn from the queue's secret, which
@@ -8530,7 +8562,7 @@ mod tests {
                 assert!(far.path().join("yard-far.token").is_file(), "{state}");
             }
 
-            for state in ["signedout", "screen-hosted"] {
+            for state in ["signedout", "screen-hosted", "setup-edge"] {
                 let hosted = tempfile::tempdir().unwrap();
                 let file = hosted.path().join("settings.json");
                 keep_hosted_settings(&file, "https://edge.example.net", look, state);
