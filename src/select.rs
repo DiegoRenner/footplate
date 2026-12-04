@@ -26,7 +26,6 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::input::next_boundary;
 use crate::markdown::{self, Align, Block, Cell, Kind, Marks, NamedLink};
 use crate::theme::{Palette, TYPE_CODE};
 
@@ -757,6 +756,13 @@ pub fn block_refs(block: &Block) -> Vec<(Option<(usize, usize)>, Ref)> {
                 .collect()
         }
     }
+}
+
+/// Where the character that starts at or before `offset` ends.
+fn next_boundary(text: &str, offset: usize) -> usize {
+    text.grapheme_indices(true)
+        .find_map(|(idx, _)| (idx > offset).then_some(idx))
+        .unwrap_or(text.len())
 }
 
 /// Where in `text` a pointer at `position` is: the boundary between two

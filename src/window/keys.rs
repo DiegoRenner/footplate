@@ -1,5 +1,21 @@
-//! The window's keys: the contexts its bindings answer in, and the tables
-//! the cheatsheet names for each view.
+//! The window's keys: the contexts its bindings answer in, the binding
+//! helper that resolves `secondary`, and the tables the cheatsheet names for
+//! each view.
+
+use std::rc::Rc;
+
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
+
+/// A binding whose keys may say `secondary`, which gpui resolves to this
+/// system's (cmd on macOS, ctrl elsewhere) only in `KeyBinding::load`, from
+/// the app's platform: `KeyBinding::new` refuses it.
+pub(crate) fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &App) -> KeyBinding {
+    let context = context.map(|context| {
+        Rc::new(KeyBindingContextPredicate::parse(context).expect("a context footplate names"))
+    });
+    KeyBinding::load(keys, Box::new(action), context, false, None, cx)
+        .expect("keys footplate names")
+}
 
 pub(crate) const CONTEXT: &str = "Footplate";
 

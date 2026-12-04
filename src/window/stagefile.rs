@@ -46,7 +46,6 @@ use super::line::{remap_flow_text_reads, sendable};
 use super::ui::{input as kit_input, set_input_value, small_button, textarea as kit_textarea};
 use super::words::plural;
 use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
-use crate::input;
 use crate::model::{self, DiffRow, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, TYPE_META};
@@ -292,7 +291,7 @@ pub(crate) struct Reviewed {
 impl Reviewed {
     /// The change from the text the editor opened over to `proposed`.
     fn of(over: &str, proposed: &str) -> Self {
-        let diff = model::line_diff(&input::line_breaks(over), proposed);
+        let diff = model::line_diff(&model::line_breaks(over), proposed);
         let count = |keep: fn(&LineDiff) -> bool| diff.iter().filter(|line| keep(line)).count();
         Reviewed {
             taken_out: count(|line| matches!(line, LineDiff::Removed(_))),
@@ -381,7 +380,7 @@ pub(crate) struct StageEdit {
 impl StageEdit {
     /// Whether the field holds more than the text the editor opened over.
     pub(crate) fn changed(&self, cx: &App) -> bool {
-        self.field.read(cx).value() != input::line_breaks(&self.over_text)
+        self.field.read(cx).value() != model::line_breaks(&self.over_text)
     }
 }
 
@@ -857,7 +856,7 @@ impl Footplate {
                 return self.notice(words, cx);
             }
         }
-        let seed = input::line_breaks(&seed);
+        let seed = model::line_breaks(&seed);
         let field = cx.new(|cx| TextareaState::new(window, cx).default_value(seed.clone()));
         field.update(cx, |line, cx| {
             // The text is read from its top, not from its end.

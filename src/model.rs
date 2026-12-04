@@ -13036,7 +13036,7 @@ pub fn build_change_words(taken: usize, put: usize) -> String {
 /// The change from `over` to `proposed` as a card's change box shows it,
 /// with its words.
 fn build_change_rows(over: &str, proposed: &str) -> (Vec<DiffRow>, String) {
-    let diff = line_diff(&crate::input::line_breaks(over), proposed);
+    let diff = line_diff(&line_breaks(over), proposed);
     let count = |keep: fn(&LineDiff) -> bool| diff.iter().filter(|line| keep(line)).count();
     let words = build_change_words(
         count(|line| matches!(line, LineDiff::Removed(_))),
@@ -13740,6 +13740,12 @@ pub enum LineDiff {
 /// middle was taken out and put in again: a stage file is a page, and a
 /// text this far from one is shown whole rather than worked out.
 const DIFF_CELLS: usize = 4_000_000;
+
+/// A text with every line break as one `\n`, whatever the system it was
+/// copied or saved on wrote.
+pub fn line_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
 
 /// What a change to a text does, line by line: the lines both texts share
 /// stay as they are, and what lies between them is taken out and put in.
@@ -22395,6 +22401,10 @@ mod tests {
         let same = |text: &str| Same(text.to_string());
         let out = |text: &str| Removed(text.to_string());
         let put = |text: &str| Added(text.to_string());
+        assert_eq!(
+            line_breaks("one\ntwo\r\nthree\rfour\n\nfive"),
+            "one\ntwo\nthree\nfour\n\nfive"
+        );
         assert_eq!(line_diff("", ""), Vec::new());
         assert_eq!(line_diff("a\n", "a\n"), vec![same("a\n")]);
         // One line replaced: taken out, then put in, between what stands.

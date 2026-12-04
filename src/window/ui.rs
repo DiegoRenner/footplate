@@ -1,13 +1,13 @@
 //! The small pieces the window draws with: its glyphs, the band of its
-//! top, its buttons, its field, its segments, its checkboxes and its
+//! top, its buttons, its fields, its segments, its checkboxes and its
 //! selects.
 
 use std::cell::Cell;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, DismissEvent, Div, Entity, FocusHandle,
-    Focusable, FontWeight, MouseButton, Pixels, Rgba, SharedString, Stateful, Task, Window, div,
-    prelude::*, px, relative, rems,
+    Focusable, FontWeight, Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*, px,
+    relative, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
@@ -17,7 +17,6 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
-use crate::input::Line;
 use crate::model::Outcome;
 use crate::theme::{Palette, TYPE_META};
 
@@ -636,26 +635,6 @@ pub(crate) fn shorten(text: &str, budget: usize) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_string(),
     }
-}
-
-/// The window's field: what is typed in, on the side ground with the
-/// hairline border at three by two of padding, as the design system records
-/// the window's form. A press in it focuses the line it holds. The caller
-/// names it and gives it its keys.
-#[allow(dead_code)]
-pub(crate) fn field(focus: gpui::FocusHandle, input: Entity<Line>, palette: Palette) -> Div {
-    div()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.side)
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.focus(&focus, cx);
-            window.prevent_default();
-        })
-        .child(input)
 }
 
 /// The fewest choices a Select offers before the kit adds its search box.

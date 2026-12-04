@@ -18,7 +18,6 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use crate::api::{self, Address, Client};
 use crate::audio::Input;
 use crate::draft::{Attachment, Drafts};
-use crate::input;
 use crate::model::{self, Mode, Model, ProviderStep, Selected};
 use crate::notify::{self, Burst, Permission};
 use crate::select::{self, Selection};
@@ -59,6 +58,7 @@ use agents::AgentsEntry;
 use context::ContextOpen;
 use feedback::Feedback;
 use firstrun::{FirstRun, Means};
+pub(crate) use keys::key;
 use keys::{
     AGENTS_CONTEXT, APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT,
 };
@@ -138,7 +138,8 @@ actions!(
         AskLimits,
         RemoveSignIn,
         EditGroup,
-        NewRoute
+        NewRoute,
+        Copy
     ]
 );
 
@@ -165,9 +166,9 @@ pub fn bind_keys(cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("tab", Next, Some(context)),
             KeyBinding::new("shift-tab", Previous, Some(context)),
-            // The line's own binding is the deeper one: with the focus in
-            // the line it copies the line's selection, as before.
-            input::key("secondary-c", input::Copy, Some(context), cx),
+            // A field's own binding is the deeper one: with the focus in
+            // a field it copies the field's selection, as before.
+            key("secondary-c", Copy, Some(context), cx),
             // The arrows choose even while words are typed: the line keeps
             // left and right for its cursor, and up and down while its
             // words have a row to go to.
@@ -176,11 +177,11 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("escape", Leave, Some(context)),
             // The jump control's key works while words are typed: the
             // line has no binding for it.
-            input::key("secondary-end", JumpNewest, Some(context), cx),
+            key("secondary-end", JumpNewest, Some(context), cx),
             // Home and End with the modifier are the oldest loaded and
             // the newest: plain they are the line's caret keys, for the
             // row's ends.
-            input::key("secondary-home", JumpOldest, Some(context), cx),
+            key("secondary-home", JumpOldest, Some(context), cx),
             // A page up or down scrolls what is shown, with the focus
             // anywhere: the line has no binding for these keys.
             KeyBinding::new("pageup", PageUp, Some(context)),
@@ -206,8 +207,8 @@ pub fn bind_keys(cx: &mut App) {
         // A run ask is approved with a key no other card answers with, and
         // never with Enter alone: the habit of answering picks must not
         // run a command.
-        input::key("secondary-enter", Approve, Some(NO_LINE_CONTEXT), cx),
-        input::key("secondary-enter", Approve, Some(SETUP_SECRET_CONTEXT), cx),
+        key("secondary-enter", Approve, Some(NO_LINE_CONTEXT), cx),
+        key("secondary-enter", Approve, Some(SETUP_SECRET_CONTEXT), cx),
         KeyBinding::new("d", Decline, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("a", AskAbout, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("e", Expand, Some(NO_LINE_CONTEXT)),
@@ -222,7 +223,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("?", ShowKeys, Some(NO_LINE_CONTEXT)),
         // Decide's open card's ⋯ menu, and the last answer opened again.
         KeyBinding::new(".", OpenMenu, Some(NO_LINE_CONTEXT)),
-        input::key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
+        key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
     ]);
     // The Agents view's pages' own keys, where no field takes text: the
     // walked band's switch, its menu and its menu's items.
@@ -230,8 +231,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", Pull, Some(AGENTS_CONTEXT)),
         KeyBinding::new("g", ShowGroups, Some(AGENTS_CONTEXT)),
         KeyBinding::new(".", ShowMenu, Some(AGENTS_CONTEXT)),
-        input::key("secondary-r", AskLimits, Some(AGENTS_CONTEXT), cx),
-        input::key(
+        key("secondary-r", AskLimits, Some(AGENTS_CONTEXT), cx),
+        key(
             "secondary-backspace",
             RemoveSignIn,
             Some(AGENTS_CONTEXT),
@@ -241,7 +242,7 @@ pub fn bind_keys(cx: &mut App) {
         // Enter opens the walked band's Edit, or saves the one open; the
         // undo of its last save is the window's own key for taking back.
         KeyBinding::new("enter", EditGroup, Some(AGENTS_CONTEXT)),
-        input::key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
+        key("secondary-z", TakeBack, Some(AGENTS_CONTEXT), cx),
         // New route… on Routing.
         KeyBinding::new("n", NewRoute, Some(AGENTS_CONTEXT)),
     ]);
@@ -267,33 +268,33 @@ pub fn bind_keys(cx: &mut App) {
     // with digits: with the modifier, and with no context, so they
     // answer with the focus in the line too.
     cx.bind_keys([
-        input::key("secondary-[", PreviousMode, None, cx),
-        input::key("secondary-]", NextMode, None, cx),
+        key("secondary-[", PreviousMode, None, cx),
+        key("secondary-]", NextMode, None, cx),
     ]);
     // The switcher and a yard by its place in the list, from anywhere:
     // with the modifier, since a plain digit is a card's pick.
     cx.bind_keys([
-        input::key("secondary-y", SwitchYards, None, cx),
-        input::key("secondary-1", Yard1, None, cx),
-        input::key("secondary-2", Yard2, None, cx),
-        input::key("secondary-3", Yard3, None, cx),
-        input::key("secondary-4", Yard4, None, cx),
-        input::key("secondary-5", Yard5, None, cx),
-        input::key("secondary-6", Yard6, None, cx),
-        input::key("secondary-7", Yard7, None, cx),
-        input::key("secondary-8", Yard8, None, cx),
-        input::key("secondary-9", Yard9, None, cx),
+        key("secondary-y", SwitchYards, None, cx),
+        key("secondary-1", Yard1, None, cx),
+        key("secondary-2", Yard2, None, cx),
+        key("secondary-3", Yard3, None, cx),
+        key("secondary-4", Yard4, None, cx),
+        key("secondary-5", Yard5, None, cx),
+        key("secondary-6", Yard6, None, cx),
+        key("secondary-7", Yard7, None, cx),
+        key("secondary-8", Yard8, None, cx),
+        key("secondary-9", Yard9, None, cx),
     ]);
     // The settings and their own keys, wherever the focus is, the yard
     // there or away. Larger is on `=`, the key `+` is on, with shift or
     // without.
     cx.bind_keys([
-        input::key("secondary-,", OpenSettings, None, cx),
-        input::key("secondary-=", Larger, None, cx),
-        input::key("secondary-+", Larger, None, cx),
-        input::key("secondary--", Smaller, None, cx),
-        input::key("secondary-0", UsualSize, None, cx),
-        input::key("secondary-shift-l", NextLook, None, cx),
+        key("secondary-,", OpenSettings, None, cx),
+        key("secondary-=", Larger, None, cx),
+        key("secondary-+", Larger, None, cx),
+        key("secondary--", Smaller, None, cx),
+        key("secondary-0", UsualSize, None, cx),
+        key("secondary-shift-l", NextLook, None, cx),
     ]);
 }
 
@@ -2020,7 +2021,6 @@ mod tests {
     use crate::audio::{self, Consent};
     use crate::fake::{Live, Posthog, Yard};
     use crate::fetch::{self, Machine, Seen};
-    use crate::input;
     use crate::model::{
         ArrivalDetail, DecidedDetail, DecidedEntry, DecidedRow, DecisionAsk, Outcome, Route,
         Target, Top, WorkingGroup, you_first,
@@ -2952,7 +2952,6 @@ mod tests {
             &json!({"result": {"hash": HASH, "type": "image/png", "bytes": 70}}).to_string(),
         );
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -3241,7 +3240,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("yard.sock");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -3761,7 +3759,6 @@ mod tests {
         // draws its controls.
         cx.update(|cx| {
             crate::theme::kit_ensure(cx);
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -7601,7 +7598,6 @@ yardr.dev
         yard.answer("DeclineAsk", "{}");
         yard.answer("AddNote", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -7747,7 +7743,6 @@ yardr.dev
             yard.answer(write, "{}");
         }
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -8151,7 +8146,6 @@ yardr.dev
         yard.blob(&held, &png());
         yard.answer("Bead", &bead_note_pictures(&held, &gone));
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -8227,7 +8221,6 @@ yardr.dev
         yard.answer("UserAsks", &asks_three());
         yard.answer("Bead", &bead_note_file_sets(notes));
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -8356,7 +8349,6 @@ yardr.dev
         let page = "ab".repeat(32);
         yard.answer("Bead", &bead_note_page(&page));
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -9111,7 +9103,6 @@ yardr.dev
         yard.blob(&image, &png());
         yard.answer("Bead", &bead_note_image(&image));
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -9745,7 +9736,6 @@ yardr.dev
                 .to_string(),
         );
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -9871,7 +9861,6 @@ yardr.dev
         yard.answer("AnswerAsk", "{}");
         yard.answer("DeclineAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -9974,7 +9963,6 @@ yardr.dev
         yard.answer("Bead", &bead_three());
         yard.answer("AddNote", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -10078,7 +10066,6 @@ yardr.dev
         );
         yard.answer("Bead", &bead_secret(&["BOOKS_TOKEN"], &[7]));
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -10122,7 +10109,6 @@ yardr.dev
         );
         yard.answer("Bead", &bead_run());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -10168,7 +10154,6 @@ yardr.dev
         yard.answer("UserAsks", &asks.to_string());
         yard.answer("Bead", &bead_decided());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -10376,7 +10361,6 @@ yardr.dev
         yard.answer("Bead", &bead_three());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11084,7 +11068,6 @@ yardr.dev
         yard.answer_for("Bead", "bead", "bead-d", &bead_decided());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11205,7 +11188,6 @@ yardr.dev
         yard.answer("Bead", &bead_decided());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11355,7 +11337,6 @@ yardr.dev
         yard.answer("UserAsks", &asks_decided(1, "Switch to attention"));
         yard.answer("Bead", &bead_decided());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11426,7 +11407,6 @@ yardr.dev
             &json!({"result": {"open": [], "decided": []}}).to_string(),
         );
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11481,7 +11461,6 @@ yardr.dev
         );
         yard.answer("Bead", &bead_decided());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11622,7 +11601,6 @@ yardr.dev
         );
         yard.answer("Bead", &bead_decided());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11732,7 +11710,6 @@ yardr.dev
         );
         yard.answer("Conversation", r#"{"result": []}"#);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11847,7 +11824,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -11883,7 +11859,6 @@ yardr.dev
             &["A long enough letter to make the conversation scroll."; 12],
         );
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -11958,7 +11933,6 @@ yardr.dev
         yard.answer("Bead", &bead_three());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12051,7 +12025,6 @@ yardr.dev
         );
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12147,7 +12120,6 @@ yardr.dev
             r#"{"error": {"code": "error", "message": "bead bead-f@north is a question north asked: words for the asker go as mail, yardr mail clerk@north \"...\""}}"#,
         );
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12236,7 +12208,6 @@ yardr.dev
             &bead_about("bead-u", "sage@east", "Name the release?", 1),
         );
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12357,7 +12328,6 @@ yardr.dev
         yard.answer("DeferAsk", "{}");
         yard.answer("DeclineAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12502,7 +12472,6 @@ yardr.dev
         yard.answer("UserAsks", &asks_buttons());
         yard.answer("Bead", &bead_buttons());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12633,7 +12602,6 @@ yardr.dev
             .to_string(),
         );
         cx.update(|_, cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12688,7 +12656,6 @@ yardr.dev
         yard.answer("AnswerAsk", "{}");
         yard.answer("AddNote", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12806,7 +12773,6 @@ yardr.dev
         yard.answer("Bead", &bead_words_only());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12855,7 +12821,6 @@ yardr.dev
         yard.answer("Bead", &bead_decided());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -12894,7 +12859,6 @@ yardr.dev
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         cx.update(|cx| {
             crate::theme::kit_ensure(cx);
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (client, file) = (yard.client(), file.to_path_buf());
@@ -12920,7 +12884,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -13037,7 +13000,6 @@ yardr.dev
         // follow the look and the text size.
         cx.update(|cx| {
             crate::theme::kit_ensure(cx);
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -13186,7 +13148,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &in_the_way.join("settings.json"), cx);
@@ -13206,7 +13167,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -13306,7 +13266,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -13372,7 +13331,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let base = view_up();
@@ -13405,7 +13363,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -13537,7 +13494,6 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("yard.sock");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -13587,7 +13543,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -13766,7 +13721,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -14129,7 +14083,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -14548,7 +14501,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -14799,7 +14751,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -14985,7 +14936,6 @@ yardr.dev
             &json!({"result": {"hash": HASH, "type": "application/pdf", "bytes": 17}}).to_string(),
         );
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -15242,7 +15192,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -15341,7 +15290,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
@@ -15581,7 +15529,6 @@ yardr.dev
         );
         yard.answer("Bead", &bead_three());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -15708,7 +15655,6 @@ yardr.dev
         );
         yard.answer("Bead", &bead_three());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -15767,7 +15713,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -16084,7 +16029,6 @@ yardr.dev
         );
         let edge = Router::start(&far, SESSION);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -16325,7 +16269,6 @@ yardr.dev
         );
         let edge = Router::start(&far, SESSION);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -16818,7 +16761,6 @@ yardr.dev
         a_yard_of_jo(&far);
         let edge = Router::start(&far, SESSION);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -23477,7 +23419,6 @@ yardr.dev
         yard.answer("UserAsks", &asks_three());
         yard.answer("Bead", &bead_three());
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -23965,7 +23906,6 @@ yardr.dev
         yard.answer("AnswerAsk", "{}");
         yard.answer("DeclineAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -33380,7 +33320,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -33504,7 +33443,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -34198,7 +34136,6 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let yard = Yard::start();
@@ -34427,7 +34364,6 @@ yardr.dev
         set.notifications.notices = notices;
         set.write(&file).unwrap();
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let env = env_on(near, &file);
@@ -34953,7 +34889,6 @@ yardr.dev
         set.notifications.on = true;
         set.write(&file).unwrap();
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let env = Env {
@@ -35077,7 +35012,6 @@ yardr.dev
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let env = env_on(near, file);
@@ -35306,7 +35240,6 @@ yardr.dev
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         let file = file.to_path_buf();
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         cx.add_window_view(|window, cx| {
@@ -35326,7 +35259,6 @@ yardr.dev
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         let file = file.to_path_buf();
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         cx.add_window_view(|window, cx| {
@@ -37064,7 +36996,6 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         Settings {
@@ -39200,7 +39131,6 @@ yardr.dev
         yard.answer("Bead", &bead_words_only());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -49185,7 +49115,6 @@ yardr.dev
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -49729,7 +49658,6 @@ yardr.dev
         yard.answer("UserAsks", &asks_one());
         yard.answer("Bead", &bead_of_notes(60));
         cx.update(|cx| {
-            input::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {

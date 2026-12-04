@@ -33,7 +33,6 @@ mod e2e;
 mod fake;
 mod feedback;
 mod fetch;
-mod input;
 mod log;
 mod markdown;
 mod model;
@@ -163,9 +162,8 @@ fn main() {
         // The kit first: its own keys are bound there, and footplate's,
         // bound after, win where both bind one.
         theme::kit_init(cx);
-        input::bind_keys(cx);
         window::bind_keys(cx);
-        cx.bind_keys([input::key("secondary-q", Quit, None, cx)]);
+        cx.bind_keys([window::key("secondary-q", Quit, None, cx)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![Menu {
             name: NAME.into(),

@@ -416,7 +416,9 @@ The window, its state and the yard:
     yard will be; each step is a command of the yardr on this machine, made
     through `src/setup.rs`.
   - `src/window/keys.rs`: the contexts the window's key bindings answer in,
-    and the tables the cheatsheet names for each view.
+    `key` (building a `KeyBinding` whose keys may say `secondary`, re-exported
+    by `src/window.rs` for `src/main.rs`), and the tables the cheatsheet names
+    for each view.
   - `src/window/line.rs`: the Line window: the depot and flow pickers, with
     the flow's top line under them (`flow_source_line`: where its stage files
     come from), the stage track in the flow map's words, warnings for beads stranded
@@ -671,10 +673,10 @@ The window, its state and the yard:
     in the window, with `set_input_value`, `set_input_placeholder` and
     `set_input_masked` for async and window-less updates), `ui::textarea`
     around gpui-kit's `Textarea` over `TextareaState` (used by Routing's
-    wrapping condition field, the stage file and prompt editor, and Feedback's
-    message, with `set_textarea_value` for async and window-less updates),
-    `ui::field` for the remaining `Line` field,
-    and `ui::shorten`, which ends a string in an ellipsis after a char budget:
+    wrapping condition field, the stage file and prompt editor, Feedback's
+    message and the composer `line`, with `set_textarea_value` for async and
+    window-less updates), and `ui::shorten`, which ends a string in an
+    ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.
   - `src/window/waiting.rs`: the parked beads' moves: the block that offers the moves
@@ -945,17 +947,6 @@ Text and drawing helpers:
   a file, a folder or a link to one stands there). The folder is
   `Means::downloads`; under test it is none, so a test never writes the
   person's own Downloads, and one that saves points it at a temp folder.
-- `src/input.rs`: footplate's own `Line` text control, now test-only until
-  footplate-018e removes it (keeping `input::Copy` and `input::key` for
-  `window.rs` until then); plain and masked one-line fields use gpui-kit's
-  `Input` through `ui::input`, and the stage file and prompt editor,
-  Feedback's message and the composer `line` use gpui-kit's `Textarea`
-  through `ui::textarea`.
-  `Line::editor` is the same line for a long text that a button sends,
-  where Enter breaks the line, and which takes the height a flex column of
-  its own gives it (Build's sheet), scrolling inside. An empty line's
-  placeholder ends in an ellipsis where the box runs out
-  (`fitted_placeholder`).
 - `src/select.rs`: a message's text with mouse selection, one at a time.
 - `src/markdown.rs`: the light Markdown messages draw with (code, one-level
   lists, headings to h3, tables, quotes, rules, bold/italic, named links);

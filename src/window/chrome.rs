@@ -24,7 +24,6 @@ use gpui::{
 use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
 use crate::draft;
 use crate::fetch::Seen;
-use crate::input;
 use crate::model::{
     self, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
     Selected, Target, Top, Width,
@@ -63,7 +62,7 @@ use super::ui::{
     set_input_placeholder, set_input_value, shorten, small_button, track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
-use super::{Dismiss, JumpNewest, JumpOldest, Leave};
+use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 
 /// Which picker of the Voice settings a screenshot state asks to open once
 /// drawn (`settings-voice-list`, `settings-voice-microphone`).
@@ -4534,9 +4533,9 @@ impl Footplate {
         }
     }
 
-    /// Copies what is selected of the messages and the ask cards. The
-    /// line copies its own selection while the focus is in it.
-    pub(crate) fn copy(&mut self, _: &input::Copy, _: &mut Window, cx: &mut Context<Self>) {
+    /// Copies what is selected of the messages and the ask cards. A field
+    /// copies its own selection while the focus is in it.
+    pub(crate) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         // On the Agent groups entry the band walked to has its command
         // copied, as its menu's Copy command does.
         if self.copy_walked(cx) {

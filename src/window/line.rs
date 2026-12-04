@@ -38,7 +38,6 @@ use super::panel::{buffer_stop, panel_track_line};
 use super::stagefile::StageAt;
 use super::ui::{fold_chevron, input as kit_input, shorten, small_button};
 use crate::api::{Event, Line, LineFlow, LinePrompt, LineStage};
-use crate::input;
 use crate::model::{self, Model, PromptOwner, Selected};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_META};
@@ -160,7 +159,7 @@ const GROUP_RUNNERS: [&str; 3] = ["herdr", "exec", "manual"];
 /// Whether the text typed is something to send: not blank, and not the
 /// text that stands.
 pub(crate) fn sendable(over: &str, proposed: &str) -> bool {
-    !proposed.trim().is_empty() && proposed != input::line_breaks(over)
+    !proposed.trim().is_empty() && proposed != model::line_breaks(over)
 }
 
 /// What a filing says once it was mailed: the words, and the yardmaster's
