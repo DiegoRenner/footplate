@@ -184,11 +184,15 @@ scale above.
   still blocking Copy and Cut on the wrapper). Routing's wrapping condition
   field draws through `ui::textarea` over `TextareaState` (auto-growing up
   to three lines, plain Enter saves, Esc leaves, line breaks stripped before
-  saving). The stage file and prompt editor and Feedback's message also draw
-  through `ui::textarea` over `TextareaState`: in the editor plain Enter
-  breaks the line and Esc leaves; in Feedback plain Enter sends, shift+Enter
-  breaks the line and Esc leaves. The composer stays on footplate's `Line`
-  until footplate-ghjj.
+  saving). The stage file and prompt editor, Feedback's message and the
+  composer `line` (a conversation's line, a card's words field and the
+  waiting note) also draw through `ui::textarea` over `TextareaState`: in
+  the editor plain Enter breaks the line and Esc leaves; in Feedback plain
+  Enter sends, shift+Enter breaks the line and Esc leaves; in the composer
+  plain Enter sends, shift+Enter breaks the line, pasting an image attaches
+  it, Backspace in an empty line removes the last attachment, Up/Down at the
+  text's ends choose, and Esc, Tab, PageUp/PageDown and jump keys reach the
+  window.
 - **A Select is the kit's Select.** Its list floats under its field, over
   the page and inside the window (flipping upward where the window has no
   room below), and opens without moving anything; lists longer than ten

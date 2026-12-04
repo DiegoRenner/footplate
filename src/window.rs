@@ -13,12 +13,12 @@ use gpui::{
     ImageFormat, KeyBinding, ListAlignment, ListState, Pixels, ScrollHandle, Size, Task, Window,
     actions, div, prelude::*, rems,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 
 use crate::api::{self, Address, Client};
 use crate::audio::Input;
 use crate::draft::{Attachment, Drafts};
-use crate::input::{self, Emptied, Line, Pasted, Submitted};
+use crate::input;
 use crate::model::{self, Mode, Model, ProviderStep, Selected};
 use crate::notify::{self, Burst, Permission};
 use crate::select::{self, Selection};
@@ -351,7 +351,7 @@ pub struct Footplate {
     answered_while_adding: bool,
     /// Of a yard at an address: who it says this device is.
     said: Option<api::Me>,
-    line: Entity<Line>,
+    line: Entity<TextareaState>,
     /// The yard row's scroll: its notices are a column that scrolls. A
     /// conversation's mail is `mail`'s.
     conversation: ScrollHandle,
@@ -973,17 +973,24 @@ impl Footplate {
         // The title in the window's options reaches a macOS and an X11
         // window; a Wayland one has only what is set on it.
         window.set_window_title(crate::NAME);
-        let line = cx.new(Line::new);
-        cx.subscribe_in(&line, window, |this, _, _: &Submitted, window, cx| {
-            this.send(window, cx)
-        })
+        let line = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+        });
+        cx.subscribe_in(
+            &line,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.send(window, cx),
+                InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                _ => {}
+            },
+        )
         .detach();
-        cx.subscribe(&line, |this, _, pasted: &Pasted, cx| {
-            this.paste(&pasted.0, cx)
-        })
-        .detach();
-        cx.subscribe(&line, |this, _, _: &Emptied, cx| this.remove_last(cx))
-            .detach();
         let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
         cx.subscribe_in(
             &secret,
@@ -1045,9 +1052,6 @@ impl Footplate {
             },
         )
         .detach();
-        // The card's Give and Send buttons are disabled while their field
-        // is empty: the window is drawn again with what is typed.
-        cx.observe(&line, |_, _, cx| cx.notify()).detach();
         // The history's filter: what is typed is the model's, as it is
         // typed, and the window draws the rows again only when it changed.
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter decided ( / )"));
@@ -1553,7 +1557,7 @@ impl Footplate {
         self
     }
 
-    pub fn line(&self) -> &Entity<Line> {
+    pub fn line(&self) -> &Entity<TextareaState> {
         &self.line
     }
 }
@@ -2706,7 +2710,7 @@ mod tests {
     const PAGE: &[u8] = b"<!DOCTYPE html><html><body>the mockup</body></html>";
 
     fn typed(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.line.read(cx).text().to_string())
+        view.read_with(cx, |v, cx| v.line.read(cx).value().to_string())
     }
 
     /// What a weighty card's number field holds.
@@ -2727,7 +2731,9 @@ mod tests {
     }
 
     fn placeholder(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.line.read(cx).placeholder().to_string())
+        view.read_with(cx, |v, cx| {
+            v.line.read(cx).presentation().placeholder().to_string()
+        })
     }
 
     /// Clicks the mark that removes the attachment `id`, where it is drawn.
@@ -3285,7 +3291,7 @@ mod tests {
         // What is typed is mail to the open conversation, from the user.
         cx.simulate_input("Thanks. Land it.");
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.line.read(cx).text(), "Thanks. Land it.")
+            assert_eq!(v.line.read(cx).value(), "Thanks. Land it.")
         });
         cx.simulate_keystrokes("enter");
         wait(cx, "the mail sent", |_| {
@@ -3294,7 +3300,7 @@ mod tests {
                     json!({"to": "yardmaster", "text": "Thanks. Land it.", "actor": "jo", "on": "Crew"}),
                 ]
         });
-        view.read_with(cx, |v, cx| assert_eq!(v.line.read(cx).text(), ""));
+        view.read_with(cx, |v, cx| assert_eq!(v.line.read(cx).value(), ""));
         // An empty line sends nothing.
         cx.simulate_keystrokes("enter");
 
@@ -3351,7 +3357,7 @@ mod tests {
                     == "not sent to clerk@north: the link to north carries no mail"
             })
         });
-        view.read_with(cx, |v, cx| assert_eq!(v.line.read(cx).text(), "Again."));
+        view.read_with(cx, |v, cx| assert_eq!(v.line.read(cx).value(), "Again."));
 
         // The server goes down: the window says so and keeps running, and
         // a send meanwhile panics nothing.
@@ -6215,18 +6221,18 @@ mod tests {
         let text = "Land it today:\n- the links\n\nThen tell me.";
         assert_eq!(typed(&view, cx), text);
         assert_eq!(yard.asked("Mail"), Vec::<serde_json::Value>::new());
-        // Four rows, and the box as high.
-        cx.run_until_parked();
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, cx| v.line.read(cx).rows()), (4, 4));
 
-        // Another conversation and back: the draft has its line breaks.
+        // Another conversation and back: the draft has its line breaks, and
+        // the caret stands at its end so the next typed letter appends there.
         cx.simulate_keystrokes("tab");
         assert_eq!(typed(&view, cx), "");
         cx.simulate_keystrokes("shift-tab");
         assert_eq!(typed(&view, cx), text);
+        cx.simulate_input("!");
+        let text = format!("{text}!");
+        assert_eq!(typed(&view, cx), text);
 
+        // Plain Enter sends without inserting a trailing line break.
         cx.simulate_keystrokes("enter");
         wait(cx, "the mail of four lines", |_| {
             yard.asked("Mail")
@@ -6234,18 +6240,10 @@ mod tests {
         });
         assert_eq!(typed(&view, cx), "");
 
-        // A draft that wraps stands its rows tall, and the frame with
-        // it: a column measured at no width kept one row's height, and
-        // drew the rest over the row below.
+        // A long wrapping draft is kept intact in the composer.
         let draft = ["Ship it once the last bead is green and the yard is quiet."; 4].join(" ");
         cx.simulate_input(&draft);
         assert_eq!(typed(&view, cx), draft);
-        cx.run_until_parked();
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        let (rows, shown) = view.read_with(cx, |v, cx| v.line.read(cx).rows());
-        assert!(rows > 1, "the draft stands one row tall: {rows}");
-        assert_eq!(shown, rows, "the box shows {shown} of its {rows} rows");
     }
 
     /// A text of any length goes to the yard as it is, the yard splits one
@@ -10405,20 +10403,28 @@ yardr.dev
         cx.simulate_keystrokes("shift-enter");
         cx.simulate_input("the freeze is over then");
         assert_eq!(typed(&view, cx), "after Friday,\nthe freeze is over then");
-        // The words are two rows, and the field as high.
+        // Lay out the two lines so vertical caret movement knows both rows.
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, cx| v.line.read(cx).rows()), (2, 2));
 
-        // Up is the words' from the second row: the card and its pick stay.
-        // Down from the last row would open the next card, so it is not
-        // pressed here: the words go with this one.
+        // Up is the words' from the second line: the card and its pick stay.
         cx.simulate_keystrokes("up");
         assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
         assert_eq!(current_ask_of(&view, cx), 3);
 
-        // Enter sends the pick with the words as typed.
+        // Down returns to the second line first, and Down again from the last
+        // line steps to the next card; Up from the first line returns here.
+        cx.simulate_keystrokes("down");
+        assert_eq!(current_ask_of(&view, cx), 3);
+        cx.simulate_keystrokes("down");
+        assert_eq!(current_ask_of(&view, cx), 4);
+        cx.simulate_keystrokes("up");
+        assert_eq!(current_ask_of(&view, cx), 3);
+        assert_eq!(chosen_of(&view, cx, "bead-a", 3), 2);
+        assert_eq!(typed(&view, cx), "after Friday,\nthe freeze is over then");
+
+        // Enter sends the pick with the words as typed, with no trailing break.
         cx.simulate_keystrokes("enter");
         wait(cx, "the pick with words of two lines", |_| {
             yard.asked("AnswerAsk")
@@ -11303,8 +11309,24 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert_eq!(typed(&view, cx), "");
 
-        // A number then Enter replaces the pick, as before.
+        // A number then Enter replaces the pick, as before. While focused in
+        // the words field on its first line, Up chooses the option above and
+        // Down chooses below.
         yard.answer("UserAsks", &asks_decided(2, "Add only the three"));
+        cx.simulate_keystrokes("2");
+        assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);
+        cx.simulate_keystrokes("i");
+        cx.simulate_input("note");
+        cx.simulate_keystrokes("up");
+        assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 1);
+        cx.simulate_keystrokes("down");
+        assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("2");
+        cx.simulate_keystrokes("escape");
+        // Clear words before sending pick 2 alone.
+        cx.simulate_keystrokes("escape");
+        assert_eq!(typed(&view, cx), "");
         cx.simulate_keystrokes("2");
         assert_eq!(decided_detail_of(&view, cx, "bead-d", 11).chosen, 2);
         cx.simulate_keystrokes("enter");
@@ -36776,8 +36798,7 @@ yardr.dev
         // handled by the window.
         view.update_in(cx, |v, window, cx| {
             assert!(v.open().is_some());
-            v.line
-                .update(cx, |line, cx| line.set_text("private to old far", cx));
+            v.set_line_in_window("private to old far".to_string(), Some(window), cx);
             v.send(window, cx);
             let (without, _, _) = v.settings.clone().without("far", Some(&file));
             yard::keep_token(&token, crate::fake::TOKEN).unwrap();
@@ -42677,8 +42698,8 @@ yardr.dev
             };
             format!(
                 "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-                v.line.read(cx).text(),
-                v.line.read(cx).drawn(),
+                v.line.read(cx).value(),
+                v.line.read(cx).presentation().placeholder(),
                 v.drafts,
                 v.ask_words,
                 v.model.as_ref().map(|m| m.notice.clone()),
@@ -45499,8 +45520,8 @@ yardr.dev
         });
         assert!(!declining && !in_line);
         assert!(yard.asked("DeclineAsk").is_empty());
-        view.update(cx, |v, cx| {
-            v.line.update(cx, |line, cx| line.set_text("", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.set_line_in_window(String::new(), Some(window), cx)
         });
 
         // Put aside, it is among the decided with its block and the
@@ -46140,9 +46161,8 @@ yardr.dev
         assert_eq!(typeback_text(&view, cx), "");
         // Words alone go as a note with no option chosen: the line is set
         // straight, since `i` takes the empty number field first.
-        view.update(cx, |v, cx| {
-            v.line
-                .update(cx, |line, cx| line.set_text("is this the same sender?", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.set_line_in_window("is this the same sender?".to_string(), Some(window), cx)
         });
         cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("enter");

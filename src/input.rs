@@ -130,6 +130,7 @@ const MARK: &str = "\u{2022}";
 
 /// An image was pasted into the line. The line holds text, so it is the
 /// window's to attach.
+#[allow(dead_code)]
 pub struct Pasted(pub Image);
 
 /// Backspace was pressed in the empty line: there is no text left to take
@@ -140,6 +141,7 @@ impl EventEmitter<Submitted> for Line {}
 impl EventEmitter<Pasted> for Line {}
 impl EventEmitter<Emptied> for Line {}
 
+#[allow(dead_code)]
 impl Line {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Line {
@@ -829,6 +831,7 @@ impl Look {
     }
 }
 
+#[allow(dead_code)]
 impl Line {
     /// The text shaped for a box `width` wide. This is the one place the
     /// text becomes what is drawn: a mode that draws it otherwise (a secret

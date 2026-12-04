@@ -945,11 +945,12 @@ Text and drawing helpers:
   a file, a folder or a link to one stands there). The folder is
   `Means::downloads`; under test it is none, so a test never writes the
   person's own Downloads, and one that saves points it at a temp folder.
-- `src/input.rs`: footplate's own `Line` text control, now used by the
-  composer `line` (until footplate-ghjj); plain and masked one-line fields
-  use gpui-kit's `Input` through `ui::input`, and the stage file and prompt
-  editor and Feedback's message use gpui-kit's `Textarea` through
-  `ui::textarea`.
+- `src/input.rs`: footplate's own `Line` text control, now test-only until
+  footplate-018e removes it (keeping `input::Copy` and `input::key` for
+  `window.rs` until then); plain and masked one-line fields use gpui-kit's
+  `Input` through `ui::input`, and the stage file and prompt editor,
+  Feedback's message and the composer `line` use gpui-kit's `Textarea`
+  through `ui::textarea`.
   `Line::editor` is the same line for a long text that a button sends,
   where Enter breaks the line, and which takes the height a flex column of
   its own gives it (Build's sheet), scrolling inside. An empty line's

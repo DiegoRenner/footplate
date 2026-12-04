@@ -11,13 +11,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Anchor, AnyElement, App, Context, Div, Focusable, FontWeight, Image, ImageFormat, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, Point, ScrollHandle, SharedString, WeakEntity, Window,
-    anchored, deferred, div, img, list, prelude::*, px, rems, rgba, white,
+    Anchor, AnyElement, App, ClipboardEntry, Context, Div, Focusable, FontWeight, Image,
+    ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollHandle, SharedString,
+    WeakEntity, Window, anchored, deferred, div, img, list, prelude::*, px, rems, rgba, white,
 };
+use gpui_kit::component::Size as KitSize;
+use gpui_kit::component::input::{
+    Backspace, Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, OutdentInline,
+    RopeExt as _,
+};
+#[cfg(not(target_os = "macos"))]
+use gpui_kit::component::input::{MoveToEnd, MoveToStart};
 
 use super::Expanded;
-use super::Footplate;
 use super::ask::ask_preview_head;
 use super::expanded_text_key;
 use super::firstrun::Clock;
@@ -28,10 +34,15 @@ use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{ImageOpen, OpenTip, Picture, PictureMenu, RailTip, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
-use super::ui::{keys_hint, send_held, small_button};
+use super::ui::{
+    keys_hint, send_held, set_textarea_value_at_end, small_button, textarea as kit_textarea,
+};
 use super::words::{
     answered_words, ask_words, bead_back_name, bead_sub, remark_color, worker_words,
 };
+use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
+#[cfg(not(target_os = "macos"))]
+use super::{JumpNewest, JumpOldest};
 use crate::api::{self, Address, BlobRef, Event, Reach, Reaction};
 use crate::draft::{self, Attachment, Found};
 use crate::model::{
@@ -217,7 +228,7 @@ impl Footplate {
         let Some((to, target)) = self.open() else {
             return;
         };
-        let text = self.line.read(cx).text().trim().to_string();
+        let text = self.line.read(cx).value().trim().to_string();
         match draft::unsendable(&text, self.drafts.attachments(&to)) {
             Some(why) if why.is_empty() => return,
             Some(why) => return self.notice(why, cx),
@@ -236,7 +247,7 @@ impl Footplate {
         // The draft is empty while the mail is on its way, so that Enter
         // again does not send it again.
         let files = self.drafts.take(&to);
-        self.line.update(cx, |line, cx| line.set_text("", cx));
+        self.set_line_in_window(String::new(), Some(window), cx);
         self.notice(String::new(), cx);
         // Whom it was written to, which in the row of a user of this yard
         // may be a name trusted as them: a refusal names that one.
@@ -715,12 +726,133 @@ impl Footplate {
         self.settings.voice && with != model.me() && model.target().is_some()
     }
 
+    /// Sets the composer line's text and places the caret at its end without
+    /// moving focus. Uses `window` directly when at hand so callers that read
+    /// or position the caret afterwards see the new text immediately.
+    pub(crate) fn set_line_in_window(
+        &self,
+        text: String,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        match window {
+            Some(window) => self.line.update(cx, |input, cx| {
+                input.set_value(text, window, cx);
+                let end = input.text().len();
+                input.set_selected_range(end..end, cx);
+            }),
+            None => set_textarea_value_at_end(self.handle, &self.line, text, cx),
+        }
+        cx.notify();
+    }
+
+    /// Sets the composer line's text and places the caret at its end where no
+    /// `&mut Window` is at hand.
+    pub(crate) fn set_line(&self, text: String, cx: &mut Context<Self>) {
+        self.set_line_in_window(text, None, cx);
+    }
+
+    /// The composer's kit [`Textarea`] in its flex-column wrapper: attaches a
+    /// pasted image with no text, consumes propagated `Enter` so plain Enter
+    /// sends without inserting a line break, and forwards the window's keys
+    /// where the kit binds them inside its `Input` context.
+    pub(crate) fn composer_box(&self, cx: &Context<Self>) -> Div {
+        self.composer_box_with(true, cx)
+    }
+
+    /// Like [`Self::composer_box`], passing `appearance` through to the kit's
+    /// [`Textarea`]. Inside the conversation composer's own outer frame
+    /// (`appearance == false`), the kit still pads the editor horizontally by
+    /// `Size::default().input_px()`, so the wrapper pulls out by that inset to
+    /// keep the text's left edge lined up with the frame's content as on main.
+    fn composer_box_with(&self, appearance: bool, cx: &Context<Self>) -> Div {
+        let line = self.line.clone();
+        let line_down = self.line.clone();
+        let weak = cx.weak_entity();
+        let el = div()
+            .flex()
+            .flex_col()
+            .when(!appearance, |el| el.mx(-KitSize::default().input_px()))
+            // `TextareaState::submit_on_enter` propagates `Enter` after
+            // emitting `PressEnter`; consuming it here keeps gpui from falling
+            // through to text input and inserting a line break.
+            .on_action(|_: &Enter, _, _| {})
+            .capture_action(cx.listener(|this, _: &Backspace, _, cx| {
+                if this.line.read(cx).value().is_empty() {
+                    this.remove_last(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(move |_: &MoveUp, window, cx| {
+                if line.read(cx).cursor_position().line == 0 {
+                    cx.stop_propagation();
+                    window.dispatch_action(Box::new(ChoiceUp), cx);
+                }
+            })
+            .capture_action(move |_: &MoveDown, window, cx| {
+                let state = line_down.read(cx);
+                let last = state.text().lines_len().saturating_sub(1);
+                if state.cursor_position().line as usize >= last {
+                    cx.stop_propagation();
+                    window.dispatch_action(Box::new(ChoiceDown), cx);
+                }
+            })
+            .capture_action(|_: &IndentInline, window, cx| {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(Next), cx);
+            })
+            .capture_action(|_: &OutdentInline, window, cx| {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(Previous), cx);
+            })
+            .capture_action(|_: &MovePageUp, window, cx| {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(PageUp), cx);
+            })
+            .capture_action(|_: &MovePageDown, window, cx| {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(PageDown), cx);
+            });
+        // On Linux and Windows the kit binds ctrl-home/ctrl-end to
+        // MoveToStart/MoveToEnd inside `Input`; on macOS cmd-home/cmd-end are
+        // unbound in `Input` (reaching JumpOldest/JumpNewest directly) while
+        // cmd-up/cmd-down are MoveToStart/MoveToEnd for caret movement.
+        #[cfg(not(target_os = "macos"))]
+        let el = el
+            .capture_action(|_: &MoveToStart, window, cx| {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(JumpOldest), cx);
+            })
+            .capture_action(|_: &MoveToEnd, window, cx| {
+                cx.stop_propagation();
+                window.dispatch_action(Box::new(JumpNewest), cx);
+            });
+        el.child(
+            kit_textarea(&self.line)
+                .appearance(appearance)
+                .on_paste(move |item, _, cx| {
+                    if item.text().is_some() {
+                        return false;
+                    }
+                    let Some(image) = item.entries().iter().find_map(|entry| match entry {
+                        ClipboardEntry::Image(image) => Some(image.clone()),
+                        ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
+                    }) else {
+                        return false;
+                    };
+                    let _ = weak.update(cx, |this, cx| this.paste(&image, cx));
+                    true
+                }),
+        )
+    }
+
     /// The composer's button now: the rule's, for the session, the
     /// conversation and the draft as they stand, and Send stands disabled
     /// while the yard is reconnecting, as the card's buttons do. Enter is
     /// held then too; the reason stands under the line.
     pub(crate) fn composer_button(&self, model: &Model, with: &str, cx: &App) -> Button {
-        let empty = draft::empty(self.line.read(cx).text(), self.drafts.attachments(with));
+        let text = self.line.read(cx).value();
+        let empty = draft::empty(&text, self.drafts.attachments(with));
         match Button::of(self.voice.is_some(), self.voice_offered(model, with), empty) {
             Button::Send if self.reconnecting() => Button::SendDisabled,
             button => button,
@@ -2744,7 +2876,7 @@ impl Footplate {
                                     .text_color(palette.warn)
                                     .child(format!("! {why}"))
                             }))
-                            .child(self.line.clone())
+                            .child(self.composer_box_with(false, cx))
                             // The draft stays as typed while the yard is
                             // reconnecting, with the reason beside the line.
                             .when(self.reconnecting(), |el| el.child(send_held(palette)))

@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use super::Footplate;
-use super::ui::{field, keys_hint};
+use super::ui::keys_hint;
 use crate::model::{self, Effect, Selected, WaitingDetail, WaitingMove};
 use crate::theme::Palette;
 
@@ -157,7 +157,7 @@ impl Footplate {
         if detail.moves.is_empty() {
             return block;
         }
-        let words = self.line.read(cx).text().to_string();
+        let words = self.line.read(cx).value().to_string();
         let has_words = !words.trim().is_empty();
         // While the yard is reconnecting the moves are held as a
         // conversation's Send is: faint, with the reason under them.
@@ -191,9 +191,8 @@ impl Footplate {
             }
         }
         block = block.child(buttons);
-        let focus = self.line.focus_handle(cx);
         block = block.child(
-            field(focus, self.line.clone(), palette)
+            self.composer_box(cx)
                 .debug_selector(|| format!("waiting note {bead}")),
         );
         // Why the yard did not take the last move, whole, or that it did
@@ -298,7 +297,7 @@ impl Footplate {
         if !how.makeable() {
             return self.notice(not_makeable(&how.label, &how.kind), cx);
         }
-        let words = self.line.read(cx).text().trim().to_string();
+        let words = self.line.read(cx).value().trim().to_string();
         if how.note_required && words.is_empty() {
             return self.notice(note_wanted(&how.label), cx);
         }
@@ -371,7 +370,7 @@ impl Footplate {
             self.ask_words.remove(&at);
             let open = self.model.as_ref().and_then(|m| m.selected());
             if open == Some(&Selected::Bead(bead.to_string())) {
-                self.line.update(cx, |line, cx| line.set_text("", cx));
+                self.set_line(String::new(), cx);
             }
             return;
         }
@@ -403,8 +402,8 @@ impl Footplate {
             cleared = m.clear_move(&bead);
             Vec::new()
         });
-        if !cleared && !self.line.read(cx).text().is_empty() {
-            self.line.update(cx, |line, cx| line.set_text("", cx));
+        if !cleared && !self.line.read(cx).value().is_empty() {
+            self.set_line_in_window(String::new(), Some(window), cx);
             self.ask_words.remove(&(bead, 0));
         }
     }

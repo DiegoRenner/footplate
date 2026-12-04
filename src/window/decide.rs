@@ -21,7 +21,7 @@ use super::agents::{
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::providers::{PANE_HEAD, pill};
-use super::ui::{field, keys_hint, shorten};
+use super::ui::{keys_hint, shorten};
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use crate::api::DecidedAsk;
 use crate::model::{
@@ -421,8 +421,9 @@ impl Footplate {
             .map(|at| &cards[at])
             .filter(|card| card.ask.is_none())
             .map(|card| card.bead.clone());
-        let noting =
-            parked.is_none() || self.decide_note == parked || !self.line.read(cx).text().is_empty();
+        let noting = parked.is_none()
+            || self.decide_note == parked
+            || !self.line.read(cx).value().is_empty();
         if !noting && self.line.focus_handle(cx).is_focused(window) {
             let view = cx.entity().downgrade();
             window.on_next_frame(move |window, cx| {
@@ -1005,8 +1006,7 @@ impl Footplate {
                 .child(self.moves_row(detail, "", palette, cx)),
         )
         .when(noting, |el| {
-            let focus = self.line.focus_handle(cx);
-            el.child(field(focus, self.line.clone(), palette).debug_selector({
+            el.child(self.composer_box(cx).debug_selector({
                 let bead = bead.clone();
                 move || format!("waiting note {bead}")
             }))
@@ -1044,7 +1044,7 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let has_words = !self.line.read(cx).text().trim().is_empty();
+        let has_words = !self.line.read(cx).value().trim().is_empty();
         let held = self.reconnecting();
         let underway = self.moving.contains(&(self.session, detail.bead.clone()));
         let picked = detail.moves.iter().any(|how| how.chosen);

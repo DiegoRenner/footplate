@@ -10,7 +10,7 @@ use gpui::{
     MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
     rems, rgba,
 };
-use gpui_kit::component::input::{Copy as InputCopy, Cut as InputCut, InputState};
+use gpui_kit::component::input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _};
 
 use super::Expanded;
 use super::Footplate;
@@ -37,8 +37,8 @@ use super::metrics::{
 use super::rail::{Picture, RailTip, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
-    field, input as kit_input, keys_row, link_word, outcome_glyph, send_held, set_input_masked,
-    set_input_placeholder, set_input_value, shorten, small_button,
+    input as kit_input, keys_row, link_word, outcome_glyph, send_held, set_input_masked,
+    set_input_placeholder, set_input_value, set_textarea_placeholder, shorten, small_button,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -58,6 +58,13 @@ use crate::unlock;
 impl Footplate {
     /// The line says whom it writes to, or what words on a card do.
     pub(crate) fn shown(&mut self, cx: &mut Context<Self>) {
+        self.shown_in_window(None, cx);
+    }
+
+    /// Like [`Self::shown`], updating the composer placeholder directly when
+    /// `window` is at hand so callers see it without waiting for a deferred
+    /// pass.
+    pub(crate) fn shown_in_window(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let to = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // In the row of a user a name of a linked yard is trusted as,
             // that is the name when it wrote last.
@@ -103,8 +110,14 @@ impl Footplate {
             }
             _ => String::new(),
         };
-        self.line
-            .update(cx, |line, cx| line.set_placeholder(&to, cx));
+        if self.line.read(cx).presentation().placeholder().as_ref() != to.as_str() {
+            match window {
+                Some(window) => self
+                    .line
+                    .update(cx, |line, cx| line.set_placeholder(to, window, cx)),
+                None => set_textarea_placeholder(self.handle, &self.line, to, cx),
+            }
+        }
         // What is typed of a secret is for the ask it was typed on, and is
         // kept for no other and for no return to this one. The toggle
         // stands as the ask says: shown where the yard marks its value
@@ -520,10 +533,8 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> bool {
         if opening == self.opening {
-            self.line.update(cx, |line, cx| {
-                let back = draft::rejoin(words, line.text().to_string());
-                line.set_text(&back, cx);
-            });
+            let back = draft::rejoin(words, self.line.read(cx).value().to_string());
+            self.set_line(back, cx);
             return true;
         }
         let kept = match yard == self.yard {
@@ -1307,9 +1318,9 @@ impl Footplate {
             return;
         }
         gone_from(&mut self.ask_words, at, words);
-        let typed = self.line.read(cx).text().to_string();
+        let typed = self.line.read(cx).value().to_string();
         if let Some(rest) = draft::without_sent(&typed, words) {
-            self.line.update(cx, |line, cx| line.set_text(&rest, cx));
+            self.set_line(rest, cx);
         }
     }
 
@@ -1992,7 +2003,7 @@ impl Footplate {
         }
         // A decline asked for words: they go now.
         if self.declining.as_ref() == Some(&(bead.clone(), ask)) {
-            let words = self.line.read(cx).text().trim().to_string();
+            let words = self.line.read(cx).value().trim().to_string();
             if words.is_empty() {
                 return self.notice("decline needs words: why you will not decide it".into(), cx);
             }
@@ -2001,7 +2012,7 @@ impl Footplate {
             }
             return self.send_decline(bead, ask, words, cx);
         }
-        let words = self.line.read(cx).text().to_string();
+        let words = self.line.read(cx).value().to_string();
         let action = self
             .model
             .as_ref()
@@ -2138,7 +2149,7 @@ impl Footplate {
         // The line is cleared only where this yard is still open: a pick
         // sent after the window moved on leaves another yard's line alone.
         if session == self.session {
-            self.line.update(cx, |line, cx| line.set_text("", cx));
+            self.set_line(String::new(), cx);
             self.ask_words.remove(&(bead.clone(), ask));
             self.notice(String::new(), cx);
             self.refused.remove(&(bead.clone(), ask));
@@ -2206,7 +2217,7 @@ impl Footplate {
     ) {
         let at = (bead.clone(), ask);
         let files = self.note_files.remove(&at).unwrap_or_default();
-        self.line.update(cx, |line, cx| line.set_text("", cx));
+        self.set_line(String::new(), cx);
         self.ask_words.remove(&at);
         self.refused.remove(&at);
         self.notice(String::new(), cx);
@@ -2318,8 +2329,8 @@ impl Footplate {
             return;
         }
         let at = (bead.clone(), ask);
-        let words = self.line.read(cx).text().trim().to_string();
-        self.line.update(cx, |line, cx| line.set_text("", cx));
+        let words = self.line.read(cx).value().trim().to_string();
+        self.set_line(String::new(), cx);
         self.ask_words.remove(&at);
         self.refused.remove(&at);
         self.declining = None;
@@ -2373,7 +2384,7 @@ impl Footplate {
             return;
         }
         let at = (bead.clone(), ask);
-        self.line.update(cx, |line, cx| line.set_text("", cx));
+        self.set_line(String::new(), cx);
         self.ask_words.remove(&at);
         self.refused.remove(&at);
         self.declining = None;
@@ -2536,12 +2547,12 @@ impl Footplate {
             self.forget_secret(cx);
             return self.send_decline(bead, ask, String::new(), cx);
         }
-        let words = self.line.read(cx).text().trim().to_string();
+        let words = self.line.read(cx).value().trim().to_string();
         if !words.is_empty() {
             return self.send_decline(bead, ask, words, cx);
         }
         self.declining = Some((bead, ask));
-        self.shown(cx);
+        self.shown_in_window(Some(window), cx);
         window.focus(&self.line.focus_handle(cx), cx);
         cx.notify();
     }
@@ -2593,7 +2604,10 @@ impl Footplate {
         // and move the rail with the conversation before opening it.
         self.set_mode(Mode::Chat, window, cx);
         self.select(Selected::Conversation(asker), window, cx);
-        self.line.update(cx, |line, cx| line.set_cursor(caret, cx));
+        self.line.update(cx, |line, cx| {
+            let pos = line.text().offset_to_position(caret);
+            line.set_cursor_position(pos, window, cx);
+        });
     }
 
     /// One key expands the card in place to the bead's body, notes and
@@ -2695,7 +2709,7 @@ impl Footplate {
         if old == Some(ask) {
             return;
         }
-        let typed = self.line.read(cx).text().to_string();
+        let typed = self.line.read(cx).value().to_string();
         if let Some(old) = old {
             self.ask_words.insert((bead.clone(), old), typed);
         }
@@ -2704,7 +2718,7 @@ impl Footplate {
             Vec::new()
         });
         let text = self.ask_words.remove(&(bead, ask)).unwrap_or_default();
-        self.line.update(cx, |line, cx| line.set_text(&text, cx));
+        self.set_line(text, cx);
         self.declining = None;
         self.shown(cx);
     }
@@ -4001,17 +4015,6 @@ impl Footplate {
                 .as_ref()
                 .is_some_and(|setup| !setup.host_template.is_empty());
             let host = self.host.clone();
-            // A secret's field stands beside its toggle: Show draws what
-            // is typed as typed, for a look, Hide draws marks again.
-            let line_focus = self.line.focus_handle(cx);
-            let toggle = secret_field.then(|| {
-                show_button(
-                    format!("show {bead_id} {ask_seq}"),
-                    self.secret_shown,
-                    palette,
-                    cx,
-                )
-            });
             card = card.when(hosted && !declining && sends, |card| {
                 card.child(
                     div()
@@ -4026,22 +4029,31 @@ impl Footplate {
             card = card.when(
                 (ask.run.is_none() || ask.setup.is_some() || declining) && (sends || declining),
                 |card| {
-                    let boxed = if secret_field {
-                        self.secret_box(format!("secret {bead_id} {ask_seq}"), ask.setup.is_some())
-                    } else {
-                        field(line_focus, self.line.clone(), palette)
-                            .debug_selector(|| format!("words {bead_id} {ask_seq}"))
-                    };
-                    match toggle {
-                        Some(toggle) => card.child(
+                    if secret_field {
+                        // A secret's field stands beside its toggle: Show draws
+                        // what is typed as typed, for a look, Hide draws marks
+                        // again.
+                        let boxed = self
+                            .secret_box(format!("secret {bead_id} {ask_seq}"), ask.setup.is_some());
+                        let toggle = show_button(
+                            format!("show {bead_id} {ask_seq}"),
+                            self.secret_shown,
+                            palette,
+                            cx,
+                        );
+                        card.child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
                                 .child(boxed.flex_1().min_w_0())
                                 .child(toggle),
-                        ),
-                        None => card.child(boxed),
+                        )
+                    } else {
+                        card.child(
+                            self.composer_box(cx)
+                                .debug_selector(|| format!("words {bead_id} {ask_seq}")),
+                        )
                     }
                 },
             );
@@ -4208,7 +4220,7 @@ impl Footplate {
                             } else {
                                 SEND_WORDS.to_string()
                             },
-                            !self.line.read(cx).text().is_empty(),
+                            !self.line.read(cx).value().is_empty(),
                         )
                     })
                 }),
@@ -5894,11 +5906,6 @@ impl Footplate {
                     .as_ref()
                     .is_some_and(|setup| !setup.host_template.is_empty());
             let host = self.host.clone();
-            // A secret's field stands beside its toggle, as on an open
-            // card.
-            let line_focus = self.line.focus_handle(cx);
-            let toggle = secret_field
-                .then(|| show_button(format!("show {bead} {ask}"), self.secret_shown, palette, cx));
             body = body.when(hosted, |body| {
                 body.child(
                     div()
@@ -5910,22 +5917,25 @@ impl Footplate {
                 )
             });
             body = body.when(fielded, |body| {
-                let boxed = if secret_field {
-                    self.secret_box(format!("secret {bead} {ask}"), setup_field)
-                } else {
-                    field(line_focus, self.line.clone(), palette)
-                        .debug_selector(|| format!("words {bead} {ask}"))
-                };
-                match toggle {
-                    Some(toggle) => body.child(
+                if secret_field {
+                    // A secret's field stands beside its toggle, as on an open
+                    // card.
+                    let boxed = self.secret_box(format!("secret {bead} {ask}"), setup_field);
+                    let toggle =
+                        show_button(format!("show {bead} {ask}"), self.secret_shown, palette, cx);
+                    body.child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .child(boxed.flex_1().min_w_0())
                             .child(toggle),
-                    ),
-                    None => body.child(boxed),
+                    )
+                } else {
+                    body.child(
+                        self.composer_box(cx)
+                            .debug_selector(|| format!("words {bead} {ask}")),
+                    )
                 }
             });
             // Under it the button that sends the field, exactly as Enter
@@ -5970,7 +5980,7 @@ impl Footplate {
                             (
                                 format!("send {bead} {ask}"),
                                 "Send".to_string(),
-                                !self.line.read(cx).text().is_empty(),
+                                !self.line.read(cx).value().is_empty(),
                             )
                         })
                     }),

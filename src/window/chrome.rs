@@ -1047,7 +1047,7 @@ impl Footplate {
         // A paging request and its scroll position belonged to the yard
         // just left; a returning yard may need to ask for the same page.
         self.older_at = None;
-        self.line.update(cx, |line, cx| line.set_text("", cx));
+        self.set_line(String::new(), cx);
         self.forget_secret(cx);
         self.forget_host(cx);
         cx.notify();
@@ -1120,7 +1120,7 @@ impl Footplate {
         at.y = px(0.) - kept.list(mode);
         self.rows.set_offset(at);
         let typed = self.typed_for(to.as_ref());
-        self.line.update(cx, |line, cx| line.set_text(&typed, cx));
+        self.set_line(typed, cx);
         self.new_below = 0;
         self.scroll_to_newest();
         // A card that is to be put back where it stood is not told to its
@@ -1470,9 +1470,7 @@ impl Footplate {
                         && let Selected::Waiting(bead) | Selected::Bead(bead) = &open
                     {
                         model.choose_move(bead, 2);
-                        self.line.update(cx, |line, cx| {
-                            line.set_text("the printed fares fail the check on page 2", cx)
-                        });
+                        self.set_line("the printed fares fail the check on page 2".to_string(), cx);
                         self.returning = Some(((open, px(1_000_000.)), false));
                     }
                     // The waiting-many shots stand the many-move card at its
@@ -1906,12 +1904,12 @@ impl Footplate {
                         model.notice = late;
                     }
                     let to = self.model.as_ref().and_then(|m| m.selected().cloned());
-                    self.typed_back(to.as_ref(), cx);
+                    self.typed_back(to.as_ref(), None, cx);
                 }
                 // A yard just opened had no row open, so `turned` puts back
                 // what is kept as well: it was taken above, and the line
                 // stays as it is.
-                self.turned(open, cx);
+                self.turned(open, None, cx);
                 self.new_below = 0;
                 self.scroll_to_newest();
                 // A card that is to be put back where it stood is not
@@ -2076,6 +2074,18 @@ impl Footplate {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Model) -> Vec<Effect>,
     ) {
+        self.change_in_window(None, cx, f);
+    }
+
+    /// Like [`Self::change`], passing `window` through to the composer line so
+    /// row and mode switches update text and placeholder immediately instead of
+    /// deferring behind a borrowed window.
+    pub(crate) fn change_in_window(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Model) -> Vec<Effect>,
+    ) {
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -2236,7 +2246,7 @@ impl Footplate {
                 let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
         }
-        self.turned(before_row, cx);
+        self.turned(before_row, window.as_deref_mut(), cx);
         // The selection leads and the mode follows: a row of another mode
         // opens its mode, and the yard remembers it. The row left is the
         // old mode's again when the person steps back.
@@ -2253,7 +2263,7 @@ impl Footplate {
                 }
             }
         }
-        self.shown(cx);
+        self.shown_in_window(window, cx);
         self.pictures(cx);
         self.run(effects, cx);
         self.news(cx);
@@ -3143,7 +3153,12 @@ impl Footplate {
     /// open (decisions with nothing to decide), nothing is left to keep,
     /// and the line has what was kept for the one that is open now before
     /// whatever it holds.
-    pub(crate) fn turned(&mut self, from: Option<Selected>, cx: &mut Context<Self>) {
+    pub(crate) fn turned(
+        &mut self,
+        from: Option<Selected>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let to = self.model.as_ref().and_then(Self::line_row);
         // A voice session belongs to the conversation it was started in.
         if !self.voice_is_here() {
@@ -3154,7 +3169,7 @@ impl Footplate {
             // The same row is open still: the line is as it was.
             Some(_) => return,
             None => {
-                self.typed_back(to.as_ref(), cx);
+                self.typed_back(to.as_ref(), window, cx);
                 return;
             }
         };
@@ -3167,7 +3182,7 @@ impl Footplate {
         self.declining = None;
         self.keep_typed(&from, cx);
         let text = self.typed_for(to.as_ref());
-        self.line.update(cx, |line, cx| line.set_text(&text, cx));
+        self.set_line_in_window(text, window, cx);
     }
 
     /// The row the line is typed in: the open row, or the conversation the
@@ -3181,7 +3196,7 @@ impl Footplate {
     /// What is typed in the line stays with `from`, the row it was typed
     /// in: the conversation's draft, or the ask's words.
     pub(crate) fn keep_typed(&mut self, from: &Selected, cx: &mut Context<Self>) {
-        let typed = self.line.read(cx).text().to_string();
+        let typed = self.line.read(cx).value().to_string();
         match from {
             Selected::Conversation(name) => self.drafts.put_text(name, typed),
             Selected::Decision(bead) => {
@@ -3226,15 +3241,18 @@ impl Footplate {
     /// the rail's return from a mode with no open row. `typed_for` takes it
     /// out of what is kept, so a second call for the same row finds none
     /// and leaves the line as it is.
-    pub(crate) fn typed_back(&mut self, to: Option<&Selected>, cx: &mut Context<Self>) {
+    pub(crate) fn typed_back(
+        &mut self,
+        to: Option<&Selected>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let kept = self.typed_for(to);
         if kept.is_empty() {
             return;
         }
-        self.line.update(cx, |line, cx| {
-            let all = draft::rejoin(kept, line.text().to_string());
-            line.set_text(&all, cx);
-        });
+        let all = draft::rejoin(kept, self.line.read(cx).value().to_string());
+        self.set_line_in_window(all, window, cx);
     }
 
     /// What was typed in the row `to`, for the line: the row is open.
@@ -3980,13 +3998,13 @@ impl Footplate {
                             });
                             if had_row
                                 && session == this.session
-                                && this.line.read(cx).text().is_empty()
+                                && this.line.read(cx).value().is_empty()
                                 && this.model.as_ref().is_some_and(|m| {
                                     m.selected() == Some(&Selected::Bead(bead.clone()))
                                 })
                                 && let Some(kept) = this.ask_words.remove(&(bead.clone(), 0))
                             {
-                                this.line.update(cx, |line, cx| line.set_text(&kept, cx));
+                                this.set_line(kept, cx);
                             }
                         }
                         Err(err) => this.change_in(session, cx, |m| {
@@ -4444,10 +4462,8 @@ impl Footplate {
         }
         let shown = self.model.as_ref().and_then(|m| m.thread_name()) == Some(to);
         if here && shown {
-            self.line.update(cx, |line, cx| {
-                let back = draft::rejoin(unsent.text, line.text().to_string());
-                line.set_text(&back, cx);
-            });
+            let back = draft::rejoin(unsent.text, self.line.read(cx).value().to_string());
+            self.set_line(back, cx);
         } else {
             self.drafts.unsend(to, unsent.text);
         }
@@ -4472,7 +4488,7 @@ impl Footplate {
         {
             self.line_reads.clear();
         }
-        self.change(cx, |m| m.select(sel));
+        self.change_in_window(Some(window), cx, |m| m.select(sel));
         // What is typed goes to a conversation; elsewhere the window holds
         // the keys, and `x` marks a notice read.
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
@@ -4562,7 +4578,7 @@ impl Footplate {
         }
         self.shut_sheets();
         let mode = self.mode();
-        self.change(cx, |m| m.step_in(mode, by));
+        self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
@@ -4605,7 +4621,7 @@ impl Footplate {
         self.set(settings, cx);
         let row = self.places.get(&yard).and_then(|kept| kept.row(mode));
         self.shut_sheets();
-        self.change(cx, |m| m.show(mode, row));
+        self.change_in_window(Some(window), cx, |m| m.show(mode, row));
         let mut at = self.rows.offset();
         at.y = px(0.)
             - self
@@ -4826,8 +4842,8 @@ impl Footplate {
                 m.clear_choice(&bead, ask);
                 Vec::new()
             });
-        } else if !self.line.read(cx).text().is_empty() {
-            self.line.update(cx, |line, cx| line.set_text("", cx));
+        } else if !self.line.read(cx).value().is_empty() {
+            self.set_line_in_window(String::new(), Some(window), cx);
             self.ask_words.remove(&(bead, ask));
         }
     }

@@ -642,6 +642,7 @@ pub(crate) fn shorten(text: &str, budget: usize) -> String {
 /// hairline border at three by two of padding, as the design system records
 /// the window's form. A press in it focuses the line it holds. The caller
 /// names it and gives it its keys.
+#[allow(dead_code)]
 pub(crate) fn field(focus: gpui::FocusHandle, input: Entity<Line>, palette: Palette) -> Div {
     div()
         .px_3()
@@ -886,6 +887,62 @@ pub(crate) fn set_textarea_value(
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 field.update(cx, |input, cx| input.set_value(again, window, cx))
+            });
+        });
+    }
+}
+
+/// Sets a kit [`TextareaState`]'s text and places the caret at its end without
+/// moving focus, where the caller has no `&mut Window` in hand: updates the
+/// window at once where it is not borrowed on the call stack, else defers
+/// until the current update finishes.
+pub(crate) fn set_textarea_value_at_end(
+    handle: AnyWindowHandle,
+    field: &Entity<TextareaState>,
+    text: String,
+    cx: &mut App,
+) {
+    let apply = |field: &Entity<TextareaState>, text: String, window: &mut Window, cx: &mut App| {
+        field.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            let end = input.text().len();
+            input.set_selected_range(end..end, cx);
+        });
+    };
+    let field = field.clone();
+    let again = text.clone();
+    if handle
+        .update(cx, |_, window, cx| apply(&field, text, window, cx))
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| apply(&field, again, window, cx));
+        });
+    }
+}
+
+/// Sets a kit [`TextareaState`]'s placeholder where the caller has no
+/// `&mut Window` in hand: updates the window at once where it is not
+/// borrowed, else defers until the current update finishes.
+pub(crate) fn set_textarea_placeholder(
+    handle: AnyWindowHandle,
+    field: &Entity<TextareaState>,
+    placeholder: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = placeholder.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            })
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_placeholder(again, window, cx))
             });
         });
     }
