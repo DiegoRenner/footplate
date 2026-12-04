@@ -22,7 +22,9 @@
 # SHOT_SIZE=<width>x<height> in the environment opens the window at that size
 # in pixels (the window's floor is 624x389; 1200x800 is the other usual one).
 # The window sizes itself, since a shot here drives no pointer to drag it
-# larger; empty is its usual 960x640.
+# larger; empty is its usual 960x640. Every shot moves the real pointer beside
+# the window (never a corner or the Dock) so gpui-pre does not hover under
+# wherever the pointer happens to rest; anyone at this Mac will see it move.
 #
 # The display is woken if it sleeps and held awake for as long as this runs
 # (caffeinate -d -u). On a Mac that asks for no password a sleeping display is
@@ -147,6 +149,113 @@ case "$state" in
         ;;
 esac
 
+# The window's number: its process's windows, which CoreGraphics lists
+# without any permission. Onscreen reads 1. With "park" after a pid it reads
+# that window's kCGWindowBounds and warps the real pointer beside it (24 pt
+# left of its left edge at its vertical middle, or 24 pt right of its right
+# edge where that would be within 48 pt of the screen's left edge, avoiding
+# screen corners and the Dock). With pid 0 and "park WxH" it parks beside
+# where a centered WxH window will open on the primary display before footplate
+# launches, since gpui-pre reads the pointer once at Window::new and never
+# updates it on CGWarpMouseCursorPosition alone. With "front" after the process
+# it brings that process forward instead, which needs no permission either, so
+# that its window is the key one: a window started from a shell is not, and a
+# window that is not draws its traffic lights grey. Since macOS 14 a request
+# to bring another process forward is dropped, though the call answers true,
+# unless an application makes it, so the tool becomes one first. It exits 1
+# when the process is not frontmost two seconds after.
+if [ "$out" != hold ]; then
+    cat > "$T/winid.swift" <<'EOF'
+import Cocoa
+guard CommandLine.arguments.count > 1, let pid = Int32(CommandLine.arguments[1]) else { exit(2) }
+let mode = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : ""
+func visibleBounds(on display: CGDirectDisplayID) -> CGRect? {
+    let key = NSDeviceDescriptionKey("NSScreenNumber")
+    guard let screen = NSScreen.screens.first(where: {
+        ($0.deviceDescription[key] as? NSNumber)?.uint32Value == display
+    }) else { return nil }
+    let quartz = CGDisplayBounds(display)
+    let frame = screen.frame
+    let visible = screen.visibleFrame
+    // NSScreen uses a bottom-left origin; CoreGraphics uses a top-left one.
+    return CGRect(
+        x: quartz.minX + visible.minX - frame.minX,
+        y: quartz.minY + frame.maxY - visible.maxY,
+        width: visible.width,
+        height: visible.height
+    )
+}
+func park(beside rect: CGRect, on display: CGDirectDisplayID) -> Int32 {
+    let screen = CGDisplayBounds(display)
+    let leftX = rect.minX - 24
+    let y = rect.midY
+    let left = CGPoint(x: leftX, y: y)
+    let right = CGPoint(x: rect.maxX + 24, y: y)
+    let preferred = leftX < screen.minX + 48 ? [right, left] : [left, right]
+    // A side Dock can cover the preferred point, so try the other side if the
+    // visible frame excludes it.
+    guard let point = visibleBounds(on: display).flatMap({ bounds in
+        preferred.first(where: { bounds.contains($0) })
+    }) else { return 1 }
+    return CGWarpMouseCursorPosition(point) == .success ? 0 : 1
+}
+if mode == "front" {
+    _ = NSApplication.shared
+    guard let app = NSRunningApplication(processIdentifier: pid) else { exit(1) }
+    _ = app.activate(options: [])
+    for _ in 0..<20 {
+        if app.isActive { exit(0) }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+    }
+    exit(1)
+}
+if mode == "park" && pid == 0 {
+    let dims = (CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "960x640").split(separator: "x")
+    let w = dims.count == 2 ? (Double(dims[0]) ?? 960) : 960
+    let h = dims.count == 2 ? (Double(dims[1]) ?? 640) : 640
+    let display = CGMainDisplayID()
+    let screen = CGDisplayBounds(display)
+    // Match gpui-pre's Bounds::centered on the primary display's visible frame
+    // (Cocoa y grows up; CG y grows down from screen.maxY).
+    let visible: CGRect
+    if let primary = NSScreen.screens.first {
+        let vf = primary.visibleFrame
+        visible = CGRect(x: vf.minX, y: screen.height - vf.maxY, width: vf.width, height: vf.height)
+    } else {
+        visible = screen
+    }
+    let rect = CGRect(x: visible.midX - w / 2, y: visible.midY - h / 2, width: w, height: h)
+    exit(park(beside: rect, on: display))
+}
+let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+if mode == "park" {
+    for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == pid {
+        let layer = w[kCGWindowLayer as String] as? Int ?? -1
+        let onscreen = (w[kCGWindowIsOnscreen as String] as? Bool) == true
+        guard layer == 0, onscreen,
+              let dict = w[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: dict) else { continue }
+        var display = CGMainDisplayID()
+        var found = CGMainDisplayID()
+        var count: UInt32 = 0
+        if CGGetDisplaysWithRect(rect, 1, &found, &count) == .success && count > 0 {
+            display = found
+        }
+        exit(park(beside: rect, on: display))
+    }
+    exit(1)
+}
+for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == pid {
+    print("\(w[kCGWindowNumber as String] ?? "?")\t\(w[kCGWindowLayer as String] ?? "?")\t\(w[kCGWindowIsOnscreen as String] ?? false)")
+}
+EOF
+    swiftc -O "$T/winid.swift" -o "$T/winid"
+    if ! "$T/winid" 0 park "${size:-960x640}"; then
+        echo "shot-mac.sh: could not move the pointer before opening footplate" >&2
+        exit 1
+    fi
+fi
+
 # The run sees nothing of the caller's: no YARDR_*, no agent socket, a PATH of
 # its own directory and the system's. The fake yard knows the login "shot".
 env -i \
@@ -171,34 +280,6 @@ if [ "$out" = hold ]; then
     exit 0
 fi
 
-# The window's number: its process's windows, which CoreGraphics lists
-# without any permission. Onscreen reads 1. With "front" after the process it
-# brings that process forward instead, which needs no permission either, so
-# that its window is the key one: a window started from a shell is not, and a
-# window that is not draws its traffic lights grey. Since macOS 14 a request
-# to bring another process forward is dropped, though the call answers true,
-# unless an application makes it, so the tool becomes one first. It exits 1
-# when the process is not frontmost two seconds after.
-cat > "$T/winid.swift" <<'EOF'
-import Cocoa
-guard CommandLine.arguments.count > 1, let pid = Int32(CommandLine.arguments[1]) else { exit(2) }
-if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "front" {
-    _ = NSApplication.shared
-    guard let app = NSRunningApplication(processIdentifier: pid) else { exit(1) }
-    _ = app.activate(options: [])
-    for _ in 0..<20 {
-        if app.isActive { exit(0) }
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-    }
-    exit(1)
-}
-let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
-for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == pid {
-    print("\(w[kCGWindowNumber as String] ?? "?")\t\(w[kCGWindowLayer as String] ?? "?")\t\(w[kCGWindowIsOnscreen as String] ?? false)")
-}
-EOF
-swiftc -O "$T/winid.swift" -o "$T/winid"
-
 # The window is waited for, not slept for.
 num=""
 i=0
@@ -218,6 +299,12 @@ done
 if [ -z "$num" ]; then
     echo "shot-mac.sh: no window in 60 seconds; its log:" >&2
     cat "$T/footplate.log" >&2
+    exit 1
+fi
+# Park the real pointer beside the window before bringing it forward, so
+# gpui-pre does not hover whatever sits under a resting pointer.
+if ! "$T/winid" "$pid" park; then
+    echo "shot-mac.sh: could not move the pointer beside footplate's window" >&2
     exit 1
 fi
 # Forward before the wait, so the window has drawn itself as the key one by

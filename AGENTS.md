@@ -574,8 +574,8 @@ The window, its state and the yard:
     `flex_none` item of a flex scroll, so gpui measures their width, which
     the card's estimate (`CHAR_ADVANCE`) is not good enough for. That
     estimate is at the root's text size, `select::ROOT_TEXT_REM`:
-    `window.text_style()` has gpui's 1 rem while the view renders, before the
-    root's element sets its own.
+    `window.text_style()` has gpui-pre's 1 rem while the view renders, before
+    the root's element sets its own.
   - `src/window/stagefile.rs`: a stage file edited in place, which the
     Line window's stage detail, the context drawer's Stage tab and Build's
     sheet (`stage_file_sheet`, the same editor over a field that takes the
@@ -678,9 +678,8 @@ The window, its state and the yard:
     wrapping condition field, the stage file and prompt editor, Feedback's
     message and the composer `line`, with `set_textarea_value` for async and
     window-less updates), and `ui::shorten`, which ends a string in an
-    ellipsis after a char budget:
-    gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
-    that shrinks, so a row whose text may outrun it shortens the string too.
+    ellipsis after a char budget (kept until footplate-p4c2 removes it now that
+    gpui-pre's `truncate()` draws the ellipsis in a shrunk flex item).
   - `src/window/waiting.rs`: the parked beads' moves: the block that offers the moves
     the yard serves it (`Waiting`'s actions, one button each, with the line
     for their note), and what the moves do: pick, note, make (`MoveBead`),
@@ -1159,11 +1158,9 @@ Setup, release and tests:
   stands up (`view_up`). One that is down it stands up as well
   (`view_down`): a listener that lets every connection go with no answer,
   which holds its port until `view_serve` has it answer there, since a
-  port let go is free to any other test that asks for one. A debug
-  selector's debug bounds stay in the frame buffer they reached for the
-  window's life (gpui 0.2.2 never clears them). The buffers alternate, so a
-  selector drawn in one frame may be absent on a later lookup; a test asserts
-  absence only of a selector the window never drew.
+  port let go is free to any other test that asks for one. gpui-pre clears a
+  frame's debug bounds on every frame (`Frame::clear`), so `!drawn` holds as
+  soon as an element stops being drawn.
 - Windows is remote only: it has no yard of its own, so the unix socket,
   file modes, symlinks, the shell stand-in for yardr and the Linux
   desktop's taskbar sit behind `cfg(unix)` (or the OS), and so do the tests

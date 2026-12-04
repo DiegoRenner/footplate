@@ -141,7 +141,8 @@ cpal = "=0.18.2"
 # features of the same crates, and no crate more. objc2-core-foundation is
 # the status item's length (NSVariableStatusItemLength, statusItemWithLength,
 # tray.rs), and NSArray with NSEnumerator the walk over the application's
-# windows (main.rs): gpui 0.2.2 turned them on, gpui-pre may not.
+# windows (main.rs): gpui-pre-macos and gpui-pre-apple both turn them on,
+# and footplate names them itself so it does not rely on that.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSCell", "NSControl", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }

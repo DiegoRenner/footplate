@@ -555,21 +555,11 @@ pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
 }
 
 /// `text` cut after its first `budget` chars and ended with an ellipsis where
-/// it is longer than that, else as it is. It is for the text of a flex item
-/// that shrinks, where `truncate()` alone draws no ellipsis but clips the
-/// glyph at the edge: in gpui 0.2.2 a line that does not wrap has no wrap
-/// width (`src/elements/text.rs`, :347-353), is cut to a width only where the
-/// layout gives a definite one (:356-371), and is measured once, at the width
-/// its whole text wants, which every measure after returns (:373-378), so the
-/// width the item shrinks to never reaches the cut and the line is drawn
-/// whole under the item's `overflow_hidden`. The cut is made in the string
-/// instead, which is plain and tested, and which the order gpui measures in
-/// does not touch. The element keeps its `truncate()` as a second net, for a
-/// row narrower than its budget was sized for (`metrics.rs` has them). A char
-/// is a Unicode scalar value, so the cut is never inside a multi-byte one,
-/// though it can part a letter from the accent after it. At the gpui bump,
-/// try `truncate()` alone in a shrunk flex item: where it draws its ellipsis,
-/// this and the budgets go.
+/// it is longer than that, else as it is. A char is a Unicode scalar value, so
+/// the cut is never inside a multi-byte one, though it can part a letter from
+/// the accent after it. gpui-pre's `truncate()` now draws the ellipsis inside
+/// a shrunk flex item (`gpui_pre_truncate_in_a_shrunk_flex_item`); this helper
+/// and its budgets (`metrics.rs`) stay until footplate-p4c2 removes them.
 pub(crate) fn shorten(text: &str, budget: usize) -> String {
     match text.char_indices().nth(budget) {
         Some((end, _)) => format!("{}…", &text[..end]),

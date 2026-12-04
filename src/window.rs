@@ -10455,15 +10455,9 @@ yardr.dev
         cx.simulate_mouse_up(bounds.center(), MouseButton::Right, none);
     }
 
-    /// Whether `selector` is drawn in the rendered frame. gpui 0.2.2 never
-    /// clears debug_bounds from either reused frame buffer, so its bounds
-    /// stay in the buffer they reached for the window's life. Since the
-    /// buffers alternate, a selector drawn in only one frame may be absent
-    /// on every other read after it goes. Assert `!drawn` only of a selector
-    /// the window never drew. Pin a disappearance with a fresh window per
-    /// case, as `a_yard_from_before_the_call_has_no_waiting_section` does, or
-    /// with another witness (the model, a text read). Revisit at the gpui
-    /// bump (footplate-b7q6).
+    /// Whether `selector` is drawn in the rendered frame. gpui-pre clears
+    /// debug_bounds on every frame (`Frame::clear`), so `!drawn` holds as soon
+    /// as an element stops being drawn.
     fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -10484,8 +10478,7 @@ yardr.dev
         cx.debug_bounds(at).is_some()
     }
 
-    /// Where `selector` is drawn. An element that has gone can still return
-    /// stale bounds, depending on which reused frame is read (see `drawn`).
+    /// Where `selector` is drawn in the rendered frame.
     fn bounds_of(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
@@ -10497,9 +10490,7 @@ yardr.dev
 
     /// Where `selector` stands in the frame last drawn, with no redraw:
     /// for a test that reads many bounds of one frame, where `bounds_of`
-    /// would draw the whole window again for each. Both read debug_bounds,
-    /// so an element that has gone can still return stale bounds, depending
-    /// on which reused frame is read (see `drawn`).
+    /// would draw the whole window again for each.
     fn bounds_now(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
         let at: &'static str = Box::leak(selector.to_string().into_boxed_str());
         cx.debug_bounds(at)
@@ -27836,7 +27827,7 @@ yardr.dev
     /// active lines alone stand, unfolded the quiet ones stand under
     /// the fold, and exactly one row of the list ever stands open. A
     /// quiet line opens from under the fold, and folding again takes
-    /// its row away: a click where it stood opens nothing.
+    /// its row away.
     #[gpui::test]
     fn the_quiet_lines_fold_under_quiet(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -27874,24 +27865,11 @@ yardr.dev
             );
         });
         assert_eq!(selected(&view, cx), 1);
-        // Folded again the row is gone: gpui's test bounds keep what
-        // was ever drawn, so the proof is a click where the row stood,
-        // which opens nothing.
-        let stood = bounds_of(cx, "row drafts").center();
+        // Folded again the row is gone.
         click_on(cx, "quiet");
-        wait(cx, "the fold again", |cx| {
-            view.read_with(cx, |v, _| !v.model.as_ref().unwrap().quiet_expanded())
-        });
-        click_on(cx, "row arrivals");
-        to_departures(cx);
-        wait(cx, "the arrivals", |cx| drawn(cx, "arrival yd-zulu"));
-        cx.simulate_click(stood, gpui::Modifiers::default());
-        cx.run_until_parked();
+        wait(cx, "the quiet line gone", |cx| !drawn(cx, "row drafts"));
         view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().selected(),
-                Some(&Selected::Arrivals)
-            );
+            assert!(!v.model.as_ref().unwrap().quiet_expanded());
         });
         assert_eq!(selected(&view, cx), 1);
     }
@@ -52447,5 +52425,177 @@ yardr.dev
             long <= empty * 4 + Duration::from_millis(20),
             "a keystroke takes {long:?} in {MAILS} mails and {empty:?} in none"
         );
+    }
+
+    /// footplate-xhjn / footplate-p4c2: in gpui-pre, a flex row whose text item
+    /// shrinks (`min_w_0`, `truncate()`, `overflow_hidden`) narrower than its
+    /// text draws an ellipsis inside the shrunk width rather than clipping
+    /// mid-glyph. Checked for both a `flex_1` item and a plain shrinking item.
+    #[gpui::test]
+    fn gpui_pre_truncate_in_a_shrunk_flex_item(cx: &mut TestAppContext) {
+        const LONG: &str =
+            "This is a much longer line of text than two hundred pixels can ever fit";
+        struct Row {
+            flex1: std::cell::RefCell<Option<gpui::TextLayout>>,
+            plain: std::cell::RefCell<Option<gpui::TextLayout>>,
+        }
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let s1 = gpui::StyledText::new(LONG);
+                *self.flex1.borrow_mut() = Some(s1.layout().clone());
+                let s2 = gpui::StyledText::new(LONG);
+                *self.plain.borrow_mut() = Some(s2.layout().clone());
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(200.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .w(px(200.))
+                            .debug_selector(|| "row flex1".to_string())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .overflow_hidden()
+                                    .debug_selector(|| "item flex1".to_string())
+                                    .child(s1),
+                            )
+                            .child(div().flex_none().w(px(80.)).child("meta")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .w(px(200.))
+                            .debug_selector(|| "row plain".to_string())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .overflow_hidden()
+                                    .debug_selector(|| "item plain".to_string())
+                                    .child(s2),
+                            )
+                            .child(div().flex_none().w(px(80.)).child("meta")),
+                    )
+            }
+        }
+        let (view, cx) = cx.add_window_view(|_, _| Row {
+            flex1: std::cell::RefCell::new(None),
+            plain: std::cell::RefCell::new(None),
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let (t1, b1, t2, b2) = view.read_with(cx, |v, _| {
+            let l1 = v.flex1.borrow();
+            let l1 = l1.as_ref().unwrap();
+            let l2 = v.plain.borrow();
+            let l2 = l2.as_ref().unwrap();
+            (l1.text(), l1.bounds(), l2.text(), l2.bounds())
+        });
+        let row1 = bounds_now(cx, "row flex1");
+        let item1 = bounds_now(cx, "item flex1");
+        let row2 = bounds_now(cx, "row plain");
+        let item2 = bounds_now(cx, "item plain");
+        assert!(t1.ends_with('…'), "flex_1 item did not ellipsize: {t1:?}");
+        assert!(t1.len() < LONG.len(), "flex_1 item kept full text: {t1:?}");
+        assert!(
+            item1.size.width < row1.size.width,
+            "flex_1 item {item1:?} did not shrink inside row {row1:?}"
+        );
+        assert!(
+            b1.size.width <= item1.size.width,
+            "flex_1 text {b1:?} ran past item {item1:?}"
+        );
+        assert!(t2.ends_with('…'), "plain item did not ellipsize: {t2:?}");
+        assert!(t2.len() < LONG.len(), "plain item kept full text: {t2:?}");
+        assert!(
+            item2.size.width < row2.size.width,
+            "plain item {item2:?} did not shrink inside row {row2:?}"
+        );
+        assert!(
+            b2.size.width <= item2.size.width,
+            "plain text {b2:?} ran past item {item2:?}"
+        );
+    }
+
+    /// footplate-xhjn: gpui-pre clears debug_bounds on every frame
+    /// (`Frame::clear`), so a selector disappears from `drawn` as soon as it
+    /// stops being rendered, across both alternating frame buffers.
+    #[gpui::test]
+    fn gpui_pre_clears_debug_bounds_every_frame(cx: &mut TestAppContext) {
+        struct Toggle {
+            show: bool,
+        }
+        impl Render for Toggle {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().when(self.show, |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "transient".to_string())
+                            .child("here"),
+                    )
+                })
+            }
+        }
+        let (view, cx) = cx.add_window_view(|_, _| Toggle { show: true });
+        assert!(drawn(cx, "transient"));
+        assert!(drawn(cx, "transient"));
+        view.update(cx, |v, cx| {
+            v.show = false;
+            cx.notify();
+        });
+        assert!(!drawn(cx, "transient"));
+        assert!(!drawn(cx, "transient"));
+    }
+
+    /// footplate-xhjn: while a view renders on gpui-pre, `window.text_style()`
+    /// still returns 1 rem before the root element sets `ROOT_TEXT_REM`, both
+    /// bare and inside `gpui_kit::base::Root`.
+    #[gpui::test]
+    fn gpui_pre_root_text_style_during_render(cx: &mut TestAppContext) {
+        struct Probe {
+            seen: std::cell::Cell<Option<gpui::AbsoluteLength>>,
+        }
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.seen.set(Some(window.text_style().font_size));
+                div().text_size(rems(select::ROOT_TEXT_REM)).child("hi")
+            }
+        }
+        cx.update(|cx| {
+            crate::theme::kit_ensure(cx);
+        });
+        let mut built = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let probe = cx.new(|_| Probe {
+                seen: std::cell::Cell::new(None),
+            });
+            built = Some(probe.clone());
+            gpui_kit::base::Root::new(probe, window, cx)
+        });
+        let probe = built.unwrap();
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let seen = probe.read_with(cx, |p, _| p.seen.get()).unwrap();
+        assert_eq!(seen, rems(1.).into());
+        assert_ne!(seen, rems(select::ROOT_TEXT_REM).into());
+        let (bare, cx2) = cx.add_window_view(|_, _| Probe {
+            seen: std::cell::Cell::new(None),
+        });
+        cx2.run_until_parked();
+        cx2.update(|window, _| window.refresh());
+        cx2.run_until_parked();
+        let seen_bare = bare.read_with(cx2, |p, _| p.seen.get()).unwrap();
+        assert_eq!(seen_bare, rems(1.).into());
+        assert_ne!(seen_bare, rems(select::ROOT_TEXT_REM).into());
     }
 }
