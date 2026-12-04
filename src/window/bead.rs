@@ -202,7 +202,7 @@ impl Footplate {
     /// and what is attached. A draft with a marked attachment is not sent.
     /// On a card Enter sends the pick with the line's words, or the words
     /// alone.
-    pub(crate) fn send(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // While the yard is reconnecting Send is held: the draft stays
         // as typed, with the reason beside the line, and goes on Enter
         // once the yard answers. Nothing is queued: a mail sent as the
@@ -212,7 +212,7 @@ impl Footplate {
             return;
         }
         if self.open().is_none() {
-            return self.decide(cx);
+            return self.decide(window, cx);
         }
         let Some((to, target)) = self.open() else {
             return;
@@ -791,8 +791,8 @@ impl Footplate {
                 el.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
             })
             .when(button != Button::SendDisabled, |el| {
-                el.on_click(cx.listener(move |this, _, _, cx| match button {
-                    Button::Send => this.send(cx),
+                el.on_click(cx.listener(move |this, _, window, cx| match button {
+                    Button::Send => this.send(window, cx),
                     _ => this.toggle_voice(cx),
                 }))
             })

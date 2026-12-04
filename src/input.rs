@@ -174,6 +174,7 @@ impl Line {
     /// A line for a secret. It is one line: Enter hands it on and nothing
     /// breaks it, and a line break that is pasted is a character as any
     /// other, drawn as a mark.
+    #[cfg(test)]
     pub fn masked(cx: &mut Context<Self>) -> Self {
         Line {
             masked: true,
@@ -184,6 +185,7 @@ impl Line {
     /// Draws the secret as typed, for a look, or as marks again. What
     /// is typed is unchanged, and still nothing is copied or cut out
     /// of it.
+    #[cfg(test)]
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown != shown {
             self.shown = shown;
@@ -193,6 +195,7 @@ impl Line {
 
     /// What is typed, which the line no longer has afterwards: a secret is
     /// taken once, by what sends it.
+    #[cfg(test)]
     pub fn take_text(&mut self, cx: &mut Context<Self>) -> String {
         let text = self.content.to_string();
         self.set_text("", cx);

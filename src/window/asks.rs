@@ -10,7 +10,7 @@ use gpui::{
     MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
     rems, rgba,
 };
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{Copy as InputCopy, Cut as InputCut, InputState};
 
 use super::Expanded;
 use super::Footplate;
@@ -37,14 +37,13 @@ use super::metrics::{
 use super::rail::{Picture, RailTip, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
-    field, input as kit_input, keys_row, link_word, outcome_glyph, send_held,
+    field, input as kit_input, keys_row, link_word, outcome_glyph, send_held, set_input_masked,
     set_input_placeholder, set_input_value, shorten, small_button,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
 use crate::api::{self};
 use crate::draft::{self, Attachment};
-use crate::input::Line;
 use crate::model::{
     self, AnswerAction, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk, DecisionDetail, Effect,
     Mode, Model, Outcome, Selected, Sending, Taken, Width, Write,
@@ -130,8 +129,12 @@ impl Footplate {
                 std::env::var("FOOTPLATE_SHOT").as_deref(),
                 Ok("secret" | "secret-shown" | "secret-harness")
             ) {
-                self.secret
-                    .update(cx, |field, cx| field.set_text("bk-live-3f9a-7Qx", cx));
+                set_input_value(
+                    self.handle,
+                    &self.secret,
+                    "bk-live-3f9a-7Qx".to_string(),
+                    cx,
+                );
             }
             // The refused shot poses the yard's refusal of the answer
             // on the card, the field empty as a refused giving leaves
@@ -292,9 +295,7 @@ impl Footplate {
                     }
                 })
             });
-        self.secret.update(cx, |field, cx| {
-            field.set_placeholder(&wanted.unwrap_or_default(), cx)
-        });
+        set_input_placeholder(self.handle, &self.secret, wanted.unwrap_or_default(), cx);
     }
 
     /// What the open card's field takes, when its ask is a secret ask that
@@ -339,7 +340,8 @@ impl Footplate {
     /// not among the values of an ask of several names.
     pub(crate) fn forget_secret(&mut self, cx: &mut Context<Self>) {
         self.secret_typed.clear();
-        self.secret.update(cx, |field, cx| field.set_text("", cx));
+        set_input_value(self.handle, &self.secret, String::new(), cx);
+        cx.notify();
     }
 
     /// Nothing typed of a host stays in the window once its approval
@@ -352,8 +354,8 @@ impl Footplate {
     /// card's toggle, for the ask the field is for.
     pub(crate) fn set_secret_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.secret_shown = shown;
-        self.secret
-            .update(cx, |field, cx| field.set_shown(shown, cx));
+        set_input_masked(self.handle, &self.secret, !shown, cx);
+        cx.notify();
     }
 
     /// Whether the open card's bead is another yard's question.
@@ -667,7 +669,7 @@ impl Footplate {
     /// and sends them together. Enter in the field of a setup ask takes
     /// one account name the same way, and the approval sends them with
     /// the preset pick.
-    pub(crate) fn give(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn give(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Held as a conversation's sends are: the value stays in the
         // field, with the reason beside Give.
         if self.reconnecting() {
@@ -703,11 +705,9 @@ impl Footplate {
         }
         // What is pasted often ends in a line break, which nobody sees
         // among the marks and which the yard refuses at either end.
-        let value = self
-            .secret
-            .update(cx, |field, cx| field.take_text(cx))
-            .trim()
-            .to_string();
+        let value = self.secret.read(cx).value().trim().to_string();
+        self.secret
+            .update(cx, |field, cx| field.set_value("", window, cx));
         let Some(name) = names.get(self.secret_typed.len()) else {
             return self.forget_secret(cx);
         };
@@ -765,8 +765,7 @@ impl Footplate {
                         if session == this.session {
                             let mut back: Vec<String> = back;
                             if let Some(last) = back.pop() {
-                                this.secret
-                                    .update(cx, |field, cx| field.set_text(&last, cx));
+                                set_input_value(this.handle, &this.secret, last, cx);
                             }
                             this.secret_typed = back;
                         }
@@ -879,14 +878,13 @@ impl Footplate {
             || self.secret_left != left
             || self.secret_for.as_ref() != Some(at)
             || !self.secret_typed.is_empty()
-            || !self.secret.read(cx).text().is_empty()
+            || !self.secret.read(cx).value().is_empty()
         {
             return;
         }
         let mut back: Vec<String> = values.into_iter().map(|(_, value)| value).collect();
         if let Some(last) = back.pop() {
-            self.secret
-                .update(cx, |field, cx| field.set_text(&last, cx));
+            set_input_value(self.handle, &self.secret, last, cx);
         }
         self.secret_typed = back;
         self.shown(cx);
@@ -1726,7 +1724,7 @@ impl Footplate {
         // The field's value goes with what Enter took, as the next name;
         // what is pasted often ends in a line break, which nobody sees
         // among the marks and which the yard refuses at either end.
-        let field = self.secret.read(cx).text().trim().to_string();
+        let field = self.secret.read(cx).value().trim().to_string();
         let mut typed = self.secret_typed.clone();
         if !field.is_empty() {
             typed.push(field);
@@ -1970,7 +1968,7 @@ impl Footplate {
     /// Enter on a card: the pick with the line's words in the one answer,
     /// or the words alone. Enter with nothing chosen and a recommendation
     /// picks the recommended option.
-    pub(crate) fn decide(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn decide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Answers on a card are held as a conversation's sends are.
         if self.reconnecting() {
             return;
@@ -1990,7 +1988,7 @@ impl Footplate {
         }
         // A secret ask has its own field and its own call, and no words.
         if self.giving().is_some() {
-            return self.give(cx);
+            return self.give(window, cx);
         }
         // A decline asked for words: they go now.
         if self.declining.as_ref() == Some(&(bead.clone(), ask)) {
@@ -2660,11 +2658,11 @@ impl Footplate {
         }
         // A setup ask's card has the secret field for its account, as a
         // secret ask's has it for its value.
-        let field = match self.giving().is_some() || self.setup_approvable().is_some() {
-            true => &self.secret,
-            false => &self.line,
+        let focus = match self.giving().is_some() || self.setup_approvable().is_some() {
+            true => self.secret.focus_handle(cx),
+            false => self.line.focus_handle(cx),
         };
-        window.focus(&field.focus_handle(cx), cx);
+        window.focus(&focus, cx);
     }
 
     /// `/` types in the history's filter: the folded history stands open
@@ -2755,8 +2753,8 @@ impl Footplate {
             None => {}
             Some(Adding::Near) => {
                 asked.extend([
-                    yard_field("name", &self.yard_name, palette, cx).into_any_element(),
-                    yard_field("socket", &self.socket, palette, cx).into_any_element(),
+                    yard_field("name", &self.yard_name).into_any_element(),
+                    yard_field("socket", &self.socket).into_any_element(),
                     yard_submit("add (enter)", "yard pair", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(
@@ -2770,9 +2768,9 @@ impl Footplate {
             }
             Some(Adding::Far) => {
                 asked.extend([
-                    yard_field("name", &self.yard_name, palette, cx).into_any_element(),
-                    yard_field("address", &self.address, palette, cx).into_any_element(),
-                    yard_field("code", &self.code, palette, cx).into_any_element(),
+                    yard_field("name", &self.yard_name).into_any_element(),
+                    yard_field("address", &self.address).into_any_element(),
+                    yard_field("code", &self.code).into_any_element(),
                     yard_submit(pair, "yard pair", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(
@@ -2828,18 +2826,18 @@ impl Footplate {
                         .debug_selector(|| "yard again for".to_string())
                         .child(line)
                         .into_any_element(),
-                    yard_field("code", &self.code, palette, cx).into_any_element(),
+                    yard_field("code", &self.code).into_any_element(),
                     yard_submit(pair, "yard pair", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(yard_help(explained, palette).into_any_element());
             }
             Some(Adding::Hosted) => {
                 asked.extend([
-                    yard_field("name", &self.yard_name, palette, cx).into_any_element(),
-                    yard_field("address", &self.address, palette, cx).into_any_element(),
-                    yard_field("yard", &self.edge_yard, palette, cx).into_any_element(),
-                    yard_field("email", &self.email, palette, cx).into_any_element(),
-                    yard_field("password", &self.password, palette, cx).into_any_element(),
+                    yard_field("name", &self.yard_name).into_any_element(),
+                    yard_field("address", &self.address).into_any_element(),
+                    yard_field("yard", &self.edge_yard).into_any_element(),
+                    yard_field("email", &self.email).into_any_element(),
+                    yard_field("password", &self.password).into_any_element(),
                     yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(
@@ -2870,8 +2868,8 @@ impl Footplate {
                         .debug_selector(|| "yard sign in for".to_string())
                         .child(format!("a sign-in for {name}, at {address}"))
                         .into_any_element(),
-                    yard_field("email", &self.email, palette, cx).into_any_element(),
-                    yard_field("password", &self.password, palette, cx).into_any_element(),
+                    yard_field("email", &self.email).into_any_element(),
+                    yard_field("password", &self.password).into_any_element(),
                     yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
                 ]);
                 help = Some(
@@ -3968,12 +3966,6 @@ impl Footplate {
             // that sends nowhere draws no field: its approval goes in a
             // terminal, and a decline's words take the line.
             let secret_field = (ask.secret.is_some() || ask.setup.is_some()) && !declining && sends;
-            let input = match secret_field {
-                true => self.secret.clone(),
-                false => self.line.clone(),
-            };
-            let focus = input.focus_handle(cx);
-            let kind = if secret_field { "secret" } else { "words" };
             // Where this yard takes no approval from this window, the
             // card says where it does, in place of the control. Where a
             // weighty card has no gate, the card takes the ask's number
@@ -4011,6 +4003,7 @@ impl Footplate {
             let host = self.host.clone();
             // A secret's field stands beside its toggle: Show draws what
             // is typed as typed, for a look, Hide draws marks again.
+            let line_focus = self.line.focus_handle(cx);
             let toggle = secret_field.then(|| {
                 show_button(
                     format!("show {bead_id} {ask_seq}"),
@@ -4033,20 +4026,19 @@ impl Footplate {
             card = card.when(
                 (ask.run.is_none() || ask.setup.is_some() || declining) && (sends || declining),
                 |card| {
-                    let boxed = field(focus, input, palette)
-                        .debug_selector(|| format!("{kind} {bead_id} {ask_seq}"))
-                        // A setup ask's account field takes its approval's key
-                        // too, with what the field holds.
-                        .when(ask.setup.is_some() && secret_field, |el| {
-                            el.key_context(SETUP_SECRET_CONTEXT)
-                        });
+                    let boxed = if secret_field {
+                        self.secret_box(format!("secret {bead_id} {ask_seq}"), ask.setup.is_some())
+                    } else {
+                        field(line_focus, self.line.clone(), palette)
+                            .debug_selector(|| format!("words {bead_id} {ask_seq}"))
+                    };
                     match toggle {
                         Some(toggle) => card.child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(boxed.flex_1())
+                                .child(boxed.flex_1().min_w_0())
                                 .child(toggle),
                         ),
                         None => card.child(boxed),
@@ -4187,7 +4179,7 @@ impl Footplate {
                     Approval::Unlock => give_unlock_label(&secret, self.secret_typed.len()),
                     _ => give_label(&secret, self.secret_typed.len()),
                 },
-                !self.secret.read(cx).text().is_empty(),
+                !self.secret.read(cx).value().is_empty(),
             )),
             _ => None,
         };
@@ -4313,7 +4305,7 @@ impl Footplate {
                 .gap_2()
                 .when_some(answer, |el, (id, text, enabled)| {
                     let click = (enabled && !held && !waiting)
-                        .then(|| cx.listener(|this, _, _, cx| this.decide(cx)));
+                        .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
                     el.child(move_button(
                         id,
                         text,
@@ -5891,12 +5883,6 @@ impl Footplate {
             // typed in sight. A card that sends nowhere draws no field.
             let setup_field = setup_approving && detail.setup.is_some() && sends;
             let secret_field = (detail.secret.is_some() && sends) || setup_field;
-            let input = match secret_field {
-                true => self.secret.clone(),
-                false => self.line.clone(),
-            };
-            let focus = input.focus_handle(cx);
-            let kind = if secret_field { "secret" } else { "words" };
             let words = detail.secret.is_none() && detail.run.is_none() && detail.setup.is_none();
             let fielded = !taken_back && sends && (words || giving.is_some() || setup_field);
             // A setup the card can still approve takes the host above
@@ -5910,6 +5896,7 @@ impl Footplate {
             let host = self.host.clone();
             // A secret's field stands beside its toggle, as on an open
             // card.
+            let line_focus = self.line.focus_handle(cx);
             let toggle = secret_field
                 .then(|| show_button(format!("show {bead} {ask}"), self.secret_shown, palette, cx));
             body = body.when(hosted, |body| {
@@ -5923,18 +5910,19 @@ impl Footplate {
                 )
             });
             body = body.when(fielded, |body| {
-                let boxed = field(focus, input, palette)
-                    .debug_selector(|| format!("{kind} {bead} {ask}"))
-                    // A setup ask's account field takes its approval's key
-                    // too, with what the field holds.
-                    .when(setup_field, |el| el.key_context(SETUP_SECRET_CONTEXT));
+                let boxed = if secret_field {
+                    self.secret_box(format!("secret {bead} {ask}"), setup_field)
+                } else {
+                    field(line_focus, self.line.clone(), palette)
+                        .debug_selector(|| format!("words {bead} {ask}"))
+                };
                 match toggle {
                     Some(toggle) => body.child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(boxed.flex_1())
+                            .child(boxed.flex_1().min_w_0())
                             .child(toggle),
                     ),
                     None => body.child(boxed),
@@ -5962,7 +5950,7 @@ impl Footplate {
                         Approval::Unlock => give_unlock_label(secret, self.secret_typed.len()),
                         _ => give_label(secret, self.secret_typed.len()),
                     },
-                    !self.secret.read(cx).text().is_empty(),
+                    !self.secret.read(cx).value().is_empty(),
                 )),
                 (Some(_), _) => None,
                 (None, _) if detail.run.is_some() || detail.setup.is_some() => None,
@@ -6921,6 +6909,24 @@ impl Footplate {
         }
         form
     }
+
+    /// The kit Input for a secret ask's value or a setup ask's account.
+    /// While `secret_shown` draws it as typed, the kit's unmasked state
+    /// would allow Copy/Cut, so this wrapper intercepts both and stops
+    /// propagation; the kit's own `mask_toggle` stays off so the card's
+    /// Show button is the one control.
+    fn secret_box(&self, selector: String, setup: bool) -> Div {
+        div()
+            .debug_selector(move || selector.clone())
+            // A setup ask's account field takes its approval's key too,
+            // with what the field holds.
+            .when(setup, |el| el.key_context(SETUP_SECRET_CONTEXT))
+            .when(self.secret_shown, |el| {
+                el.capture_action(|_: &InputCopy, _, cx| cx.stop_propagation())
+                    .capture_action(|_: &InputCut, _, cx| cx.stop_propagation())
+            })
+            .child(kit_input(&self.secret))
+    }
 }
 
 /// A give that ended in no yard's answer: why, as the card says it, and
@@ -6950,61 +6956,16 @@ fn gone_from(kept: &mut HashMap<(String, u64), String>, at: &(String, u64), word
     };
 }
 
-/// A field drawn by [`yard_field`]: the kit's [`InputState`] for plain
-/// fields, or footplate's masked [`Line`] for `password` until footplate-v2ht.
-pub(crate) enum YardField<'a> {
-    Input(&'a Entity<InputState>),
-    Line(&'a Entity<Line>),
-}
-
-impl<'a> From<&'a Entity<InputState>> for YardField<'a> {
-    fn from(input: &'a Entity<InputState>) -> Self {
-        Self::Input(input)
-    }
-}
-
-impl<'a> From<&'a Entity<Line>> for YardField<'a> {
-    fn from(line: &'a Entity<Line>) -> Self {
-        Self::Line(line)
-    }
-}
-
 /// A field of a yard that is asked for, with its name beside it: the
 /// focus moves to it on a click. Under the yards with the other
 /// fields, or in the renamed card with its form.
-pub(crate) fn yard_field<'a>(
-    name: &'static str,
-    field: impl Into<YardField<'a>>,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Div {
-    let control = match field.into() {
-        YardField::Input(state) => div()
-            .flex_1()
-            .min_w_0()
-            .max_w(rems(28.))
-            .debug_selector(move || format!("yard {name}"))
-            .child(kit_input(state)),
-        YardField::Line(line) => {
-            let focus = line.focus_handle(cx);
-            div()
-                .flex_1()
-                .min_w_0()
-                .max_w(rems(28.))
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.side)
-                .debug_selector(move || format!("yard {name}"))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.focus(&focus, cx);
-                    window.prevent_default();
-                })
-                .child(line.clone())
-        }
-    };
+pub(crate) fn yard_field(name: &'static str, field: &Entity<InputState>) -> Div {
+    let control = div()
+        .flex_1()
+        .min_w_0()
+        .max_w(rems(28.))
+        .debug_selector(move || format!("yard {name}"))
+        .child(kit_input(field));
     div()
         .flex()
         .items_center()
@@ -7027,7 +6988,7 @@ pub(crate) fn yard_submit(
             .id(id)
             .debug_selector(move || id.to_string())
             .when(busy, |el| el.opacity(0.5))
-            .on_click(cx.listener(|this, _, _, cx| this.submit_yard(cx))),
+            .on_click(cx.listener(|this, _, window, cx| this.submit_yard(window, cx))),
     )
 }
 

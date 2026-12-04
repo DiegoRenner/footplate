@@ -593,7 +593,7 @@ pub struct Footplate {
     /// toggle is pressed. It is another than the line: what is typed here
     /// is in no draft and with no ask's words, and it is gone when the
     /// card is left.
-    secret: Entity<Line>,
+    secret: Entity<InputState>,
     /// The history's filter field. The model holds what is typed, as it is
     /// typed; the field is the editor alone.
     filter: Entity<InputState>,
@@ -816,7 +816,7 @@ pub struct Footplate {
     edge_yard: Entity<InputState>,
     code: Entity<InputState>,
     email: Entity<InputState>,
-    password: Entity<Line>,
+    password: Entity<InputState>,
     adding: Option<Adding>,
     pairing: bool,
     signing_in: bool,
@@ -829,9 +829,9 @@ pub struct Footplate {
     run_said: Option<String>,
     /// The voice key as it is typed: what talking with the yard by voice
     /// is spoken to OpenAI with, and what a typed one that is none says.
-    /// A masked line, as a secret ask's field is: what is typed is in no
+    /// A masked kit input, as a secret ask's field is: what is typed is in no
     /// draft, and Enter keeps it beside the settings and clears the field.
-    voice_key: Entity<Line>,
+    voice_key: Entity<InputState>,
     voice_said: Option<String>,
     /// The Voice settings' two kit Selects (voice and microphone), made
     /// once when the section first draws with voice on.
@@ -974,17 +974,43 @@ impl Footplate {
         // window; a Wayland one has only what is set on it.
         window.set_window_title(crate::NAME);
         let line = cx.new(Line::new);
-        cx.subscribe(&line, |this, _, _: &Submitted, cx| this.send(cx))
-            .detach();
+        cx.subscribe_in(&line, window, |this, _, _: &Submitted, window, cx| {
+            this.send(window, cx)
+        })
+        .detach();
         cx.subscribe(&line, |this, _, pasted: &Pasted, cx| {
             this.paste(&pasted.0, cx)
         })
         .detach();
         cx.subscribe(&line, |this, _, _: &Emptied, cx| this.remove_last(cx))
             .detach();
-        let secret = cx.new(Line::masked);
-        cx.subscribe(&secret, |this, _, _: &Submitted, cx| this.give(cx))
-            .detach();
+        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe_in(
+            &secret,
+            window,
+            |this, secret, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.give(window, cx),
+                InputEvent::PressEnter {
+                    secondary: true, ..
+                } => this.approve(cx),
+                InputEvent::Change => {
+                    // A filled secret field types another: whatever candidate the
+                    // setup card took is taken back as the field fills.
+                    if !secret.read(cx).value().is_empty()
+                        && let Some((bead, ask)) = this.open_ask()
+                        && let Some(model) = this.model.as_mut()
+                    {
+                        model.clear_account(&bead, ask);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
+        .detach();
         // A weighty card's typed-back number, where no unlock is offered:
         // drawn as typed, as a terminal echoes it. Enter in it submits
         // nothing: the approval or the give reads it, and Enter alone
@@ -1022,18 +1048,6 @@ impl Footplate {
         // The card's Give and Send buttons are disabled while their field
         // is empty: the window is drawn again with what is typed.
         cx.observe(&line, |_, _, cx| cx.notify()).detach();
-        cx.observe(&secret, |this, secret, cx| {
-            // A filled secret field types another: whatever candidate the
-            // setup card took is taken back as the field fills.
-            if !secret.read(cx).text().is_empty()
-                && let Some((bead, ask)) = this.open_ask()
-                && let Some(model) = this.model.as_mut()
-            {
-                model.clear_account(&bead, ask);
-            }
-            cx.notify();
-        })
-        .detach();
         // The history's filter: what is typed is the model's, as it is
         // typed, and the window draws the rows again only when it changed.
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter decided ( / )"));
@@ -1076,7 +1090,7 @@ impl Footplate {
         // Enter in a field of a yard adds it, or sends the pairing's code.
         let field = |hint: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
-            cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| {
+            cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(
                     event,
                     InputEvent::PressEnter {
@@ -1084,7 +1098,7 @@ impl Footplate {
                         shift: false,
                     }
                 ) {
-                    this.submit_yard(cx);
+                    this.submit_yard(window, cx);
                 }
             })
             .detach();
@@ -1098,9 +1112,23 @@ impl Footplate {
         let email = field("jo@example.net", window, cx);
         // The password shows marks, as a secret ask's field does: what is
         // typed is in no draft and with no ask's words.
-        let password = cx.new(Line::masked);
-        cx.subscribe(&password, |this, _, _: &Submitted, cx| this.submit_yard(cx))
-            .detach();
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe_in(
+            &password,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    }
+                ) {
+                    this.submit_yard(window, cx);
+                }
+            },
+        )
+        .detach();
         // Enter in the web view's address keeps it: a note's pages open
         // through it.
         let view = cx.new(|cx| InputState::new(window, cx).placeholder(settings::WEB_VIEW));
@@ -1134,10 +1162,22 @@ impl Footplate {
         // Enter in the voice key keeps it beside the settings and clears
         // the field. The key shows marks, as the Kratos password does:
         // what is typed is in no draft.
-        let voice_key = cx.new(Line::masked);
-        cx.subscribe(&voice_key, |this, _, _: &Submitted, cx| {
-            this.submit_voice_key(cx)
-        })
+        let voice_key = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe_in(
+            &voice_key,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    }
+                ) {
+                    this.submit_voice_key(window, cx);
+                }
+            },
+        )
         .detach();
         // Enter in the line about the operator saves it with the chosen
         // style: the next session picks both up.
@@ -1711,7 +1751,7 @@ impl Render for Footplate {
                     // stable Rust older than the gate's may refuse (E0658).
                     None => match this.decide_menu_card() {
                         Some(card) => this.decide_menu_act(&card, "show", cx),
-                        None => this.decide(cx),
+                        None => this.decide(window, cx),
                     },
                 }),
             )
@@ -3714,7 +3754,7 @@ mod tests {
         // The kit first, as main puts it in: the Agents view's Edit panel
         // draws its controls.
         cx.update(|cx| {
-            crate::theme::kit_init(cx);
+            crate::theme::kit_ensure(cx);
             input::bind_keys(cx);
             bind_keys(cx);
         });
@@ -7806,13 +7846,13 @@ yardr.dev
         cx.simulate_keystrokes("escape 2 i");
         cx.simulate_input("because");
         yard.hold_calls("AnswerAsk");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         assert!(drawn_untick(cx, "answer out bead-a 3"));
         assert_eq!(refused_of(&view, cx, "bead-a", 3), "");
         assert_eq!(notice(&view, cx), "");
         // No second write of any kind goes while this one is with the yard.
         view.update_in(cx, |v, window, cx| {
-            v.decide(cx);
+            v.decide(window, cx);
             v.later_now(cx);
             v.decline_now(window, cx);
         });
@@ -7845,7 +7885,7 @@ yardr.dev
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 4, cx));
         cx.simulate_keystrokes("escape 1 i");
         cx.simulate_input("send them tonight");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         wait(cx, "that the yard has not recorded it", |cx| {
             refused_of(&view, cx, "bead-a", 4) == model::ANSWER_NOT_TAKEN
         });
@@ -7858,7 +7898,7 @@ yardr.dev
 
         // The person sends it again, and the yard answers now.
         yard.answer("AnswerAsk", "{}");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         wait(cx, "the answer sent again", |_| {
             yard.asked("AnswerAsk").len() == 3
         });
@@ -7874,7 +7914,7 @@ yardr.dev
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 5, cx));
         cx.simulate_keystrokes("escape 1 i");
         cx.simulate_input("close it, then");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         view.update(cx, |v, _| v.down = Some("away".into()));
         cx.run_until_parked();
         assert!(drawn(cx, "answer unsure bead-a 5"));
@@ -8050,12 +8090,12 @@ yardr.dev
         cx.simulate_keystrokes("escape i");
         cx.simulate_input("the mockup, third pass");
         yard.hold_calls("AddNote");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         assert!(drawn_untick(cx, "note out bead-a 5"));
         assert_eq!(refused_of(&view, cx, "bead-a", 5), "");
         assert_eq!(notice(&view, cx), "");
         view.update_in(cx, |v, window, cx| {
-            v.decide(cx);
+            v.decide(window, cx);
             v.later_now(cx);
             v.decline_now(window, cx);
         });
@@ -8083,7 +8123,7 @@ yardr.dev
         });
         cx.simulate_keystrokes("escape i");
         cx.simulate_input("the mockup, fourth pass");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         wait(cx, "that the yard has not recorded it", |cx| {
             refused_of(&view, cx, "bead-a", 5) == model::NOTE_NOT_TAKEN
         });
@@ -8095,7 +8135,7 @@ yardr.dev
         assert_eq!(yard.asked("AddNote").len(), 2);
 
         yard.answer("AddNote", "{}");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         wait(cx, "the note sent again", |_| {
             yard.asked("AddNote").len() == 3
         });
@@ -11093,7 +11133,7 @@ yardr.dev
         );
         yard.answer("UserAsks", &after.to_string());
         cx.simulate_keystrokes("escape 1");
-        view.update_in(cx, |v, _, cx| v.decide(cx));
+        view.update_in(cx, |v, window, cx| v.decide(window, cx));
         wait(cx, "the pick", |_| yard.asked("AnswerAsk").len() == 1);
         wait(cx, "the queue read whole for it", |_| {
             yard.asked("UserAsks").len() == 3
@@ -12831,7 +12871,7 @@ yardr.dev
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         cx.update(|cx| {
-            crate::theme::kit_init(cx);
+            crate::theme::kit_ensure(cx);
             input::bind_keys(cx);
             bind_keys(cx);
         });
@@ -12974,7 +13014,7 @@ yardr.dev
         // The kit is in, as main puts it in, so that its theme is seen to
         // follow the look and the text size.
         cx.update(|cx| {
-            crate::theme::kit_init(cx);
+            crate::theme::kit_ensure(cx);
             input::bind_keys(cx);
             bind_keys(cx);
         });
@@ -14028,7 +14068,7 @@ yardr.dev
             "sk-voice-test-key"
         );
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.voice_key.read(cx).text(), "");
+            assert_eq!(v.voice_key.read(cx).value(), "");
         });
         // Said no longer: the test frame's bounds only ever grow, so
         // what is gone is read, not drawn.
@@ -35364,7 +35404,7 @@ yardr.dev
             v.email
                 .update(cx, |input, cx| input.set_value(email, window, cx));
             v.password
-                .update(cx, |line, cx| line.set_text(password, cx));
+                .update(cx, |input, cx| input.set_value(password, window, cx));
         });
     }
 
@@ -36516,10 +36556,10 @@ yardr.dev
             attached(&view, cx) == [(1, PASTED.to_string(), None)]
         });
         let words = (("bead-a".to_string(), 3), "Not yet.".to_string());
-        view.update(cx, |v, cx| {
+        view.update_in(cx, |v, window, cx| {
             v.ask_words.insert(words.0.clone(), words.1.clone());
             v.secret
-                .update(cx, |field, cx| field.set_text("hunter2", cx));
+                .update(cx, |field, cx| field.set_value("hunter2", window, cx));
             v.secret_typed.push("first of two".into());
             // A Line filing and its marked served pick belong to this
             // yard too; a stale response cannot clear the in-flight state
@@ -36547,7 +36587,7 @@ yardr.dev
             assert!(v.line_served_marks.is_empty());
             assert!(v.line_served_sending.is_none());
             assert!(v.ask_words.is_empty());
-            assert_eq!(v.secret.read(cx).text(), "");
+            assert_eq!(v.secret.read(cx).value(), "");
             assert!(v.secret_typed.is_empty());
         });
         // What is written here is sent here, and nothing of the other.
@@ -36681,11 +36721,11 @@ yardr.dev
         // Queue a failed send through the old client, then replace that
         // settings entry under the same display name before its answer is
         // handled by the window.
-        view.update(cx, |v, cx| {
+        view.update_in(cx, |v, window, cx| {
             assert!(v.open().is_some());
             v.line
                 .update(cx, |line, cx| line.set_text("private to old far", cx));
-            v.send(cx);
+            v.send(window, cx);
             let (without, _, _) = v.settings.clone().without("far", Some(&file));
             yard::keep_token(&token, crate::fake::TOKEN).unwrap();
             let replacement = without
@@ -38745,7 +38785,7 @@ yardr.dev
         );
         click_on(cx, "yard sign in");
         view.read_with(cx, |v, cx| {
-            assert!(v.password.read(cx).text().is_empty());
+            assert!(v.password.read(cx).value().is_empty());
         });
         wait(cx, "the sign-in", |cx| {
             yard_said(&view, cx).starts_with(&format!("Signed in as {KRATOS_EMAIL}: now pair"))
@@ -38765,7 +38805,7 @@ yardr.dev
         // The password stands nowhere: not in a field, a file or a
         // setting. The session is in its file alone.
         view.read_with(cx, |v, cx| {
-            assert_eq!(v.password.read(cx).text().to_string(), "");
+            assert_eq!(v.password.read(cx).value().to_string(), "");
             assert_eq!(v.email.read(cx).value().to_string(), "");
         });
         let kept = std::fs::read_to_string(&file).unwrap();
@@ -38866,7 +38906,7 @@ yardr.dev
         );
         view.read_with(cx, |v, cx| {
             assert_eq!(v.email.read(cx).value().to_string(), KRATOS_EMAIL);
-            assert_eq!(v.password.read(cx).text().to_string(), "");
+            assert_eq!(v.password.read(cx).value().to_string(), "");
         });
         assert!(!file.exists());
         assert!(far.pairing_open());
@@ -38944,9 +38984,9 @@ yardr.dev
             view.read_with(cx, |v, cx| v.email.read(cx).value().to_string()),
             KRATOS_EMAIL
         );
-        view.update(cx, |v, cx| {
+        view.update_in(cx, |v, window, cx| {
             v.password
-                .update(cx, |line, cx| line.set_text(KRATOS_PASSWORD, cx));
+                .update(cx, |input, cx| input.set_value(KRATOS_PASSWORD, window, cx));
         });
         click_on(cx, "yard sign in");
         wait(cx, "the yard again", |cx| {
@@ -42543,8 +42583,14 @@ yardr.dev
         cx.run_until_parked();
         view.read_with(cx, |v, cx| {
             let field = v.secret.read(cx);
-            let (drawn, says) = field.drawn();
-            (field.text().to_string(), drawn, says)
+            let value = field.value().to_string();
+            let drawn = if field.presentation().is_masked() {
+                "\u{2022}".repeat(value.chars().count())
+            } else {
+                value.clone()
+            };
+            let says = field.presentation().placeholder().to_string();
+            (value, drawn, says)
         })
     }
 
@@ -42567,6 +42613,15 @@ yardr.dev
             }
         }
         let mut kept = view.read_with(cx, |v, cx| {
+            let secret_drawn = {
+                let field = v.secret.read(cx);
+                let drawn = if field.presentation().is_masked() {
+                    "\u{2022}".repeat(field.value().chars().count())
+                } else {
+                    field.value().to_string()
+                };
+                (drawn, field.presentation().placeholder().to_string())
+            };
             format!(
                 "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 v.line.read(cx).text(),
@@ -42578,7 +42633,7 @@ yardr.dev
                 v.settings,
                 v.yard_said,
                 v.down,
-                v.secret.read(cx).drawn(),
+                secret_drawn,
             )
         });
         files(dir, &mut kept);
@@ -42672,7 +42727,7 @@ yardr.dev
         cx.write_to_clipboard(ClipboardItem::new_string(format!("{VALUE}\n")));
         cx.simulate_keystrokes("i");
         cx.simulate_keystrokes("secondary-v");
-        assert_eq!(secret_field(&view, cx).1, marks(VALUE.len() + 1));
+        assert_eq!(secret_field(&view, cx).1, marks(VALUE.len()));
         cx.simulate_keystrokes("enter");
         assert_eq!(secret_field(&view, cx).0, "");
         wait(cx, "the yard without the call", |cx| {
@@ -48246,18 +48301,19 @@ yardr.dev
         cx.simulate_keystrokes("i");
         cx.simulate_input(VALUE);
         yard.hold_calls("GiveSecret");
-        view.update_in(cx, |v, _, cx| v.give(cx));
+        view.update_in(cx, |v, window, cx| v.give(window, cx));
         assert!(drawn_untick(cx, "give out bead-s 7"));
         assert_eq!(refused_of(&view, cx, "bead-s", 7), "");
         assert_eq!(notice(&view, cx), "");
         // Give is off while it is out: what is typed meanwhile stays where
         // it is, and nothing goes.
-        view.update(cx, |v, cx| {
-            v.secret.update(cx, |field, cx| field.set_text("next", cx))
+        view.update_in(cx, |v, window, cx| {
+            v.secret
+                .update(cx, |field, cx| field.set_value("next", window, cx))
         });
-        view.update_in(cx, |v, _, cx| v.give(cx));
+        view.update_in(cx, |v, window, cx| v.give(window, cx));
         assert_eq!(
-            view.read_with(cx, |v, cx| v.secret.read(cx).text().to_string()),
+            view.read_with(cx, |v, cx| v.secret.read(cx).value().to_string()),
             "next"
         );
         view.update(cx, |v, cx| v.forget_secret(cx));
@@ -48320,7 +48376,7 @@ yardr.dev
         cx.simulate_input(VALUE);
         cx.simulate_keystrokes("enter");
         cx.simulate_input(OTHER);
-        view.update_in(cx, |v, _, cx| v.give(cx));
+        view.update_in(cx, |v, window, cx| v.give(window, cx));
         view.update(cx, |v, _| v.down = Some("away".into()));
         cx.run_until_parked();
         assert_eq!(yard.asked("GiveSecret").len(), 1);
@@ -48387,7 +48443,7 @@ yardr.dev
         yard.answer_nothing("GiveSecret");
         cx.simulate_keystrokes("i");
         cx.simulate_input(VALUE);
-        view.update_in(cx, |v, _, cx| v.give(cx));
+        view.update_in(cx, |v, window, cx| v.give(window, cx));
         // The card is left and opened again before the call ends, and the
         // window is told the yard is away only after it: no read goes.
         view.update(cx, |v, cx| {
@@ -48638,15 +48694,49 @@ yardr.dev
         cx.simulate_input(VALUE);
         assert_eq!(secret_field(&view, cx).0, VALUE);
         assert_eq!(secret_field(&view, cx).1, marks(VALUE.len()));
+        // While masked (Show off), the input method reads no character of
+        // the secret, only mask marks.
+        let ime_text = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            use gpui::EntityInputHandler;
+            view.update_in(cx, |v, window, cx| {
+                v.secret.update(cx, |field, cx| {
+                    let mut actual = None;
+                    field.text_for_range(0..VALUE.encode_utf16().count(), &mut actual, window, cx)
+                })
+            })
+        };
+        let masked_ime = ime_text(&view, cx);
+        assert_eq!(masked_ime, Some(marks(VALUE.chars().count())));
+        assert!(
+            VALUE
+                .chars()
+                .all(|c| !masked_ime.as_deref().unwrap().contains(c))
+        );
 
-        // Pressed, what is typed is drawn as typed; pressed again, as
-        // marks. The value is unchanged either way.
+        // Pressed, what is typed is drawn as typed; nothing copies or cuts
+        // out to the clipboard even while shown. Pressed again, it is marks
+        // again and the input method again reads no character of the secret.
         click_on(cx, "show bead-s 7");
         assert_eq!(secret_field(&view, cx).0, VALUE);
         assert_eq!(secret_field(&view, cx).1, VALUE);
+        click_on(cx, "secret bead-s 7");
+        cx.write_to_clipboard(ClipboardItem::new_string("before".to_string()));
+        cx.simulate_keystrokes("secondary-a secondary-c secondary-x");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("before".to_string())
+        );
+        assert_eq!(secret_field(&view, cx).0, VALUE);
         click_on(cx, "show bead-s 7");
         assert_eq!(secret_field(&view, cx).0, VALUE);
         assert_eq!(secret_field(&view, cx).1, marks(VALUE.len()));
+        let hidden_again_ime = ime_text(&view, cx);
+        assert_eq!(hidden_again_ime, Some(marks(VALUE.chars().count())));
+        assert!(
+            VALUE
+                .chars()
+                .all(|c| !hidden_again_ime.as_deref().unwrap().contains(c))
+        );
 
         // A card left and opened again starts hidden: the toggle is per
         // card, not remembered.
@@ -48694,12 +48784,20 @@ yardr.dev
         // This yard sends no reach: the card is the line and the go-line.
         secret_lines_stand_in_order(cx, BOOKS_LINE, &[], SECRET_GOES);
 
-        // Starts shown: what is typed is drawn as typed.
+        // Starts shown: what is typed is drawn as typed, and still nothing
+        // copies or cuts out.
         assert!(drawn(cx, "show bead-s 7"));
         cx.simulate_keystrokes("i");
         cx.simulate_input(VALUE);
         assert_eq!(secret_field(&view, cx).0, VALUE);
         assert_eq!(secret_field(&view, cx).1, VALUE);
+        cx.write_to_clipboard(ClipboardItem::new_string("before".to_string()));
+        cx.simulate_keystrokes("secondary-a secondary-c secondary-x");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("before".to_string())
+        );
+        assert_eq!(secret_field(&view, cx).0, VALUE);
 
         // The toggle hides it, and still it is a secret: nothing copies
         // out, and Give sends what was typed.

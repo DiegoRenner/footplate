@@ -174,15 +174,18 @@ scale above.
 
 ## How controls behave
 
-- **A plain one-line field is the kit's Input.** Every plain one-line field
-  draws through `ui::input` over `InputState` (Enter submits as before,
-  shift+Enter does nothing, Esc leaves as before; cmd/ctrl+Enter still
-  approves from a card's typeback and host fields). Routing's wrapping
-  condition field draws through `ui::textarea` over `TextareaState`
-  (auto-growing up to three lines, plain Enter saves, Esc leaves, line breaks
-  stripped before saving). The masked fields stay on
-  footplate's `Line` until footplate-v2ht, and the composer, Feedback's
-  message and the editors (`Line::editor`) stay on `Line` until footplate-018e.
+- **A plain or masked one-line field is the kit's Input.** Every plain
+  one-line field and every secret field (`secret`, `password`, `voice_key`,
+  first run's `code`) draws through `ui::input` over `InputState` (Enter
+  submits as before, shift+Enter does nothing, Esc leaves as before;
+  cmd/ctrl+Enter still approves from a card's typeback, host and setup
+  secret fields). Secret fields run in the kit's masked mode (the kit's own
+  mask toggle stays off; a card's Show/Hide switches `set_masked` while
+  still blocking Copy and Cut on the wrapper). Routing's wrapping condition
+  field draws through `ui::textarea` over `TextareaState` (auto-growing up
+  to three lines, plain Enter saves, Esc leaves, line breaks stripped before
+  saving). The composer, Feedback's message and the editors (`Line::editor`)
+  stay on footplate's `Line` until footplate-018e.
 - **A Select is the kit's Select.** Its list floats under its field, over
   the page and inside the window (flipping upward where the window has no
   room below), and opens without moving anything; lists longer than ten

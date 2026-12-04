@@ -992,7 +992,7 @@ pub(crate) fn send_button(
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> impl IntoElement {
-    let click = enabled.then(|| cx.listener(|this, _, _, cx| this.decide(cx)));
+    let click = enabled.then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
     card_button(id, text, palette, click)
 }
 
@@ -1296,7 +1296,7 @@ pub(crate) fn show_button(
     small_button(text, palette)
         .id(SharedString::from(id.clone()))
         .debug_selector(|| id.clone())
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_secret(cx)))
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_secret(window, cx)))
 }
 
 /// Whether the words of an open ordinary card want their own button:

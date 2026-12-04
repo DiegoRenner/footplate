@@ -718,7 +718,8 @@ impl Footplate {
             .unwrap_or_default();
         self.email
             .update(cx, |input, cx| input.set_value(&account, window, cx));
-        self.password.update(cx, |line, cx| line.set_text("", cx));
+        self.password
+            .update(cx, |input, cx| input.set_value("", window, cx));
         window.focus(&self.email.focus_handle(cx), cx);
         cx.notify();
     }
@@ -1100,7 +1101,7 @@ impl Footplate {
     /// added is paired next with the full QR from the yard's own screen.
     /// The password is sent and then stands nowhere: not in
     /// a field, a file or a setting.
-    pub(crate) fn sign_in(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pairing || self.signing_in {
             return;
         }
@@ -1176,9 +1177,11 @@ impl Footplate {
                 Some("An email is wanted: the Kratos account to sign in as.".to_string());
             return;
         }
-        // The masked line gives up the password before the request starts,
+        // The masked field gives up the password before the request starts,
         // whatever the edge takes to answer.
-        let password = self.password.update(cx, |line, cx| line.take_text(cx));
+        let password = self.password.read(cx).value().to_string();
+        self.password
+            .update(cx, |input, cx| input.set_value("", window, cx));
         if password.is_empty() {
             self.yard_said = Some("A password is wanted: the Kratos account's.".to_string());
             return;
@@ -1211,7 +1214,7 @@ impl Footplate {
                 cx.notify();
                 // The password is sent: it stands in no field any longer,
                 // whatever the sign-in came to.
-                this.password.update(cx, |line, cx| line.set_text("", cx));
+                set_input_value(this.handle, &this.password, String::new(), cx);
                 let (account, handle) = match answer {
                     Ok(signed) => signed,
                     Err(why) => {

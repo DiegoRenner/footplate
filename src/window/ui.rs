@@ -892,6 +892,30 @@ pub(crate) fn set_input_placeholder(
     }
 }
 
+/// Sets a kit [`InputState`]'s masked flag where the caller has no
+/// `&mut Window` in hand: updates the window at once where it is not
+/// borrowed, else defers until the current update finishes.
+pub(crate) fn set_input_masked(
+    handle: AnyWindowHandle,
+    field: &Entity<InputState>,
+    masked: bool,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| input.set_masked(masked, window, cx))
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_masked(masked, window, cx))
+            });
+        });
+    }
+}
+
 /// The kit's Select state for every picker in footplate.
 pub(crate) type ChoiceSelect = SelectState<ChoiceList>;
 

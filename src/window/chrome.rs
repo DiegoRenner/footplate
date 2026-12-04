@@ -295,7 +295,7 @@ impl Footplate {
                 input.set_value("jo@example.net", window, cx)
             });
             this.password
-                .update(cx, |line, cx| line.set_text("joes-password", cx));
+                .update(cx, |input, cx| input.set_value("joes-password", window, cx));
         }
         // The rename shot is the settings' yards with the far yard's
         // rename form open in its card, with the old name standing. A
@@ -3268,9 +3268,12 @@ impl Footplate {
     /// The card's toggle is pressed: what is typed is drawn as typed,
     /// for a look, or as marks again. The value is unchanged: it goes
     /// in its call as ever.
-    pub(crate) fn toggle_secret(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = !self.secret_shown;
-        self.set_secret_shown(shown, cx);
+        self.secret_shown = shown;
+        self.secret
+            .update(cx, |field, cx| field.set_masked(!shown, window, cx));
+        cx.notify();
     }
 
     /// Makes a call off the window's thread, as the user the window is for,
@@ -4781,7 +4784,9 @@ impl Footplate {
         };
         // Esc in a secret's field leaves it, and nothing of it stays.
         if self.secret.focus_handle(cx).is_focused(window) {
-            self.forget_secret(cx);
+            self.secret_typed.clear();
+            self.secret
+                .update(cx, |field, cx| field.set_value("", window, cx));
             self.shown(cx);
             window.focus(&self.focus.clone(), cx);
             return;
@@ -5157,8 +5162,10 @@ impl Footplate {
     /// with it. Enter keeps it and clears the field. What is no key is
     /// said, and nothing changed; the key itself is never in the
     /// settings file.
-    pub(crate) fn submit_voice_key(&mut self, cx: &mut Context<Self>) {
-        let key = self.voice_key.update(cx, |line, cx| line.take_text(cx));
+    pub(crate) fn submit_voice_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.voice_key.read(cx).value().to_string();
+        self.voice_key
+            .update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
         if key.trim().is_empty() {
             self.voice_said = Some("A key is wanted: your OpenAI project's.".to_string());
@@ -5560,10 +5567,10 @@ impl Footplate {
             &self.edge_yard,
             &self.code,
             &self.email,
+            &self.password,
         ] {
             field.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        self.password.update(cx, |line, cx| line.set_text("", cx));
         if near {
             let socket = self.env.socket.to_string_lossy().into_owned();
             self.socket
@@ -5731,11 +5738,11 @@ impl Footplate {
     /// Enter in a field of a yard, and the button under them: the yard of
     /// this machine is added, the code goes to the yard at the address, or
     /// the Kratos account is signed in at the edge's origin.
-    pub(crate) fn submit_yard(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit_yard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.adding.clone() {
             Some(Adding::Near) => self.add_near(cx),
             Some(Adding::Far) | Some(Adding::Again(_)) => self.pair(cx),
-            Some(Adding::Hosted) | Some(Adding::SignInAgain(_)) => self.sign_in(cx),
+            Some(Adding::Hosted) | Some(Adding::SignInAgain(_)) => self.sign_in(window, cx),
             Some(Adding::Rename(_)) => self.rename_yard(cx),
             None => {}
         }
@@ -6361,7 +6368,7 @@ impl Footplate {
                 .debug_selector(|| "yard rename for".to_string())
                 .child(format!("another name for {name}"))
                 .into_any_element(),
-            yard_field("name", &self.yard_name, palette, cx).into_any_element(),
+            yard_field("name", &self.yard_name).into_any_element(),
             yard_submit("rename (enter)", "yard rename save", busy, palette, cx).into_any_element(),
         ];
         if let Some(said) = &self.yard_said {
@@ -6588,7 +6595,6 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let on = self.settings.voice;
-        let focus = self.voice_key.focus_handle(cx);
         let mut section = setting(
             "voice".to_string(),
             "Talk with the yard by voice, in the open conversation".to_string(),
@@ -6632,18 +6638,8 @@ impl Footplate {
                             .flex_1()
                             .min_w_0()
                             .max_w(rems(28.))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(palette.line)
-                            .bg(palette.side)
                             .debug_selector(|| "voice key".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.focus(&focus, cx);
-                                window.prevent_default();
-                            })
-                            .child(self.voice_key.clone()),
+                            .child(kit_input(&self.voice_key)),
                     ),
             )
             .child(
@@ -6651,7 +6647,9 @@ impl Footplate {
                     small_button("save (enter)".to_string(), palette)
                         .id("voice save")
                         .debug_selector(|| "voice save".to_string())
-                        .on_click(cx.listener(|this, _, _, cx| this.submit_voice_key(cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.submit_voice_key(window, cx)),
+                        ),
                 ),
             );
         if let Some(said) = &self.voice_said {

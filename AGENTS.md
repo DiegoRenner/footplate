@@ -667,11 +667,11 @@ The window, its state and the yard:
     gpui-kit's `Select` (`SelectState<ChoiceList>`, searchable past ten items,
     used by every Select in the window: group Edit, Routing links, Voice,
     Microphone and Build's depot picker), `ui::input` around gpui-kit's
-    `Input` over `InputState` (used by every plain one-line field in the
-    window, with `set_input_value` and `set_input_placeholder` for async and
-    window-less updates), `ui::textarea` around gpui-kit's `Textarea` over
-    `TextareaState` (used by Routing's wrapping condition field), `ui::field`
-    for the remaining `Line` fields,
+    `Input` over `InputState` (used by every plain and masked one-line field
+    in the window, with `set_input_value`, `set_input_placeholder` and
+    `set_input_masked` for async and window-less updates), `ui::textarea`
+    around gpui-kit's `Textarea` over `TextareaState` (used by Routing's
+    wrapping condition field), `ui::field` for the remaining `Line` fields,
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.
@@ -944,9 +944,9 @@ Text and drawing helpers:
   `Means::downloads`; under test it is none, so a test never writes the
   person's own Downloads, and one that saves points it at a temp folder.
 - `src/input.rs`: footplate's own `Line` text control, now used by the
-  composer `line`, Feedback's `message`, the four masked fields (until
-  footplate-v2ht) and `Line::editor` (until footplate-018e); plain one-line
-  fields use gpui-kit's `Input` through `ui::input`.
+  composer `line`, Feedback's `message` and `Line::editor` (until
+  footplate-018e); plain and masked one-line fields use gpui-kit's `Input`
+  through `ui::input`.
   `Line::editor` is the same line for a long text that a button sends,
   where Enter breaks the line, and which takes the height a flex column of
   its own gives it (Build's sheet), scrolling inside. An empty line's

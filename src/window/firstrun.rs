@@ -34,7 +34,6 @@ use super::ui::{input as kit_input, set_input_value};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
-use crate::input::{Line, Submitted};
 use crate::select;
 use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Reach, Yardr};
 use crate::theme::Palette;
@@ -295,7 +294,7 @@ pub struct FirstRun {
     login: Option<Login>,
     need: Option<Need>,
     page: Option<String>,
-    code: Entity<Line>,
+    code: Entity<InputState>,
     _leading: Option<Task<()>>,
     /// The automatic re-check's countdown: its stored spawn, the seconds
     /// until it looks again, and the delay the next one waits.
@@ -463,9 +462,19 @@ impl FirstRun {
                 .detach();
                 field
             };
-        let code = cx.new(Line::masked);
-        cx.subscribe(&code, |this, _, _: &Submitted, cx| this.give_code(cx))
-            .detach();
+        let code = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe_in(&code, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                }
+            ) {
+                this.give_code(window, cx);
+            }
+        })
+        .detach();
         FirstRun {
             means,
             home: socket.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -1034,7 +1043,7 @@ impl FirstRun {
         self._leading = None;
         self.need = None;
         self.page = None;
-        self.code.update(cx, |line, cx| line.set_text("", cx));
+        set_input_value(self.handle, &self.code, String::new(), cx);
     }
 
     /// An answer to the login that is underway.
@@ -1057,11 +1066,13 @@ impl FirstRun {
 
     /// Enter in the code's field: what the page gave goes to yardr, and
     /// is in the field no longer.
-    fn give_code(&mut self, cx: &mut Context<Self>) {
+    fn give_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.need, Some(Need::Input { .. })) {
             return;
         }
-        let typed = self.code.update(cx, |line, cx| line.take_text(cx));
+        let typed = self.code.read(cx).value().to_string();
+        self.code
+            .update(cx, |input, cx| input.set_value("", window, cx));
         if typed.trim().is_empty() {
             return;
         }
@@ -1425,41 +1436,6 @@ impl FirstRun {
                     .min_w_0()
                     .debug_selector(move || format!("setup {name}"))
                     .child(kit_input(input)),
-            )
-            .into_any_element()
-    }
-
-    /// The masked code field with its name before it (stays on footplate's
-    /// `Line` until footplate-v2ht).
-    fn typed_masked(
-        &self,
-        name: &'static str,
-        line: &Entity<Line>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let focus = line.focus_handle(cx);
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().w(rems(6.)).flex_none().child(name))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(palette.line)
-                    .bg(palette.side)
-                    .debug_selector(move || format!("setup {name}"))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        window.focus(&focus, cx);
-                        window.prevent_default();
-                    })
-                    .child(line.clone()),
             )
             .into_any_element()
     }
@@ -1993,7 +1969,7 @@ impl FirstRun {
                         .child("If the page gives you a code, put it in here. It is passed on to the harness and kept nowhere.")
                         .into_any_element(),
                 );
-                asks.push(self.typed_masked("code", &self.code, palette, cx));
+                asks.push(self.typed("code", &self.code, palette, cx));
                 asks.push(
                     div()
                         .flex()
@@ -2001,7 +1977,7 @@ impl FirstRun {
                             "setup code".to_string(),
                             "send (enter)",
                             palette,
-                            Some(cx.listener(|this, _, _, cx| this.give_code(cx))),
+                            Some(cx.listener(|this, _, window, cx| this.give_code(window, cx))),
                         ))
                         .into_any_element(),
                 );
@@ -2206,15 +2182,12 @@ impl FirstRun {
 
     /// What a test types in the field `name`.
     pub fn type_in(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
-        if name == "code" {
-            self.code.update(cx, |line, cx| line.set_text(text, cx));
-            return;
-        }
         let field = match name {
             "your name" => &self.operator,
             "yardmaster" => &self.yardmaster,
             "another model id" => &self.model,
             "about you" => &self.about,
+            "code" => &self.code,
             "folder" => &self.folder,
             "name" => &self.depot,
             "base branch" => &self.base,
@@ -2227,11 +2200,9 @@ impl FirstRun {
 
     /// What stands in the field `name`.
     pub fn typed_in(&self, name: &str, cx: &App) -> String {
-        if name == "code" {
-            return self.code.read(cx).text().to_string();
-        }
         let field = match name {
             "your name" => &self.operator,
+            "code" => &self.code,
             "name" => &self.depot,
             "base branch" => &self.base,
             other => panic!("the first run has no field {other}"),
