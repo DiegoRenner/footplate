@@ -659,12 +659,11 @@ The window, its state and the yard:
     yard stood when it was left, what waits in the yards it follows, and
     what the switch and the settings are asking or doing.
   - `src/window/ui.rs`: the small pieces the window draws with: glyphs, the
-    band of its top (`ui::band`), buttons, segments, checkboxes and selects
-    (the field, list and option every Select is made of; its list floats
-    under the field by `select_float`, or `select_over` inside a panel that
-    floats already, from where `SelectSpots` saw the field last frame, and
-    `chrome.rs`'s `OpenSelect` is the one open, which `SELECT_CONTEXT`'s keys
-    walk; the group Edit panel's two are the kit's, which walk their own),
+    band of its top (`ui::band`), buttons, segments, checkboxes, the shared
+    `Choice` `SelectItem`, `ChoiceList` delegate and `Picker` wrapper around
+    gpui-kit's `Select` (`SelectState<ChoiceList>`, searchable past ten items,
+    used by every Select in the window: group Edit, Routing links, Voice,
+    Microphone and Build's depot picker),
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.

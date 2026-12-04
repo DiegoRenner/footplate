@@ -543,7 +543,8 @@ default flow at new, its serving picker open with a group marked),
 five stages as a track of discs, the way back from review to new, and the
 depot's other flows under it as route strips, with the yardmaster's
 conversation in the list's column; `SHOT_SIZE=624x389` shoots it without the
-column, which the floor has no room for), `build-twelve` (that pane
+column, which the floor has no room for), `build-depots` (that pane with
+Build's depot picker list open under its field), `build-twelve` (that pane
 with a line of twelve stages, whose runs the pane has no room for folded
 into two stops, a way on from approved to decide, and the same other
 flows; `SHOT_SIZE=624x389` shoots either at the window's floor),
@@ -628,7 +629,9 @@ waits`, and the third band's ⋯ menu open; a lamp on each stage of the column;
 shoot it at `SHOT_SIZE=1200x800` beside the frame), `agents-routing-edit`
 (that page with the seventh band's Edit links… panel open under its ⋯, its
 three links as read with their conditions, `wait` at the end, `+ else`,
-Cancel and Save), `agents-routing-delete` (that page with the seventh band's
+Cancel and Save), `agents-routing-edit-pick` (that panel with its first
+group picker's list open; `SHOT_SIZE=960x480` shoots it flipping inside a
+short window), `agents-routing-delete` (that page with the seventh band's
 Delete route… popover at its ⋯; shoot both at `SHOT_SIZE=1200x800` in dark
 beside the frame, which draws neither, so that the bands around them are
 checked),

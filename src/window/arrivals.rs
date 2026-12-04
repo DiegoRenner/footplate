@@ -2315,7 +2315,7 @@ impl Footplate {
             // The picker holds its width, so that the segmented stands under
             // it where the pane is too narrow for both.
             .when(building, |el| {
-                el.child(self.build_depot_picker(model, depot, palette, cx))
+                el.child(self.build_depot_picker(depot))
                     .child(div().flex_1())
                     // What Build holds unsaved, with Undo and Save, stands
                     // beside the views so that they do not move with it.

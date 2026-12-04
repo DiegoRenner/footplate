@@ -58,24 +58,26 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    band, card_layer, checkbox, gear_glyph, keys_hint, lamp_glyph, segment, segmented,
-    select_field, select_float, select_list, select_option, semaphore_glyph, shorten, small_button,
-    track_glyph,
+    Choice, Picker, SEARCH_AT, band, card_layer, checkbox, gear_glyph, keys_hint, lamp_glyph,
+    segment, segmented, select as kit_select, semaphore_glyph, shorten, small_button, track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Dismiss, JumpNewest, JumpOldest, Leave};
 
-/// A Select of footplate's own whose list can stand open, one at a time: a
-/// route panel's link, Build's depot picker, and the Voice section's voice
-/// and microphone. The keys walk the open one's list
-/// ([`Footplate::open_select`]). The group Edit panel's Model and Login are
-/// the kit's Selects, which walk their own (`agents::GroupFields`).
+/// Which picker of the Voice settings a screenshot state asks to open once
+/// drawn (`settings-voice-list`, `settings-voice-microphone`).
+#[cfg(debug_assertions)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OpenSelect {
-    Link(usize),
-    BuildDepots,
+pub(crate) enum VoicePick {
     Voice,
-    VoiceInput,
+    Microphone,
+}
+
+/// The Voice settings' two kit Selects (voice and microphone), made once
+/// when the section first draws with voice on.
+pub(crate) struct VoiceFields {
+    pub voice: Picker,
+    pub microphone: Picker,
 }
 
 /// What the Voice section says under its key field: all of what a voice
@@ -179,7 +181,7 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-voice-list") {
             this.settings.voice = true;
             this.settings.voice_name = "beacon".to_string();
-            this.voice_menu = true;
+            this.voice_open_asked = Some(VoicePick::Voice);
         }
         // The microphone shot is the same for the microphone: voice on, the
         // machine listing microphones that are a stand-in's (the real
@@ -190,8 +192,14 @@ impl Footplate {
             this.settings.voice = true;
             this.means.inputs = std::sync::Arc::new(crate::shot::inputs);
             this.settings.voice_microphone = crate::shot::inputs()[1].id.clone();
-            this.voice_input_menu = true;
+            this.voice_open_asked = Some(VoicePick::Microphone);
             this.read_inputs(cx);
+        }
+        // The Build depot list shot opens Build's depot picker once the
+        // flow stands in Build.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("build-depots") {
+            this.build_depots_asked = true;
         }
         // The voice shot stands a session in the yardmaster's conversation
         // once the yard is read (below), against a stand-in for OpenAI's
@@ -1747,7 +1755,11 @@ impl Footplate {
                         // ⋯ open, as a press would leave it.
                         // The route edit's shots: stage new, posed once
                         // the routes are read (`shot_route_edit`).
-                        Ok("agents-routing-edit" | "agents-routing-delete") => {
+                        Ok(
+                            "agents-routing-edit"
+                            | "agents-routing-edit-pick"
+                            | "agents-routing-delete",
+                        ) => {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Routing;
                             self.agents_stage = Some("new".to_string());
@@ -4641,11 +4653,6 @@ impl Footplate {
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
         }
-        // An open Select's list shuts before the panel it stands in, which
-        // a second esc shuts.
-        if self.open_select().is_some() {
-            return self.shut_select(cx);
-        }
         // A group's Edit panel shuts first, with nothing saved, and the view
         // stays.
         if self.agents_editing.is_some() && self.agents_shown() {
@@ -4678,8 +4685,6 @@ impl Footplate {
         // A Providers row's menu counts while the view stands: a mode that
         // shut the view leaves its state behind, and an esc is not its.
         if self.yard_menu.is_some()
-            || self.voice_menu
-            || self.voice_input_menu
             || (self.providers_menu.is_some() && self.agents_shown())
             || self.decide_menu_card().is_some()
         {
@@ -5031,8 +5036,6 @@ impl Footplate {
     /// when it starts, so the choice reaches the next session: a session that
     /// stands is sent nothing and speaks as it did.
     pub(crate) fn pick_voice(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.voice_menu = false;
-        self.select_at = None;
         self.set(
             Settings {
                 voice_name: name.to_string(),
@@ -5040,18 +5043,14 @@ impl Footplate {
             },
             cx,
         );
-        // Picking the voice that is chosen already changes no setting, and
-        // the list shuts all the same, which `set` draws nothing for.
         cx.notify();
     }
 
     /// The microphone a voice session hears through is the one with host id
-    /// `id`, or the system's default where `id` is empty, and the list
-    /// shuts. Devices open as a session starts, so the choice reaches the
-    /// next session: one that stands is left as it was.
+    /// `id`, or the system's default where `id` is empty. Devices open as a
+    /// session starts, so the choice reaches the next session: one that
+    /// stands is left as it was.
     pub(crate) fn pick_voice_input(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.voice_input_menu = false;
-        self.select_at = None;
         self.set(
             Settings {
                 voice_microphone: id.to_string(),
@@ -5059,8 +5058,6 @@ impl Footplate {
             },
             cx,
         );
-        // As the list of voices: a pick that is the choice already changes
-        // no setting, and the list shuts all the same.
         cx.notify();
     }
 
@@ -5573,172 +5570,116 @@ impl Footplate {
         cx.notify();
     }
 
-    /// No menu stands open: no yard's ⋯ menu, neither list of the Voice
-    /// section, and no row's of the Agents view's Providers entry.
+    /// No menu stands open: no yard's ⋯ menu and no row's of the Agents
+    /// view's Providers entry.
     pub(crate) fn shut_menu(&mut self) {
         self.yard_menu = None;
-        self.voice_menu = false;
-        self.voice_input_menu = false;
         self.providers_menu = None;
     }
 
-    /// The list of voices stands open under its field, or shuts again. One
-    /// list stands open at a time.
-    pub(crate) fn toggle_voice_menu(&mut self, cx: &mut Context<Self>) {
-        self.select_at = None;
-        self.voice_input_menu = false;
-        self.voice_menu = !self.voice_menu;
-        if self.voice_menu {
-            self.start_select(OpenSelect::Voice);
-        }
-        cx.notify();
-    }
-
-    /// The list of microphones stands open under its field, or shuts again.
-    /// Opened, it reads the machine's again: the headset plugged in since
-    /// the section showed is in it.
-    pub(crate) fn toggle_voice_input_menu(&mut self, cx: &mut Context<Self>) {
-        self.select_at = None;
-        self.voice_menu = false;
-        self.voice_input_menu = !self.voice_input_menu;
-        if self.voice_input_menu {
-            self.read_inputs(cx);
-            self.start_select(OpenSelect::VoiceInput);
-        }
-        cx.notify();
-    }
-
-    /// The Select whose list stands open and in view, if one does: one at a
-    /// time, as each opens alone. A list whose page is not shown (Build's
-    /// depots under the Agents view, the Voice section's with the settings
-    /// shut) is not open to the keys.
-    pub(crate) fn open_select(&self) -> Option<OpenSelect> {
-        if self.agents_shown() {
-            if let Some(at) = (self.agents_route_editing.as_ref()).and_then(|d| d.picking) {
-                return Some(OpenSelect::Link(at));
-            }
-            return None;
-        }
-        if self.settings_open {
-            return match (self.voice_menu, self.voice_input_menu) {
-                (true, _) => Some(OpenSelect::Voice),
-                (_, true) => Some(OpenSelect::VoiceInput),
-                _ => None,
-            };
-        }
-        (self.build_depots && self.model.as_ref().is_some_and(Model::building))
-            .then_some(OpenSelect::BuildDepots)
-    }
-
-    /// What the open Select offers, in its list's order, and the row that
-    /// stands chosen, where one does.
-    fn select_choices(&self, which: OpenSelect) -> (Vec<String>, Option<usize>) {
-        let (choices, chosen) = match which {
-            OpenSelect::Link(at) => self.link_pick_choices(at).unwrap_or_default(),
-            OpenSelect::BuildDepots => match self.model.as_ref() {
-                Some(model) => {
-                    let depot = match model.selected() {
-                        Some(Selected::Flow(depot, _, _)) => depot.clone(),
-                        _ => String::new(),
-                    };
-                    (Footplate::build_depot_choices(model), depot)
-                }
-                None => Default::default(),
-            },
-            OpenSelect::Voice => (
-                std::iter::once(String::new())
-                    .chain(VOICES.iter().map(|(name, _)| name.to_string()))
-                    .collect(),
-                self.settings.voice_name.clone(),
-            ),
-            OpenSelect::VoiceInput => (
-                std::iter::once(String::new())
-                    .chain(
-                        self.voice_inputs
-                            .iter()
-                            .flatten()
-                            .map(|input| input.id.clone()),
-                    )
-                    .collect(),
-                self.settings.voice_microphone.clone(),
-            ),
-        };
-        let at = choices.iter().position(|choice| *choice == chosen);
-        (choices, at)
-    }
-
-    /// Scrolls the open list to its chosen row, or the first row where it
-    /// has no choice yet. Key walking starts there.
-    pub(crate) fn start_select(&mut self, which: OpenSelect) {
-        let (choices, chosen) = self.select_choices(which);
-        let at = chosen
-            .filter(|at| *at < choices.len())
-            .or_else(|| (!choices.is_empty()).then_some(0));
-        self.select_at = None;
-        if let Some(at) = at {
-            self.select_scroll.scroll_to_item(at);
-        }
-    }
-
-    /// The row of the list `which` the keys have walked to, where they have
-    /// walked in it since it opened: it stands on the hover ground.
-    pub(crate) fn select_walked(&self, which: OpenSelect) -> Option<usize> {
-        self.select_at
-            .filter(|(walked, _)| *walked == which)
-            .map(|(_, at)| at)
-    }
-
-    /// ↑ or ↓ in an open Select's list: the walked row moves by one, from
-    /// the chosen row the first time, and stops at the list's ends.
-    pub(crate) fn walk_select(&mut self, which: OpenSelect, by: isize, cx: &mut Context<Self>) {
-        let (choices, chosen) = self.select_choices(which);
-        let Some(last) = choices.len().checked_sub(1) else {
+    /// At the start of each frame where the Voice settings stand with voice
+    /// on: the Voice and Microphone kit Selects made where missing, given
+    /// their choices and chosen values where changed, and any list asked
+    /// open by a shot opened once drawn.
+    pub(crate) fn sync_voice_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_open || self.settings.section != Section::Voice || !self.settings.voice {
             return;
+        }
+        let voice_items: Vec<Choice> = std::iter::once(
+            Choice::new("", "default", "voice pick default")
+                .note(shorten(DEFAULT_VOICE, VOICE_NOTE)),
+        )
+        .chain(VOICES.iter().map(|(name, note)| {
+            Choice::new(*name, *name, format!("voice pick {name}")).note(shorten(note, VOICE_NOTE))
+        }))
+        .collect();
+        let mic_items: Vec<Choice> = std::iter::once(
+            Choice::new("", "System default", "voice microphone default")
+                .note("")
+                .part_selectors("voice microphone name ", "voice microphone note "),
+        )
+        .chain(self.voice_inputs.iter().flatten().map(|input| {
+            Choice::new(
+                input.id.clone(),
+                shorten(&input.description, INPUT_NAME),
+                format!("voice microphone {}", input.id),
+            )
+            .note(shorten(&input.id, INPUT_NOTE))
+            .part_selectors(
+                format!("voice microphone name {}", input.id),
+                format!("voice microphone note {}", input.id),
+            )
+        }))
+        .collect();
+        let make_voice = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+            Picker::new(
+                searchable,
+                |this, value, window, cx| {
+                    this.pick_voice(&value, cx);
+                    window.focus(&this.focus, cx);
+                },
+                window,
+                cx,
+            )
         };
-        let at = match self.select_walked(which).or(chosen) {
-            Some(at) => at.saturating_add_signed(by).min(last),
-            None if by < 0 => last,
-            None => 0,
+        let make_mic = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+            let picker = Picker::new(
+                searchable,
+                |this, value, window, cx| {
+                    this.pick_voice_input(&value, cx);
+                    window.focus(&this.focus, cx);
+                },
+                window,
+                cx,
+            );
+            // Opened, the Microphone list reads the machine's devices again
+            // so a headset plugged in since the section showed is in it.
+            picker.on_open(|this, cx| this.read_inputs(cx), cx);
+            picker
         };
-        self.select_at = Some((which, at));
-        self.select_scroll.scroll_to_item(at);
-        cx.notify();
+        let voice_chosen = self.settings.voice_name.clone();
+        let mic_chosen = self.settings.voice_microphone.clone();
+        let mut fields = self.voice_fields.take().unwrap_or_else(|| VoiceFields {
+            voice: make_voice(voice_items.len() > SEARCH_AT, window, cx),
+            microphone: make_mic(mic_items.len() > SEARCH_AT, window, cx),
+        });
+        fields
+            .voice
+            .sync(voice_items, &voice_chosen, make_voice, window, cx);
+        fields
+            .microphone
+            .sync(mic_items, &mic_chosen, make_mic, window, cx);
+        #[cfg(debug_assertions)]
+        match self.voice_open_asked {
+            Some(VoicePick::Voice) => {
+                self.voice_open_asked = None;
+                fields.voice.open_later(window, cx);
+            }
+            Some(VoicePick::Microphone) if self.voice_inputs.is_some() => {
+                self.voice_open_asked = None;
+                fields.microphone.open_later(window, cx);
+            }
+            _ => {}
+        }
+        self.voice_fields = Some(fields);
     }
 
-    /// ⏎ in an open Select's list picks the walked row, through the pick a
-    /// press on it makes; on a list not walked yet, the chosen row, which
-    /// shuts it as it stands.
-    pub(crate) fn pick_select(
-        &mut self,
-        which: OpenSelect,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (choices, chosen) = self.select_choices(which);
-        let Some(value) = (self.select_walked(which).or(chosen)).and_then(|at| choices.get(at))
-        else {
-            return self.shut_select(cx);
-        };
-        let value = value.clone();
-        match which {
-            OpenSelect::Link(at) => self.pick_link_group(at, value, cx),
-            OpenSelect::BuildDepots => self.build_pick_depot(&value, window, cx),
-            OpenSelect::Voice => self.pick_voice(&value, cx),
-            OpenSelect::VoiceInput => self.pick_voice_input(&value, cx),
-        }
+    /// Whether the Voice settings' voice list stands open and in view.
+    #[cfg(test)]
+    pub(crate) fn voice_list_open(&self, cx: &App) -> bool {
+        self.settings_open
+            && self.settings.section == Section::Voice
+            && self.settings.voice
+            && (self.voice_fields.as_ref()).is_some_and(|fields| fields.voice.is_open(cx))
     }
 
-    /// Every Select's list shuts, with nothing picked: esc, a press outside
-    /// it.
-    pub(crate) fn shut_select(&mut self, cx: &mut Context<Self>) {
-        if let Some(draft) = self.agents_route_editing.as_mut() {
-            draft.picking = None;
-        }
-        self.build_depots = false;
-        self.voice_menu = false;
-        self.voice_input_menu = false;
-        self.select_at = None;
-        cx.notify();
+    /// Whether the Voice settings' microphone list stands open and in view.
+    #[cfg(test)]
+    pub(crate) fn voice_input_list_open(&self, cx: &App) -> bool {
+        self.settings_open
+            && self.settings.section == Section::Voice
+            && self.settings.voice
+            && (self.voice_fields.as_ref()).is_some_and(|fields| fields.microphone.is_open(cx))
     }
 
     /// Reads the microphones the machine lists, off the window's thread: a
@@ -5750,9 +5691,6 @@ impl Footplate {
             let inputs = cx.background_executor().spawn(async move { list() }).await;
             this.update(cx, |this, cx| {
                 this.voice_inputs = Some(inputs);
-                if this.voice_input_menu && this.select_at.is_none() {
-                    this.start_select(OpenSelect::VoiceInput);
-                }
                 cx.notify();
             })
             .ok();
@@ -6727,7 +6665,7 @@ impl Footplate {
         // Which voice speaks, and the one thing to know of the choice: the
         // provider fixes a session's voice when it starts. It stands before
         // the idle limit, so that its list opens with room under it.
-        section = section.child(self.voice_picker(palette, cx)).child(
+        section = section.child(self.voice_picker()).child(
             div()
                 .debug_selector(|| "voice pick line".to_string())
                 .text_sm()
@@ -6736,7 +6674,7 @@ impl Footplate {
         );
         // Which microphone hears, and the same thing to know: the devices
         // open as a session starts.
-        section = section.child(self.voice_input_picker(palette, cx)).child(
+        section = section.child(self.voice_input_picker()).child(
             div()
                 .debug_selector(|| "voice microphone line".to_string())
                 .text_sm()
@@ -6785,67 +6723,25 @@ impl Footplate {
         )
     }
 
-    /// The voice that speaks, as the design system's Select has it: a field
-    /// with the choice and a chevron, and under it, while it stands open, the
-    /// list of the voices OpenAI offers ([`VOICES`]) after `default`, which
-    /// is the provider's own and keeps the choice out of the settings file.
-    /// The field says the voice by its name as the file keeps it, so that a
-    /// name the list does not have, from a hand-edited file, is seen and not
-    /// hidden behind `default`. A voice's note, where OpenAI's guide has one,
-    /// stands quiet at the right of its row: its language and accent, ended
-    /// by an ellipsis past [`VOICE_NOTE`] chars.
-    pub(crate) fn voice_picker(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+    /// The voice that speaks, as the kit's Select: `default` (the provider's
+    /// own, kept out of the settings file) and the voices OpenAI offers
+    /// ([`VOICES`]), each with its quiet note at the right of its row. A name
+    /// the list does not have, from a hand-edited file, stands in the field
+    /// as its placeholder so it is seen and not hidden behind `default`.
+    pub(crate) fn voice_picker(&self) -> Div {
         let chosen = self.settings.voice_name.as_str();
-        let field = select_field(
-            "voice pick",
-            match chosen.is_empty() {
-                true => "default".to_string(),
-                false => chosen.to_string(),
-            },
-            self.voice_menu,
-            &self.select_spots,
-            palette,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_menu(cx)));
-        let mut picker = div().flex_1().min_w_0().max_w(rems(22.)).child(field);
-        if self.voice_menu {
-            let walked = self.select_walked(OpenSelect::Voice);
-            // One row of the list: `name` as the file keeps it, empty for
-            // the provider's own, with what is quiet beside it.
-            let row = |at: usize, name: &'static str, shown: &'static str, note: &'static str| {
-                let id = match name.is_empty() {
-                    true => "voice pick default".to_string(),
-                    false => format!("voice pick {name}"),
-                };
-                select_option(id, name == chosen, walked == Some(at), palette)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_voice(name, cx)))
-                    .child(div().flex_none().child(shown))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(shorten(note, VOICE_NOTE)),
-                    )
-            };
-            let mut list = select_list("voice list", palette, &self.select_scroll).child(row(
-                0,
-                "",
-                "default",
-                DEFAULT_VOICE,
-            ));
-            for (at, (name, note)) in VOICES.iter().enumerate() {
-                list = list.child(row(at + 1, name, name, note));
-            }
-            picker = picker.children(select_float(
-                "voice pick",
-                list,
-                &self.select_spots,
-                palette,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_select(cx)),
-            ));
-        }
+        let placeholder = match chosen.is_empty() {
+            true => "default".to_string(),
+            false => chosen.to_string(),
+        };
+        let picker = div()
+            .flex_1()
+            .min_w_0()
+            .max_w(rems(22.))
+            .debug_selector(|| "voice pick".to_string())
+            .when_some(self.voice_fields.as_ref(), |el, fields| {
+                el.child(kit_select(&fields.voice).placeholder(placeholder))
+            });
         div()
             .flex()
             .items_start()
@@ -6854,79 +6750,23 @@ impl Footplate {
             .child(picker)
     }
 
-    /// The microphone a voice session hears through, as the voice's picker
-    /// is drawn: a field with the choice and a chevron, and under it, while
-    /// it stands open, `System default` and then each microphone the machine
-    /// lists ([`Footplate::read_inputs`]) by what it is called, ended by an
+    /// The microphone a voice session hears through, as the kit's Select:
+    /// `System default` and each microphone the machine lists
+    /// ([`Footplate::read_inputs`]) by what it is called, ended by an
     /// ellipsis past [`INPUT_NAME`] chars, with the host's id quiet at the
-    /// right of its row, ended by one past [`INPUT_NOTE`] chars.
-    /// `System default` keeps the choice out of the settings file.
-    pub(crate) fn voice_input_picker(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let kept = self.settings.voice_microphone.as_str();
-        let field = select_field(
-            "voice microphone",
-            self.voice_microphone_shown(),
-            self.voice_input_menu,
-            &self.select_spots,
-            palette,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_input_menu(cx)));
-        let mut picker = div().flex_1().min_w_0().max_w(rems(28.)).child(field);
-        if self.voice_input_menu {
-            let walked = self.select_walked(OpenSelect::VoiceInput);
-            // One row of the list: the microphone's id as the file keeps it,
-            // empty for the system's default, and what is quiet beside it.
-            let row = |at: usize, id: String, shown: String, note: String| {
-                let row_id = match id.is_empty() {
-                    true => "voice microphone default".to_string(),
-                    false => format!("voice microphone {id}"),
-                };
-                let pick = id.clone();
-                let name_at = format!("voice microphone name {id}");
-                let note_at = format!("voice microphone note {id}");
-                select_option(row_id, id == kept, walked == Some(at), palette)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_voice_input(&pick, cx)))
-                    .child(
-                        div()
-                            .debug_selector(move || name_at.clone())
-                            .flex_none()
-                            .max_w(rems(16.))
-                            .truncate()
-                            .child(shorten(&shown, INPUT_NAME)),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(move || note_at.clone())
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(shorten(&note, INPUT_NOTE)),
-                    )
-            };
-            let mut list = select_list("voice microphone list", palette, &self.select_scroll)
-                .child(row(
-                    0,
-                    String::new(),
-                    "System default".to_string(),
-                    String::new(),
-                ));
-            for (at, input) in self.voice_inputs.iter().flatten().enumerate() {
-                list = list.child(row(
-                    at + 1,
-                    input.id.clone(),
-                    input.description.clone(),
-                    input.id.clone(),
-                ));
-            }
-            picker = picker.children(select_float(
-                "voice microphone",
-                list,
-                &self.select_spots,
-                palette,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_select(cx)),
-            ));
-        }
+    /// right of its row, ended past [`INPUT_NOTE`] chars. `System default`
+    /// keeps the choice out of the settings file; a kept microphone the
+    /// machine no longer lists stands in the field via its placeholder.
+    pub(crate) fn voice_input_picker(&self) -> Div {
+        let placeholder = self.voice_microphone_shown();
+        let picker = div()
+            .flex_1()
+            .min_w_0()
+            .max_w(rems(28.))
+            .debug_selector(|| "voice microphone".to_string())
+            .when_some(self.voice_fields.as_ref(), |el, fields| {
+                el.child(kit_select(&fields.microphone).placeholder(placeholder))
+            });
         div()
             .flex()
             .items_start()

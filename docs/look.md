@@ -181,8 +181,10 @@ scale above.
 
 ## How controls behave
 
-- **A Select opens a floating list.** The list stands under its field,
-  over the page and inside the window; opening it moves nothing.
+- **A Select is the kit's Select.** Its list floats under its field, over
+  the page and inside the window (flipping upward where the window has no
+  room below), and opens without moving anything; lists longer than ten
+  items are searchable.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view.
 - **What opens shuts innermost first.** A menu, a list and a popover each

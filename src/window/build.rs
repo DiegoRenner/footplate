@@ -20,12 +20,11 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, MouseDownEvent, Rgba,
-    SharedString, Window, canvas, div, prelude::*, px, rems,
+    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Rgba, SharedString, Window,
+    canvas, div, prelude::*, px, rems,
 };
 
 use super::ask::card_button;
-use super::chrome::OpenSelect;
 use super::line::filed_said;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
@@ -36,8 +35,8 @@ use super::metrics::{
 };
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
-    bot_glyph, field, link_word, person_glyph, plus_glyph, select_field, select_float, select_list,
-    select_option, shorten, small_button, terminal_glyph_at, track_glyph_at,
+    Choice, Picker, SEARCH_AT, bot_glyph, field, link_word, person_glyph, plus_glyph,
+    select as kit_select, shorten, small_button, terminal_glyph_at, track_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
 use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
@@ -138,7 +137,6 @@ impl Footplate {
     /// the depot's line, and what a press opened on its track stands only
     /// while it does.
     pub(crate) fn set_flow_view(&mut self, view: FlowView, cx: &mut Context<Self>) {
-        self.build_depots = false;
         if view != FlowView::Build {
             self.build_open.clear();
             self.build_whole.clear();
@@ -169,14 +167,60 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The depot picker's field: it opens its list, or shuts it again.
-    fn build_toggle_depots(&mut self, cx: &mut Context<Self>) {
-        self.select_at = None;
-        self.build_depots = !self.build_depots;
-        if self.build_depots {
-            self.start_select(OpenSelect::BuildDepots);
+    /// At the start of each frame where Build stands: the depot picker's
+    /// kit Select made where missing, given the depots with flows and the
+    /// shown depot, and opened where the `build-depots` shot asked it open.
+    pub(crate) fn sync_build_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet_open() {
+            return;
         }
-        cx.notify();
+        let Some((depots, chosen)) = self.model.as_ref().and_then(|model| {
+            model.building().then(|| {
+                let depot = match model.selected() {
+                    Some(Selected::Flow(depot, _, _)) => depot.clone(),
+                    _ => String::new(),
+                };
+                (Self::build_depot_choices(model), depot)
+            })
+        }) else {
+            return;
+        };
+        let items: Vec<Choice> = depots
+            .into_iter()
+            .map(|name| {
+                let selector = format!("build depot {name}");
+                Choice::new(name.clone(), shorten(&name, 24), selector)
+            })
+            .collect();
+        let make = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+            Picker::new(
+                searchable,
+                |this, value, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.build_pick_depot(&value, window, cx);
+                },
+                window,
+                cx,
+            )
+        };
+        let mut picker = self
+            .build_depot_picker
+            .take()
+            .unwrap_or_else(|| make(items.len() > SEARCH_AT, window, cx));
+        picker.sync(items, &chosen, make, window, cx);
+        #[cfg(debug_assertions)]
+        if self.build_depots_asked && !chosen.is_empty() {
+            self.build_depots_asked = false;
+            picker.open_later(window, cx);
+        }
+        self.build_depot_picker = Some(picker);
+    }
+
+    /// Whether Build's depot picker list stands open and in view.
+    pub(crate) fn build_depot_open(&self, cx: &App) -> bool {
+        !self.sheet_open()
+            && self.model.as_ref().is_some_and(Model::building)
+            && (self.build_depot_picker.as_ref()).is_some_and(|picker| picker.is_open(cx))
     }
 
     /// Whether the focus is in one of Build's fields (the command's or a new
@@ -750,8 +794,6 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.build_depots = false;
-        self.select_at = None;
         let Some(to) = self.model.as_ref().and_then(|model| {
             let flows = &model.depot(depot)?.flows;
             let flow = flows
@@ -778,48 +820,16 @@ impl Footplate {
             .collect()
     }
 
-    /// The depot picker in Build's head, in the crumbs' place: the window's
-    /// Select over the depots that have a flow to draw, its list floating
-    /// under the field where it is open.
-    pub(crate) fn build_depot_picker(
-        &self,
-        model: &Model,
-        depot: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let field = select_field(
-            "build depot",
-            depot.to_string(),
-            self.build_depots,
-            &self.select_spots,
-            palette,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.build_toggle_depots(cx)));
-        let mut picker = div().w(rems(7.5)).flex_none().child(field);
-        if self.build_depots {
-            let walked = self.select_walked(OpenSelect::BuildDepots);
-            let mut list = select_list("build depot list", palette, &self.select_scroll);
-            for (at, name) in Self::build_depot_choices(model).into_iter().enumerate() {
-                let id = format!("build depot {name}");
-                list = list.child(
-                    select_option(id, name == depot, walked == Some(at), palette)
-                        .child(div().min_w_0().truncate().child(shorten(&name, 24)))
-                        .on_click(cx.listener({
-                            let name = name.clone();
-                            move |this, _, window, cx| this.build_pick_depot(&name, window, cx)
-                        })),
-                );
-            }
-            picker = picker.children(select_float(
-                "build depot",
-                list,
-                &self.select_spots,
-                palette,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_select(cx)),
-            ));
-        }
-        picker
+    /// The depot picker in Build's head, in the crumbs' place: the kit's
+    /// Select over the depots that have a flow to draw.
+    pub(crate) fn build_depot_picker(&self, depot: &str) -> impl IntoElement + use<> {
+        div()
+            .w(rems(7.5))
+            .flex_none()
+            .debug_selector(|| "build depot".to_string())
+            .when_some(self.build_depot_picker.as_ref(), |el, picker| {
+                el.child(kit_select(picker).placeholder(depot.to_string()))
+            })
     }
 
     /// The flow's pane in Build: the line's name, its track and, under the

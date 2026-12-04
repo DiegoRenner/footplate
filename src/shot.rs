@@ -323,6 +323,7 @@ pub const STATES: &[&str] = &[
     "lines-context",
     "lines-served",
     "build-rest",
+    "build-depots",
     "build-twelve",
     "build-agent",
     "build-agent-edit",
@@ -358,6 +359,7 @@ pub const STATES: &[&str] = &[
     "agents-routing",
     "agents-routing-new",
     "agents-routing-edit",
+    "agents-routing-edit-pick",
     "agents-routing-delete",
     "agents-windows",
     "agents-needs",
@@ -1371,6 +1373,7 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
             | "agents-routing"
             | "agents-routing-new"
             | "agents-routing-edit"
+            | "agents-routing-edit-pick"
             | "agents-routing-delete"
             | "agents-windows"
             | "agents-needs"
@@ -2687,6 +2690,7 @@ fn populate(yard: &Yard, state: &str) {
         | "lines-context"
         | "lines-served"
         | "build-rest"
+        | "build-depots"
         | "build-twelve"
         | "build-agent"
         | "build-agent-edit"
@@ -2743,6 +2747,7 @@ fn populate(yard: &Yard, state: &str) {
         | "agents-routing"
         | "agents-routing-new"
         | "agents-routing-edit"
+        | "agents-routing-edit-pick"
         | "agents-routing-delete"
         | "agents-windows"
         | "agents-needs"
@@ -2856,7 +2861,10 @@ fn populate(yard: &Yard, state: &str) {
             } else if state.starts_with("agents-groups")
                 || matches!(
                     state,
-                    "agents-routing-new" | "agents-routing-edit" | "agents-routing-delete"
+                    "agents-routing-new"
+                        | "agents-routing-edit"
+                        | "agents-routing-edit-pick"
+                        | "agents-routing-delete"
                 )
             {
                 yard.answer("Providers", &frame_providers_shot());
@@ -2884,7 +2892,10 @@ fn populate(yard: &Yard, state: &str) {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &routes_shot());
                 }
-                "agents-routing-new" | "agents-routing-edit" | "agents-routing-delete" => {
+                "agents-routing-new"
+                | "agents-routing-edit"
+                | "agents-routing-edit-pick"
+                | "agents-routing-delete" => {
                     yard.answer("Groups", &frame_groups_shot());
                     yard.answer("Routes", &frame_routes_shot());
                 }
@@ -4892,6 +4903,7 @@ pub(crate) fn builds(state: &str) -> bool {
     matches!(
         state,
         "build-rest"
+            | "build-depots"
             | "build-twelve"
             | "build-agent"
             | "build-agent-edit"
@@ -6657,6 +6669,7 @@ mod tests {
                 | "agents-routing"
                 | "agents-routing-new"
                 | "agents-routing-edit"
+                | "agents-routing-edit-pick"
                 | "agents-routing-delete"
                 | "agents-windows"
                 | "agents-needs"
@@ -7031,6 +7044,7 @@ mod tests {
                     );
                 }
                 "build-rest"
+                | "build-depots"
                 | "build-twelve"
                 | "build-agent"
                 | "build-agent-edit"
@@ -7124,6 +7138,7 @@ mod tests {
                             let texts = !matches!(
                                 *state,
                                 "build-rest"
+                                    | "build-depots"
                                     | "build-hover"
                                     | "build-added"
                                     | "build-flow-card"

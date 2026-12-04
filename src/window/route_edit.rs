@@ -10,8 +10,8 @@
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
-    MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::*, px, rems,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    rems,
 };
 
 use super::Footplate;
@@ -19,9 +19,8 @@ use super::agents::{
     AgentsEntry, DOTS, EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed,
     shown_stage, undo_key,
 };
-use super::chrome::OpenSelect;
 use super::ui::{
-    field, segment, segmented, select_field, select_list, select_option, select_over, small_button,
+    Choice, Picker, SEARCH_AT, field, segment, segmented, select as kit_select, small_button,
 };
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
 use crate::input::{Line, Submitted};
@@ -318,11 +317,20 @@ impl RouteFilters {
     }
 }
 
+/// The route panel's group pickers that are the kit's (`Select` over
+/// [`Choice`]), one per link of the open panel, remade when another panel
+/// opens or the link count changes.
+pub(crate) struct RouteFields {
+    pub links: Vec<Picker>,
+    generation: u64,
+}
+
 /// A route's panel while it stands: Edit links… over the route as read
 /// (`read`), or New route… (none) for the stage shown, the links as edited,
-/// whether the chain ends in `wait`, which link's picker is open, whether
-/// the save is with the yard, and what the foot says of the last save that
-/// did not go, in red where the yard refused it.
+/// whether the chain ends in `wait`, a link whose picker is asked to open
+/// once the panel stands drawn (`+ else`, shots), whether the save is with
+/// the yard, and what the foot says of the last save that did not go, in
+/// red where the yard refused it.
 #[derive(Clone)]
 pub(crate) struct RouteDraft {
     /// Distinguishes this open from a later one, whose panel a pending
@@ -332,7 +340,7 @@ pub(crate) struct RouteDraft {
     pub stage: String,
     pub links: Vec<LinkDraft>,
     pub wait: bool,
-    pub picking: Option<usize>,
+    pub open_asked: Option<usize>,
     pub sending: bool,
     pub said: Option<(String, bool)>,
 }
@@ -426,7 +434,7 @@ impl Footplate {
             stage,
             links,
             wait: chain.wait,
-            picking: None,
+            open_asked: None,
             sending: false,
             said: None,
         });
@@ -519,25 +527,91 @@ impl Footplate {
             .any(|field| field.focus_handle(cx).is_focused(window))
     }
 
-    /// A link's group picker opens, or shuts again; one at a time.
-    fn toggle_link_pick(&mut self, at: usize, cx: &mut Context<Self>) {
-        let Some(draft) = self.agents_route_editing.as_mut() else {
+    /// At the start of each frame where a route's Edit panel stands: the
+    /// kit's group Selects made per link where missing or the panel's links
+    /// changed, given each link's choices and chosen group, and any link
+    /// asked open (`+ else`, shots) opened once the panel stands drawn.
+    pub(crate) fn sync_route_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.agents_shown() {
+            return;
+        }
+        let Some(draft) = self.agents_route_editing.as_ref() else {
             return;
         };
-        draft.picking = match draft.picking == Some(at) {
-            true => None,
-            false => Some(at),
+        let generation = draft.generation;
+        let count = draft.links.len();
+        let panel_selector = match draft.id() {
+            Some(id) => format!("agents route {id} edit"),
+            None => "agents route new edit".to_string(),
         };
-        match draft.picking {
-            Some(at) => self.start_select(OpenSelect::Link(at)),
-            None => self.select_at = None,
+        let picks: Vec<Option<(Vec<String>, String)>> =
+            (0..count).map(|at| self.link_pick_choices(at)).collect();
+        let make_link = |at: usize| {
+            move |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+                Picker::new(
+                    searchable,
+                    move |this, value, window, cx| {
+                        this.pick_link_group(at, value, cx);
+                        window.focus(&this.focus, cx);
+                    },
+                    window,
+                    cx,
+                )
+            }
+        };
+        let mut fields = match self.agents_route_fields.take() {
+            Some(fields) if fields.generation == generation && fields.links.len() == count => {
+                fields
+            }
+            _ => RouteFields {
+                links: (0..count)
+                    .map(|at| {
+                        let searchable = picks[at]
+                            .as_ref()
+                            .is_some_and(|(choices, _)| choices.len() > SEARCH_AT);
+                        make_link(at)(searchable, window, cx)
+                    })
+                    .collect(),
+                generation,
+            },
+        };
+        for (at, pick) in picks.into_iter().enumerate() {
+            let Some((choices, chosen)) = pick else {
+                continue;
+            };
+            let items: Vec<Choice> = choices
+                .into_iter()
+                .map(|choice| {
+                    let selector = format!("agents edit link {at} pick {choice}");
+                    Choice::new(choice.clone(), choice, selector)
+                })
+                .collect();
+            fields.links[at].sync(items, &chosen, make_link(at), window, cx);
         }
-        cx.notify();
+        // A list asked open opens in the frame that draws its panel, which
+        // is one whose ⋯ or New route… button was drawn before (`kit_hang`).
+        let drawn = self.panel_spots.drawn(&panel_selector);
+        let asked = (self.agents_route_editing.as_mut())
+            .filter(|_| drawn)
+            .and_then(|draft| draft.open_asked.take());
+        if let Some(at) = asked
+            && let Some(picker) = fields.links.get(at)
+        {
+            picker.open_later(window, cx);
+        }
+        self.agents_route_fields = Some(fields);
+    }
+
+    /// The link of the open route panel whose group picker stands open, if
+    /// one does.
+    pub(crate) fn route_list_open(&self, cx: &App) -> Option<usize> {
+        let fields = self.agents_route_fields.as_ref()?;
+        self.agents_route_editing.as_ref()?;
+        fields.links.iter().position(|picker| picker.is_open(cx))
     }
 
     /// What the open route panel's link `at` offers in its list, in the
-    /// list's order, and the group it names now. The panel draws these and
-    /// the keys walk them.
+    /// list's order, and the group it names now.
     pub(crate) fn link_pick_choices(&self, at: usize) -> Option<(Vec<String>, String)> {
         let link = self.agents_route_editing.as_ref()?.links.get(at)?;
         let groups: Vec<String> = (self.model.as_ref())
@@ -547,22 +621,18 @@ impl Footplate {
         Some((group_choices(&link.group, &groups), link.group.clone()))
     }
 
-    /// A group picked for a link; its picker shuts.
+    /// A group picked for a link.
     pub(crate) fn pick_link_group(&mut self, at: usize, group: String, cx: &mut Context<Self>) {
-        self.select_at = None;
         if let Some(link) =
             (self.agents_route_editing.as_mut()).and_then(|draft| draft.links.get_mut(at))
         {
             link.group = group;
         }
-        if let Some(draft) = self.agents_route_editing.as_mut() {
-            draft.picking = None;
-        }
         cx.notify();
     }
 
     /// `+ else`: one more link at the chain's end, before its `wait`, with
-    /// its group to pick and no condition.
+    /// its group to pick and no condition, its picker opening once drawn.
     fn add_link(&mut self, cx: &mut Context<Self>) {
         if self.agents_route_editing.is_none() {
             return;
@@ -571,16 +641,11 @@ impl Footplate {
         let Some(draft) = self.agents_route_editing.as_mut() else {
             return;
         };
-        let at = {
-            draft.links.push(LinkDraft {
-                group: String::new(),
-                when,
-            });
-            let at = draft.links.len() - 1;
-            draft.picking = Some(at);
-            at
-        };
-        self.start_select(OpenSelect::Link(at));
+        draft.links.push(LinkDraft {
+            group: String::new(),
+            when,
+        });
+        draft.open_asked = Some(draft.links.len() - 1);
         cx.notify();
     }
 
@@ -592,7 +657,7 @@ impl Footplate {
             && at < draft.links.len()
         {
             draft.links.remove(at);
-            draft.picking = None;
+            draft.open_asked = None;
             cx.notify();
         }
     }
@@ -831,7 +896,7 @@ impl Footplate {
     ) -> Option<Div> {
         let draft = (self.agents_route_editing.as_ref()).filter(|d| d.id() == Some(id))?;
         let draft = draft.clone();
-        Some(self.route_panel(&draft, palette, cx))
+        self.route_panel(&draft, palette, cx)
     }
 
     /// What else the band of the route `id` floats from its ⋯ while it
@@ -907,7 +972,7 @@ impl Footplate {
         let panel = (self.agents_route_editing.as_ref())
             .filter(|draft| draft.read.is_none())
             .cloned()
-            .map(|draft| self.route_panel(&draft, palette, cx));
+            .and_then(|draft| self.route_panel(&draft, palette, cx));
         super::agents::kit_hang(
             div().relative().flex_none().child(button),
             "agents route new edit".to_string(),
@@ -916,9 +981,10 @@ impl Footplate {
         )
     }
 
-    /// The `agents-routing-edit` and `agents-routing-delete` shots: the
-    /// seventh band's Edit links… panel open as read, or its Delete
-    /// route… popover, as a press would leave either (a shot has no
+    /// The `agents-routing-edit`, `agents-routing-edit-pick` and
+    /// `agents-routing-delete` shots: the seventh band's Edit links… panel
+    /// open as read (with its first group picker open in `-pick`), or its
+    /// Delete route… popover, as a press would leave either (a shot has no
     /// pointer). Posed once, when the routes are first read.
     #[cfg(debug_assertions)]
     pub(crate) fn shot_route_edit(&mut self, cx: &mut Context<Self>) {
@@ -928,7 +994,13 @@ impl Footplate {
             let id = crate::shot::FRAME_ROUTE_EDIT;
             match std::env::var("FOOTPLATE_SHOT").as_deref() {
                 Ok("agents-routing-edit") if self.agents_route_editing.is_none() => {
-                    self.edit_route(id, cx)
+                    self.edit_route(id, cx);
+                }
+                Ok("agents-routing-edit-pick") if self.agents_route_editing.is_none() => {
+                    self.edit_route(id, cx);
+                    if let Some(draft) = self.agents_route_editing.as_mut() {
+                        draft.open_asked = Some(0);
+                    }
                 }
                 Ok("agents-routing-delete") if self.agents_route_confirm.is_none() => {
                     self.confirm_delete_route(id, cx)
@@ -942,16 +1014,20 @@ impl Footplate {
 
     /// The route's panel (the Edit panel a group's Edit… floats): for New
     /// route… the filters first, then each link a line of its own (its
-    /// group a Select, its condition a field, its remove mark), and the
-    /// chain's end, `wait` or nothing, with `+ else` beside it; at its foot the chain as it
-    /// was → as it is, the weight line, what the last save that did not go
-    /// says, and Cancel and Save.
-    fn route_panel(&self, draft: &RouteDraft, palette: Palette, cx: &mut Context<Self>) -> Div {
+    /// group the kit's Select, its condition a field, its remove mark), and
+    /// the chain's end, `wait` or nothing, with `+ else` beside it; at its
+    /// foot the chain as it was → as it is, the weight line, what the last
+    /// save that did not go says, and Cancel and Save. None until its kit
+    /// Selects are made, at the start of the frame (`sync_route_fields`).
+    fn route_panel(
+        &self,
+        draft: &RouteDraft,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let fields = (self.agents_route_fields.as_ref())
+            .filter(|fields| fields.links.len() == draft.links.len())?;
         let mono = select::mono(cx);
-        let groups: Vec<String> = (self.model.as_ref())
-            .and_then(Model::groups)
-            .map(|groups| groups.iter().map(|group| group.name.clone()).collect())
-            .unwrap_or_default();
         let mut lines = div();
         if draft.read.is_none() {
             let filters = &self.agents_route_filters;
@@ -970,48 +1046,13 @@ impl Footplate {
             }
         }
         let only = draft.links.len() == 1;
-        // The open link's list floats over the panel, drawn last so that it
-        // stands over the rest.
-        let mut float = None;
         for (at, link) in draft.links.iter().enumerate() {
             let picker = format!("agents edit link {at}");
-            let list = format!("agents edit link {at} list");
-            let shown = match link.group.is_empty() {
-                true => NO_GROUP.to_string(),
-                false => link.group.clone(),
-            };
-            let open = draft.picking == Some(at);
-            let column = div().flex_none().w(px(PICKER_WIDE)).child(
-                select_field(picker.clone(), shown, open, &self.select_spots, palette)
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_link_pick(at, cx))),
-            );
-            if open {
-                let walked = self.select_walked(OpenSelect::Link(at));
-                let mut rows = select_list(list, palette, &self.select_scroll);
-                for (row, choice) in group_choices(&link.group, &groups).into_iter().enumerate() {
-                    let here = choice == link.group;
-                    rows = rows.child(
-                        select_option(
-                            format!("{picker} pick {choice}"),
-                            here,
-                            walked == Some(row),
-                            palette,
-                        )
-                        .text_size(rems(TYPE_LABEL))
-                        .child(div().min_w_0().truncate().child(choice.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.pick_link_group(at, choice.clone(), cx)
-                        })),
-                    );
-                }
-                float = select_over(
-                    &picker,
-                    rows,
-                    &self.select_spots,
-                    palette,
-                    cx.listener(|this, _: &MouseDownEvent, _, cx| this.shut_select(cx)),
-                );
-            }
+            let column = div()
+                .flex_none()
+                .w(px(PICKER_WIDE))
+                .debug_selector(move || picker.clone())
+                .child(kit_select(&fields.links[at]).placeholder(NO_GROUP));
             let condition_selector = format!("agents edit link {at} when");
             let condition = div()
                 .debug_selector(move || condition_selector.clone())
@@ -1103,25 +1144,26 @@ impl Footplate {
             Some(id) => format!("agents route {id} edit"),
             None => "agents route new edit".to_string(),
         };
-        edit_shell(
-            EditShell {
-                selector,
-                wide: ROUTE_WIDE,
-                changes,
-                weight: call.is_some().then_some(ROUTE_WEIGHT_LINE),
-                said: draft.said.clone(),
-                can_save: call.is_some() && !draft.sending,
-                sending: draft.sending,
-                save: |this, cx| this.save_route_edit(cx),
-                cancel: |this, window, cx| this.shut_route_edit(window, cx),
-            },
-            lines,
-            palette,
-            cx,
+        Some(
+            edit_shell(
+                EditShell {
+                    selector,
+                    wide: ROUTE_WIDE,
+                    changes,
+                    weight: call.is_some().then_some(ROUTE_WEIGHT_LINE),
+                    said: draft.said.clone(),
+                    can_save: call.is_some() && !draft.sending,
+                    sending: draft.sending,
+                    save: |this, cx| this.save_route_edit(cx),
+                    cancel: |this, window, cx| this.shut_route_edit(window, cx),
+                },
+                lines,
+                palette,
+                cx,
+            )
+            .text_size(rems(TYPE_CODE))
+            .font_weight(FontWeight::NORMAL),
         )
-        .text_size(rems(TYPE_CODE))
-        .font_weight(FontWeight::NORMAL)
-        .children(float)
     }
 }
 

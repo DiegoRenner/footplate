@@ -59,8 +59,7 @@ use context::ContextOpen;
 use feedback::Feedback;
 use firstrun::{FirstRun, Means};
 use keys::{
-    AGENTS_CONTEXT, APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SELECT_CONTEXT, SETUP_SECRET_CONTEXT,
-    SWITCH_CONTEXT,
+    AGENTS_CONTEXT, APPROVE_KEY, CONTEXT, NO_LINE_CONTEXT, SETUP_SECRET_CONTEXT, SWITCH_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 // The window's floor, which main.rs sets as the window's minimum.
@@ -254,12 +253,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("+", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("=", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(SWITCH_CONTEXT)),
-    ]);
-    cx.bind_keys([
-        KeyBinding::new("up", ChoiceUp, Some(SELECT_CONTEXT)),
-        KeyBinding::new("down", ChoiceDown, Some(SELECT_CONTEXT)),
-        KeyBinding::new("enter", Decide, Some(SELECT_CONTEXT)),
-        KeyBinding::new("escape", Leave, Some(SELECT_CONTEXT)),
     ]);
     // The away screen's details open on Enter from anywhere, as on a
     // click. The binding has no context, as the switcher's keys do, so it
@@ -455,16 +448,12 @@ pub struct Footplate {
     /// Where Build's track is scrolled to, so that the panel's notch stays
     /// under the stage's disc where a run opened on it runs past the pane.
     build_scroll: ScrollHandle,
-    /// Whether the depot picker in Build's head stands open.
-    build_depots: bool,
-    /// Where each Select's field was last drawn, for its list to float
-    /// from.
-    select_spots: ui::SelectSpots,
-    /// Scrolls a Select's open list to the row the keys walk to.
-    select_scroll: ScrollHandle,
-    /// The row of the open Select's list the arrows have walked to, with
-    /// the Select it is of; none until they walk, and again once it shuts.
-    select_at: Option<(chrome::OpenSelect, usize)>,
+    /// Build's depot picker (the kit's Select), made when Build first draws.
+    build_depot_picker: Option<ui::Picker>,
+    /// Whether the `build-depots` shot asks to open Build's depot list once
+    /// Build stands drawn.
+    #[cfg(debug_assertions)]
+    build_depots_asked: bool,
     /// Build's command editor, while one is open: the group whose `cmd` it
     /// proposes a change to, in its depot, and the field the command is
     /// typed in. One stands at a time, and the pick of another stage drops
@@ -769,6 +758,9 @@ pub struct Footplate {
     /// outside, a save the yard took, any other act on the page and the
     /// view shut.
     agents_route_editing: Option<route_edit::RouteDraft>,
+    /// The route panel's group pickers (the kit's Selects), made per link
+    /// when the panel draws or its link count changes.
+    agents_route_fields: Option<route_edit::RouteFields>,
     /// New route…'s filters: a bead type, a label and a priority.
     agents_route_filters: route_edit::RouteFilters,
     /// The route whose Delete route… popover stands at its ⋯, asking.
@@ -832,17 +824,17 @@ pub struct Footplate {
     /// draft, and Enter keeps it beside the settings and clears the field.
     voice_key: Entity<Line>,
     voice_said: Option<String>,
-    /// Whether the list of voices stands open under its field in the
-    /// settings, as the yard's ⋯ menu stands open on its card: shut by a
-    /// pick, by esc, and by leaving the section.
-    voice_menu: bool,
+    /// The Voice settings' two kit Selects (voice and microphone), made
+    /// once when the section first draws with voice on.
+    voice_fields: Option<chrome::VoiceFields>,
+    /// Which Voice settings list a screenshot state asks to open once
+    /// drawn.
+    #[cfg(debug_assertions)]
+    voice_open_asked: Option<chrome::VoicePick>,
     /// The microphones the machine lists, as the Voice settings last read
     /// them (`read_inputs`): none until they have been. A microphone that
     /// is plugged in later is there when the list is opened again.
     voice_inputs: Option<Vec<Input>>,
-    /// Whether the list of microphones stands open under its field, shut as
-    /// the list of voices is.
-    voice_input_menu: bool,
     /// The voice session of the open conversation, while one stands or is
     /// being made. Never held with a yard: leaving the conversation, the
     /// yard or the window ends it.
@@ -1244,10 +1236,9 @@ impl Footplate {
             build_open: HashSet::new(),
             build_whole: HashSet::new(),
             build_scroll: ScrollHandle::new(),
-            build_depots: false,
-            select_spots: ui::SelectSpots::default(),
-            select_scroll: ScrollHandle::new(),
-            select_at: None,
+            build_depot_picker: None,
+            #[cfg(debug_assertions)]
+            build_depots_asked: false,
             build_cmd: None,
             build_plus: None,
             build_cards: None,
@@ -1338,6 +1329,7 @@ impl Footplate {
             agents_fields: None,
             panel_spots: agents::PanelSpots::default(),
             agents_route_editing: None,
+            agents_route_fields: None,
             agents_route_filters,
             agents_route_confirm: None,
             agents_route_saved: None,
@@ -1365,9 +1357,10 @@ impl Footplate {
             run_said: None,
             voice_key,
             voice_said: None,
-            voice_menu: false,
+            voice_fields: None,
+            #[cfg(debug_assertions)]
+            voice_open_asked: None,
             voice_inputs: None,
-            voice_input_menu: false,
             voice: None,
             voice_refusal: None,
             voices: 0,
@@ -1481,9 +1474,11 @@ impl Render for Footplate {
         // Whether the yardmaster's column has the room is the window's to
         // say, before what it changes is laid out.
         self.sync_room(window, cx);
-        // An Edit panel's controls that are the kit's are told what it
-        // holds before it is drawn.
+        // The kit's controls are told what their pages hold before they draw.
         self.sync_group_fields(window, cx);
+        self.sync_route_fields(window, cx);
+        self.sync_voice_fields(window, cx);
+        self.sync_build_fields(window, cx);
         self.reconcile_scroll(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -1497,19 +1492,19 @@ impl Render for Footplate {
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             // The switcher's list has the keys while it is open.
             _ if self.switching.is_some() => SWITCH_CONTEXT,
-            // So has an open Select's list, over the panel or page it opens
-            // on.
-            _ if self.open_select().is_some() => SELECT_CONTEXT,
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
-            // But for the Edit panel's Effort, a field: with the focus in
-            // it, a space or an `r` is its text.
+            // But for the Edit panel's Effort, a route panel's fields, or an
+            // open kit Select (whose search input or list takes keys): with
+            // one focused or open, single-letter page bindings stand aside.
             _ if self.agents_shown()
                 && ((self.agents_editing.is_some()
                     && (self.agents_fields.as_ref()).is_some_and(|fields| {
                         fields.effort.focus_handle(cx).is_focused(window)
                     }))
+                    || self.group_list_open(cx).is_some()
+                    || self.route_list_open(cx).is_some()
                     || self.route_field_focused(window, cx)) =>
             {
                 CONTEXT
@@ -1525,6 +1520,9 @@ impl Render for Footplate {
             // Nor with the Feedback form over it, whose fields take any
             // letter a card's keys are.
             _ if self.feedback.is_some() => CONTEXT,
+            // Nor with Build's depot list open, whose search input takes
+            // letters when a yard has many depots.
+            _ if self.build_depot_open(cx) => CONTEXT,
             // Nor with the focus in the editor's field, a stage file's or a
             // prompt's, or the name it takes back, which take any letter a
             // card's keys are, nor in Build's command field, whose words
@@ -1626,12 +1624,6 @@ impl Render for Footplate {
             .on_action(
                 cx.listener(|this, _: &Decide, window, cx| match this.switching {
                     Some(at) => this.switch_nth(at, window, cx),
-                    // In an open Select's list Enter picks the row walked to.
-                    None if this.open_select().is_some() => {
-                        if let Some(which) = this.open_select() {
-                            this.pick_select(which, window, cx);
-                        }
-                    }
                     // The board's waits banner owns Enter with the focus
                     // on it: no card is open there, and the link opens
                     // the decisions mode, as a click does.
@@ -12752,6 +12744,11 @@ yardr.dev
         file: &std::path::Path,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        cx.update(|cx| {
+            crate::theme::kit_init(cx);
+            input::bind_keys(cx);
+            bind_keys(cx);
+        });
         let (client, file) = (yard.client(), file.to_path_buf());
         let (view, cx) = cx.add_window_view(|window, cx| {
             let view = Footplate::new(client, "jo".into(), window, cx).kept_in(Some(file), cx);
@@ -13665,18 +13662,25 @@ yardr.dev
         // The voice that speaks is the provider's own until one is picked:
         // nothing of it is in the file, the list stands shut, and the line
         // under the field says a pick is heard from the next session.
-        let voice_menu = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.voice_menu);
+        let voice_menu =
+            |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.voice_list_open(cx));
         let kept = || std::fs::read_to_string(&file).unwrap();
         assert_eq!(settings_of(&view, cx).voice_name, "");
         assert!(!kept().contains("voice_name"));
         assert!(drawn(cx, "voice pick") && drawn(cx, "voice pick line"));
-        assert!(!drawn(cx, "voice list") && !voice_menu(cx));
-        // A click opens the list: the provider's own first, then the voices
-        // OpenAI offers, thirty-one. Esc shuts the list and not the sheet.
+        assert!(!voice_menu(cx));
+        // A click opens the list under its field and inside the window: the
+        // provider's own first, then the voices OpenAI offers, thirty-one.
+        // Esc shuts the list and not the sheet.
         click_on(cx, "voice pick");
         assert!(voice_menu(cx));
-        assert!(drawn(cx, "voice list") && drawn(cx, "voice pick default"));
+        assert!(drawn(cx, "voice pick default"));
         assert!(drawn(cx, "voice pick alloy") && drawn(cx, "voice pick ash"));
+        let room = cx.update(|window, _| window.viewport_size());
+        let field = bounds_of(cx, "voice pick");
+        let first = bounds_of(cx, "voice pick default");
+        assert!(first.top() >= field.bottom(), "{first:?} under {field:?}");
+        assert!(first.right() <= room.width && first.bottom() <= room.height);
         // A note of OpenAI's guide is not cut by its row's budget: a longer
         // one added to the list is the time to size that budget again.
         assert!(
@@ -13685,23 +13689,19 @@ yardr.dev
                 .all(|(_, note)| shorten(note, VOICE_NOTE) == *note)
         );
         // The keys walk beyond the first rows by scrolling the walked row
-        // into view; Enter can then pick a voice the list had hidden.
+        // into view; Esc shuts the list without picking and keeps the sheet.
         for _ in 0..10 {
             cx.simulate_keystrokes("down");
         }
-        let (walked, row) = view.read_with(cx, |v, _| {
-            let at = v.select_at.unwrap().1;
-            (at, format!("voice pick {}", crate::voice::VOICES[at - 1].0))
-        });
-        assert_eq!(walked, 10);
-        let list = bounds_of(cx, "voice list");
-        let row = bounds_of(cx, &row);
+        let walked = format!("voice pick {}", crate::voice::VOICES[9].0);
+        let row = bounds_of(cx, &walked);
         assert!(
-            list.contains(&row.center()),
-            "the walked row {row:?} is outside the list {list:?}"
+            row.top() >= field.bottom() && row.bottom() <= room.height,
+            "the walked row {row:?} is outside the window"
         );
         cx.simulate_keystrokes("escape");
         assert!(!voice_menu(cx) && settings_open(&view, cx));
+        assert_eq!(settings_of(&view, cx).voice_name, "");
         // A click on the field again shuts it too, with nothing picked.
         click_on(cx, "voice pick");
         assert!(voice_menu(cx));
@@ -13715,28 +13715,21 @@ yardr.dev
         assert_eq!(settings_of(&view, cx).voice_name, "ash");
         assert!(!voice_menu(cx));
         assert!(kept().contains("\"voice_name\": \"ash\""));
-        // The last voice of the list is as reachable as the first: the list
-        // scrolls, and its rows beyond the first few stand in it.
+        // The last voice of the list is as reachable as the first: walking
+        // with ↓ from `ash` (row 2) scrolls to `willow` (row 31) and ⏎ picks it.
         click_on(cx, "voice pick");
-        let list = bounds_of(cx, "voice list");
-        assert!(
-            bounds_of(cx, "voice pick willow").top() >= list.bottom(),
-            "the last voice stands past the list's edge until it is scrolled to"
-        );
-        scroll_on(cx, "voice list", gpui::point(px(0.), px(-10_000.)));
-        assert!(
-            list.contains(&bounds_of(cx, "voice pick willow").center()),
-            "scrolled, the last voice stands in the list"
-        );
-        click_on(cx, "voice pick willow");
+        for _ in 0..29 {
+            cx.simulate_keystrokes("down");
+        }
+        cx.simulate_keystrokes("enter");
         assert_eq!(settings_of(&view, cx).voice_name, "willow");
+        assert!(!voice_menu(cx));
         assert!(kept().contains("\"voice_name\": \"willow\""));
         // `default` is the way back: the choice is left out of the file as
         // it was before one was made. The current voice is still willow, so
         // opening starts at that row; ↑ walks it back to default.
         click_on(cx, "voice pick");
-        let list = bounds_of(cx, "voice list");
-        assert!(list.contains(&bounds_of(cx, "voice pick willow").center()));
+        assert!(drawn(cx, "voice pick willow"));
         for _ in 0..31 {
             cx.simulate_keystrokes("up");
         }
@@ -13762,27 +13755,35 @@ yardr.dev
         // next session.
         let voicing = Voicing::new();
         voicing.stand_in(&view, cx);
-        let input_menu = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.voice_input_menu);
+        let input_menu =
+            |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.voice_input_list_open(cx));
         let shown =
             |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.voice_microphone_shown());
         assert_eq!(settings_of(&view, cx).voice_microphone, "");
         assert!(!kept().contains("voice_microphone"));
         assert!(drawn(cx, "voice microphone") && drawn(cx, "voice microphone line"));
-        assert!(!drawn(cx, "voice microphone list") && !input_menu(cx));
+        assert!(!input_menu(cx));
         assert_eq!(shown(cx), "System default");
-        // A click opens the list: the system's default first, then what the
-        // machine lists, each by what it is called. Esc shuts the list and
-        // not the sheet.
+        // The Microphone list opens before `read_inputs` finds any device,
+        // with only "System default", and gains its rows in place when
+        // `read_inputs` answers with them.
+        voicing.plug(&[]);
+        view.update(cx, |v, _| v.voice_inputs = None);
+        click_on(cx, "voice microphone");
+        assert!(input_menu(cx));
+        assert!(drawn(cx, "voice microphone default"));
+        assert!(!drawn(cx, &format!("voice microphone {BUILT_IN}")));
         voicing.plug(&[
             ("MacBook Pro Microphone", BUILT_IN),
             ("Jabra Evolve2 65", HEADSET),
             (STUDIO_NAME, STUDIO),
         ]);
-        click_on(cx, "voice microphone");
+        view.update(cx, |v, cx| v.read_inputs(cx));
+        wait(cx, "the microphones arrive while open", |cx| {
+            drawn(cx, &format!("voice microphone {BUILT_IN}"))
+                && drawn(cx, &format!("voice microphone {HEADSET}"))
+        });
         assert!(input_menu(cx));
-        assert!(drawn(cx, "voice microphone list") && drawn(cx, "voice microphone default"));
-        assert!(drawn(cx, &format!("voice microphone {BUILT_IN}")));
-        assert!(drawn(cx, &format!("voice microphone {HEADSET}")));
         assert!(
             bounds_of(cx, "voice microphone default").top()
                 < bounds_of(cx, &format!("voice microphone {BUILT_IN}")).top(),
@@ -13817,13 +13818,16 @@ yardr.dev
         }
         cx.simulate_keystrokes("escape");
         assert!(!input_menu(cx) && settings_open(&view, cx));
-        // The list floats over the section, and a press outside it shuts
-        // it too, with nothing picked and the settings open.
+        // The list floats over the section under its field and inside the
+        // window, and a press outside it shuts it too, with nothing picked
+        // and the settings open.
         click_on(cx, "voice microphone");
         assert!(input_menu(cx));
+        let mic_field = bounds_of(cx, "voice microphone");
+        let mic_first = bounds_of(cx, "voice microphone default");
         assert!(
-            bounds_of(cx, "voice microphone list").top()
-                >= bounds_of(cx, "voice microphone").bottom()
+            mic_first.top() >= mic_field.bottom() && mic_first.bottom() <= room.height,
+            "{mic_first:?} under {mic_field:?}"
         );
         click_on(cx, "voice state");
         assert!(!input_menu(cx) && settings_open(&view, cx));
@@ -13834,8 +13838,12 @@ yardr.dev
         click_on(cx, "voice microphone");
         assert!(!input_menu(cx));
         assert_eq!(settings_of(&view, cx).voice_microphone, "");
-        // One list stands open at a time, whichever was opened last.
+        // One list stands open at a time: a press on the other field shuts
+        // the open list first, and the next press opens it.
         click_on(cx, "voice microphone");
+        assert!(input_menu(cx));
+        click_on(cx, "voice pick");
+        assert!(!input_menu(cx) && !voice_menu(cx));
         click_on(cx, "voice pick");
         assert!(voice_menu(cx) && !input_menu(cx));
         // The list of voices floats over the microphone's field under it,
@@ -27004,13 +27012,18 @@ yardr.dev
         click_on(cx, "agents edit priority");
         cx.simulate_input("1");
         // The link's list floats over the panel: its end and foot stand
-        // where they stood while it is open.
+        // where they stood while it is open, its rows stand under its field
+        // and inside the window, and esc and a press outside each shut the
+        // list first while keeping the panel open.
         let shut = (
             bounds_of(cx, "agents edit end wait"),
             bounds_of(cx, "agents edit cancel"),
         );
+        let route_open =
+            |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.route_list_open(cx));
         click_on(cx, "agents edit link 0");
-        assert!(drawn(cx, "agents edit link 0 list"));
+        assert_eq!(route_open(cx), Some(0));
+        assert!(drawn(cx, "agents edit link 0 pick builders"));
         assert_eq!(
             (
                 bounds_of(cx, "agents edit end wait"),
@@ -27018,7 +27031,30 @@ yardr.dev
             ),
             shut
         );
+        let link_field = bounds_of(cx, "agents edit link 0");
+        let link_row = bounds_of(cx, "agents edit link 0 pick builders");
+        let room = cx.update(|window, _| window.viewport_size());
+        assert!(
+            link_row.top() >= link_field.bottom() && link_row.bottom() <= room.height,
+            "{link_row:?} under {link_field:?}"
+        );
+        // Esc shuts the list before the panel.
+        cx.simulate_keystrokes("escape");
+        assert_eq!(route_open(cx), None);
+        assert_eq!(editing(cx).as_deref(), Some("new"));
+        // A press outside shuts the list first and keeps the panel open.
+        click_on(cx, "agents edit link 0");
+        assert_eq!(route_open(cx), Some(0));
+        click_on(cx, "agents route r-1");
+        assert_eq!(route_open(cx), None);
+        assert_eq!(editing(cx).as_deref(), Some("new"));
+        // Reopen, walk with ↓ and pick with ⏎, then pick builders.
+        click_on(cx, "agents edit link 0");
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(route_open(cx), None);
+        click_on(cx, "agents edit link 0");
         click_on(cx, "agents edit link 0 pick builders");
+        assert_eq!(route_open(cx), None);
         click_on(cx, "agents edit save");
         wait(cx, "the add", |cx| editing(cx).is_none());
         assert_eq!(
@@ -28432,24 +28468,37 @@ yardr.dev
         click_on(cx, "build depot");
         wait(cx, "the depots", |cx| drawn(cx, "build depot notes"));
         assert!(drawn(cx, "build depot yardr"));
-        // The list floats over the pane: the track under it stands where it
-        // stood, a press outside it shuts it with nothing picked, and so
-        // does a second press on its field.
-        let depots = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.build_depots);
+        // The list floats over the pane under its field and inside the
+        // window: the track under it stands where it stood, a press outside
+        // it shuts it with nothing picked, and so do esc and a second press
+        // on its field.
+        let depots =
+            |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.build_depot_open(cx));
         assert!(depots(cx));
+        let depot_field = bounds_of(cx, "build depot");
+        let depot_row = bounds_of(cx, "build depot yardr");
+        let room = cx.update(|window, _| window.viewport_size());
+        assert!(
+            depot_row.top() >= depot_field.bottom() && depot_row.bottom() <= room.height,
+            "{depot_row:?} under {depot_field:?}"
+        );
         click_on(cx, "build others head");
         assert!(!depots(cx));
         let track = bounds_of(cx, "build stage d");
         click_on(cx, "build depot");
         assert!(depots(cx));
         assert_eq!(bounds_of(cx, "build stage d"), track);
+        cx.simulate_keystrokes("escape");
+        assert!(!depots(cx));
+        click_on(cx, "build depot");
+        assert!(depots(cx));
         click_on(cx, "build depot");
         assert!(!depots(cx));
         click_on(cx, "build depot");
         assert!(depots(cx));
-        click_on(cx, "build depot notes");
+        cx.simulate_keystrokes("down enter");
         wait(cx, "the refusal", |cx| drawn(cx, "build reading"));
-        view.read_with(cx, |v, _| {
+        view.read_with(cx, |v, cx| {
             let model = v.model.as_ref().unwrap();
             assert_eq!(
                 model.selected(),
@@ -28463,7 +28512,7 @@ yardr.dev
                 model.line_notice(),
                 Some("the line could not be read: the line is closed")
             );
-            assert!(!v.build_depots);
+            assert!(!v.build_depot_open(cx));
         });
         assert_eq!(
             yard.asked("Line"),

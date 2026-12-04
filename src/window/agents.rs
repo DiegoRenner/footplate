@@ -28,16 +28,15 @@ use std::rc::Rc;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable,
-    FontWeight, MouseDownEvent, Pixels, SharedString, Stateful, Window, anchored, canvas, deferred,
-    div, font, prelude::*, px, rems,
+    Anchor, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, Focusable, FontWeight,
+    MouseDownEvent, Pixels, SharedString, Stateful, Window, anchored, canvas, deferred, div, font,
+    prelude::*, px, rems,
 };
-use gpui_kit::base::{Align, Placement, Positioner, actions::SelectDown};
+use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
     Disableable, Sizable, ThemeStyled,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
-    select::{Select, SelectEvent, SelectItem, SelectState},
 };
 
 use super::Footplate;
@@ -52,7 +51,7 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, providers_available, quiet, when,
 };
 use super::rail::RailTip;
-use super::ui::{shorten, small_button};
+use super::ui::{Choice, Picker, select as kit_select, shorten, small_button};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
@@ -677,80 +676,43 @@ pub(crate) struct GroupDraft {
     pub said: Option<(String, bool)>,
 }
 
-/// A choice of a picker of the Edit panel, as the kit's Select lists it:
-/// the value the setting takes (empty for the harness's own or the yard's),
+/// One choice of a picker of the Edit panel, as [`Choice`] lists it: the
+/// value the setting takes (empty for the harness's own or the yard's),
 /// the words its row and its field say ([`setting_words`]), and the selector
 /// its row is found by in a test (`agents edit model pick <value>`, `pick
 /// default` for the empty one).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GroupChoice {
-    value: String,
-    words: SharedString,
-    selector: SharedString,
+fn group_choice(pick: Pick, value: &str) -> Choice {
+    let selector = match value.is_empty() {
+        true => format!("{} pick default", pick.field()),
+        false => format!("{} pick {value}", pick.field()),
+    };
+    Choice::new(value, setting_words(pick.key(), value), selector)
 }
-
-impl GroupChoice {
-    fn of(pick: Pick, value: &str) -> GroupChoice {
-        let selector = match value.is_empty() {
-            true => format!("{} pick default", pick.field()),
-            false => format!("{} pick {value}", pick.field()),
-        };
-        GroupChoice {
-            value: value.to_string(),
-            words: setting_words(pick.key(), value).into(),
-            selector: selector.into(),
-        }
-    }
-}
-
-impl SelectItem for GroupChoice {
-    type Value = String;
-
-    fn title(&self) -> SharedString {
-        self.words.clone()
-    }
-
-    fn value(&self) -> &String {
-        &self.value
-    }
-
-    /// The row's words, cut at its end where the list is narrower than
-    /// they are, under the row's selector.
-    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let selector = self.selector.clone();
-        div()
-            .debug_selector(move || selector.to_string())
-            .min_w_0()
-            .truncate()
-            .child(self.words.clone())
-    }
-}
-
-/// The kit's Select of a picker of the Edit panel.
-type PickState = SelectState<Vec<GroupChoice>>;
 
 /// The Edit panel's controls that are the kit's and hold state of their
-/// own: the Model and Login Selects, the Effort field, and what each Select
-/// was last given, so that the frame tells it again only what changed (as
-/// `sync_mail` tells the mail's list). They are made once, when a panel is
-/// first drawn, since the kit makes its states with a window; `synced` is
-/// the panel whose group's effort the field holds. `closed` is each
-/// Select's focus while its list is shut: the kit's state hands the list's
-/// focus while it is open, and says so no other way.
+/// own: the Model and Login Selects ([`Picker`]), the Effort field, and
+/// `synced`, the panel whose group's effort the field holds. They are made
+/// once, when a panel is first drawn, since the kit makes its states with
+/// a window.
 pub(crate) struct GroupFields {
-    pub model: Entity<PickState>,
-    pub login: Entity<PickState>,
+    pub model: Picker,
+    pub login: Picker,
     pub effort: Entity<InputState>,
-    closed: [FocusHandle; 2],
-    given: [Vec<GroupChoice>; 2],
     synced: Option<u64>,
 }
 
 impl GroupFields {
-    fn select(&self, pick: Pick) -> &Entity<PickState> {
+    fn picker(&self, pick: Pick) -> &Picker {
         match pick {
             Pick::Model => &self.model,
             Pick::Login => &self.login,
+        }
+    }
+
+    fn picker_mut(&mut self, pick: Pick) -> &mut Picker {
+        match pick {
+            Pick::Model => &mut self.model,
+            Pick::Login => &mut self.login,
         }
     }
 }
@@ -2124,62 +2086,54 @@ impl Footplate {
             return;
         };
         let (generation, effort) = (draft.generation, draft.read.effort.clone());
-        if self.agents_fields.is_none() {
-            self.agents_fields = Some(self.group_fields(window, cx));
-        }
         let picks = [Pick::Model, Pick::Login].map(|pick| self.group_pick_choices(pick, cx));
-        let Some(fields) = self.agents_fields.as_mut() else {
-            return;
+        let make_pick = |pick: Pick| {
+            move |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+                Picker::new(
+                    searchable,
+                    move |this, value, window, cx| {
+                        this.pick_setting(pick, value, cx);
+                        window.focus(&this.focus, cx);
+                    },
+                    window,
+                    cx,
+                )
+            }
         };
+        let mut fields = self
+            .agents_fields
+            .take()
+            .unwrap_or_else(|| self.group_fields(window, cx));
         if fields.synced != Some(generation) {
             fields.synced = Some(generation);
             fields
                 .effort
                 .update(cx, |field, cx| field.set_value(effort, window, cx));
         }
-        for (at, (pick, choices)) in [Pick::Model, Pick::Login]
-            .into_iter()
-            .zip(picks)
-            .enumerate()
-        {
+        for (pick, choices) in [Pick::Model, Pick::Login].into_iter().zip(picks) {
             let Some((choices, chosen)) = choices else {
                 continue;
             };
-            let items: Vec<GroupChoice> = (choices.iter())
-                .map(|choice| GroupChoice::of(pick, choice))
+            let items: Vec<Choice> = (choices.iter())
+                .map(|choice| group_choice(pick, choice))
                 .collect();
-            let select = fields.select(pick).clone();
-            let shown = select.read(cx).selected_value().cloned();
-            if fields.given[at] != items {
-                fields.given[at] = items.clone();
-                select.update(cx, |select, cx| select.set_items(items, window, cx));
-            }
-            if shown.as_ref() != Some(&chosen) {
-                select.update(cx, |select, cx| {
-                    select.set_selected_value(&chosen, window, cx)
-                });
-            }
+            fields
+                .picker_mut(pick)
+                .sync(items, &chosen, make_pick(pick), window, cx);
         }
         // A list asked open opens in the frame that draws its panel, which
         // is one whose ⋯ was drawn before (`kit_hang`).
         let drawn = |draft: &GroupDraft| {
-            (self.panel_spots.0.borrow())
-                .contains_key(&format!("agents group {} edit", draft.group))
+            self.panel_spots
+                .drawn(&format!("agents group {} edit", draft.group))
         };
         let asked = (self.agents_editing.as_mut())
             .filter(|draft| drawn(draft))
             .and_then(|draft| draft.open_asked.take());
         if let Some(pick) = asked {
-            // The list opens as a press on its field opens it, by the kit's
-            // own action on the field, once the frame that draws the field
-            // is done: a field not drawn yet takes no action.
-            let select = fields.select(pick).clone();
-            cx.defer_in(window, move |_, window, cx| {
-                let focus = select.read(cx).focus_handle(cx);
-                focus.focus(window, cx);
-                focus.dispatch_action(&SelectDown, window, cx);
-            });
+            fields.picker(pick).open_later(window, cx);
         }
+        self.agents_fields = Some(fields);
     }
 
     /// The kit's controls of the Edit panel, made once: a pick in either
@@ -2188,20 +2142,15 @@ impl Footplate {
     /// the Effort field saves, and what is typed there redraws the foot.
     fn group_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> GroupFields {
         let select = |pick: Pick, window: &mut Window, cx: &mut Context<Self>| {
-            let select = cx.new(|cx| PickState::new(Vec::new(), None, window, cx));
-            cx.subscribe_in(
-                &select,
-                window,
-                move |this, _, event: &SelectEvent<Vec<GroupChoice>>, window, cx| {
-                    let SelectEvent::Confirm(Some(value)) = event else {
-                        return;
-                    };
-                    this.pick_setting(pick, value.clone(), cx);
+            Picker::new(
+                false,
+                move |this, value, window, cx| {
+                    this.pick_setting(pick, value, cx);
                     window.focus(&this.focus, cx);
                 },
+                window,
+                cx,
             )
-            .detach();
-            select
         };
         let model = select(Pick::Model, window, cx);
         let login = select(Pick::Login, window, cx);
@@ -2216,13 +2165,10 @@ impl Footplate {
             },
         )
         .detach();
-        let closed = [model.focus_handle(cx), login.focus_handle(cx)];
         GroupFields {
             model,
             login,
             effort,
-            closed,
-            given: [Vec::new(), Vec::new()],
             synced: None,
         }
     }
@@ -2233,9 +2179,7 @@ impl Footplate {
         self.agents_editing.as_ref()?;
         [Pick::Model, Pick::Login]
             .into_iter()
-            .zip(&fields.closed)
-            .find(|(pick, closed)| fields.select(*pick).focus_handle(cx) != **closed)
-            .map(|(pick, _)| pick)
+            .find(|pick| fields.picker(*pick).is_open(cx))
     }
 
     /// The Edit panel shuts with nothing saved: Cancel, esc, a press
@@ -3547,7 +3491,7 @@ pub(crate) fn edit_shell(
             // so a press on it is outside the panel too. The panel is drawn
             // before the kit's list, so it hears the press first, while the
             // list still stands.
-            if this.open_select().is_none() && this.group_list_open(cx).is_none() {
+            if this.group_list_open(cx).is_none() && this.route_list_open(cx).is_none() {
                 cancel_act(this, None, cx);
             }
         }))
@@ -3561,6 +3505,14 @@ pub(crate) fn edit_shell(
 /// its field's.
 #[derive(Clone, Default)]
 pub(crate) struct PanelSpots(Rc<RefCell<HashMap<String, Bounds<Pixels>>>>);
+
+impl PanelSpots {
+    /// Whether the control for `selector` has stood drawn, so its floating
+    /// panel draws in the current frame.
+    pub(crate) fn drawn(&self, selector: &str) -> bool {
+        self.0.borrow().contains_key(selector)
+    }
+}
 
 /// The Edit panel `panel` (under `selector`) floating from the control
 /// `control` stands in, by the kit's anchored layer: under it, its right
@@ -3634,7 +3586,7 @@ impl Footplate {
             let selector = pick.field();
             div()
                 .debug_selector(move || selector.to_string())
-                .child(Select::new(fields.select(pick)))
+                .child(kit_select(fields.picker(pick)))
         };
         let effort = div()
             .debug_selector(|| "agents edit effort".to_string())

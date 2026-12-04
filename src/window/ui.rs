@@ -2,18 +2,20 @@
 //! top, its buttons, its field, its segments, its checkboxes and its
 //! selects.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::cell::Cell;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Rgba, ScrollHandle, SharedString, Stateful, Window, anchored, deferred,
-    div, point, prelude::*, px, relative, rems,
+    AnyElement, App, ClickEvent, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
+    FontWeight, MouseButton, Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*,
+    px, relative, rems,
+};
+use gpui_kit::base::actions::SelectDown;
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, IndexPath, Sizable,
+    select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
 };
 
 use super::Footplate;
-use super::metrics::SELECT_CHOICE;
 use crate::input::Line;
 use crate::model::Outcome;
 use crate::theme::{Palette, TYPE_META};
@@ -612,33 +614,6 @@ pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
     .flex_none()
 }
 
-/// A dropdown's chevron, which says that a field opens a list: drawn with two
-/// strokes, in the field's own colour. A character would draw on one desktop
-/// and stand in for a missing glyph on the next.
-pub(crate) fn chevron(color: Rgba) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let scale = f32::from(bounds.size.width) / 16.;
-            let at = |x: f32, y: f32| {
-                gpui::point(
-                    bounds.origin.x + px(x * scale),
-                    bounds.origin.y + px(y * scale),
-                )
-            };
-            let mut path = gpui::PathBuilder::stroke(px(1.8 * scale));
-            path.move_to(at(3.5, 6.));
-            path.line_to(at(8., 10.5));
-            path.line_to(at(12.5, 6.));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(rems(1.))
-    .flex_none()
-}
-
 /// `text` cut after its first `budget` chars and ended with an ellipsis where
 /// it is longer than that, else as it is. It is for the text of a flex item
 /// that shrinks, where `truncate()` alone draws no ellipsis but clips the
@@ -681,205 +656,304 @@ pub(crate) fn field(focus: gpui::FocusHandle, input: Entity<Line>, palette: Pale
         .child(input)
 }
 
-/// Where each Select's field stood when the window last drew it, by its
-/// id, in the window's pixels: the list a Select opens floats over the page
-/// ([`select_over`]) and is placed from these, one frame late, as the Decide
-/// pane's pinned foot is. A list that opens over a field not yet drawn waits
-/// that one frame. Cloned, it is the same record.
-#[derive(Clone, Copy, PartialEq)]
-struct SelectSpot {
-    bounds: Bounds<Pixels>,
-    window_width: Pixels,
+/// The fewest choices a Select offers before the kit adds its search box.
+pub(crate) const SEARCH_AT: usize = 10;
+
+/// One choice of a kit Select ([`ChoiceSelect`]): the value the pick
+/// carries, the words its row and field say, the debug selector its row is
+/// found by in a test, and an optional quiet note drawn at the row's right
+/// (the Voice and Microphone pickers), with its own name and note selectors
+/// where a test measures them separately.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Choice {
+    pub value: String,
+    pub words: SharedString,
+    pub selector: SharedString,
+    pub note: Option<SharedString>,
+    pub name_selector: Option<SharedString>,
+    pub note_selector: Option<SharedString>,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct SelectSpots(Rc<RefCell<HashMap<SharedString, SelectSpot>>>);
-
-impl SelectSpots {
-    /// Where the field `id` stood when last drawn.
-    fn at(&self, id: &str) -> Option<SelectSpot> {
-        self.0.borrow().get(id).copied()
+impl Choice {
+    pub(crate) fn new(
+        value: impl Into<String>,
+        words: impl Into<SharedString>,
+        selector: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            value: value.into(),
+            words: words.into(),
+            selector: selector.into(),
+            note: None,
+            name_selector: None,
+            note_selector: None,
+        }
     }
 
-    /// Keeps where the field `id` stands now, and says whether that moved.
-    fn keep(&self, id: SharedString, spot: SelectSpot) -> bool {
-        self.0.borrow_mut().insert(id, spot) != Some(spot)
+    pub(crate) fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    pub(crate) fn part_selectors(
+        mut self,
+        name: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+    ) -> Self {
+        self.name_selector = Some(name.into());
+        self.note_selector = Some(note.into());
+        self
     }
 }
 
-/// A Select's field, as the design system has it: 32 px high, the choice and
-/// a chevron that says it opens a list, brighter under the pointer. The
-/// caller adds the press that opens the list, and says whether it stands
-/// `open`. A choice longer than [`SELECT_CHOICE`] chars ends in an ellipsis.
-/// `id` is its element id and, in a test, how it is found. Where it stands
-/// is kept in `spots` at each frame, for its list to float from; a field
-/// that moves while its list is open draws once more, so that the list
-/// follows it.
-pub(crate) fn select_field(
-    id: impl Into<SharedString>,
-    choice: String,
-    open: bool,
-    spots: &SelectSpots,
-    palette: Palette,
-) -> Stateful<Div> {
-    let id: SharedString = id.into();
-    let (spots, kept) = (spots.clone(), id.clone());
-    div()
-        .id(id.clone())
-        .debug_selector(move || id.to_string())
-        .relative()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .min_h(px(32.))
-        .px_3()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.side)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover))
-        .child(
-            gpui::canvas(
-                move |bounds, window, _| {
-                    let spot = SelectSpot {
-                        bounds,
-                        window_width: window.viewport_size().width,
-                    };
-                    if spots.keep(kept.clone(), spot) && open {
-                        window.request_animation_frame();
-                    }
-                },
-                |_, _, _, _| (),
-            )
-            // Over the field's edge too, which an absolute child stands
-            // inside of: the list takes the field's outer width.
-            .absolute()
-            .top(px(-1.))
-            .right(px(-1.))
-            .bottom(px(-1.))
-            .left(px(-1.)),
-        )
-        .child(
+impl SelectItem for Choice {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.words.clone()
+    }
+
+    fn value(&self) -> &String {
+        &self.value
+    }
+
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let selector = self.selector.clone();
+        div()
+            .debug_selector(move || selector.to_string())
+            .flex_1()
+            .w_full()
+            .min_w_0()
+            .truncate()
+            .child(self.words.clone())
+    }
+}
+
+/// A searchable list of [`Choice`]s for the kit's Select. Two-part rows
+/// (Voice and Microphone, which carry a quiet note) render through
+/// [`SelectDelegate::render_item`] so the row spans the full width with the
+/// name on the left and the note at the right before the kit's check mark
+/// (the default adapter wraps `SelectItem::render` in a non-growing div).
+pub(crate) struct ChoiceList(SearchableVec<Choice>);
+
+impl ChoiceList {
+    pub(crate) fn new(items: Vec<Choice>) -> Self {
+        Self(SearchableVec::new(items))
+    }
+}
+
+impl SelectDelegate for ChoiceList {
+    type Item = Choice;
+
+    fn items_count(&self, section: usize) -> usize {
+        self.0.items_count(section)
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&Choice> {
+        self.0.item(ix)
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        Choice: SelectItem<Value = V>,
+        V: PartialEq,
+    {
+        self.0.position(value)
+    }
+
+    fn perform_search(&mut self, query: &str, window: &mut Window, cx: &mut App) -> Task<()> {
+        self.0.perform_search(query, window, cx)
+    }
+
+    fn render_item(
+        &self,
+        _ix: IndexPath,
+        item: &Choice,
+        checked: bool,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let note = item.note.as_ref()?;
+        let selector = item.selector.clone();
+        let name = div()
+            .when_some(item.name_selector.clone(), |el, at| {
+                el.debug_selector(move || at.to_string())
+                    .max_w(rems(16.))
+                    .truncate()
+            })
+            .flex_none()
+            .child(item.words.clone());
+        let right = div()
+            .when_some(item.note_selector.clone(), |el, at| {
+                el.debug_selector(move || at.to_string())
+            })
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(note.clone());
+        let check = Icon::new(IconName::Check)
+            .xsmall()
+            .flex_shrink_0()
+            .when(!checked, |el| el.invisible());
+        Some(
             div()
+                .debug_selector(move || selector.to_string())
                 .flex_1()
+                .w_full()
                 .min_w_0()
-                .truncate()
-                .child(shorten(&choice, SELECT_CHOICE)),
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(name)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(right)
+                        .child(check),
+                )
+                .into_any_element(),
         )
-        .child(chevron(palette.faint))
+    }
 }
 
-/// The list a Select opens: its rows ([`select_option`]), which the caller
-/// adds, scrolling past its height. It floats under its field, over the
-/// page, by [`select_float`] or [`select_over`], so that opening it moves
-/// nothing.
-pub(crate) fn select_list(
-    id: impl Into<SharedString>,
-    palette: Palette,
-    scroll: &ScrollHandle,
-) -> Stateful<Div> {
-    let id: SharedString = id.into();
-    div()
-        .id(id.clone())
-        .debug_selector(move || id.to_string())
-        .flex()
-        .flex_col()
-        .max_h(rems(14.))
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.side)
-        .p_1()
+/// The kit's Select element over a [`Picker`]'s state, capped at the
+/// 14-rem list height so a long list fits under its field inside the
+/// window instead of covering its own field.
+pub(crate) fn select(picker: &Picker) -> Select<ChoiceList> {
+    Select::new(&picker.state).menu_max_h(rems(14.))
 }
 
-/// A Select's `list` floating under its field `field` (as `spots` last saw
-/// it), over everything drawn before it, at least the field's width and held
-/// inside the window: a list near the window's foot is lifted over its
-/// field until it is whole. A press outside it calls `shut`, but for a press
-/// on its field, whose own press shuts it. None until the field has been
-/// drawn once. This is for a list inside a panel that floats already
-/// (deferred, as `agents.rs`'s `hang` is), which gpui cannot defer once
-/// more: the caller makes it the panel's last child, so that it stands
-/// over the rest. Anywhere else it is [`select_float`].
-pub(crate) fn select_over(
-    field: &str,
-    list: Stateful<Div>,
-    spots: &SelectSpots,
-    palette: Palette,
-    shut: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> Option<AnyElement> {
-    let spot = spots.at(field)?;
-    let under = spot.bounds;
-    let max_width = (spot.window_width - px(16.)).max(under.size.width);
-    Some(
-        anchored()
-            .position(point(under.left(), under.bottom() + px(4.)))
-            .snap_to_window_with_margin(px(8.))
-            .child(
-                list.occlude()
-                    .min_w(under.size.width)
-                    .max_w(max_width)
-                    .shadow(vec![gpui::BoxShadow {
-                        color: palette.shadow.into(),
-                        offset: point(px(0.), px(10.)),
-                        blur_radius: px(30.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .on_mouse_down_out(move |event, window, cx| {
-                        if !under.contains(&window.mouse_position()) {
-                            shut(event, window, cx);
-                        }
-                    }),
-            )
-            .into_any_element(),
-    )
+/// The kit's Select state for every picker in footplate.
+pub(crate) type ChoiceSelect = SelectState<ChoiceList>;
+
+/// One kit Select held by the window: its [`ChoiceSelect`], its focus
+/// handle while shut (the kit hands the list's focus while open, and says
+/// so no other way), the choices it was last given (so each frame tells it
+/// only what changed), and whether it was made searchable (lists past
+/// [`SEARCH_AT`] items; the kit has no setter, so crossing the line remakes
+/// the state while shut).
+pub(crate) struct Picker {
+    pub state: Entity<ChoiceSelect>,
+    closed: FocusHandle,
+    given: Vec<Choice>,
+    searchable: bool,
 }
 
-/// A Select's `list` floating under its field over the page, as
-/// [`select_over`] has it, drawn after the page, so that nothing on it
-/// moves for the list and nothing stands over it.
-pub(crate) fn select_float(
-    field: &str,
-    list: Stateful<Div>,
-    spots: &SelectSpots,
-    palette: Palette,
-    shut: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> Option<AnyElement> {
-    select_over(field, list, spots, palette, shut)
-        .map(|list| deferred(list).with_priority(1).into_any_element())
-}
-
-/// One row of a Select's list, `here` where it is the choice, and on the
-/// hover ground where the keys have `walked` to it. `at` is its element id
-/// and, in a test, how it is found; the caller adds what it says and the
-/// click that picks it.
-pub(crate) fn select_option(
-    at: String,
-    here: bool,
-    walked: bool,
-    palette: Palette,
-) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(at.clone()))
-        .debug_selector(move || at.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .cursor_pointer()
-        .when(here, |el| {
-            el.bg(palette.open).font_weight(FontWeight::SEMIBOLD)
+impl Picker {
+    pub(crate) fn new(
+        searchable: bool,
+        on_pick: impl Fn(&mut Footplate, String, &mut Window, &mut Context<Footplate>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Footplate>,
+    ) -> Self {
+        let state = cx.new(|cx| {
+            SelectState::new(ChoiceList::new(Vec::new()), None, window, cx).searchable(searchable)
+        });
+        cx.subscribe_in(
+            &state,
+            window,
+            move |this, _, event: &SelectEvent<ChoiceList>, window, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                on_pick(this, value.clone(), window, cx);
+            },
+        )
+        .detach();
+        // The kit's cancel restores the cursor with `ListState::set_selected_index`,
+        // which does not scroll: re-applying the committed value on dismiss puts
+        // the scroll back on the chosen row for the next open.
+        cx.subscribe_in(&state, window, |_, state, _: &DismissEvent, window, cx| {
+            state.update(cx, |select, cx| {
+                if let Some(value) = select.selected_value().cloned() {
+                    select.set_selected_value(&value, window, cx);
+                }
+            });
         })
-        .when(walked, |el| el.bg(palette.hover))
-        .when(!here, |el| el.hover(|style| style.bg(palette.hover)))
+        .detach();
+        let closed = state.focus_handle(cx);
+        Self {
+            state,
+            closed,
+            given: Vec::new(),
+            searchable,
+        }
+    }
+
+    pub(crate) fn is_open(&self, cx: &App) -> bool {
+        self.state.focus_handle(cx) != self.closed
+    }
+
+    /// Calls `opened` whenever this Select's list transitions from shut to
+    /// open.
+    pub(crate) fn on_open(
+        &self,
+        opened: impl Fn(&mut Footplate, &mut Context<Footplate>) + 'static,
+        cx: &mut Context<Footplate>,
+    ) {
+        let closed = self.closed.clone();
+        let was_open = Cell::new(false);
+        cx.observe(&self.state, move |this, state, cx| {
+            let open = state.focus_handle(cx) != closed;
+            let prev = was_open.replace(open);
+            if open && !prev {
+                opened(this, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// Gives the Select its choices and chosen value where either changed,
+    /// remaking the state while shut if its length crossed [`SEARCH_AT`].
+    /// A chosen value not among `items` leaves no row checked so the
+    /// Select's placeholder stands in its trigger.
+    pub(crate) fn sync(
+        &mut self,
+        items: Vec<Choice>,
+        chosen: &str,
+        make: impl FnOnce(bool, &mut Window, &mut Context<Footplate>) -> Self,
+        window: &mut Window,
+        cx: &mut Context<Footplate>,
+    ) {
+        let want_search = items.len() > SEARCH_AT;
+        if want_search != self.searchable && !self.is_open(cx) {
+            *self = make(want_search, window, cx);
+        }
+        if self.given != items {
+            self.given = items.clone();
+            self.state.update(cx, |select, cx| {
+                select.set_items(ChoiceList::new(items), window, cx)
+            });
+        }
+        let expected = self
+            .given
+            .iter()
+            .any(|choice| choice.value == chosen)
+            .then_some(chosen);
+        let shown = self.state.read(cx).selected_value().cloned();
+        if shown.as_deref() != expected {
+            self.state.update(cx, |select, cx| match expected {
+                Some(value) => select.set_selected_value(&value.to_string(), window, cx),
+                None => select.set_selected_index(None, window, cx),
+            });
+        }
+    }
+
+    /// Opens the list as a press on its field opens it, by the kit's own
+    /// action on the field, once the frame that draws the field is done.
+    pub(crate) fn open_later(&self, window: &mut Window, cx: &mut Context<Footplate>) {
+        let select = self.state.clone();
+        cx.defer_in(window, move |_, window, cx| {
+            let focus = select.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+            focus.dispatch_action(&SelectDown, window, cx);
+        });
+    }
 }
 
 /// A drawn check mark, so the checkbox does not depend on a text glyph.

@@ -34,10 +34,6 @@ pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 /// card's.
 pub(crate) const SWITCH_CONTEXT: &str = "FootplateSwitch";
 
-/// Where a Select's list stands open: the arrows walk its rows, Enter
-/// picks the one walked to, esc shuts it, and no other key is the page's.
-pub(crate) const SELECT_CONTEXT: &str = "FootplateSelect";
-
 /// The key that is cmd on macOS and ctrl elsewhere, as the hints name it.
 pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
     "cmd"
