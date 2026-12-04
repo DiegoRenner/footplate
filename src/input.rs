@@ -164,6 +164,7 @@ impl Line {
     /// A line for a long text that is edited where it stands and sent by
     /// a button of its own, a prompt: Enter breaks the line, as
     /// shift+Enter does, and nothing is handed on by a key.
+    #[cfg(test)]
     pub fn editor(cx: &mut Context<Self>) -> Self {
         Line {
             breaks: true,

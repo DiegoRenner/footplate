@@ -24,6 +24,8 @@ use gpui::{
     rems,
 };
 use gpui_kit::component::input::InputState;
+#[cfg(debug_assertions)]
+use gpui_kit::component::input::Position;
 
 use super::Footplate;
 use super::ask::card_button;
@@ -2220,9 +2222,9 @@ impl Footplate {
                         let typed = crate::shot::build_review_edited();
                         if let Some(edit) = self.stage_edit.as_ref() {
                             edit.field.update(cx, |line, cx| {
-                                line.set_text(&typed, cx);
+                                line.set_value(typed, window, cx);
                                 // Read from its top, as an editor opens.
-                                line.set_cursor(0, cx);
+                                line.set_cursor_position(Position::new(0, 0), window, cx);
                             });
                         }
                     }
@@ -2262,7 +2264,8 @@ impl Footplate {
                         "- a note on the bead says what changed and what was verified, and ends with\n  the test line: `test: <command> @ <commit>: pass` or `fail`.",
                     );
                     if let Some(edit) = self.stage_edit.as_ref() {
-                        edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+                        edit.field
+                            .update(cx, |line, cx| line.set_value(typed, window, cx));
                     }
                     self.review_stage_edit(window, cx);
                 }
@@ -2304,7 +2307,8 @@ impl Footplate {
                             file.text.trim_end()
                         );
                         if let Some(edit) = self.stage_edit.as_ref() {
-                            edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+                            edit.field
+                                .update(cx, |line, cx| line.set_value(typed, window, cx));
                         }
                         self.review_stage_edit(window, cx);
                         self.decision.scroll_to_bottom();
@@ -2467,7 +2471,8 @@ impl Footplate {
                     prompt.text
                 );
                 if let Some(edit) = self.stage_edit.as_ref() {
-                    edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+                    edit.field
+                        .update(cx, |line, cx| line.set_value(typed, window, cx));
                 }
                 self.review_stage_edit(window, cx);
             }
@@ -2492,7 +2497,8 @@ impl Footplate {
                 prompt.text
             );
             if let Some(edit) = self.stage_edit.as_ref() {
-                edit.field.update(cx, |line, cx| line.set_text(&typed, cx));
+                edit.field
+                    .update(cx, |line, cx| line.set_value(typed, window, cx));
             }
             self.review_stage_edit(window, cx);
             if shot == "line-role-filed" {
@@ -2587,9 +2593,9 @@ impl Footplate {
                 self.edit_prompt("yardr", &PromptOwner::Group(group), &prompt, window, cx);
                 if let Some(edit) = self.stage_edit.as_ref() {
                     edit.field.update(cx, |line, cx| {
-                        line.set_text(&typed, cx);
+                        line.set_value(typed, window, cx);
                         // Read from its top, as an editor opens.
-                        line.set_cursor(0, cx);
+                        line.set_cursor_position(Position::new(0, 0), window, cx);
                     });
                 }
                 // The review is the sheet with Save… pressed: the change, its

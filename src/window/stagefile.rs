@@ -38,12 +38,12 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, FontWeight, SharedString,
     Stateful, Window, div, prelude::*, px, rems,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
 
 use super::Footplate;
 use super::ask::card_button;
 use super::line::{remap_flow_text_reads, sendable};
-use super::ui::{field, input as kit_input, set_input_value, small_button};
+use super::ui::{input as kit_input, set_input_value, small_button, textarea as kit_textarea};
 use super::words::plural;
 use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
 use crate::input;
@@ -356,7 +356,7 @@ pub(crate) struct StageEdit {
     /// What the save names as the file or prompt it is written over.
     pub(crate) over_digest: String,
     pub(crate) over_text: String,
-    pub(crate) field: Entity<input::Line>,
+    pub(crate) field: Entity<TextareaState>,
     pub(crate) step: StageStep,
     /// The change the review shows, over the text as it stood when the
     /// review opened; empty while the text is edited.
@@ -380,8 +380,8 @@ pub(crate) struct StageEdit {
 
 impl StageEdit {
     /// Whether the field holds more than the text the editor opened over.
-    fn changed(&self, cx: &App) -> bool {
-        self.field.read(cx).text() != input::line_breaks(&self.over_text)
+    pub(crate) fn changed(&self, cx: &App) -> bool {
+        self.field.read(cx).value() != input::line_breaks(&self.over_text)
     }
 }
 
@@ -672,7 +672,7 @@ impl Footplate {
         let Some(at) = edit.at.stage().cloned() else {
             return;
         };
-        let proposed = edit.field.read(cx).text().to_string();
+        let proposed = edit.field.read(cx).value().to_string();
         let Some(stage) = self.stage_read(&at) else {
             return;
         };
@@ -857,15 +857,20 @@ impl Footplate {
                 return self.notice(words, cx);
             }
         }
-        let field = cx.new(input::Line::editor);
+        let seed = input::line_breaks(&seed);
+        let field = cx.new(|cx| TextareaState::new(window, cx).default_value(seed.clone()));
         field.update(cx, |line, cx| {
-            line.set_text(&seed, cx);
             // The text is read from its top, not from its end.
-            line.set_cursor(0, cx);
+            line.set_cursor_position(Position::new(0, 0), window, cx);
         });
         // Save is dim while there is nothing to save: the window is drawn
         // again with what is typed.
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&field, window, |_, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let typeback = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&typeback, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(
@@ -1038,7 +1043,7 @@ impl Footplate {
         let Some(edit) = self.stage_edit.as_ref() else {
             return;
         };
-        let proposed = edit.field.read(cx).text().to_string();
+        let proposed = edit.field.read(cx).value().to_string();
         if edit.sending || self.stage_edit_moved(edit) || !sendable(&edit.over_text, &proposed) {
             return;
         }
@@ -1120,7 +1125,7 @@ impl Footplate {
         let Some(edit) = self.stage_edit.as_ref() else {
             return;
         };
-        let proposed = edit.field.read(cx).text().to_string();
+        let proposed = edit.field.read(cx).value().to_string();
         if edit.step != StageStep::Review
             || edit.sending
             || edit.refresh_after_copy
@@ -2437,7 +2442,7 @@ impl Footplate {
     ) -> Option<Div> {
         let edit = self.stage_edit.as_ref().filter(|edit| edit.at == *at)?;
         let selector = format!("{selector} editor");
-        let proposed = edit.field.read(cx).text().to_string();
+        let proposed = edit.field.read(cx).value().to_string();
         let moved = self.stage_edit_moved(edit);
         let enabled = !edit.sending
             && !edit.refresh_after_copy
@@ -2474,20 +2479,24 @@ impl Footplate {
                 };
                 // In the sheet the field's box is a column that takes what
                 // the sheet has left it, and the text scrolls in it.
-                let field_box = field(edit.field.focus_handle(cx), edit.field.clone(), palette);
                 // Three rems to begin with, grown into what the column has
                 // left and clipped, so that the room it asks of its column
                 // is those three rems and not the rows the text has.
                 let field_box = match grows {
-                    true => field_box
+                    true => div()
                         .flex()
                         .flex_col()
                         .flex_grow(1.)
                         .flex_shrink(1.)
                         .flex_basis(rems(3.))
                         .min_h(rems(3.))
-                        .overflow_hidden(),
-                    false => field_box.min_h(rems(8.)),
+                        .overflow_hidden()
+                        .child(kit_textarea(&edit.field).h_full()),
+                    false => div()
+                        .flex()
+                        .flex_col()
+                        .min_h(rems(8.))
+                        .child(kit_textarea(&edit.field).flex_1().h_full()),
                 };
                 // What a save of a prompt reaches stands over the text, so
                 // that it is read before the text is typed and before Save….

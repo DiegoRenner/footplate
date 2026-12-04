@@ -444,11 +444,13 @@ impl Footplate {
                         this.show_feedback(window, cx);
                         if let Some(form) = this.feedback.as_ref() {
                             form.message.update(cx, |line, cx| {
-                                line.set_text(
+                                line.set_value(
                                     "The rail hides my longest depot name.\nCould it wrap, or show the whole name in its tip?",
+                                    window,
                                     cx,
                                 )
                             });
+                            cx.notify();
                         }
                     })
                 });

@@ -18892,15 +18892,19 @@ yardr.dev
         view.read_with(cx, |v, cx| {
             v.stage_edit
                 .as_ref()
-                .map(|edit| edit.field.read(cx).text().to_string())
+                .map(|edit| edit.field.read(cx).value().to_string())
         })
     }
 
     /// Replaces what is typed in the open stage file editor.
     fn stage_type(view: &Entity<Footplate>, cx: &mut VisualTestContext, text: &str) {
-        view.update(cx, |v, cx| {
-            let field = v.stage_edit.as_ref().unwrap().field.clone();
-            field.update(cx, |line, cx| line.set_text(text, cx));
+        let text = text.to_string();
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                let field = v.stage_edit.as_ref().unwrap().field.clone();
+                field.update(cx, |line, cx| line.set_value(text, window, cx));
+                cx.notify();
+            });
         });
     }
 
@@ -19005,6 +19009,15 @@ yardr.dev
             stage_typed(&view, cx).as_deref(),
             Some("Typed in the field.")
         );
+        // Enter puts a line break in the text and saves nothing.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("Second line.");
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Typed in the field.\nSecond line.")
+        );
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        assert_eq!(yard.asked("PutStageFile"), Vec::<Value>::new());
         stage_type(&view, cx, &first);
         click_on(cx, "line stagefile new editor save");
         assert_eq!(stage_step(&view, cx), Some(Edit));
@@ -19240,6 +19253,33 @@ yardr.dev
         wait(cx, "the warning", |cx| {
             drawn(cx, "line stagefile new warning")
         });
+        // A stage file with `\r\n` line breaks opens unchanged: `changed()`
+        // is false and Save… stays on Edit until the text changes.
+        let crlf_at = stagefile::StageAt {
+            depot: "yardr".into(),
+            flow: "default".into(),
+            flow_type: String::new(),
+            stage: "new".into(),
+        };
+        let crlf_file = crate::api::LineStageFile {
+            path: path.into(),
+            text: "Line one.\r\nLine two.\r\n".into(),
+            digest: "d-crlf".into(),
+            ..Default::default()
+        };
+        view.update_in(cx, |v, window, cx| {
+            v.edit_stage_file(crlf_at, Some(&crlf_file), false, window, cx);
+        });
+        assert_eq!(
+            stage_typed(&view, cx).as_deref(),
+            Some("Line one.\nLine two.\n")
+        );
+        view.read_with(cx, |v, cx| {
+            assert!(!v.stage_edit.as_ref().unwrap().changed(cx));
+        });
+        click_on(cx, "line stagefile new editor save");
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        click_on(cx, "line stagefile new editor cancel");
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
     }
 
@@ -23631,7 +23671,7 @@ yardr.dev
         view.read_with(cx, |v, cx| {
             v.feedback.as_ref().map(|form| {
                 (
-                    form.message.read(cx).text().to_string(),
+                    form.message.read(cx).value().to_string(),
                     form.email.read(cx).value().to_string(),
                     form.said.clone(),
                 )
@@ -23770,7 +23810,12 @@ yardr.dev
             form_of(&view, cx),
             Some((String::new(), String::new(), None))
         );
-        cx.simulate_input("Dark mode, please.");
+        cx.simulate_input("Dark mode,");
+        // Shift+Enter breaks the message's line and sends nothing.
+        cx.simulate_keystrokes("shift-enter");
+        cx.simulate_input("please.");
+        cx.run_until_parked();
+        assert_eq!(posthog.sent().len(), 1);
         click_on(cx, "feedback send");
         wait(cx, "the second one", |_| posthog.sent().len() == 2);
         wait(cx, "the second thanks", |cx| drawn(cx, "feedback thanks"));
@@ -23778,7 +23823,7 @@ yardr.dev
         assert_ne!(second["distinct_id"], body["distinct_id"]);
         assert_eq!(
             second["properties"]["$survey_response"],
-            "Dark mode, please."
+            "Dark mode,\nplease."
         );
         assert!(second["properties"].get("email").is_none());
         // Close shuts it.
@@ -29350,7 +29395,11 @@ yardr.dev
         cx.simulate_input("x");
         assert_ne!(stage_typed(&view, cx).as_deref(), Some(first.as_str()));
         cx.simulate_keystrokes("escape");
-        view.read_with(cx, |v, _| assert!(v.stage_edit.is_some()));
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            assert!(v.stage_edit.is_some());
+            assert!(!v.stage_field_focused(window, cx));
+        });
         click_on(cx, "build stagefile review editor cancel");
         view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
         wait(cx, "the panel again", |cx| {
@@ -29810,7 +29859,11 @@ yardr.dev
         // Esc leaves the field with the text kept, and the sheet stays.
         click_on(cx, "build prompt editor");
         cx.simulate_keystrokes("escape");
-        view.read_with(cx, |v, _| assert!(v.stage_edit.is_some()));
+        cx.update(|window, cx| {
+            let v = view.read(cx);
+            assert!(v.stage_edit.is_some());
+            assert!(!v.stage_field_focused(window, cx));
+        });
         // A line put in the text, and Save… shows the change and its weight,
         // under the sheet's own head. Nothing is asked of the yard yet.
         let longer = format!("{rules}- the rule 11\n");

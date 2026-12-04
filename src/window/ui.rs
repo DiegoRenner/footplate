@@ -865,6 +865,32 @@ pub(crate) fn set_input_value(
     }
 }
 
+/// Sets a kit [`TextareaState`]'s text where the caller has no `&mut Window`
+/// in hand (an async callback or a model change): updates the window at once
+/// where it is not borrowed on the call stack, else defers until the current
+/// update finishes.
+pub(crate) fn set_textarea_value(
+    handle: AnyWindowHandle,
+    field: &Entity<TextareaState>,
+    text: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = text.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| input.set_value(text, window, cx))
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_value(again, window, cx))
+            });
+        });
+    }
+}
+
 /// Sets a kit [`InputState`]'s placeholder where the caller has no
 /// `&mut Window` in hand: updates the window at once where it is not
 /// borrowed, else defers until the current update finishes.

@@ -671,7 +671,9 @@ The window, its state and the yard:
     in the window, with `set_input_value`, `set_input_placeholder` and
     `set_input_masked` for async and window-less updates), `ui::textarea`
     around gpui-kit's `Textarea` over `TextareaState` (used by Routing's
-    wrapping condition field), `ui::field` for the remaining `Line` fields,
+    wrapping condition field, the stage file and prompt editor, and Feedback's
+    message, with `set_textarea_value` for async and window-less updates),
+    `ui::field` for the remaining `Line` field,
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.
@@ -944,9 +946,10 @@ Text and drawing helpers:
   `Means::downloads`; under test it is none, so a test never writes the
   person's own Downloads, and one that saves points it at a temp folder.
 - `src/input.rs`: footplate's own `Line` text control, now used by the
-  composer `line`, Feedback's `message` and `Line::editor` (until
-  footplate-018e); plain and masked one-line fields use gpui-kit's `Input`
-  through `ui::input`.
+  composer `line` (until footplate-ghjj); plain and masked one-line fields
+  use gpui-kit's `Input` through `ui::input`, and the stage file and prompt
+  editor and Feedback's message use gpui-kit's `Textarea` through
+  `ui::textarea`.
   `Line::editor` is the same line for a long text that a button sends,
   where Enter breaks the line, and which takes the height a flex column of
   its own gives it (Build's sheet), scrolling inside. An empty line's

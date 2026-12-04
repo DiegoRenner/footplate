@@ -5,18 +5,20 @@
 //! outside it; what is typed in it is kept nowhere, so shutting it loses it.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
-    Window, div, prelude::*, px, rems,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, Window, div,
+    prelude::*, px,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{Enter, InputEvent, InputState, TextareaState};
 
 use super::Footplate;
 use super::ask::{SEND_WORDS, card_button};
 use super::metrics::{RAIL_LABEL, RAIL_TILE};
 use super::rail::RailTip;
-use super::ui::{card_layer, input as kit_input, set_input_value, small_button};
+use super::ui::{
+    card_layer, input as kit_input, set_input_value, set_textarea_value, small_button,
+    textarea as kit_textarea,
+};
 use crate::feedback;
-use crate::input::{Line, Submitted};
 use crate::theme::Palette;
 
 /// What the form says of its fields, and of what came of a send.
@@ -29,7 +31,7 @@ const MESSAGE_WANTED: &str = "A message is wanted: write something to send.";
 /// why the last did not go, whether one did, and the focus to give back
 /// when it shuts.
 pub(crate) struct Feedback {
-    pub(crate) message: Entity<Line>,
+    pub(crate) message: Entity<TextareaState>,
     pub(crate) email: Entity<InputState>,
     /// A send is on its way: no second one goes after it.
     pub(crate) sending: bool,
@@ -49,13 +51,37 @@ impl Footplate {
         if self.feedback.is_some() || self.means.feedback.is_none() {
             return;
         }
-        let message = cx.new(Line::new);
+        let message = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 10)
+                .submit_on_enter(true)
+        });
         let email = cx.new(|cx| InputState::new(window, cx).placeholder("jo@example.net"));
         // Enter in either field sends, as it does in the composer;
-        // shift+Enter breaks the message's line.
-        cx.subscribe(&message, |this, _, _: &Submitted, cx| {
-            this.send_feedback(cx)
-        })
+        // shift+Enter breaks the message's line. Send is dim while the
+        // message is blank: the window is drawn again with what is typed,
+        // and a message that is wanted is not said to be once it is typed.
+        cx.subscribe_in(
+            &message,
+            window,
+            |this, message, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.send_feedback(cx),
+                InputEvent::Change => {
+                    let typed = !message.read(cx).value().trim().is_empty();
+                    if let Some(form) = this.feedback.as_mut()
+                        && typed
+                        && form.said.as_deref() == Some(MESSAGE_WANTED)
+                    {
+                        form.said = None;
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
         .detach();
         cx.subscribe_in(
             &email,
@@ -69,20 +95,6 @@ impl Footplate {
                 _ => {}
             },
         )
-        .detach();
-        // Send is dim while the message is blank: the window is drawn again
-        // with what is typed, and a message that is wanted is not said to
-        // be once it is typed.
-        cx.observe(&message, |this, message, cx| {
-            let typed = !message.read(cx).text().trim().is_empty();
-            if let Some(form) = this.feedback.as_mut()
-                && typed
-                && form.said.as_deref() == Some(MESSAGE_WANTED)
-            {
-                form.said = None;
-            }
-            cx.notify();
-        })
         .detach();
         let back = window.focused(cx);
         window.focus(&message.focus_handle(cx), cx);
@@ -136,7 +148,7 @@ impl Footplate {
         if form.sending || form.sent {
             return;
         }
-        let message = form.message.read(cx).text().trim().to_string();
+        let message = form.message.read(cx).value().trim().to_string();
         if message.is_empty() {
             form.said = Some(MESSAGE_WANTED.to_string());
             cx.notify();
@@ -169,7 +181,7 @@ impl Footplate {
                         // Gone with the card's fields: nothing of it stays.
                         let message = form.message.clone();
                         let email = form.email.clone();
-                        message.update(cx, |line, cx| line.set_text("", cx));
+                        set_textarea_value(this.handle, &message, String::new(), cx);
                         set_input_value(this.handle, &email, String::new(), cx);
                         // The fields held the focus and are not drawn
                         // any more: esc is the window's.
@@ -272,7 +284,7 @@ impl Footplate {
             )
             .into_any_element();
         }
-        let blank = form.message.read(cx).text().trim().is_empty();
+        let blank = form.message.read(cx).value().trim().is_empty();
         let send = match (form.sending, blank) {
             (true, _) => "Sending…".to_string(),
             _ => SEND_WORDS.to_string(),
@@ -280,14 +292,8 @@ impl Footplate {
         let click =
             (!form.sending && !blank).then(|| cx.listener(|this, _, _, cx| this.send_feedback(cx)));
         rows.extend([
-            feedback_field(
-                MESSAGE_WORDS,
-                "feedback message",
-                &form.message,
-                palette,
-                cx,
-            )
-            .into_any_element(),
+            feedback_field(MESSAGE_WORDS, "feedback message", &form.message, palette)
+                .into_any_element(),
             div()
                 .flex()
                 .flex_col()
@@ -351,17 +357,13 @@ impl Footplate {
     }
 }
 
-/// The message field of the form with its words over it. A press anywhere in
-/// its frame is for the line, as the composer's is; its frame is tall enough
-/// for several rows, and the line grows past that.
+/// The message field of the form with its words over it.
 fn feedback_field(
     words: &'static str,
     selector: &'static str,
-    line: &Entity<Line>,
+    line: &Entity<TextareaState>,
     palette: Palette,
-    cx: &mut Context<Footplate>,
 ) -> impl IntoElement {
-    let focus = line.focus_handle(cx);
     div()
         .flex()
         .flex_col()
@@ -370,17 +372,10 @@ fn feedback_field(
         .child(
             div()
                 .debug_selector(move || selector.to_string())
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.ground)
-                .min_h(rems(6.))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.focus(&focus, cx);
-                    window.prevent_default();
-                })
-                .child(line.clone()),
+                // `TextareaState::submit_on_enter` propagates `Enter` after
+                // emitting `PressEnter`; consuming it here keeps gpui from
+                // falling through to text input and inserting a line break.
+                .on_action(|_: &Enter, _, _| {})
+                .child(kit_textarea(line)),
         )
 }
