@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rems,
     rgba,
 };
+use gpui_kit::component::tooltip::Tooltip;
 
 use super::Footplate;
 use super::ask::section_head;
@@ -20,7 +21,6 @@ use super::metrics::{
 use super::panel::{
     buffer_stop, column_rule, lines_too_old, panel_card, panel_stage_name, waits_head,
 };
-use super::rail::RailTip;
 use super::screen::screen_control;
 use super::ui::{fold_chevron, outcome_glyph, segment, segmented, shorten};
 use super::words::{
@@ -733,7 +733,7 @@ impl Footplate {
             .hover(|style| style.bg(palette.hover))
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .when_some(tip, |el, tip| {
-                el.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .child(expected)
             .child(
@@ -881,8 +881,8 @@ impl Footplate {
                                     .debug_selector(|| "arrivals head".to_string())
                                     .text_size(rems(TYPE_TITLE))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .tooltip(|_, cx| {
-                                        cx.new(|_| RailTip(Self::ARRIVALS_TIP.to_string())).into()
+                                    .tooltip(|window, cx| {
+                                        Tooltip::new(Self::ARRIVALS_TIP).build(window, cx)
                                     })
                                     .child("Arrivals"),
                             )
@@ -967,7 +967,7 @@ impl Footplate {
                 )
                 .children(lamp_dot("moving", "stat working dot".to_string(), palette))
                 .when_some(working_tip(&split.groups), |el, tip| {
-                    el.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                    el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 }),
             );
         }
@@ -1790,7 +1790,7 @@ impl Footplate {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .when_some(tip, |el, tip| {
-                el.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .child(text)
     }
@@ -3524,7 +3524,7 @@ impl Footplate {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .when_some(tip, |el, tip| {
-                el.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             });
         let mut code = div()
             .text_xs()

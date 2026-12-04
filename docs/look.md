@@ -162,15 +162,15 @@ scale above.
   button, where the page has one. No large heading and no answer line
   stand in the head or under it.
 - **The key hint bar.** The page's foot is one line, 32 high, under a
-  1px `line` hairline: each key that acts on this page now, in a key
-  chip like a move button's, with its word after it in the meta role,
-  `faint` (`tab switch  space pull  ⏎ edit`). Only keys that act on
-  this page stand in it. A key written ⌘ on macOS reads Ctrl on Linux
-  and Windows, in the bar. The kit's `PopupMenu` does not show shortcut
-  hints beside press-handler items. Every act a page offers has a key.
+  1px `line` hairline: each key that acts on this page now, in the kit's
+  `Kbd`, with its word after it in the meta role, `faint` (`tab switch
+  space pull  ⏎ edit`). Only keys that act on this page stand in it. A
+  key written ⌘ on macOS reads Ctrl on Linux and Windows, in the bar.
+  The kit's `PopupMenu` does not show shortcut hints beside press-handler
+  items. Every act a page offers has a key.
 - **No explaining paragraphs.** A page says what it is through its
   title, labels, lamps and states. A sentence of help goes in a tooltip
-  or in docs/window.md.
+  (the kit's `Tooltip`) or in docs/window.md.
 
 ## How controls behave
 

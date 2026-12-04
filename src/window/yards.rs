@@ -8,13 +8,13 @@ use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Window, div, img,
     prelude::*, px, rems,
 };
+use gpui_kit::component::tooltip::Tooltip;
 
 use super::Footplate;
 use super::ask::{OutsideKind, PAIRING_GIVES, card_button, read_label};
 use super::keys::SECONDARY;
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
 use super::number_key;
-use super::rail::RailTip;
 use super::state::{
     Adding, AgentsBusy, Away, Counts, LoginDid, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
@@ -1492,7 +1492,7 @@ impl Footplate {
             small_button("…".to_string(), palette)
                 .id(SharedString::from(at.clone()))
                 .debug_selector(move || at.clone())
-                .tooltip(|_, cx| cx.new(|_| RailTip("Yard actions".to_string())).into())
+                .tooltip(|window, cx| Tooltip::new("Yard actions").build(window, cx))
                 .on_click(cx.listener({
                     let name = name.clone();
                     move |this, _, _, cx| this.toggle_menu(&name, cx)
@@ -2030,7 +2030,7 @@ impl Footplate {
                 (None, Some(counts)) => {
                     let (number, words) = counts.switcher();
                     count
-                        .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
+                        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
                         // What waits reads in text rust; a yard with
                         // nothing waiting keeps its dim zero.
                         .when(counts.waiting() > 0, |el| {

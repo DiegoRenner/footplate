@@ -1,17 +1,16 @@
 //! The rail's bits and what leaves the window: the images a mail
-//! names, the tooltips under the pointer, the web view's probes, and
-//! the calls that post a draft or a note.
+//! names, the web view's probes, and the calls that post a draft or
+//! a note.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, FocusHandle, Image, ImageFormat, Pixels, Point, Window, div, prelude::*};
+use gpui::{FocusHandle, Image, ImageFormat, Pixels, Point};
 
 use super::state::YardIdentity;
 use crate::api::{self, BlobFile, BlobRef, Client, Reach};
 use crate::draft::{self, Attachment};
 use crate::model::{self, Target};
-use crate::theme::Palette;
 
 /// An image a mail or a note names, by its hash.
 pub(crate) enum Picture {
@@ -63,45 +62,6 @@ pub(crate) struct PictureMenu {
     pub(crate) hash: String,
     pub(crate) name: String,
     pub(crate) at: Point<Pixels>,
-}
-
-/// An image's tooltip: what a click does with it.
-pub(crate) struct OpenTip;
-
-impl Render for OpenTip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .text_sm()
-            .text_color(palette.text)
-            .child("Open")
-    }
-}
-
-/// Text under the pointer: a rail icon's name and what answers it, a
-/// word of the timetable, or several lines of working groups.
-pub(crate) struct RailTip(pub(crate) String);
-
-impl Render for RailTip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .text_sm()
-            .text_color(palette.text)
-            .child(self.0.clone())
-    }
 }
 
 /// What a probe of the web view or the sandbox origin was asked of: the

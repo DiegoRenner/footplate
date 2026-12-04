@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, Rgba, SharedString, Stateful, div, prelude::*,
     px, relative, rems,
 };
-use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::component::{menu::PopupMenu, tooltip::Tooltip};
 
 use super::Footplate;
 use super::agents::{
@@ -29,7 +29,6 @@ use super::agents::{
     failed_edge, kit_hang, menu_frame, switch_control, why_panel,
 };
 use super::metrics::ROW_LAMP;
-use super::rail::RailTip;
 use super::ui::{link_word, shorten, small_button};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
@@ -982,7 +981,7 @@ fn cause_lines(selector: String, words: String, palette: Palette) -> Stateful<Di
         .flex_col()
         .text_size(rems(TYPE_META))
         .text_color(palette.text_accent)
-        .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
+        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
         .children(
             parts
                 .into_iter()
@@ -1084,7 +1083,7 @@ fn window_line(
         .w(rems(WINDOW_CELL))
         .flex()
         .flex_col()
-        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(caption(shorten(&shown.label, WINDOW_LABEL_CHARS), palette))
         .child(
             div().flex().items_center().gap(px(8.)).child(bar).child(
@@ -1442,7 +1441,7 @@ where
             false => el.flex_none().w(rems(NAME_CELL)),
             true => el.flex_1(),
         })
-        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(
             div()
                 .whitespace_nowrap()
@@ -1855,7 +1854,9 @@ where
                     .overflow_hidden()
                     .child(words);
                 match tip {
-                    Some(tip) => line.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into()),
+                    Some(tip) => {
+                        line.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    }
                     None => line,
                 }
             }))
@@ -1889,7 +1890,7 @@ fn harness_cell(
             .w(rems(HARNESS_CELL))
             .flex()
             .flex_col()
-            .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .child(caption("Harness", palette))
             .child(
                 div()

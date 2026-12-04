@@ -551,7 +551,7 @@ impl Footplate {
                 )
             })
             .child(
-                key_bar_fitted("decide", &keys, palette, cx)
+                key_bar_fitted("decide", &keys, palette)
                     .child(keys_hint("keys hint card", palette, cx).flex_none()),
             )
     }

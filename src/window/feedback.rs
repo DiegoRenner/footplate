@@ -8,12 +8,14 @@ use gpui::{
     AnyElement, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, Window, div,
     prelude::*, px,
 };
-use gpui_kit::component::input::{Enter, InputEvent, InputState, TextareaState};
+use gpui_kit::component::{
+    input::{Enter, InputEvent, InputState, TextareaState},
+    tooltip::Tooltip,
+};
 
 use super::Footplate;
 use super::ask::{SEND_WORDS, card_button};
 use super::metrics::{RAIL_LABEL, RAIL_TILE};
-use super::rail::RailTip;
 use super::ui::{
     card_layer, input as kit_input, set_input_value, set_textarea_value, small_button,
     textarea as kit_textarea,
@@ -225,10 +227,7 @@ impl Footplate {
             .hover(|style| style.bg(palette.hover))
             .when(self.feedback.is_some(), |el| el.bg(palette.open))
             .on_click(cx.listener(|this, _, window, cx| this.show_feedback(window, cx)))
-            .tooltip(|_, cx| {
-                cx.new(|_| RailTip("Send feedback to yardr".to_string()))
-                    .into()
-            })
+            .tooltip(|window, cx| Tooltip::new("Send feedback to yardr").build(window, cx))
             .child(
                 div()
                     .debug_selector(|| "feedback tile label".to_string())

@@ -15,13 +15,13 @@ use gpui::{
     ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollHandle, SharedString,
     WeakEntity, Window, anchored, deferred, div, img, list, prelude::*, px, rems, rgba, white,
 };
-use gpui_kit::component::Size as KitSize;
 use gpui_kit::component::input::{
     Backspace, Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, OutdentInline,
     RopeExt as _,
 };
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input::{MoveToEnd, MoveToStart};
+use gpui_kit::component::{Size as KitSize, tooltip::Tooltip};
 
 use super::Expanded;
 use super::ask::ask_preview_head;
@@ -31,7 +31,7 @@ use super::metrics::{
     ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_GUTTER, READING_WIDTH, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
-use super::rail::{ImageOpen, OpenTip, Picture, PictureMenu, RailTip, Unsent, post};
+use super::rail::{ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
 use super::ui::{
@@ -920,7 +920,7 @@ impl Footplate {
                     .active(|style| style.bg(palette.open)),
             })
             .when_some(tip, |el, tip| {
-                el.tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .when(button != Button::SendDisabled, |el| {
                 el.on_click(cx.listener(move |this, _, window, cx| match button {
@@ -1658,7 +1658,7 @@ impl Footplate {
                         move || format!("image open {hash}")
                     })
                     .cursor_pointer()
-                    .tooltip(|_, cx| cx.new(|_| OpenTip).into())
+                    .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_mouse_down(MouseButton::Right, {
                         let (hash, name) = (hash.clone(), name.clone());
@@ -1689,7 +1689,7 @@ impl Footplate {
                         move || format!("image open {hash}")
                     })
                     .cursor_pointer()
-                    .tooltip(|_, cx| cx.new(|_| OpenTip).into())
+                    .tooltip(|window, cx| Tooltip::new("Open").build(window, cx))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_image(hash.clone(), bytes, name.clone(), window, cx)

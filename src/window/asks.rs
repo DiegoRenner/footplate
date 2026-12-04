@@ -10,7 +10,10 @@ use gpui::{
     MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
     rems, rgba,
 };
-use gpui_kit::component::input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _};
+use gpui_kit::component::{
+    input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _},
+    tooltip::Tooltip,
+};
 
 use super::Expanded;
 use super::Footplate;
@@ -34,7 +37,7 @@ use super::metrics::{
     AGENTS_LIST, ASK_QUESTION_MIN, LEVER_H, PLAN_KIND, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP,
     ROW_LAMP_GAP, ROW_MARK, ROW_TITLE_CHARS, THREAD_PIC_H, THREAD_PIC_W, row_detail_budgets,
 };
-use super::rail::{Picture, RailTip, UnsentNote, post_note};
+use super::rail::{Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     input as kit_input, keys_row, link_word, outcome_glyph, send_held, set_input_masked,
@@ -4372,8 +4375,8 @@ impl Footplate {
                     // pick to take it for: only another ask's button
                     // says so.
                     .when(ask.run.is_none(), |el| {
-                        el.tooltip(move |_, cx| {
-                            cx.new(|_| RailTip(DECLINE_IS_NO_PICK.to_string())).into()
+                        el.tooltip(move |window, cx| {
+                            Tooltip::new(DECLINE_IS_NO_PICK).build(window, cx)
                         })
                     }),
                 )

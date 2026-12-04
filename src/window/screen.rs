@@ -6,10 +6,10 @@ use gpui::{
     Context, Div, FocusHandle, FontStyle, FontWeight, MouseButton, Rgba, SharedString, Stateful,
     StyledText, TextRun, TextStyle, UnderlineStyle, Window, div, prelude::*, px, rgb, rgba,
 };
+use gpui_kit::component::tooltip::Tooltip;
 
 use super::Footplate;
 use super::metrics::IMAGE_MARGIN;
-use super::rail::RailTip;
 use super::ui::terminal_glyph;
 use crate::ansi::{self, Color, Span};
 use crate::model;
@@ -73,7 +73,7 @@ pub(crate) fn screen_control(
         .text_xs()
         .text_color(palette.link)
         .cursor_pointer()
-        .tooltip(|_, cx| cx.new(|_| RailTip(SCREEN_TIP.to_string())).into())
+        .tooltip(|window, cx| Tooltip::new(SCREEN_TIP).build(window, cx))
         // The press takes no focus: the window holds the keys once the
         // screen shows, and the focus goes back where the click found
         // it when it shuts.
@@ -103,7 +103,7 @@ pub(crate) fn screen_icon(
         .rounded_md()
         .cursor_pointer()
         .hover(|style| style.bg(palette.hover))
-        .tooltip(|_, cx| cx.new(|_| RailTip(SCREEN_TIP.to_string())).into())
+        .tooltip(|window, cx| Tooltip::new(SCREEN_TIP).build(window, cx))
         // The press takes no focus, as the text control's: the window
         // holds the keys once the screen shows, and the focus goes back
         // where the click found it when it shuts.

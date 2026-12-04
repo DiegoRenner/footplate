@@ -38,7 +38,9 @@ use gpui_kit::component::{
     ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled,
     button::{Button, ButtonVariants},
     input::{InputEvent, InputState},
+    kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
+    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -49,7 +51,6 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
     quiet, when,
 };
-use super::rail::RailTip;
 use super::ui::{Choice, Picker, input as kit_input, select as kit_select, shorten};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
@@ -1360,7 +1361,7 @@ fn field_cell(
         .child(text);
     match needs_tooltip {
         true => cell
-            .tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into())
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
             .into_any_element(),
         false => cell.into_any_element(),
     }
@@ -1428,7 +1429,7 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
                         .child(words)
                 })),
         )
-        .tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into());
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
     // The fields in their columns: one a band has none of is an empty cell
     // where another follows it, so that the next stands where it does in
     // every band, and the members of a manual group stand over the two
@@ -2443,7 +2444,7 @@ impl Footplate {
                     .hover(|style| style.bg(palette.hover))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
             })
-            .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .child(
                 div()
                     .debug_selector(|| "agents tile label".to_string())
@@ -2850,7 +2851,7 @@ impl Footplate {
                         .iter()
                         .map(|(key, word)| (*key, word.as_str()))
                         .collect();
-                    key_bar(&keys, narrow, palette, cx)
+                    key_bar(&keys, narrow, palette)
                 }),
             AgentsEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
                 key_bar(
@@ -2862,7 +2863,6 @@ impl Footplate {
                     ],
                     narrow,
                     palette,
-                    cx,
                 )
             }),
             AgentsEntry::Routing => (!self.walked_names(AgentsEntry::Routing).is_empty()
@@ -2874,7 +2874,7 @@ impl Footplate {
                     .iter()
                     .map(|(key, word)| (*key, word.as_str()))
                     .collect();
-                key_bar(&keys, narrow, palette, cx)
+                key_bar(&keys, narrow, palette)
             }),
         };
         div()
@@ -2907,28 +2907,10 @@ fn count_pill(selector: String, count: usize, state: Lamp, palette: Palette) -> 
         .child(count.to_string())
 }
 
-/// A key in a chip, as a move button's is: the code face, on the raised
-/// ground in the strong edge.
-fn key_chip(key: &str, palette: Palette, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .px(px(5.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(palette.strong)
-        .bg(palette.raised)
-        .text_size(rems(CAPTION))
-        .line_height(rems(1.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.text)
-        .when_some(select::mono(cx), |el, mono| el.font_family(mono))
-        .child(key.to_string())
-}
-
 /// The page's foot (look.md's key hint bar): one line under a hairline,
-/// each key that acts on the page now in a chip with its word after it.
-fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette, cx: &App) -> Div {
-    key_bar_of("agents", keys, narrow, palette, cx)
+/// each key that acts on the page now in a kit `Kbd` with its word after it.
+fn key_bar(keys: &[(&str, &str)], narrow: bool, palette: Palette) -> Div {
+    key_bar_of("agents", keys, narrow, palette)
 }
 
 /// A page's key hint bar, its selectors under `page` (`<page> keys`, and
@@ -2938,7 +2920,6 @@ pub(crate) fn key_bar_of(
     keys: &[(&str, &str)],
     narrow: bool,
     palette: Palette,
-    cx: &App,
 ) -> Div {
     div()
         .debug_selector(move || format!("{page} keys"))
@@ -2961,7 +2942,7 @@ pub(crate) fn key_bar_of(
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .child(key_chip(key, palette, cx))
+                .child(Kbd::label(key.to_string()))
                 .child(word.to_string())
         }))
 }
@@ -2974,12 +2955,7 @@ const FIT_GAP: f32 = 8.;
 /// whole, from the end, never half a key: the keys wrap in a box one bar
 /// high, and the lines past the first are clipped. Decide's bar, whose keys
 /// may outrun a narrow pane; the caller may add what stands at its right.
-pub(crate) fn key_bar_fitted(
-    page: &'static str,
-    keys: &[(&str, &str)],
-    palette: Palette,
-    cx: &App,
-) -> Div {
+pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette: Palette) -> Div {
     div()
         .debug_selector(move || format!("{page} keys"))
         .overflow_hidden()
@@ -3011,7 +2987,7 @@ pub(crate) fn key_bar_fitted(
                         .flex()
                         .items_center()
                         .gap(px(5.))
-                        .child(key_chip(key, palette, cx))
+                        .child(Kbd::label(key.to_string()))
                         .child(word.to_string())
                 })),
         )
@@ -3786,7 +3762,7 @@ pub(crate) fn switch_control(
             true => palette.accent,
             false => palette.strong,
         })
-        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(
             div()
                 .debug_selector(move || knob.clone())
@@ -4171,41 +4147,6 @@ pub(crate) fn takes_column(longest: usize, share: f32) -> (f32, usize) {
     (width, ((width - 12.) / char_width).floor().max(1.) as usize)
 }
 
-/// What stands under the pointer on a route's link: the condition as
-/// typed, in the code face, and what the yard said of it now under it.
-struct LinkTip {
-    condition: String,
-    now: String,
-}
-
-impl Render for LinkTip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
-        let mono = select::mono(cx);
-        div()
-            .px(px(10.))
-            .py(px(8.))
-            .rounded(px(RADIUS_CARD))
-            .border_1()
-            .border_color(palette.strong)
-            .bg(palette.hover)
-            .text_size(rems(TYPE_META))
-            .text_color(palette.faint)
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .when(!self.condition.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_color(palette.text)
-                        .when_some(mono, |el, mono| el.font_family(mono))
-                        .child(self.condition.clone()),
-                )
-            })
-            .when(!self.now.is_empty(), |el| el.child(self.now.clone()))
-    }
-}
-
 /// One link of a route's band: its lamp, its group in the code face and
 /// the line of what the yard says it would do now under it, in red where
 /// it is held or used up; a link past the last one the yard judges stands
@@ -4260,12 +4201,31 @@ fn route_link(
                 })),
         )
         .when_some(tip, |el, (condition, now)| {
-            el.tooltip(move |_, cx| {
-                cx.new(|_| LinkTip {
-                    condition: condition.clone(),
-                    now: now.clone(),
+            el.tooltip(move |window, cx| {
+                let condition = condition.clone();
+                let now = now.clone();
+                Tooltip::element(move |_, cx| {
+                    let mono = select::mono(cx);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .when(!condition.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .when_some(mono, |el, mono| el.font_family(mono))
+                                    .child(condition.clone()),
+                            )
+                        })
+                        .when(!now.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(now.clone()),
+                            )
+                        })
                 })
-                .into()
+                .build(window, cx)
             })
         })
 }
@@ -4385,7 +4345,7 @@ impl Footplate {
                     .child(shown),
             )
             .when_some(whole, |el, whole| {
-                el.tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into())
+                el.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
             });
         // The ⋯ stands selected while its menu, its band's panel or its
         // popover does.

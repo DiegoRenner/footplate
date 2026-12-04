@@ -17,13 +17,13 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use gpui::{
-    AnyTooltip, AnyView, App, AppContext, Bounds, ClipboardItem, Context, CursorStyle,
-    DispatchPhase, Display, Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, SharedString, Style, Styled, StyledText, TextAlign, TextLayout, TextRun, TextStyle,
-    TextStyleRefinement, UnderlineStyle, Window, div, fill, point, px, rems, size,
+    AnyTooltip, AnyView, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Display,
+    Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, SharedString, Style, Styled, StyledText, TextAlign, TextLayout,
+    TextRun, TextStyle, TextStyleRefinement, UnderlineStyle, Window, fill, point, px, rems, size,
 };
+use gpui_kit::component::tooltip::Tooltip;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::markdown::{self, Align, Block, Cell, Kind, Marks, NamedLink};
@@ -1583,28 +1583,6 @@ impl Drawn {
     }
 }
 
-/// The full link under the pointer, where it draws shortened: one
-/// line in the tooltip's own style, wrapped where it runs longer than
-/// the tooltip may.
-struct LinkTip(SharedString);
-
-impl Render for LinkTip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .text_sm()
-            .text_color(palette.text)
-            .max_w(rems(30.))
-            .child(self.0.clone())
-    }
-}
-
 pub struct Text {
     key: u64,
     /// The text as it was written: what is selected is a stretch of this.
@@ -1923,7 +1901,7 @@ impl Element for Text {
             let view = match &self.tip {
                 Some((at, view)) if at == &url => view.clone(),
                 _ => {
-                    let view: AnyView = cx.new(|_| LinkTip(url.clone())).into();
+                    let view = Tooltip::new(url.clone()).max_w(rems(30.)).build(window, cx);
                     self.tip = Some((url.clone(), view.clone()));
                     view
                 }

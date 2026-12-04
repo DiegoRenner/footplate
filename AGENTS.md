@@ -181,7 +181,8 @@ The window, its state and the yard:
     its place (`link_state`; `held_words` shortens a held link's why to
     `Weekly over pace` or `5h 95%`; quiet past the last link `now` judges,
     unread from a yard before `now`), its lamp and state line, and
-    `link_tip`'s condition and `now: <why>` under the pointer (`LinkTip`);
+    `link_tip`'s condition and `now: <why>` under the pointer (the kit's
+    `Tooltip::element`);
     and its ⋯, whose kit `PopupMenu` (kept by `route_menu_key`)
     holds Show its group (`route_group`, `Footplate::show_group`, G),
     Copy command (`route_command`, ⌘C), Edit links… (⏎) and, over a
@@ -535,9 +536,9 @@ The window, its state and the yard:
     `stayed`), tested with no screen; the crew are the Agent groups entry's
     Crew section. Times are `model::clock_time` for today and after
     `model::decided_day` for another day (`when`), ages `model::waits`.
-  - `src/window/rail.rs`: the images a mail names, the tooltips under the
-    pointer, the web view's probes, and what leaves the window: the calls
-    that post a draft or a note (`post`, `post_note`). `post` carries the
+  - `src/window/rail.rs`: the images a mail names, the web view's probes,
+    and what leaves the window: the calls that post a draft or a note
+    (`post`, `post_note`). `post` carries the
     `on` line of the composer it was written in (`Footplate::rail_on`, in
     `bead.rs`: `Crew`, or Build's `build_on` where the conversation is the
     column beside Build), and the voice's spoken request carries none.

@@ -20,6 +20,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, ScrollHandle, SharedString,
     Stateful, Task, Window, div, img, prelude::*, px, relative, rems, rgba,
 };
+use gpui_kit::component::tooltip::Tooltip;
 
 use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
 use crate::draft;
@@ -49,7 +50,7 @@ use super::metrics::{
     MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE, VOICE_LABEL, VOICE_NOTE, build_column_fits,
     build_pane, grown, list_cap, pane_width,
 };
-use super::rail::{PROBE_AGAIN, Picture, Probe, RailTip, Unsent, ViewUp, reaches, run_address_of};
+use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
@@ -7529,7 +7530,7 @@ impl Footplate {
                         cx.listener(|this, _, window, cx| this.toggle_switcher(window, cx)),
                     )
                 })
-                .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(letters),
         );
         for (n, m) in Mode::ALL.into_iter().enumerate() {
@@ -7597,7 +7598,7 @@ impl Footplate {
                                     this.set_mode(m, window, cx)
                                 }))
                         })
-                        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                         .child(glyph)
                         .child(
                             div()
@@ -7675,9 +7676,8 @@ impl Footplate {
                 .hover(|style| style.bg(palette.hover))
                 .when(self.settings_open, |el| el.bg(palette.open))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
-                .tooltip(|_, cx| {
-                    cx.new(|_| RailTip(format!("Settings ({SECONDARY}+,)")))
-                        .into()
+                .tooltip(|window, cx| {
+                    Tooltip::new(format!("Settings ({SECONDARY}+,)")).build(window, cx)
                 })
                 .child(gear_glyph(palette.faint))
                 .child(
