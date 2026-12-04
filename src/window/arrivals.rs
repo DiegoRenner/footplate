@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rems,
-    rgba,
+    AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
+    relative, rems, rgba,
 };
 use gpui_kit::component::tooltip::Tooltip;
 
@@ -14,15 +14,14 @@ use super::Footplate;
 use super::ask::section_head;
 use super::metrics::{
     BACKLOG_TITLES, BOARD_BEAD, BOARD_EXPECTED, BOARD_LINE, BOARD_PLATFORM, BOARD_REMARK, FLOW_ID,
-    LINE_COLUMN, LINE_HEAD, PANEL_HEAD_NAME_FLOOR, QUIET_NAME, QUIET_NAME_CHARS, ROW_MARK,
-    TRACK_STATION, flow_empty_budgets, flow_empty_stage_budget, flow_group_budgets,
-    flow_quiet_path_budget, flow_row_budgets, flow_strip_overflows, grown, panel_head_name_budget,
+    LINE_COLUMN, LINE_HEAD, QUIET_NAME, ROW_MARK, TRACK_STATION, flow_strip_overflows, grown,
+    panel_head_chip_fits,
 };
 use super::panel::{
     buffer_stop, column_rule, lines_too_old, panel_card, panel_stage_name, waits_head,
 };
 use super::screen::screen_control;
-use super::ui::{fold_chevron, outcome_glyph, segment, segmented, shorten};
+use super::ui::{fold_chevron, outcome_glyph, segment, segmented, text_measured};
 use super::words::{
     bead_words, chip_you, decide_move_words, depot_lamp, flow_path, flow_status, flow_words,
     headcode_color, lamp_dot, landed_age, line_counts, moving_quiet_words, next_stage,
@@ -1299,8 +1298,7 @@ impl Footplate {
         }
         let quiet = Model::quiet_flows(depot);
         if !quiet.is_empty() {
-            section =
-                section.child(self.panel_quiet_flows(depot, quiet, pane_width, rem, palette, cx));
+            section = section.child(self.panel_quiet_flows(depot, quiet, palette, cx));
         }
         if !depot.elsewhere.is_empty() {
             section = section.child(self.panel_elsewhere(depot, palette, cx));
@@ -1367,10 +1365,10 @@ impl Footplate {
     /// One track's head above its stations: the flow's name with its
     /// type where typed, else its source, and at the right who the flow
     /// waits on with its backlog counted apart. It opens the flow's
-    /// list. The head holds one line: the name ends in an ellipsis past
-    /// its budget, and the chip with the meta stands whole at the right.
-    /// Where the budget with the chip falls below the name's floor, the
-    /// chip yields instead, and the name is budgeted without it.
+    /// list. The head holds one line: the name ends in gpui's `truncate()`
+    /// ellipsis at its width, and the chip with the meta stands whole at the right.
+    /// Where the chip would leave too little width to read the flow name,
+    /// it yields, as `panel_head_chip_fits` decides.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn panel_track_head(
         &self,
@@ -1394,33 +1392,24 @@ impl Footplate {
         };
         let counts = line_counts(flow, &HashSet::new(), "", false);
         let backlog = format!("· {} backlog", counts.backlog);
-        let name_len = flow.name.chars().count();
-        let status_len = status.chars().count();
-        let backlog_len = backlog.chars().count();
-        let mut budget = panel_head_name_budget(
+        // The name identifies where the chip classifies: where showing the
+        // chip leaves the name narrower than both itself and four readable
+        // chars with an ellipsis, the chip yields.
+        let show_chip = panel_head_chip_fits(
             pane_width,
             rem,
-            name_len,
+            flow.name.chars().count(),
             chip.chars().count(),
-            status_len,
-            backlog_len,
+            status.chars().count(),
+            backlog.chars().count(),
         );
-        // The name identifies where the chip classifies: where the budget
-        // with the chip falls below the floor and the name is cut, the
-        // chip yields and the name is budgeted without it. A short name
-        // already whole keeps its chip.
-        let mut show_chip = !chip.is_empty();
-        if show_chip && budget < PANEL_HEAD_NAME_FLOOR && budget < name_len {
-            budget = panel_head_name_budget(pane_width, rem, name_len, 0, status_len, backlog_len);
-            show_chip = false;
-        }
-        let name = shorten(&flow.name, budget);
         let selector = format!("{} {}", depot.name, Self::flow_label(depot, flow));
         let to = Selected::Flow(
             depot.name.clone(),
             flow.name.clone(),
             flow.flow_type.clone(),
         );
+        let name_selector = format!("panel head {selector} name");
         div()
             .id(Self::flow_element_id("panel head", depot, flow))
             .debug_selector({
@@ -1440,15 +1429,16 @@ impl Footplate {
             .child(
                 div()
                     .debug_selector({
-                        let selector = selector.clone();
-                        move || format!("panel head {selector} name")
+                        let name_selector = name_selector.clone();
+                        move || name_selector.clone()
                     })
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .overflow_hidden()
                     .text_size(rems(TYPE_LABEL))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(name),
+                    .child(text_measured(&name_selector, flow.name.clone())),
             )
             .when(show_chip, |el| {
                 el.child(
@@ -1797,13 +1787,11 @@ impl Footplate {
 
     /// The depot's quiet flows as one line each: the name, the path
     /// of its stages, and its backlog. Each opens the flow's list. The
-    /// path ends in an ellipsis past its budget, as the name does.
+    /// path and name end in gpui's `truncate()` ellipsis at their widths.
     pub(crate) fn panel_quiet_flows(
         &self,
         depot: &FlowDepot,
         quiet: Vec<&Flow>,
-        pane_width: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1826,15 +1814,7 @@ impl Footplate {
             let label = Self::flow_label(depot, flow);
             let path = flow_path(flow);
             let backlog = format!("{} backlog", model::backlog_count(flow));
-            let path = shorten(
-                &path,
-                flow_quiet_path_budget(
-                    pane_width,
-                    rem,
-                    path.chars().count(),
-                    backlog.chars().count(),
-                ),
-            );
+            let path_selector = format!("panel quiet {} {label} path", depot.name);
             let to = Selected::Flow(
                 depot.name.clone(),
                 flow.name.clone(),
@@ -1862,19 +1842,26 @@ impl Footplate {
                     .child(
                         grown(QUIET_NAME)
                             .flex_none()
+                            .min_w_0()
                             .truncate()
+                            .overflow_hidden()
                             .text_size(rems(TYPE_META))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(shorten(&label, QUIET_NAME_CHARS)),
+                            .child(label),
                     )
                     .child(
                         div()
+                            .debug_selector({
+                                let path_selector = path_selector.clone();
+                                move || path_selector.clone()
+                            })
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .overflow_hidden()
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
-                            .child(path),
+                            .child(text_measured(&path_selector, path)),
                     )
                     .child(
                         div()
@@ -2256,14 +2243,11 @@ impl Footplate {
                         stage,
                         &now,
                         mono.clone(),
-                        pane_width,
-                        rem,
                         palette,
                         cx,
                     ));
                 }
-                list = list
-                    .child(self.flow_empty_fold(model, depot, flow, pane_width, rem, palette, cx));
+                list = list.child(self.flow_empty_fold(model, depot, flow, palette, cx));
             }
         }
         let body = match model.flow_view() {
@@ -2601,8 +2585,6 @@ impl Footplate {
         stage: &FlowStage,
         now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
-        pane_width: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -2622,14 +2604,8 @@ impl Footplate {
             }
             _ => format!("{} · {}", stage.beads.len(), stage_group_words(stage)),
         };
-        let (stage_budget, words_budget) = flow_group_budgets(
-            pane_width,
-            rem,
-            stage.stage.chars().count(),
-            words.chars().count(),
-        );
-        let stage_name = shorten(&stage.stage, stage_budget);
-        let group_words = shorten(&words, words_budget);
+        let stage_name = stage.stage.clone();
+        let group_words = words;
         let mark: AnyElement = match stage.stage.as_str() {
             "backlog" => div()
                 .size(px(10.))
@@ -2691,7 +2667,9 @@ impl Footplate {
                         .text_size(rems(TYPE_SECTION))
                         .font_weight(FontWeight::SEMIBOLD)
                         .min_w_0()
+                        .max_w(relative(0.5))
                         .truncate()
+                        .overflow_hidden()
                         .child(stage_name),
                 )
                 .child(
@@ -2704,6 +2682,7 @@ impl Footplate {
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .overflow_hidden()
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child(group_words),
@@ -2731,23 +2710,13 @@ impl Footplate {
                 bead,
                 now,
                 mono.clone(),
-                pane_width,
-                rem,
                 palette,
                 cx,
             ));
         }
         if has_landings {
             for landing in &flow.landings {
-                group = group.child(self.flow_landing_row(
-                    landing,
-                    now,
-                    mono.clone(),
-                    pane_width,
-                    rem,
-                    palette,
-                    cx,
-                ));
+                group = group.child(self.flow_landing_row(landing, now, mono.clone(), palette, cx));
             }
         }
         group.into_any_element()
@@ -2766,14 +2735,12 @@ impl Footplate {
         bead: &FlowBead,
         now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
-        pane_width: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let sel = Selected::Bead(bead.bead.clone());
         let name = bead.bead.clone();
-        let raw_meta = match stage.stage.as_str() {
+        let meta = match stage.stage.as_str() {
             "backlog" => next_stage(flow)
                 .map(|next| format!("→ {next}"))
                 .unwrap_or_default(),
@@ -2797,14 +2764,8 @@ impl Footplate {
                 parts.join(" · ")
             }
         };
-        let (title_budget, meta_budget) = flow_row_budgets(
-            pane_width,
-            rem,
-            bead.title.chars().count(),
-            raw_meta.chars().count(),
-        );
-        let title = shorten(&bead.title, title_budget);
-        let meta = shorten(&raw_meta, meta_budget);
+        let title_selector = format!("flow row {name} title");
+        let meta_selector = format!("flow row {name} meta");
         let mark: AnyElement = match stage.stage.as_str() {
             "backlog" => div()
                 .size(px(10.))
@@ -2859,18 +2820,30 @@ impl Footplate {
             .child(id)
             .child(
                 div()
+                    .debug_selector({
+                        let title_selector = title_selector.clone();
+                        move || title_selector.clone()
+                    })
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .overflow_hidden()
                     .text_size(rems(TYPE_BODY))
-                    .child(title),
+                    .child(text_measured(&title_selector, bead.title.clone())),
             )
             .child(
                 div()
-                    .flex_none()
+                    .debug_selector({
+                        let meta_selector = meta_selector.clone();
+                        move || meta_selector.clone()
+                    })
+                    .min_w_0()
+                    .max_w(relative(0.45))
+                    .truncate()
+                    .overflow_hidden()
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
-                    .child(meta),
+                    .child(text_measured(&meta_selector, meta)),
             )
     }
 
@@ -2878,28 +2851,17 @@ impl Footplate {
     /// short id, its title, and how long ago it landed. A click opens
     /// the bead whole, as a card's click does; the Bead call serves
     /// closed beads.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_landing_row(
         &self,
         landing: &FlowLanding,
         now: &chrono::DateTime<chrono::Utc>,
         mono: Option<SharedString>,
-        pane_width: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let name = landing.bead.clone();
         let sel = Selected::Bead(landing.bead.clone());
-        let raw_meta = landed_age(&model::waits(&landing.landed_at, now));
-        let (title_budget, meta_budget) = flow_row_budgets(
-            pane_width,
-            rem,
-            landing.title.chars().count(),
-            raw_meta.chars().count(),
-        );
-        let title = shorten(&landing.title, title_budget);
-        let meta = shorten(&raw_meta, meta_budget);
+        let meta = landed_age(&model::waits(&landing.landed_at, now));
         let mut id = grown(FLOW_ID)
             .flex_none()
             .truncate()
@@ -2937,12 +2899,16 @@ impl Footplate {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .overflow_hidden()
                     .text_size(rems(TYPE_BODY))
-                    .child(title),
+                    .child(landing.title.clone()),
             )
             .child(
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .max_w(relative(0.45))
+                    .truncate()
+                    .overflow_hidden()
                     .text_size(rems(TYPE_META))
                     .text_color(palette.faint)
                     .child(meta),
@@ -2952,14 +2918,11 @@ impl Footplate {
     /// The flow's empty stages folded to one row: their count with
     /// their names, unfolding to a head each. Nothing where every
     /// stage holds a bead or a landing.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_empty_fold(
         &self,
         model: &Model,
         depot: &str,
         flow: &Flow,
-        pane_width: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -2985,14 +2948,6 @@ impl Footplate {
             .map(|stage| stage.stage.as_str())
             .collect::<Vec<_>>()
             .join(" · ");
-        let (count_budget, names_budget) = flow_empty_budgets(
-            pane_width,
-            rem,
-            count.chars().count(),
-            names.chars().count(),
-        );
-        let count = shorten(&count, count_budget);
-        let names = shorten(&names, names_budget);
         let mut fold = div().flex().flex_col().child(
             div()
                 .id(SharedString::from(format!(
@@ -3021,6 +2976,9 @@ impl Footplate {
                 .child(fold_chevron(open, palette.faint))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
+                        .overflow_hidden()
                         .text_size(rems(TYPE_SECTION))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(count),
@@ -3030,6 +2988,7 @@ impl Footplate {
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .overflow_hidden()
                         .text_size(rems(TYPE_META))
                         .text_color(palette.faint)
                         .child(names),
@@ -3037,10 +2996,6 @@ impl Footplate {
         );
         if open {
             for stage in empty {
-                let stage_name = shorten(
-                    &stage.stage,
-                    flow_empty_stage_budget(pane_width, rem, stage.stage.chars().count()),
-                );
                 fold = fold.child(
                     div()
                         .debug_selector({
@@ -3062,10 +3017,12 @@ impl Footplate {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .min_w_0()
                                 .truncate()
-                                .child(stage_name),
+                                .overflow_hidden()
+                                .child(stage.stage.clone()),
                         )
                         .child(
                             div()
+                                .flex_none()
                                 .text_size(rems(TYPE_META))
                                 .text_color(palette.faint)
                                 .child("empty"),

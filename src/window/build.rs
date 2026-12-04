@@ -31,13 +31,13 @@ use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
     BUILD_NAME_WIDE, BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, BUILD_PLUS, BUILD_PLUS_HALO,
     BUILD_SHEET_HIGH, BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, BUILD_TILES_WIDE,
-    BuildHead, build_floor, build_head, build_levels, build_margin, build_name_budget, build_notch,
-    build_panel_inner, build_room, build_sheet_wide, build_track, build_who_budget, build_widths,
+    BuildHead, build_floor, build_head, build_levels, build_margin, build_notch, build_panel_inner,
+    build_room, build_sheet_wide, build_track, build_widths,
 };
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
     Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, link_word, person_glyph, plus_glyph,
-    select as kit_select, shorten, small_button, terminal_glyph_at, track_glyph_at,
+    select as kit_select, small_button, terminal_glyph_at, text_measured, track_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
 use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
@@ -189,7 +189,7 @@ impl Footplate {
             .into_iter()
             .map(|name| {
                 let selector = format!("build depot {name}");
-                Choice::new(name.clone(), shorten(&name, 24), selector)
+                Choice::new(name.clone(), name, selector)
             })
             .collect();
         let make = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
@@ -1025,7 +1025,7 @@ impl Footplate {
                 let body = body.relative().overflow_hidden();
                 let body = match place {
                     Some(place) => {
-                        body.child(self.build_page(depot, flow, place, pane, rem, palette, cx))
+                        body.child(self.build_page(depot, flow, place, pane, palette, cx))
                     }
                     None => body,
                 };
@@ -1067,7 +1067,6 @@ impl Footplate {
                     place,
                     Some(notch),
                     pane,
-                    rem,
                     palette,
                     cx,
                 ));
@@ -1089,7 +1088,7 @@ impl Footplate {
         // to the line, where the line stood.
         if let (true, Some(place)) = (floor, picked) {
             return body
-                .child(self.build_page(depot, flow, place, pane, rem, palette, cx))
+                .child(self.build_page(depot, flow, place, pane, palette, cx))
                 .into_any_element();
         }
         let mut body = body.child(name).children(filed).children(moved);
@@ -1118,16 +1117,7 @@ impl Footplate {
                 f32::from(self.build_scroll.offset().x),
                 pane,
             );
-            body = body.child(self.build_panel(
-                depot,
-                flow,
-                place,
-                Some(notch),
-                pane,
-                rem,
-                palette,
-                cx,
-            ));
+            body = body.child(self.build_panel(depot, flow, place, Some(notch), pane, palette, cx));
         }
         if !floor {
             body = body
@@ -1170,18 +1160,14 @@ impl Footplate {
         let (exits, ways) = model::build_routes(&flow.stages, stops);
 
         // The curves' rooms: the span from stop to stop, or the words
-        // under it where they are wider, so that no two run over another.
+        // under it where they are wider (capped so a long route's label
+        // truncates cleanly instead of pushing levels apart).
         let curves: Vec<(f32, f32, f32, String)> = ways
             .iter()
             .map(|way| {
                 let (from, to) = (xs[way.from], xs[way.to]);
-                let words = shorten(&way.words, 36);
-                (
-                    from,
-                    to,
-                    words.chars().count() as f32 * META_CHAR * scale,
-                    words,
-                )
+                let wide = (way.words.chars().count() as f32 * META_CHAR * scale).min(240. * scale);
+                (from, to, wide, way.words.clone())
             })
             .collect();
         let rooms: Vec<(f32, f32)> = curves
@@ -1254,22 +1240,14 @@ impl Footplate {
                     depot,
                     flow,
                     &flow.stages[*place],
-                    (xs[at], ty, room, track.step),
+                    (xs[at], ty, room),
                     (mono.clone(), added.contains(&flow.stages[*place].stage)),
                     palette,
-                    rem,
                     cx,
                 ),
-                BuildStop::Fold(run) => self.build_fold_column(
-                    depot,
-                    key,
-                    flow,
-                    run,
-                    (xs[at], ty, room, track.step),
-                    palette,
-                    rem,
-                    cx,
-                ),
+                BuildStop::Fold(run) => {
+                    self.build_fold_column(depot, key, flow, run, (xs[at], ty, room), palette, cx)
+                }
             });
         }
         // A "+" between every two stops and after the last, on the track:
@@ -1294,7 +1272,6 @@ impl Footplate {
         // The words over the exits that go straight on.
         for exit in &exits {
             let mid = (xs[exit.from] + xs[exit.from + 1]) / 2.;
-            let word = shorten(&exit.word, 16);
             inner = inner.child(centred(
                 mid,
                 ty - EXIT_ABOVE,
@@ -1302,7 +1279,7 @@ impl Footplate {
                 palette.faint,
                 TYPE_META,
                 true,
-                word,
+                exit.word.clone(),
             ));
         }
         // The words under the curves.
@@ -1367,13 +1344,12 @@ impl Footplate {
         depot: &str,
         flow: &LineFlow,
         stage: &LineStage,
-        at: (f32, f32, f32, f32),
+        at: (f32, f32, f32),
         (mono, added): (Option<SharedString>, bool),
         palette: Palette,
-        rem: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (x, ty, room, step) = at;
+        let (x, ty, room) = at;
         let pick = BuildPick {
             depot: depot.to_string(),
             flow: flow.name.clone(),
@@ -1408,19 +1384,22 @@ impl Footplate {
             "people" => Some(person_glyph(GLYPH, tint).into_any_element()),
             _ => None,
         };
-        let who_budget = build_who_budget(step, rem);
+        let who_selector = format!("build who {name}");
         let mut who_words = div()
             .debug_selector({
-                let name = name.clone();
-                move || format!("build who {name}")
+                let who_selector = who_selector.clone();
+                move || who_selector.clone()
             })
+            .max_w_full()
+            .min_w_0()
+            .truncate()
+            .overflow_hidden()
             .text_size(rems(match code {
                 true => TYPE_CODE,
                 false => TYPE_BODY,
             }))
             .text_color(palette.faint)
-            .whitespace_nowrap()
-            .child(shorten(&who, who_budget));
+            .child(text_measured(&who_selector, who));
         if let (true, Some(mono)) = (code, mono) {
             who_words = who_words.font_family(mono);
         }
@@ -1464,14 +1443,19 @@ impl Footplate {
                     cx.listener(move |this, _, _, cx| this.build_pick_stage(pick.clone(), cx)),
                 )
             });
+        let name_selector = format!("build name {name}");
         column(x, ty, room)
             .child(disc)
             .child(
                 div()
                     .debug_selector({
-                        let name = name.clone();
-                        move || format!("build name {name}")
+                        let name_selector = name_selector.clone();
+                        move || name_selector.clone()
                     })
+                    .max_w_full()
+                    .min_w_0()
+                    .truncate()
+                    .overflow_hidden()
                     .mt(px(NAME_BELOW))
                     .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1479,8 +1463,7 @@ impl Footplate {
                         true => palette.text_accent,
                         false => palette.text,
                     })
-                    .whitespace_nowrap()
-                    .child(shorten(&name, build_name_budget(step, rem))),
+                    .child(text_measured(&name_selector, name.clone())),
             )
             .child(who_words)
             .children(
@@ -1500,12 +1483,11 @@ impl Footplate {
         key: &str,
         flow: &LineFlow,
         run: &std::ops::Range<usize>,
-        at: (f32, f32, f32, f32),
+        at: (f32, f32, f32),
         palette: Palette,
-        rem: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (x, ty, room, step) = at;
+        let (x, ty, room) = at;
         let names: Vec<&str> = flow.stages[run.clone()]
             .iter()
             .map(|stage| stage.stage.as_str())
@@ -1552,15 +1534,17 @@ impl Footplate {
                         let first = first.clone();
                         move || format!("build fold names {first}")
                     })
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .line_clamp(2)
+                    .text_ellipsis()
                     .mt(px(NAME_BELOW))
                     .text_size(rems(TYPE_BODY))
                     .text_color(palette.faint)
                     .text_center()
                     // Two lines, since nothing stands under it but these.
-                    .child(shorten(
-                        &model::build_fold_words(&names),
-                        2 * build_who_budget(step, rem),
-                    )),
+                    .child(model::build_fold_words(&names)),
             )
             .into_any_element()
     }
@@ -1646,10 +1630,13 @@ impl Footplate {
                     .gap_y_1()
                     .child(
                         div()
-                            .flex_none()
+                            .max_w_full()
+                            .min_w_0()
+                            .truncate()
+                            .overflow_hidden()
                             .text_size(rems(TYPE_SECTION))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(shorten(&heading, 24)),
+                            .child(heading.clone()),
                     )
                     // The strip asks for room of its own, so that a pane too
                     // narrow for the row's words beside it wraps them under
@@ -1761,12 +1748,10 @@ impl Footplate {
         place: usize,
         notch: Option<f32>,
         pane: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let stage = &flow.stages[place];
-        let scale = rem / 16.;
         let mono = select::mono(cx);
         let who = model::line_who(stage);
         let group = stage.route.as_ref().and_then(|route| route.chain.first());
@@ -1788,16 +1773,16 @@ impl Footplate {
             .child(
                 div()
                     .debug_selector(|| "build panel name".to_string())
+                    .min_w_0()
+                    .truncate()
+                    .overflow_hidden()
                     .pt(px(2.))
                     .pb(px(6.))
                     .border_b_1()
                     .border_color(palette.strong)
                     .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(shorten(
-                        &stage.stage,
-                        (BUILD_NAME_WIDE / (8.5 * scale)) as usize,
-                    )),
+                    .child(stage.stage.clone()),
             );
         let tiles = TYPES.iter().map(|(key, words, runner)| {
             let on = who == *key;
@@ -1885,10 +1870,11 @@ impl Footplate {
                     .debug_selector(|| "build works name".to_string())
                     .mt(px(6.))
                     .min_h(px(32.))
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .text_size(rems(TYPE_BODY))
-                    .child(shorten(&served, (who_wide / (7.2 * scale)) as usize)),
+                    .child(div().min_w_0().truncate().overflow_hidden().child(served)),
             )
             .child(
                 div()
@@ -2025,20 +2011,21 @@ impl Footplate {
 
     /// At the floor a picked stage's panel is a page under the head, in
     /// the place of the track, with a way back to the line.
-    #[allow(clippy::too_many_arguments)]
     fn build_page(
         &self,
         depot: &str,
         flow: &LineFlow,
         place: usize,
         pane: f32,
-        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let back = div()
             .id("build back")
             .debug_selector(|| "build back".to_string())
+            .min_w_0()
+            .truncate()
+            .overflow_hidden()
             .px_4()
             .pt_3()
             .pb_1()
@@ -2051,15 +2038,12 @@ impl Footplate {
                 this.decision.set_offset(gpui::point(px(0.), px(0.)));
                 cx.notify();
             }))
-            .child(format!(
-                "← {}",
-                shorten(&model::line_flow_heading(flow), 30)
-            ));
+            .child(format!("← {}", model::line_flow_heading(flow)));
         div()
             .flex()
             .flex_col()
             .child(back)
-            .child(self.build_panel(depot, flow, place, None, pane, rem, palette, cx))
+            .child(self.build_panel(depot, flow, place, None, pane, palette, cx))
             .into_any_element()
     }
 
@@ -2256,10 +2240,10 @@ impl Footplate {
             })
             .flex_1()
             .min_w_0()
+            .truncate()
             .overflow_hidden()
             .text_size(rems(TYPE_CODE))
-            .text_color(palette.faint)
-            .whitespace_nowrap();
+            .text_color(palette.faint);
         if let Some(mono) = select::mono(cx) {
             path_words = path_words.font_family(mono);
         }
@@ -2274,7 +2258,7 @@ impl Footplate {
                 (mark == Some(true))
                     .then(|| proposed_tag(format!("build read {which} proposed"), palette)),
             )
-            .child(path_words.children(path.map(|path| shorten(&path, 36))))
+            .child(path_words.children(path))
             .children(control);
         let body = match text.filter(|text| !text.trim().is_empty()) {
             Some(text) => {
@@ -2576,8 +2560,11 @@ impl Footplate {
                         let at = format!("build member {member}");
                         move || at.clone()
                     })
+                    .min_w_0()
+                    .truncate()
+                    .overflow_hidden()
                     .text_size(rems(TYPE_BODY))
-                    .child(shorten(member, 24)),
+                    .child(member.clone()),
             );
         }
         if group.members.is_empty() {
@@ -3044,14 +3031,13 @@ impl Footplate {
         let plus = self.build_plus.as_ref().filter(|plus| {
             plus.depot == depot && plus.flow == flow.name && plus.flow_type == flow.flow_type
         })?;
-        let after = shorten(&plus.after, 32);
+        let after = &plus.after;
         let head = match (plus.kind, &plus.ready) {
             (None, _) => format!("New stage after {after}"),
             (Some(kind), None) => format!("New {} stage after {after}", kind_words(kind)),
             (Some(_), Some(ready)) => format!(
                 "Ready stage {} from {}, after {after}",
-                shorten(&ready.row.stage, 32),
-                shorten(&ready.row.line, 32)
+                ready.row.stage, ready.row.line
             ),
         };
         let mut block = div()
@@ -3076,6 +3062,8 @@ impl Footplate {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .truncate()
+                            .overflow_hidden()
                             .text_size(rems(TYPE_SECTION))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(head),
@@ -3280,11 +3268,14 @@ impl Footplate {
         for (line, rows) in lines {
             list = list.child(
                 div()
+                    .min_w_0()
+                    .truncate()
+                    .overflow_hidden()
                     .pt_1()
                     .text_size(rems(TYPE_META))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.faint)
-                    .child(shorten(line, 48)),
+                    .child(line.to_string()),
             );
             for row in rows {
                 if !row.error.is_empty() {
@@ -3307,15 +3298,21 @@ impl Footplate {
                         .flex_col()
                         .child(
                             div()
+                                .min_w_0()
+                                .truncate()
+                                .overflow_hidden()
                                 .text_size(rems(TYPE_BODY))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(shorten(&row.stage, 48)),
+                                .child(row.stage.clone()),
                         )
                         .children(first.map(|first| {
                             div()
+                                .min_w_0()
+                                .truncate()
+                                .overflow_hidden()
                                 .text_size(rems(TYPE_META))
                                 .text_color(palette.faint)
-                                .child(shorten(&first, 72))
+                                .child(first)
                         }))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.build_pick_ready(picked.clone(), window, cx)
@@ -3371,7 +3368,7 @@ impl Footplate {
             let mut choices = div().flex().flex_row().flex_wrap().gap_1();
             for lead in std::iter::once(None).chain(leads.iter().map(Some)) {
                 let chosen = to.as_ref() == lead;
-                let word = lead.map_or("None".to_string(), |lead| shorten(lead, 24));
+                let word = lead.map_or("None".to_string(), Clone::clone);
                 let id = format!(
                     "build lead {outcome} {}",
                     lead.map_or("none", String::as_str)
@@ -3391,10 +3388,13 @@ impl Footplate {
                         div()
                             .w(px(96.))
                             .flex_none()
+                            .min_w_0()
+                            .truncate()
+                            .overflow_hidden()
                             .pt_1()
                             .text_size(rems(TYPE_META))
                             .text_color(palette.faint)
-                            .child(shorten(outcome, 14)),
+                            .child(outcome.clone()),
                     )
                     .child(choices.flex_1().min_w_0()),
             );
@@ -3414,7 +3414,7 @@ impl Footplate {
             chips = chips.child(
                 choice_chip(
                     format!("build works {group}"),
-                    shorten(group, 24),
+                    group.clone(),
                     chosen,
                     palette,
                 )
@@ -3562,15 +3562,21 @@ fn sheet_head(
         .child(
             div()
                 .debug_selector(|| "build sheet title".to_string())
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
                 .text_size(rems(TYPE_TITLE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(shorten(title, 32)),
+                .child(title.to_string()),
         )
         .child(
             div()
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
                 .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
-                .child(shorten(&meta, 32)),
+                .child(meta),
         )
 }
 
@@ -3629,9 +3635,12 @@ fn build_name(
         .child(
             div()
                 .debug_selector(|| "build name".to_string())
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
                 .text_size(rems(TYPE_QUESTION))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(shorten(&model::line_flow_heading(flow), 40)),
+                .child(model::line_flow_heading(flow)),
         )
         .child(
             div()
@@ -3753,11 +3762,16 @@ fn centred(
         .w(px(wide))
         .flex()
         .justify_center()
-        .text_size(rems(size))
-        .text_color(color)
-        .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
-        .whitespace_nowrap()
-        .child(words)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
+                .text_size(rems(size))
+                .text_color(color)
+                .when(bold, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .child(words),
+        )
 }
 
 /// Paints the track's line, from the first stop's centre to the last's, and
@@ -3850,6 +3864,10 @@ fn choice_chip(id: String, label: String, chosen: bool, palette: Palette) -> gpu
     div()
         .id(SharedString::from(id))
         .debug_selector(move || at.clone())
+        .max_w_full()
+        .min_w_0()
+        .truncate()
+        .overflow_hidden()
         .px_2()
         .py(px(2.))
         .rounded_md()

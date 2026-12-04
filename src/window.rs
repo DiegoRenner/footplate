@@ -1993,13 +1993,13 @@ mod tests {
     use super::bead::{Button, ROWS_BEFORE_MAIL, bar_top, hover_clock};
     use super::keys::{KeysView, SECONDARY, keys_for};
     use super::metrics::{
-        BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, INPUT_NAME, INPUT_NOTE, RAIL,
-        SELECT_CHOICE, TRACK_STATION, VOICE_NOTE, drawer_fits,
+        BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, RAIL, TRACK_STATION,
+        drawer_fits,
     };
     use super::panel::{column_rule_color, panel_stage_name, waits_head};
     use super::rail::{PROBE_AGAIN, post, post_note, run_address_of};
     use super::state::{Counts, pairing_failure, rail_counts, waiting};
-    use super::ui::shorten;
+    use super::ui::measured_text;
     use super::words::{
         LineCounts, answered_words, ask_words, bead_back_name, bead_sub, bead_words, chip_you,
         decide_move_words, decide_words, decided_words, depot_lamp, flow_path, flow_status,
@@ -13780,13 +13780,6 @@ yardr.dev
         let first = bounds_of(cx, "voice pick default");
         assert!(first.top() >= field.bottom(), "{first:?} under {field:?}");
         assert!(first.right() <= room.width && first.bottom() <= room.height);
-        // A note of OpenAI's guide is not cut by its row's budget: a longer
-        // one added to the list is the time to size that budget again.
-        assert!(
-            voice::VOICES
-                .iter()
-                .all(|(_, note)| shorten(note, VOICE_NOTE) == *note)
-        );
         // The keys walk beyond the first rows by scrolling the walked row
         // into view; Esc shuts the list without picking and keeps the sheet.
         for _ in 0..10 {
@@ -13888,31 +13881,43 @@ yardr.dev
                 < bounds_of(cx, &format!("voice microphone {BUILT_IN}")).top(),
             "the system's default stands first"
         );
-        // An id past its budget ends in the ellipsis `shorten` gives it and
-        // not in a cut through a glyph: its note stands as wide as that
-        // text, which the test platform draws at 0.6 em a char (it cannot
-        // read the text back). Left to its row it would stand as wide as
-        // the room its name leaves, narrower than the whole id. A name
-        // is held to its own budget the same way: one past it stands
-        // `INPUT_NAME` chars and the ellipsis wide, not the 16 rems that cap
-        // its row, and leaves its id that room, while one within it stands
-        // as wide as it is.
-        let em = cx.update(|window, _| window.rem_size()) * 0.875 * 0.6;
-        for (name, id) in [
-            ("MacBook Pro Microphone", BUILT_IN),
-            ("Jabra Evolve2 65", HEADSET),
-            (STUDIO_NAME, STUDIO),
+        // A microphone's long id and a name past its 16-rem cap end in gpui's
+        // own ellipsis inside their element's bounds, while shorter names stand
+        // whole inside theirs.
+        for (name, id, name_ellipsizes) in [
+            ("MacBook Pro Microphone", BUILT_IN, false),
+            ("Jabra Evolve2 65", HEADSET, false),
+            (STUDIO_NAME, STUDIO, true),
         ] {
-            let chars = name.chars().count().min(INPUT_NAME + 1);
-            let stands = bounds_of(cx, &format!("voice microphone name {id}"));
+            let name_key = format!("voice microphone name {id}");
+            let name_box = bounds_now(cx, &name_key);
+            let (drawn_name, name_text) = measured_text(&name_key);
+            if name_ellipsizes {
+                assert!(
+                    drawn_name.ends_with('…') && drawn_name.len() < name.len(),
+                    "long microphone name {name:?} did not ellipsize: {drawn_name:?}"
+                );
+            } else {
+                assert_eq!(
+                    drawn_name, name,
+                    "short microphone name {name:?} was cut: {drawn_name:?}"
+                );
+            }
             assert!(
-                (stands.size.width - em * chars as f32).abs() < px(1.),
-                "the name {name} stands {stands:?} wide, not {chars} chars"
+                name_text.size.width <= name_box.size.width,
+                "name text {name_text:?} ran past element {name_box:?}"
             );
-            let note = bounds_of(cx, &format!("voice microphone note {id}"));
+
+            let note_key = format!("voice microphone note {id}");
+            let note_box = bounds_now(cx, &note_key);
+            let (drawn_note, note_text) = measured_text(&note_key);
             assert!(
-                (note.size.width - em * (INPUT_NOTE + 1) as f32).abs() < px(1.),
-                "the id {id} stands {note:?} wide, not {INPUT_NOTE} chars and an ellipsis"
+                drawn_note.ends_with('…') && drawn_note.len() < id.len(),
+                "long microphone id {id:?} did not ellipsize: {drawn_note:?}"
+            );
+            assert!(
+                note_text.size.width <= note_box.size.width,
+                "note text {note_text:?} ran past element {note_box:?}"
             );
         }
         cx.simulate_keystrokes("escape");
@@ -13973,13 +13978,7 @@ yardr.dev
             view.read_with(cx, |v, _| v.voice_inputs.as_ref().map(Vec::len) == Some(1))
         });
         assert_eq!(settings_of(&view, cx).voice_microphone, HEADSET);
-        let lost = shown(cx);
-        assert_eq!(lost, "coreaudio:AppleUSB… (not found)");
-        assert_eq!(
-            shorten(&lost, SELECT_CHOICE),
-            lost,
-            "the field draws it whole, the words with it"
-        );
+        assert_eq!(shown(cx), format!("{HEADSET} (not found)"));
         assert!(drawn(cx, &format!("voice microphone {BUILT_IN}")));
         // Said no longer: the frame's bounds only ever grow, so what is gone
         // is read, not drawn.
@@ -14151,8 +14150,8 @@ yardr.dev
     const BUILT_IN: &str = "coreaudio:BuiltInMicrophoneDevice";
     const HEADSET: &str = "coreaudio:AppleUSBAudioEngine:Jabra:Evolve2 65:0A4F";
 
-    /// A third, which the Voice settings' test plugs in: its name is past what
-    /// a row of the list shows ([`INPUT_NAME`] chars).
+    /// A third, which the Voice settings' test plugs in: its name is past the
+    /// 16-rem cap of a row in the list.
     const STUDIO: &str = "coreaudio:AppleUSBAudioEngine:Apple Inc.:Studio Display:4D7";
     const STUDIO_NAME: &str = "Studio Display Microphone with its built-in array of three";
 
@@ -21466,6 +21465,14 @@ yardr.dev
             &json!({"result": {"depot": "yardr", "kind": "git", "flows": [
                 {"name": "default", "type": "", "source": "store", "stages": [
                     {"stage": "new", "next": ["review"], "terminal": false,
+                     "route": {"id": "r-1", "scope": "this depot's own",
+                               "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
+                               "chain": [{"name": "builders", "runner": "herdr", "kind": "claude",
+                                          "prompt": {"path": "/home/jo/prompts/builders.md",
+                                                     "source": "home",
+                                                     "found": "/home/jo/prompts/builders.md",
+                                                     "text": "Run the depot's test command before handing on.\nSecond line.\n",
+                                                     "carriable": true}}]},
                      "other_routes": [], "open": 1},
                     {"stage": "review", "next": ["merged"], "terminal": false,
                      "other_routes": [], "open": 0},
@@ -21488,30 +21495,44 @@ yardr.dev
         click_on(cx, "line window open yardr");
         let button = "line flow dirflow repo (directory)";
         wait(cx, "the line window", |cx| drawn(cx, button));
-        // Wide the path stands whole: the button is its 41 chars with
-        // its padding and border, which the test platform draws at
-        // 0.6 em a char. The track shows no mark.
+        // Wide the path stands whole inside the button, the prompt chip shows
+        // its first line, and the track shows no mark.
         assert!(!drawn(cx, "line track more default"));
+        assert!(drawn(cx, "line prompt new builders first"));
         let wide = bounds_of(cx, button);
         let words = "dirflow (repo (directory) /home/jo/notes)";
-        let rem = cx.update(|window, _| window.rem_size());
-        let em = rem * 0.875 * 0.6;
+        let (wide_text, wide_layout) = measured_text(button);
+        assert_eq!(wide_text, words);
         assert!(
-            (wide.size.width - (em * words.chars().count() as f32 + rem + px(2.))).abs() < px(2.),
-            "the wide button stands {wide:?}, not its words whole"
+            wide_layout.size.width <= wide.size.width,
+            "the wide button text {wide_layout:?} ran past {wide:?}"
         );
-        // Narrow the button ends its path in an ellipsis and fits, and
-        // the track marks where it runs on past the pane: the last cell
-        // genuinely stands past the edge.
+        // Narrow the button ends its text in gpui's ellipsis inside the pane,
+        // the prompt chip drops its sliver first line, and the track marks
+        // where it runs on past the pane: the last cell genuinely stands past
+        // the edge.
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(1600.)));
-        let narrow = bounds_of(cx, button);
+        let narrow = bounds_now(cx, button);
         assert!(
             narrow.right() <= px(WINDOW_MIN),
             "the narrow button runs past the pane: {narrow:?}"
         );
         assert!(
-            (narrow.size.width - (em * 28. + rem + px(2.))).abs() < px(2.),
-            "the narrow button stands {narrow:?}, not its words with the path cut"
+            narrow.size.width < wide.size.width,
+            "the narrow button did not shrink: {narrow:?} vs {wide:?}"
+        );
+        let (narrow_text, narrow_layout) = measured_text(button);
+        assert!(
+            narrow_text.ends_with('…') && narrow_text.len() < words.len(),
+            "the narrow button did not ellipsize: {narrow_text:?}"
+        );
+        assert!(
+            narrow_layout.size.width <= narrow.size.width,
+            "the narrow button text {narrow_layout:?} ran past {narrow:?}"
+        );
+        assert!(
+            !drawn(cx, "line prompt new builders first"),
+            "the narrow prompt chip kept its sliver first line"
         );
         assert!(drawn(cx, "line track more default"));
         let mark = bounds_now(cx, "line track more default");
@@ -28294,9 +28315,48 @@ yardr.dev
         wait(cx, "the unfolded stages", |cx| {
             drawn(cx, "flow empty stage design critique")
         });
-        // A short flow's knots fit the strip with no mark; the long
-        // flow's track runs past its edge, with the mark inside the pane.
+        // A short flow's knots fit the strip with no mark; a long bead title
+        // in the narrow pane ends in gpui's ellipsis inside its element; and
+        // the long flow's track runs past its edge, with the mark inside the
+        // pane.
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        view.update_in(cx, |v, window, cx| {
+            v.select(
+                Selected::Flow("yardr".into(), "default".into(), "".into()),
+                window,
+                cx,
+            )
+        });
+        wait(cx, "the narrow default flow", |cx| {
+            drawn(cx, "flow row footplate-p512 title")
+        });
+        let title_box = bounds_now(cx, "flow row footplate-p512 title");
+        let (title_drawn, title_layout) = measured_text("flow row footplate-p512 title");
+        assert!(
+            title_drawn.ends_with('…') && title_drawn.len() < "The sign-in's password label".len(),
+            "narrow flow row title did not ellipsize: {title_drawn:?}"
+        );
+        assert!(
+            title_layout.size.width <= title_box.size.width,
+            "narrow flow row title {title_layout:?} ran past {title_box:?}"
+        );
+        // A long meta in the same narrow row caps at its share and ellipsizes
+        // instead of collapsing the title to zero width.
+        let blocked_title = bounds_now(cx, "flow row yd-blocked title");
+        let blocked_meta = bounds_now(cx, "flow row yd-blocked meta");
+        let (meta_drawn, meta_layout) = measured_text("flow row yd-blocked meta");
+        assert!(
+            blocked_title.size.width > px(40.),
+            "long meta collapsed flow row title: {blocked_title:?}"
+        );
+        assert!(
+            meta_drawn.ends_with('…') && meta_drawn.len() < "blocked by footplate-p512".len(),
+            "narrow flow row meta did not ellipsize: {meta_drawn:?}"
+        );
+        assert!(
+            meta_layout.size.width <= blocked_meta.size.width,
+            "narrow flow row meta {meta_layout:?} ran past {blocked_meta:?}"
+        );
         view.update_in(cx, |v, window, cx| {
             v.select(
                 Selected::Flow("yardr".into(), "design".into(), "".into()),
@@ -30602,6 +30662,18 @@ yardr.dev
         );
         let (view, cx) = opened_in_build(&yard, "default", WINDOW_MIN, WINDOW_MIN_H, cx);
         assert!(!drawn(cx, "build back"));
+        // A long command under a build step at the floor ends in gpui's
+        // ellipsis inside the step's label column.
+        let who_box = bounds_now(cx, "build who merged");
+        let (who_drawn, who_layout) = measured_text("build who merged");
+        assert!(
+            who_drawn.ends_with('…') && who_drawn.len() < "scripts/assemble --squash".len(),
+            "build step who did not ellipsize: {who_drawn:?}"
+        );
+        assert!(
+            who_layout.size.width <= who_box.size.width,
+            "build step who {who_layout:?} ran past {who_box:?}"
+        );
         click_on(cx, "build stage new");
         wait(cx, "the page", |cx| drawn(cx, "build back"));
         assert!(drawn(cx, "build panel") && drawn(cx, "build read stagefile edit"));

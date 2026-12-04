@@ -92,11 +92,9 @@ in it set the size (`src/window/metrics.rs`).
   (`ROW_LAMP_GAP`); the lines under a row's head are indented by the two,
   so they stand under its first letter. A decided row's mark is 12
   (`ROW_MARK`) in the same room.
-- A row's lines end in an ellipsis past a char budget (`ui::shorten`):
-  34 for a head (`ROW_TITLE_CHARS`) and 34 for an ask's question
-  (`ROW_ASK_CHARS`), which fit the list at 352. gpui's `truncate()` clips
-  mid-glyph in a row's flex items, so it is only the backstop where the
-  list is narrower.
+- A long single-line string ends in gpui's `truncate()` ellipsis at the
+  width its element actually gets (in a shrinking flex item with
+  `min_w_0` and `overflow_hidden`); there is no char budget.
 - A lever: at least 32 high (`LEVER_H`, the control's height), a 6px
   radius (`RADIUS_CONTROL`), 8px of padding at its sides.
 - A card's moves stand in one row of buttons with key chips, at the
@@ -417,8 +415,8 @@ mark (the working dot, the rust dot, the backlog's ring, the landed
 check), the short id in mono (`FLOW_ID`), the title, and at the
 right who works it with how long it has stood. The board under the
 toggle is the depot board's columns for the one flow. In a narrow pane,
-long titles, stage names, group words and metadata end with an ellipsis;
-their character budgets grow with the pane so the text stays inside it.
+long titles, stage names, group words and metadata end with gpui's
+`truncate()` ellipsis at their drawn width so the text stays inside it.
 
 Build, the pane's third view, is the kit's drawing of the line, in pixels
 (`BUILD_DISC` and its neighbours in `metrics.rs`). Its head holds a Select
@@ -427,7 +425,7 @@ flow's name in the question role, 22 semibold, and one meta line. A stage is
 a disc 44 across, on `raised` with a 1px `strong` edge, its glyph 18 in the
 faint text, and under it the stage's name in the title role, semibold, and
 who works it in the body role (a script's command in the code role), each
-cut to the step (`build_name_budget`, `build_who_budget`). A "+" is a disc of
+truncated by gpui's `truncate()` to the step's width. A "+" is a disc of
 28 (`BUILD_PLUS`) with a 1px `strong` edge on the window's ground, its plus
 stroked at 14 in the faint text (2.25 on the 24 grid), halfway between two
 stops and half a step past the last, with a 6px halo of the ground that cuts the
@@ -603,16 +601,16 @@ foot going while the editor stands.
 A text of the Line window (a stage file, a group's prompt, a crew member's)
 stands as a chip: one control at least 28 high (`LINE_CHIP_H`), the control's
 6px radius, 8 of padding at its sides and 8 between its parts, all in the
-meta role. The kind (`Stage file`, `Prompt · builders`, cut at 32 chars) is in
+meta role. The kind (`Stage file`, `Prompt · builders`) is in
 the text colour at medium weight; then the text's first line with anything on
-it in `faint`, which takes the room that is left and ends in an ellipsis
-(`line_chip_budget`, figured from the pane, with `truncate()` as the second
-net); then the lines counted in `faint`, as a file line of the drawer says
-them (`11 lines`); and the fold's chevron at the end, down while it is open.
+it in `faint`, which takes the room that is left and ends in gpui's
+`truncate()` ellipsis; then the lines counted in `faint`, as a file line of the
+drawer says them (`11 lines`); and the fold's chevron at the end, down while it
+is open.
 Its edge is a 1px `line`, and the `accent` while the text stands open, as a
 chosen lever's is; under the pointer it takes `hover`. A text with no first
-line shows none, and says `0 lines`; where the pane has no room for six chars
-of a line that has to be cut (`LINE_CHIP_FIRST_LEAST`), as at the window's
+line shows none, and says `0 lines`; where the pane has no room for six meta
+advances of a line that would be cut (`line_chip_first_fits`), as at the window's
 floor, the chip says its kind and its lines alone. The press opens it in
 place: under the chip the path in the code role in `faint`, the text whole in
 the Line window's small text, without the line break that ends it, the Edit

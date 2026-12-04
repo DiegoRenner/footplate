@@ -49,9 +49,8 @@ use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
-    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, INPUT_KEPT, INPUT_NAME, INPUT_NOTE, LIST,
-    MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE, VOICE_LABEL, VOICE_NOTE, build_column_fits,
-    build_pane, grown, list_cap, pane_width,
+    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE,
+    VOICE_LABEL, build_column_fits, build_pane, grown, list_cap, pane_width,
 };
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
@@ -63,7 +62,7 @@ use super::state::{
 use super::ui::{
     Choice, Picker, SEARCH_AT, band, checkbox, gear_glyph, input as kit_input, keys_hint,
     lamp_glyph, segment, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
-    set_input_value, shorten, small_button, track_glyph,
+    set_input_value, small_button, track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
@@ -5623,14 +5622,12 @@ impl Footplate {
         if !self.settings_open || self.settings.section != Section::Voice || !self.settings.voice {
             return;
         }
-        let voice_items: Vec<Choice> = std::iter::once(
-            Choice::new("", "default", "voice pick default")
-                .note(shorten(DEFAULT_VOICE, VOICE_NOTE)),
-        )
-        .chain(VOICES.iter().map(|(name, note)| {
-            Choice::new(*name, *name, format!("voice pick {name}")).note(shorten(note, VOICE_NOTE))
-        }))
-        .collect();
+        let voice_items: Vec<Choice> =
+            std::iter::once(Choice::new("", "default", "voice pick default").note(DEFAULT_VOICE))
+                .chain(VOICES.iter().map(|(name, note)| {
+                    Choice::new(*name, *name, format!("voice pick {name}")).note(*note)
+                }))
+                .collect();
         let mic_items: Vec<Choice> = std::iter::once(
             Choice::new("", "System default", "voice microphone default")
                 .note("")
@@ -5639,10 +5636,10 @@ impl Footplate {
         .chain(self.voice_inputs.iter().flatten().map(|input| {
             Choice::new(
                 input.id.clone(),
-                shorten(&input.description, INPUT_NAME),
+                input.description.clone(),
                 format!("voice microphone {}", input.id),
             )
-            .note(shorten(&input.id, INPUT_NOTE))
+            .note(input.id.clone())
             .part_selectors(
                 format!("voice microphone name {}", input.id),
                 format!("voice microphone note {}", input.id),
@@ -6766,11 +6763,11 @@ impl Footplate {
 
     /// The microphone a voice session hears through, as the kit's Select:
     /// `System default` and each microphone the machine lists
-    /// ([`Footplate::read_inputs`]) by what it is called, ended by an
-    /// ellipsis past [`INPUT_NAME`] chars, with the host's id quiet at the
-    /// right of its row, ended past [`INPUT_NOTE`] chars. `System default`
-    /// keeps the choice out of the settings file; a kept microphone the
-    /// machine no longer lists stands in the field via its placeholder.
+    /// ([`Footplate::read_inputs`]) by what it is called, with the host's id
+    /// quiet at the right of its row; gpui's `truncate()` ends either in an
+    /// ellipsis where the row narrows. `System default` keeps the choice out
+    /// of the settings file; a kept microphone the machine no longer lists
+    /// stands in the field via its placeholder.
     pub(crate) fn voice_input_picker(&self) -> Div {
         let placeholder = self.voice_microphone_shown();
         let picker = div()
@@ -6799,10 +6796,7 @@ impl Footplate {
     /// (unplugged since it was chosen) stands by its id as the file keeps it,
     /// so that it is seen and not hidden behind `System default`, with the
     /// words that it was not found: a session opens the system's default
-    /// meanwhile. The words come last and the id gives way to them, ended by
-    /// an ellipsis past [`INPUT_KEPT`] chars: the field cuts what is longer
-    /// than it shows at the end, and the words are what it is there to say.
-    /// Before the list is read it is the id alone.
+    /// meanwhile. Before the list is read it is the id alone.
     pub(crate) fn voice_microphone_shown(&self) -> String {
         let kept = self.settings.voice_microphone.as_str();
         if kept.is_empty() {
@@ -6811,7 +6805,7 @@ impl Footplate {
         match self.voice_inputs.as_deref() {
             Some(listed) => match listed.iter().find(|input| input.id == kept) {
                 Some(input) => input.description.clone(),
-                None => format!("{} (not found)", shorten(kept, INPUT_KEPT)),
+                None => format!("{kept} (not found)"),
             },
             None => kept.to_string(),
         }

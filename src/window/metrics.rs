@@ -31,66 +31,6 @@ pub(crate) const PLAN_KIND: f32 = 4.5;
 /// place. In rems because the words in it are.
 pub(crate) const VOICE_LABEL: f32 = 6.;
 
-/// How many chars of a microphone's id its row in the Voice settings' list
-/// shows before an ellipsis (`ui::shorten`). Measured as DejaVu Sans draws
-/// it (the widest sans of the desktops here, and the font the Linux shots
-/// draw in) at the base text size, 14 pixels, with the picker at its widest,
-/// 28 rems: the list's border and padding and the row's leave 414 pixels
-/// for the row's two texts and the gap between them. The tightest row of
-/// the shots' microphones is the Studio Display's, the one chosen and so
-/// drawn bold: its name takes 211 of them, which leaves 203 for the id.
-/// 18 chars and the ellipsis take 175 of those; 22 would take 211 and cut
-/// the ellipsis itself. The Mac's own font is narrower still. Everything in
-/// the row is in rems but its hairlines, so this holds at every text size
-/// where the picker stands at its widest; below that, the row's
-/// `truncate()` cuts where the room ends, as it did.
-pub(crate) const INPUT_NOTE: usize = 18;
-
-/// How many chars of a microphone's name its row in the Voice settings' list
-/// shows before an ellipsis (`ui::shorten`), measured as [`INPUT_NOTE`] is,
-/// in the same 414 pixels of the picker at its widest. The longest name of
-/// the shots' microphones, the Studio Display's, is 25 chars and stands
-/// whole: drawn bold in the chosen row it takes 211 pixels, which leaves the
-/// 203 that [`INPUT_NOTE`] counts on for the id. A longer name is cut there,
-/// and its 25 chars and the ellipsis take 226, which leave 188 for the id's
-/// 175. Left to the name's own cap, 16 rems or 256 pixels, a long name would
-/// leave the id 158, and the id's `truncate()` would clip it mid-glyph, as it
-/// did the name. The Mac's own font is narrower still. A name of wider
-/// letters than the Studio Display's is cut by its `truncate()` where its
-/// room ends, as it was.
-pub(crate) const INPUT_NAME: usize = 25;
-
-/// How many chars of a voice's note its row in the Voice settings' list
-/// shows before an ellipsis (`ui::shorten`), measured as
-/// [`INPUT_NOTE`] is, with the picker at its widest, 22 rems: 318 pixels
-/// for the name and the note. Beside the widest name, `meridian`, drawn
-/// bold where it is the choice, 248 are left for the note, and 26 chars and
-/// the ellipsis take 225 of those. The longest note OpenAI's guide gives,
-/// `English, North American`, is 23 chars and stands whole, in the widest
-/// row 262 of the 318 pixels, so no note is cut today; a longer one the
-/// guide adds is cut where it would not fit, and a test holds the notes
-/// to this number.
-pub(crate) const VOICE_NOTE: usize = 26;
-
-/// How many chars of its choice a Select's field shows before an ellipsis
-/// (`ui::shorten`), measured as [`INPUT_NOTE`] is, in the narrower of the
-/// two fields, the voice's, at its widest, 22 rems: its border, padding, gap
-/// and chevron leave 302 pixels for the choice, and 32 chars of a long id and
-/// the ellipsis take 267 of those. The microphone's field, at 28 rems, has
-/// 398 pixels and room over. The choice is a long id before the list is
-/// read; where the microphone that was chosen is not plugged in it is
-/// [`INPUT_KEPT`] chars of the id and the words that say so.
-pub(crate) const SELECT_CHOICE: usize = 32;
-
-/// How many chars of the id of a microphone that is not plugged in its field
-/// in the Voice settings keeps before an ellipsis (`ui::shorten`), the words
-/// ` (not found)` standing after it. Arithmetic, not measured: the field
-/// shows [`SELECT_CHOICE`] chars whole and cuts a longer choice at its end,
-/// where these words would be, so the id keeps that less the ellipsis (1),
-/// the words (12) and one to spare. An id of as many chars or fewer stands
-/// whole.
-pub(crate) const INPUT_KEPT: usize = SELECT_CHOICE - 14;
-
 /// A question line's minimum width in pixels: enough for the asker's
 /// source label at the root text size; its words move below the label if
 /// both do not fit.
@@ -157,22 +97,6 @@ pub(crate) const ROW_LAMP_GAP: f32 = 8.;
 /// A dealt with row's outcome mark in pixels: Lucide's glyph, at a size
 /// that sits in the lamp's room with a gap before the title.
 pub(crate) const ROW_MARK: f32 = 12.;
-
-/// The char budgets of a dealt with row's lines in Decide's column, which
-/// end in an ellipsis past them (`ui::shorten`): gpui's `truncate()` clips
-/// mid-glyph in a row's flex items. In the column's 220 ([`AGENTS_LIST`]) a
-/// title of 26 chars at the label size fits, and under it the outcome and
-/// its detail of 18 at the meta size beside the bead's short id.
-pub(crate) const ROW_TITLE_CHARS: usize = 26;
-pub(crate) const ROW_DETAIL_CHARS: usize = 18;
-
-/// The budgets of a dealt with row's second line, outcome then detail, from
-/// [`ROW_DETAIL_CHARS`]: the outcome keeps up to two thirds of it, and the
-/// detail what is left after it and its `· `, never less than four.
-pub(crate) fn row_detail_budgets(outcome: &str) -> (usize, usize) {
-    let outcome = outcome.chars().count().min(ROW_DETAIL_CHARS * 2 / 3);
-    (outcome, ROW_DETAIL_CHARS.saturating_sub(outcome + 2).max(4))
-}
 
 /// A lever's measures, in pixels where the frame stands fixed and rems
 /// where its words do: the key plate's least height is the control's
@@ -243,218 +167,66 @@ pub(crate) const TRACK_STATION: f32 = 82.;
 /// ends in an ellipsis and the path takes the rest of the row.
 pub(crate) const QUIET_NAME: f32 = 150.;
 
-/// How many chars of a quiet flow's name its one line shows before an
-/// ellipsis (`ui::shorten`): 20 at the meta size take 140 of the
-/// [`QUIET_NAME`] pixels as DejaVu Sans draws them, with the ellipsis
-/// past them. The row's `truncate()` cuts what is left where the pane
-/// is narrower.
-pub(crate) const QUIET_NAME_CHARS: usize = 20;
-
 /// A flow list row's short id in pixels at the usual text size, drawn
 /// through [`grown`]: the board's 44, a four-letter headcode in mono
 /// with room past it, so the titles start at one place.
 pub(crate) const FLOW_ID: f32 = 44.;
 
-/// The chars before an ellipsis in a flow-list row's title and metadata,
-/// sized to the pane the row stands in. The fixed width is its padding,
-/// mark, id and gaps; the text widths use conservative character advances
-/// for the body and meta roles at the widest desktop sans.
-pub(crate) fn flow_row_budgets(
-    pane: f32,
-    rem: f32,
-    title_len: usize,
-    meta_len: usize,
-) -> (usize, usize) {
-    let scale = rem / 16.;
-    let fixed = 40. + (FLOW_ID + 36.) * scale;
-    let available = (pane - fixed).max(0.);
-    let title_advance = 8.5 * scale;
-    let meta_advance = 7. * scale;
-    let title_reserve = (title_len.min(13) + 1) as f32 * title_advance;
-    let meta_visible = ((available - title_reserve).max(0.) / meta_advance).floor() as usize;
-    let meta_budget = before_ellipsis(meta_len, meta_visible);
-    let shown_meta = shown_chars(meta_len, meta_visible);
-    let title_visible =
-        ((available - shown_meta as f32 * meta_advance).max(0.) / title_advance).floor() as usize;
-    (before_ellipsis(title_len, title_visible), meta_budget)
-}
-
-/// The chars before an ellipsis in a flow group head's stage and group
-/// words. It leaves at least 18 meta chars for the group words, then gives
-/// the remaining width to the stage name. The head's padding, its 10 wide
-/// mark and its fold's chevron at the right end (`ROW_MARK`) stand outside
-/// them, with the three gaps between the four.
-pub(crate) fn flow_group_budgets(
-    pane: f32,
-    rem: f32,
-    stage_len: usize,
-    words_len: usize,
-) -> (usize, usize) {
-    let scale = rem / 16.;
-    let fixed = 42. + 30. * scale + ROW_MARK;
-    let title_advance = 8.5 * scale;
-    let meta_advance = 7. * scale;
-    let stage_visible =
-        ((pane - fixed - 18. * meta_advance).max(0.) / title_advance).floor() as usize;
-    let shown_stage = shown_chars(stage_len, stage_visible);
-    let words_visible = ((pane - fixed - shown_stage as f32 * title_advance).max(0.) / meta_advance)
-        .floor() as usize;
-    (
-        before_ellipsis(stage_len, stage_visible),
-        before_ellipsis(words_len, words_visible),
-    )
-}
-
-/// The chars before an ellipsis in the folded list of empty stages: its
-/// count keeps its place, and the remaining width holds their names.
-pub(crate) fn flow_empty_budgets(
-    pane: f32,
-    rem: f32,
-    count_len: usize,
-    names_len: usize,
-) -> (usize, usize) {
-    let scale = rem / 16.;
-    let fixed = 32. + 36. * scale;
-    let title_advance = 8.5 * scale;
-    let meta_advance = 7. * scale;
-    let count_visible = ((pane - fixed).max(0.) / title_advance).floor() as usize;
-    let shown_count = shown_chars(count_len, count_visible);
-    let names_visible = ((pane - fixed - shown_count as f32 * title_advance).max(0.) / meta_advance)
-        .floor() as usize;
-    (
-        before_ellipsis(count_len, count_visible),
-        before_ellipsis(names_len, names_visible),
-    )
-}
-
-/// The chars before an ellipsis in one unfolded empty-stage row. The
-/// stage has the room past its mark, gaps, padding and "empty" label.
-pub(crate) fn flow_empty_stage_budget(pane: f32, rem: f32, stage_len: usize) -> usize {
-    let scale = rem / 16.;
-    let fixed = 42. + 20. * scale + 5. * 7. * scale;
-    let visible = ((pane - fixed).max(0.) / (8.5 * scale)).floor() as usize;
-    before_ellipsis(stage_len, visible)
-}
-
-/// The chars before an ellipsis in a quiet flow's path on the panel: the
-/// room past the panel's padding, the row's padding, the name's box, the
-/// row's two gaps and the backlog's words, which stand whole. The path's
-/// room moves with the pane, so the budget is figured from its width, as
-/// the flow list's are; the row's `truncate()` cuts what is left where the
-/// pane is narrower still.
-pub(crate) fn flow_quiet_path_budget(
-    pane: f32,
-    rem: f32,
-    path_len: usize,
-    backlog_len: usize,
-) -> usize {
-    let scale = rem / 16.;
-    let name = QUIET_NAME.max(QUIET_NAME / 16. * rem);
-    let fixed = 2. * rem + 1.5 * rem + name + 1.5 * rem;
-    let meta_advance = 7. * scale;
-    let visible = ((pane - fixed - backlog_len as f32 * meta_advance).max(0.) / meta_advance)
-        .floor() as usize;
-    before_ellipsis(path_len, visible)
-}
-
-/// The chars before an ellipsis in a directory flow's path on its Line
-/// window button: the room past the body's padding (a rem either side)
-/// and the button's padding (half a rem either side) and border, less
-/// the label's other words, which stand whole. The button takes its own
-/// wrapped row at most, so the budget is figured from the pane's width,
-/// as the flow list's are; widen the window and the cut path stands
-/// whole again.
-pub(crate) fn line_flow_dir_budget(pane: f32, rem: f32, words_len: usize, dir_len: usize) -> usize {
-    let scale = rem / 16.;
-    let fixed = 3. * rem + 2.;
-    let advance = 8.5 * scale;
-    let visible = ((pane - fixed).max(0.) / advance).floor() as usize;
-    before_ellipsis(
-        dir_len,
-        visible.saturating_sub(words_len.saturating_sub(dir_len)),
-    )
-}
-
 /// A Line window chip's height in pixels at the least: the Context button's
 /// 28, a control for a text that stands in a column of words.
 pub(crate) const LINE_CHIP_H: f32 = 28.;
 
-/// How many chars of a chip's kind (`Prompt · <group>`) stand before an
-/// ellipsis (`ui::shorten`): the group's name is the part that can be long,
-/// and the kind keeps its place whole so that the first line gives way.
-pub(crate) const LINE_CHIP_KIND_CHARS: usize = 32;
-
-/// The fewest chars of a chip's first line worth showing where it has to be
-/// cut: with less room than this the chip says its kind and its lines counted
-/// alone, since a sliver of a line tells nothing.
-pub(crate) const LINE_CHIP_FIRST_LEAST: usize = 6;
-
-/// The chars before an ellipsis in a Line window chip's first line: the room
-/// past the body's padding (a rem either side), the chip's border and its
-/// padding (half a rem either side), the three gaps between its four parts,
-/// its fold's chevron at the right end (`ROW_MARK`) and the kind and the line
-/// count, which stand whole. The room moves with the pane, so the budget is
-/// figured from its width, as the flow list's are; the line's `truncate()`
-/// cuts what is left where the pane is narrower still. `None` where the line
-/// would be cut to less than [`LINE_CHIP_FIRST_LEAST`]: the chip leaves it out.
-pub(crate) fn line_chip_budget(
+/// Whether a Line window chip has enough width left beside its kind, line
+/// count and fold chevron to show a useful first line: when the room is
+/// narrower than six meta advances and the first line would have to be cut,
+/// the chip omits the first line instead of showing a sliver. A short line
+/// that fits whole is always shown.
+pub(crate) fn line_chip_first_fits(
     pane: f32,
     rem: f32,
     kind_len: usize,
     count_len: usize,
     first_len: usize,
-) -> Option<usize> {
+) -> bool {
     let scale = rem / 16.;
     let fixed = 2. * rem + 2. + rem + 1.5 * rem + ROW_MARK;
     let advance = 7. * scale;
-    let visible = ((pane - fixed - (kind_len + count_len) as f32 * advance).max(0.) / advance)
-        .floor() as usize;
-    if first_len > visible && visible < LINE_CHIP_FIRST_LEAST {
-        return None;
-    }
-    Some(before_ellipsis(first_len, visible))
+    let room = (pane - fixed - (kind_len + count_len) as f32 * advance).max(0.);
+    let min_shown = 6. * advance;
+    room >= min_shown || first_len as f32 * advance <= room
 }
 
-/// The fewest readable chars a track head's flow name keeps: where the
-/// budget with the chip falls below this and the name is cut, the chip
-/// yields and the name is budgeted without it, since the name identifies
-/// where the chip classifies. Four names the flow where an ellipsis
-/// alone would not.
-pub(crate) const PANEL_HEAD_NAME_FLOOR: usize = 4;
-
-/// The chars before an ellipsis in a track head's flow name: the room past
-/// the panel's and the card's padding, the row's gaps, the chip and the
-/// meta, which stand whole — the head holds one line, and the name is what
-/// clips. `chip_len` is 0 where the head draws no chip, and counts no box
-/// then. The row's `truncate()` cuts what is left where the pane is
-/// narrower still.
-pub(crate) fn panel_head_name_budget(
+/// Whether a track head has room for its source or type chip beside its flow
+/// name: the chip yields when the room it leaves the name is narrower than
+/// both the name itself and four readable chars with an ellipsis, since the
+/// name identifies where the chip classifies. A short name that fits whole
+/// keeps its chip.
+pub(crate) fn panel_head_chip_fits(
     pane: f32,
     rem: f32,
     name_len: usize,
     chip_len: usize,
     status_len: usize,
     backlog_len: usize,
-) -> usize {
+) -> bool {
+    if chip_len == 0 {
+        return false;
+    }
     let scale = rem / 16.;
     // The panel's padding either side, the card's padding and border, and
-    // the row's gaps: three where the chip stands, two where it does not.
-    let gaps = match chip_len {
-        0 => 2.,
-        _ => 3.,
-    } * 0.5
-        * rem;
-    let fixed = 2. * rem + 1.5 * rem + 2. + gaps;
+    // the row's three gaps with the chip standing.
+    let fixed = 2. * rem + 1.5 * rem + 2. + 3. * 0.5 * rem;
     // The chip's border and padding with its words, which stand in mono
     // where the window has one: Menlo and DejaVu Sans Mono advance a hair
     // past 7 pixels a char at the code size, and 7.5 covers them.
-    let chip = match chip_len {
-        0 => 0.,
-        _ => 2. + 0.5 * rem + chip_len as f32 * 7.5 * scale,
-    };
+    let chip = 2. + 0.5 * rem + chip_len as f32 * 7.5 * scale;
     let meta = (status_len + backlog_len) as f32 * 7. * scale;
-    let visible = ((pane - fixed - chip - meta).max(0.) / (8.5 * scale)).floor() as usize;
-    before_ellipsis(name_len, visible)
+    let room = (pane - fixed - chip - meta).max(0.);
+    let name_advance = 8.5 * scale;
+    // Four readable chars plus an ellipsis (5 advances), or the whole name
+    // when it is shorter than that.
+    let floor = (5. * name_advance).min(name_len as f32 * name_advance);
+    room >= floor
 }
 
 /// Whether the flow strip's stations run past the pane's edge: their knots
@@ -623,26 +395,6 @@ pub(crate) fn build_room(pane: f32, rem: f32) -> usize {
     (((pane - left - edge) / least + 0.5).floor().max(1.)) as usize
 }
 
-/// How many chars of a stage's name stand under its disc before an
-/// ellipsis (`ui::shorten`): the room under it, the step less a gap and at
-/// most 140, over a char of the title role's semibold, 8.5 pixels at the
-/// usual text size in DejaVu Sans, the widest sans of the desktops here.
-pub(crate) fn build_name_budget(step: f32, rem: f32) -> usize {
-    (build_label_room(step) / (8.5 * rem / 16.)) as usize
-}
-
-/// How many chars of who works a stage, or of a fold stop's names, stand
-/// under it before an ellipsis, as [`build_name_budget`], over a char of
-/// the body role, 7.2 pixels, which the code role's mono also is.
-pub(crate) fn build_who_budget(step: f32, rem: f32) -> usize {
-    (build_label_room(step) / (7.2 * rem / 16.)) as usize
-}
-
-/// What a stop's words may take across, in pixels.
-fn build_label_room(step: f32) -> f32 {
-    (step - 12.).min(140.)
-}
-
 /// The levels the curves under the track stand at, so that none runs over
 /// another. `rooms` is each curve's room from left to right, its span or
 /// its words, whichever is wider; the shortest is placed first, each at the
@@ -782,22 +534,6 @@ pub(crate) fn build_notch(disc: f32, scrolled: f32, pane: f32) -> f32 {
     (disc + scrolled - margin).clamp(clear, (pane - 2. * margin - clear).max(clear))
 }
 
-fn before_ellipsis(length: usize, visible: usize) -> usize {
-    if length > visible {
-        visible.saturating_sub(1)
-    } else {
-        length
-    }
-}
-
-fn shown_chars(length: usize, visible: usize) -> usize {
-    if length > visible {
-        visible.max(1)
-    } else {
-        length
-    }
-}
-
 /// The switcher's list in rems, drawn once: its narrowest and its widest.
 /// They are in rems because the hint line in it is: a list in pixels cut
 /// its words at the larger text sizes. Sized for the footer's hint line
@@ -926,7 +662,6 @@ pub(crate) const THREAD_PIC_H: f32 = 96.;
 
 #[cfg(test)]
 mod tests {
-    use super::super::ui::shorten;
     use super::*;
 
     #[test]
@@ -934,14 +669,6 @@ mod tests {
         assert_eq!(list_cap(px(624.), 16.), 270.);
         assert_eq!(pane_width(px(624.), 16.), 290.);
         assert_eq!(pane_width(px(960.), 16.), 544.);
-        // Decide's column is the Agents view's 220: its dealt with rows'
-        // second line shares one budget between the outcome and its detail.
-        assert_eq!(row_detail_budgets("approved"), (8, 8));
-        assert_eq!(row_detail_budgets("taken back by yardmaster"), (12, 4));
-        assert_eq!(
-            shorten("Let me edit Google Docs in place", ROW_TITLE_CHARS),
-            "Let me edit Google Docs in…"
-        );
     }
 
     /// The providers' bands stand on one line in the pane a window of 1200
@@ -970,101 +697,42 @@ mod tests {
     }
 
     #[test]
-    fn flow_rows_shorten_to_the_room_and_keep_full_text_when_wide() {
-        let title = "The sign-in's password label";
-        let meta = "moving · 3 hours";
-        let (title_budget, meta_budget) = flow_row_budgets(
-            pane_width(px(624.), 16.),
-            16.,
-            title.chars().count(),
-            meta.chars().count(),
-        );
-        assert_eq!(shorten(title, title_budget), "The sign-in's…");
-        assert!(shorten(meta, meta_budget).ends_with('…'));
-
-        let (title_budget, meta_budget) = flow_row_budgets(
-            pane_width(px(960.), 16.),
-            16.,
-            title.chars().count(),
-            meta.chars().count(),
-        );
-        assert_eq!(shorten(title, title_budget), title);
-        assert_eq!(shorten(meta, meta_budget), meta);
-    }
-
-    #[test]
-    fn flow_group_and_empty_stage_names_shorten_at_the_pane_edge() {
-        let stage = "review-security";
-        let words = "2 · mckean · waiting on a person · 0 of 1 seats";
-        let (stage_budget, words_budget) = flow_group_budgets(290., 16., stage.len(), words.len());
-        // The fold's chevron at the head's right end takes its room from the
-        // name: three chars of it at this pane.
-        assert_eq!(shorten(stage, stage_budget), "review-s…");
-        assert!(shorten(words, words_budget).ends_with('…'));
-
-        let names = "critique · ready · review-security · approved";
-        let (count_budget, names_budget) = flow_empty_budgets(290., 16., 14, names.len());
-        assert_eq!(shorten("6 empty stages", count_budget), "6 empty stages");
-        assert!(shorten(names, names_budget).ends_with('…'));
-        assert_eq!(
-            shorten(stage, flow_empty_stage_budget(290., 16., stage.len())),
-            stage
-        );
-    }
-
-    #[test]
-    fn narrow_panes_cut_the_quiet_path_and_the_head_and_mark_the_strip() {
-        // Arrivals at 960: the quiet release path ends with an ellipsis,
-        // and stands whole where the pane holds it.
-        let path = "build › sign › decide › verify › publish › published";
-        let budget = flow_quiet_path_budget(
-            pane_width(px(960.), 16.),
-            16.,
-            path.chars().count(),
-            "3 backlog".len(),
-        );
-        assert_eq!(shorten(path, budget), "build › sign › decide › verify › p…");
-        let budget = flow_quiet_path_budget(
-            pane_width(px(1440.), 16.),
-            16.,
-            path.chars().count(),
-            "3 backlog".len(),
-        );
-        assert_eq!(shorten(path, budget), path);
-        // Arrivals at 624: the head's name with the chip falls below
-        // its floor, so the chip yields and the name is budgeted without
-        // it, holding the floor; the meta stands whole throughout.
-        let budget = panel_head_name_budget(
+    fn narrow_panes_yield_chips_drop_sliver_lines_and_mark_strips() {
+        // Arrivals at 624: the head's chip leaves too little room for a
+        // flow name, so it yields; at 960 it stands; a short name that
+        // fits whole keeps its chip even in tighter space.
+        assert!(!panel_head_chip_fits(
             pane_width(px(624.), 16.),
             16.,
             "default".len(),
             "store".len(),
             "2 wait on you".len(),
             "· 2 backlog".chars().count(),
-        );
-        assert!(budget < PANEL_HEAD_NAME_FLOOR);
-        let budget = panel_head_name_budget(
-            pane_width(px(624.), 16.),
+        ));
+        assert!(panel_head_chip_fits(
+            pane_width(px(960.), 16.),
+            16.,
+            "default".len(),
+            "store".len(),
+            "2 wait on you".len(),
+            "· 2 backlog".chars().count(),
+        ));
+        assert!(!panel_head_chip_fits(
+            pane_width(px(960.), 16.),
             16.,
             "default".len(),
             0,
             "2 wait on you".len(),
             "· 2 backlog".chars().count(),
-        );
-        assert!(budget >= PANEL_HEAD_NAME_FLOOR);
-        assert_eq!(shorten("default", budget), "defa…");
-        // At 960 the budget with the chip holds the name whole, so the
-        // chip stands.
-        let budget = panel_head_name_budget(
-            pane_width(px(960.), 16.),
+        ));
+        assert!(panel_head_chip_fits(
+            pane_width(px(624.), 16.),
             16.,
-            "default".len(),
+            "ops".len(),
             "store".len(),
-            "2 wait on you".len(),
-            "· 2 backlog".chars().count(),
-        );
-        assert!(budget >= PANEL_HEAD_NAME_FLOOR);
-        assert_eq!(shorten("default", budget), "default");
+            "idle".len(),
+            "· 0 backlog".chars().count(),
+        ));
         // The flow list: the nine-stage track runs past the narrow pane
         // and the one-stage one stands whole; at 960 the five-stage track
         // fits, and at 624 it runs past.
@@ -1087,39 +755,19 @@ mod tests {
             &default
         ));
         assert!(!flow_strip_overflows(pane_width(px(624.), 16.), 16., &[]));
-        // The Line window: the dirflow button's path ends in an ellipsis
-        // at 624 and stands whole at 960; the three-cell track runs past
-        // the narrow pane and fits the wide one, and one cell, or none,
-        // never marks.
-        let words = "dirflow (repo (directory) /home/jo/notes)";
-        let dir = "/home/jo/notes";
-        let budget = line_flow_dir_budget(
-            pane_width(px(624.), 16.),
-            16.,
-            words.chars().count(),
-            dir.chars().count(),
-        );
-        assert_eq!(budget, 0);
-        assert_eq!(shorten(dir, budget), "…");
-        let budget = line_flow_dir_budget(
-            pane_width(px(960.), 16.),
-            16.,
-            words.chars().count(),
-            dir.chars().count(),
-        );
-        assert_eq!(shorten(dir, budget), dir);
+        // The Line window: the three-cell track runs past the narrow pane
+        // and fits the wide one, and one cell, or none, never marks.
         assert!(line_track_overflows(pane_width(px(624.), 16.), 16., 3));
         assert!(!line_track_overflows(pane_width(px(960.), 16.), 16., 3));
         assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 1));
         assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 0));
-        // A chip's first line, after its kind and its count: cut with an
-        // ellipsis at 960 and, for the shorter kind, at 624; whole at 1440; a
-        // larger text leaves it less room; and where the room is under
-        // [`LINE_CHIP_FIRST_LEAST`] chars, as the prompt's chip at 624 has
-        // it, the line is left out.
+        // A chip's first line, after its kind and its count: omitted where
+        // the room is narrower than six meta advances (as the prompt's chip
+        // at 624 has it), kept for a shorter kind or wider pane, and a line
+        // short enough to stand whole is never left out.
         let first = "Run the depot's test command before handing on.";
-        let budget = |window: f32, rem: f32, kind: &str, count: &str| {
-            line_chip_budget(
+        let fits = |window: f32, rem: f32, kind: &str, count: &str| {
+            line_chip_first_fits(
                 pane_width(px(window), rem),
                 rem,
                 kind.chars().count(),
@@ -1128,22 +776,17 @@ mod tests {
             )
         };
         let (prompt, lines) = ("Prompt · builders", "2 lines");
-        assert_eq!(budget(624., 16., prompt, lines), None);
-        let cut = budget(624., 16., "Stage file", "11 lines").unwrap();
-        assert_eq!(shorten(first, cut), "Run the de…");
-        let cut = budget(960., 16., prompt, lines).unwrap();
-        assert_eq!(
-            shorten(first, cut),
-            "Run the depot's test command before hand…"
-        );
-        let whole = budget(1440., 16., prompt, lines).unwrap();
-        assert_eq!(shorten(first, whole), first);
-        assert!(budget(960., 20., prompt, lines).unwrap() < cut);
-        // A line short enough to stand whole is never left out.
-        assert_eq!(
-            line_chip_budget(pane_width(px(624.), 16.), 16., 19, 7, 2),
-            Some(2)
-        );
+        assert!(!fits(624., 16., prompt, lines));
+        assert!(fits(624., 16., "Stage file", "11 lines"));
+        assert!(fits(960., 16., prompt, lines));
+        assert!(fits(1440., 16., prompt, lines));
+        assert!(line_chip_first_fits(
+            pane_width(px(624.), 16.),
+            16.,
+            19,
+            7,
+            2
+        ));
     }
 
     /// Build's line fits its stops to the pane as the drawing does: five
@@ -1202,13 +845,6 @@ mod tests {
         assert_eq!(track.width, floor);
         assert!(build_track(floor, 16., 6).width > floor);
         assert_eq!(build_track(floor, 16., 1).width, floor);
-        // The names under a disc are cut to the step and to the text.
-        assert_eq!(build_name_budget(BUILD_STEP_LEAST, 16.), 9);
-        assert_eq!(build_who_budget(BUILD_STEP_LEAST, 16.), 11);
-        assert_eq!(build_who_budget(BUILD_STEP_MOST, 16.), 18);
-        assert!(build_name_budget(BUILD_STEP_MOST, 16.) >= "review-security".len());
-        assert!(build_who_budget(BUILD_STEP_MOST, 16.) >= "scripts/assemble".len());
-        assert!(build_name_budget(BUILD_STEP_MOST, 24.) < build_name_budget(BUILD_STEP_MOST, 16.));
     }
 
     /// The panel and the sheet stand in from the pane's sides as the
@@ -1304,16 +940,5 @@ mod tests {
             build_levels(&[(150., 200.), (0., 500.), (100., 300.)]),
             vec![0, 2, 1]
         );
-    }
-
-    #[test]
-    fn flow_budgets_account_for_the_ellipsis_at_large_text_sizes() {
-        let (stage_budget, words_budget) = flow_group_budgets(400., 36., 15, 48);
-        assert!(stage_budget <= 15);
-        assert!(words_budget < 48);
-
-        let (title_budget, meta_budget) = flow_row_budgets(400., 36., 28, 16);
-        assert!(title_budget < 28);
-        assert!(meta_budget < 16);
     }
 }

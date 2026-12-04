@@ -35,13 +35,13 @@ use super::expanded_text_key;
 use super::keys::{APPROVE_KEY, SETUP_SECRET_CONTEXT};
 use super::metrics::{
     AGENTS_LIST, ASK_QUESTION_MIN, LEVER_H, PLAN_KIND, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP,
-    ROW_LAMP_GAP, ROW_MARK, ROW_TITLE_CHARS, THREAD_PIC_H, THREAD_PIC_W, row_detail_budgets,
+    ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     input as kit_input, keys_row, link_word, outcome_glyph, send_held, set_input_masked,
-    set_input_placeholder, set_input_value, set_textarea_placeholder, shorten, small_button,
+    set_input_placeholder, set_input_value, set_textarea_placeholder, small_button,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -7100,9 +7100,6 @@ fn decided_lines(
         Outcome::Approved => palette.ok,
         _ => palette.faint,
     };
-    let (outcome_chars, detail_chars) = row_detail_budgets(outcome);
-    let words = shorten(outcome, outcome_chars);
-    let detail = shorten(detail, detail_chars);
     let (icon_key, head_key, outcome_key) = (key.clone(), key.clone(), key);
     div()
         .mx_1()
@@ -7134,11 +7131,13 @@ fn decided_lines(
                 .gap(px(2.))
                 .child(
                     div()
+                        .min_w_0()
                         .truncate()
+                        .overflow_hidden()
                         .text_size(rems(TYPE_LABEL))
                         .font_weight(FontWeight::MEDIUM)
                         .debug_selector(move || format!("{kind} head {head_key}"))
-                        .child(shorten(head, ROW_TITLE_CHARS)),
+                        .child(head.to_string()),
                 )
                 .child(
                     div()
@@ -7148,6 +7147,7 @@ fn decided_lines(
                         .gap_2()
                         .child(
                             div()
+                                .flex_1()
                                 .flex()
                                 .flex_row()
                                 .items_baseline()
@@ -7155,14 +7155,16 @@ fn decided_lines(
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .flex_none()
+                                        .flex_shrink_0()
+                                        .min_w_0()
                                         .max_w(relative(0.6))
                                         .text_xs()
                                         .truncate()
+                                        .overflow_hidden()
                                         .debug_selector(move || {
                                             format!("{kind} outcome {outcome_key}")
                                         })
-                                        .child(words),
+                                        .child(outcome.to_string()),
                                 )
                                 .child(
                                     div()
@@ -7171,6 +7173,7 @@ fn decided_lines(
                                         .text_xs()
                                         .text_color(palette.faint)
                                         .truncate()
+                                        .overflow_hidden()
                                         .child(format!("· {detail}")),
                                 ),
                         )

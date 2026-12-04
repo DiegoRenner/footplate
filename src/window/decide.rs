@@ -21,7 +21,7 @@ use super::agents::{
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::providers::{PANE_HEAD, pill};
-use super::ui::{keys_hint, shorten};
+use super::ui::keys_hint;
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
 use crate::api::DecidedAsk;
 use crate::model::{
@@ -39,9 +39,6 @@ const BAND_GAP: f32 = 6.;
 const PANE_SIDE: f32 = 24.;
 /// The pane's scroll thumb's width.
 const THUMB: f32 = 4.;
-/// The chars a closed band's question shows before an ellipsis, and the
-/// next card's line's.
-const HEAD_CHARS: usize = 120;
 /// The parked beads the pane draws before their "N more" row, while the
 /// open card is not one past them: a long triage queue folds, so that the
 /// asks above it are not lost in it.
@@ -636,7 +633,8 @@ impl Footplate {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(shorten(&next.head, HEAD_CHARS)),
+                        .overflow_hidden()
+                        .child(next.head.clone()),
                 )
         });
         Some(
@@ -756,8 +754,9 @@ impl Footplate {
                     .min_w_0()
                     .pr_4()
                     .truncate()
+                    .overflow_hidden()
                     .text_size(rems(TYPE_LABEL))
-                    .child(shorten(&card.head, HEAD_CHARS)),
+                    .child(card.head.clone()),
             )
             .child(
                 div()
@@ -1174,9 +1173,10 @@ impl Footplate {
                             .min_w_0()
                             .pr_4()
                             .truncate()
+                            .overflow_hidden()
                             .text_size(rems(TYPE_LABEL))
                             .text_color(palette.faint)
-                            .child(shorten(&model::row_head(&ask.question), HEAD_CHARS)),
+                            .child(model::row_head(&ask.question)),
                     )
                     .child(
                         div()

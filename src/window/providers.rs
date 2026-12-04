@@ -29,7 +29,7 @@ use super::agents::{
     failed_edge, kit_hang, menu_frame, switch_control, why_panel,
 };
 use super::metrics::ROW_LAMP;
-use super::ui::{link_word, shorten, small_button};
+use super::ui::{link_word, small_button};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
@@ -77,11 +77,6 @@ pub(crate) const WHO_WIDTH: f32 = 12.5;
 
 /// The gap between two lamps of a band under "Not in use", in pixels.
 const WINDOW_GAP: f32 = 14.;
-
-/// How many chars of a window's label it shows before an ellipsis: enough
-/// of `monthly premium`, `monthly chat` and `monthly code` to tell them
-/// apart; the whole is under the pointer with the reset.
-const WINDOW_LABEL_CHARS: usize = 16;
 
 /// The least room of a band's right end, in rems: its groups' count, its ⋯
 /// and its switch with their gaps (the frame's 1fr at 1200, about 150).
@@ -955,10 +950,6 @@ fn who_words(narrow: bool) -> Div {
     }
 }
 
-/// The chars a line of a cause shows under a band's name before an
-/// ellipsis: what the name block's width holds at the meta size.
-const CAUSE_CHARS: usize = 32;
-
 /// A band's cause under its name, in the accent: a line for each of its
 /// parts (the causes and what each says of itself, which `cause_line` joins
 /// by a middle dot), none wrapped, and the whole under the pointer. Wrapped
@@ -968,7 +959,7 @@ pub(crate) fn cause_parts(words: &str) -> Vec<String> {
     words
         .split(" \u{b7} ")
         .filter(|part| !part.is_empty())
-        .map(|part| shorten(part, CAUSE_CHARS))
+        .map(str::to_string)
         .collect()
 }
 
@@ -977,6 +968,8 @@ fn cause_lines(selector: String, words: String, palette: Palette) -> Stateful<Di
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
+        .min_w_0()
+        .w_full()
         .flex()
         .flex_col()
         .text_size(rems(TYPE_META))
@@ -985,7 +978,7 @@ fn cause_lines(selector: String, words: String, palette: Palette) -> Stateful<Di
         .children(
             parts
                 .into_iter()
-                .map(|part| div().whitespace_nowrap().child(part)),
+                .map(|part| div().min_w_0().truncate().overflow_hidden().child(part)),
         )
 }
 
@@ -1018,10 +1011,6 @@ const BAR_WIDE: f32 = 72.;
 const BAR_HIGH: f32 = 4.;
 const TICK_WIDE: f32 = 2.;
 const TICK_OVER: f32 = 4.;
-
-/// How many chars of the harness labels the band shows before an ellipsis;
-/// the whole, with the models each lists, is under the pointer.
-const HARNESS_CHARS: usize = 14;
 
 /// What a band's name says after its plan where a window is used past
 /// where the yard would have it by now.
@@ -1084,7 +1073,7 @@ fn window_line(
         .flex()
         .flex_col()
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(caption(shorten(&shown.label, WINDOW_LABEL_CHARS), palette))
+        .child(caption(shown.label.clone(), palette))
         .child(
             div().flex().items_center().gap(px(8.)).child(bar).child(
                 div()
@@ -1102,10 +1091,12 @@ fn window_line(
 /// A field's small caption, over its value (the frame's `cap`).
 fn caption(words: impl Into<SharedString>, palette: Palette) -> Div {
     div()
+        .min_w_0()
+        .truncate()
+        .overflow_hidden()
         .text_size(rems(CAPTION))
         .line_height(rems(CAPTION_LINE))
         .text_color(palette.faint)
-        .whitespace_nowrap()
         .child(words.into())
 }
 
@@ -1388,6 +1379,7 @@ where
     let why = mix(palette.warn, 0.75, palette.text);
     let cause = (!row.needs.is_empty()).then(|| cause_line(&row.needs, providers, now));
     let mut under = div()
+        .min_w_0()
         .flex()
         .items_baseline()
         .gap(px(4.))
@@ -1401,6 +1393,7 @@ where
         let selector = named("plan");
         under = under.child(
             div()
+                .flex_none()
                 .debug_selector(move || selector.clone())
                 .child(plan.to_string()),
         );
@@ -1420,6 +1413,9 @@ where
         under = under.child(
             div()
                 .debug_selector(move || selector.clone())
+                .min_w_0()
+                .truncate()
+                .overflow_hidden()
                 .text_color(why)
                 .child(words),
         );
@@ -1894,12 +1890,13 @@ fn harness_cell(
             .child(caption("Harness", palette))
             .child(
                 div()
-                    .whitespace_nowrap()
+                    .min_w_0()
+                    .truncate()
                     .overflow_hidden()
                     .text_size(rems(TYPE_CODE))
                     .line_height(rems(VALUE_LINE))
                     .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                    .child(shorten(&whole, HARNESS_CHARS)),
+                    .child(whole),
             ),
     )
 }
@@ -3603,7 +3600,7 @@ mod tests {
             "opencode"
         );
         // Under the name a cause stands a line for each of its parts, none
-        // wrapped, each cut where the name block ends.
+        // wrapped; gpui's `truncate()` ends a long part where the block ends.
         assert_eq!(
             cause_parts("Claude Code sign-in lost 2h ago \u{b7} crew shaper"),
             ["Claude Code sign-in lost 2h ago", "crew shaper"]
@@ -3612,7 +3609,8 @@ mod tests {
             cause_parts("5h used up until 16:08"),
             ["5h used up until 16:08"]
         );
-        assert!(cause_parts(&"a very long cause ".repeat(4))[0].ends_with('\u{2026}'));
+        let long = "a very long cause ".repeat(4);
+        assert_eq!(cause_parts(&long), [long]);
     }
 
     /// What needs the person stands in the row of each provider it is

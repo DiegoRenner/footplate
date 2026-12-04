@@ -51,7 +51,7 @@ use super::providers::{
     counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
     quiet, when,
 };
-use super::ui::{Choice, Picker, input as kit_input, select as kit_select, shorten};
+use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
@@ -75,11 +75,6 @@ const CREW: &str = "Crew";
 /// Agent groups entry lists. A script's (`exec`), a person's (`manual`) and
 /// a peer's are not listed there.
 pub(crate) const AGENT_RUNNER: &str = "herdr";
-
-/// The chars a route's name, its filters in the yard's words, shows before
-/// an ellipsis; the whole is under the pointer. A group's name is never cut:
-/// its column is as wide as the longest needs ([`name_width`]).
-const FILTERS_CHARS: usize = 120;
 
 /// The gap between a band's cells, in pixels: 2 below the design's 14 to
 /// keep the longest group name whole at the comparison window's width.
@@ -136,17 +131,12 @@ const HANG: f32 = 10.;
 const FOOT_HIGH: f32 = 32.;
 
 /// The columns of a band's fields, in order, each by the label that names
-/// it: its width in rems and the chars its value shows before an ellipsis.
-/// Every value is typed as the yard has it, in the code face at one size, so
-/// that the values of a band stand on one baseline. The widths are the
-/// page's, the same for every band, sized to leave the longest group name
-/// its room at the 1200 window; a longer field value keeps its whole under
-/// the pointer.
-const COLUMNS: [(&str, f32, usize); 3] = [
-    ("Harness", 5.75, 12),
-    ("Model", 13.25, 28),
-    ("Prompt", 7.5, 16),
-];
+/// it and its width in rems. Every value is typed as the yard has it, in the
+/// code face at one size, so that the values of a band stand on one baseline.
+/// The widths are the page's, the same for every band, sized to leave the
+/// longest group name its room at the 1200 window; a longer field value
+/// ends in gpui's ellipsis and keeps its whole under the pointer.
+const COLUMNS: [(&str, f32); 3] = [("Harness", 5.75), ("Model", 13.25), ("Prompt", 7.5)];
 
 /// A manual group's members stand over the model's and the prompt's
 /// columns, which a manual group has none of.
@@ -1254,12 +1244,11 @@ pub(crate) struct Piece<'a> {
     pub edge: Option<gpui::Rgba>,
 }
 
-/// A page's name column: its width in rems, and the chars a name shows in
-/// it before an ellipsis (all of the longest, where the band has the room).
+/// A page's name column: its width in rems (holding the longest name whole
+/// where the band has the room, else the room left to it).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NameColumn {
     pub width: f32,
-    pub chars: usize,
 }
 
 /// The least name column, in rems: a lamp and a dozen chars.
@@ -1268,34 +1257,26 @@ const NAME_LEAST: f32 = 7.;
 /// The name column of a page whose longest name is `longest` chars, each
 /// `share` of a rem at a rem's size, in a band that leaves `room` rems for
 /// it: the lamp and its gap, then the longest name whole, where that fits;
-/// else the room (and no less than [`NAME_LEAST`]), each name cut to what it
-/// holds, its whole under the pointer. A band that put a long name whole
-/// past its room would wrap its fields to a line of their own, in every
-/// band of the page.
+/// else the room (and no less than [`NAME_LEAST`]), where gpui's `truncate()`
+/// ends a longer name in an ellipsis and the whole stands under the pointer.
+/// A band that put a long name whole past its room would wrap its fields to
+/// a line of their own, in every band of the page.
 pub(crate) fn fit_names(longest: usize, share: f32, room: f32) -> NameColumn {
     let lamp = (ROW_LAMP + LAMP_GAP) / 16. + 0.25;
     let char_width = share * TYPE_LABEL;
     let whole = lamp + longest as f32 * char_width;
-    match whole <= room {
-        true => NameColumn {
-            width: whole,
-            chars: longest,
-        },
-        false => {
-            let width = room.max(NAME_LEAST);
-            NameColumn {
-                width,
-                chars: ((width - lamp) / char_width).floor().max(1.) as usize,
-            }
-        }
-    }
+    let width = match whole <= room {
+        true => whole,
+        false => room.max(NAME_LEAST),
+    };
+    NameColumn { width }
 }
 
 /// The room a group's band leaves its name in a pane `pane` rems wide: what
 /// the pane's sides, the band's own, its fields' columns, the gaps between
 /// its parts and its right end do not take.
 pub(crate) fn name_room(pane: f32) -> f32 {
-    let columns: f32 = COLUMNS.iter().map(|(_, width, _)| width).sum();
+    let columns: f32 = COLUMNS.iter().map(|(_, width)| width).sum();
     pane - 3. - 30. / 16. - columns - (COLUMNS.len() + 1) as f32 * BAND_GAP / 16. - BAND_END
 }
 
@@ -1318,32 +1299,31 @@ pub(crate) fn name_column<'a>(
 }
 
 /// A field of a band: its caption over its value, in a cell `width` rems
-/// wide that cuts the value at `chars` with its whole behind the pointer.
-/// Every value is in the code face at one size, on one baseline.
+/// wide that ends a longer value in gpui's ellipsis with its whole behind
+/// the pointer. Every value is in the code face at one size, on one baseline.
 fn field_cell(
     selector: &str,
     field: Field,
-    (width, chars): (f32, usize),
+    width: f32,
     ink: gpui::Rgba,
     mono: Option<&SharedString>,
     palette: Palette,
 ) -> AnyElement {
-    let shown = shorten(&field.value, chars);
     let whole = field.tooltip.unwrap_or_else(|| field.value.clone());
-    let needs_tooltip = shown != field.value || whole != field.value;
     let label = field.label;
     let selector = format!("{selector} {}", label.to_lowercase());
     let value_selector = format!("{selector} value");
     let text = div()
         .debug_selector(move || value_selector.clone())
-        .whitespace_nowrap()
+        .min_w_0()
+        .truncate()
         .overflow_hidden()
         .text_color(ink)
         .text_size(rems(TYPE_CODE))
         .line_height(rems(VALUE_LINE))
         .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        .child(shown);
-    let cell = div()
+        .child(field.value);
+    div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .flex_none()
@@ -1358,13 +1338,9 @@ fn field_cell(
                 .whitespace_nowrap()
                 .child(label.to_string()),
         )
-        .child(text);
-    match needs_tooltip {
-        true => cell
-            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
-            .into_any_element(),
-        false => cell.into_any_element(),
-    }
+        .child(text)
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+        .into_any_element()
 }
 
 /// Draws a piece as its band: the shell, with the face as its only child, so
@@ -1375,27 +1351,18 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
         Tone::Plain => palette.text,
     };
     let selector = piece.selector.clone();
-    let shown = match piece.width {
-        Some(column) => shorten(piece.name, column.chars),
-        None => shorten(piece.name, FILTERS_CHARS),
-    };
     let text_selector = format!("{selector} name text");
     let name = div()
         .debug_selector(move || text_selector.clone())
-        .whitespace_nowrap()
+        .min_w_0()
+        .truncate()
+        .overflow_hidden()
         .font_weight(FontWeight::MEDIUM)
         .text_color(ink)
         .text_size(rems(TYPE_LABEL))
         .line_height(rems(NAME_LINE))
         .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-        // A typed name stands at its width in its column, which holds it
-        // whole where the band has the room. A route's name has the band's
-        // width, and ends in an ellipsis where it is longer.
-        .map(|el| match piece.width {
-            Some(_) => el.flex_none(),
-            None => el.min_w_0().overflow_hidden(),
-        })
-        .child(shown);
+        .child(piece.name.to_string());
     let whole = piece.name.to_string();
     let name_cell = div()
         .id(SharedString::from(format!("{selector} name")))
@@ -1442,7 +1409,7 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
             .map(|at| fields.remove(at))
     };
     let members = take(MEMBERS);
-    let mut values: Vec<Option<Field>> = COLUMNS.iter().map(|(label, ..)| take(label)).collect();
+    let mut values: Vec<Option<Field>> = COLUMNS.iter().map(|(label, _)| take(label)).collect();
     debug_assert!(fields.is_empty(), "a field with no column: {fields:?}");
     let end = values
         .iter()
@@ -1452,14 +1419,14 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
     let mut cells = Vec::new();
     let mut at = 0;
     while at < end {
-        let (label, width, chars) = COLUMNS[at];
+        let (label, width) = COLUMNS[at];
         match (&members, values[at].take()) {
             (Some(words), _) if label == "Model" => {
-                let (_, next, ..) = COLUMNS[at + 1];
+                let (_, next) = COLUMNS[at + 1];
                 cells.push(field_cell(
                     &selector,
                     words.clone(),
-                    (width + BAND_GAP / 16. + next, chars * 2),
+                    width + BAND_GAP / 16. + next,
                     ink,
                     mono,
                     palette,
@@ -1467,14 +1434,7 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
                 at += 2;
                 continue;
             }
-            (_, Some(field)) => cells.push(field_cell(
-                &selector,
-                field,
-                (width, chars),
-                ink,
-                mono,
-                palette,
-            )),
+            (_, Some(field)) => cells.push(field_cell(&selector, field, width, ink, mono, palette)),
             (_, None) => cells.push(div().flex_none().w(rems(width)).into_any_element()),
         }
         at += 1;
@@ -2630,9 +2590,9 @@ impl Footplate {
                     .child(
                         div()
                             .min_w_0()
+                            .truncate()
                             .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(shorten(stage, 24)),
+                            .child(stage.to_string()),
                     ),
             )
             .child(
@@ -4186,11 +4146,10 @@ fn mono_share(mono: Option<&SharedString>, cx: &App) -> f32 {
 
 /// The "Takes" column of a stage whose longest words are `longest` chars,
 /// each `share` of a rem at the code size: its width in pixels, between the
-/// least and the most, and the chars it shows before an ellipsis.
-pub(crate) fn takes_column(longest: usize, share: f32) -> (f32, usize) {
+/// least and the most.
+pub(crate) fn takes_column(longest: usize, share: f32) -> f32 {
     let char_width = share * TYPE_CODE * 16.;
-    let width = (longest as f32 * char_width + 12.).clamp(TAKES_LEAST, TAKES_MOST);
-    (width, ((width - 12.) / char_width).floor().max(1.) as usize)
+    (longest as f32 * char_width + 12.).clamp(TAKES_LEAST, TAKES_MOST)
 }
 
 /// One link of a route's band: its lamp, its group in the code face and
@@ -4315,7 +4274,7 @@ impl Footplate {
         &self,
         place: usize,
         route: &Route,
-        takes: (f32, usize),
+        takes: f32,
         mono: Option<&SharedString>,
         palette: Palette,
         cx: &mut Context<Footplate>,
@@ -4356,9 +4315,7 @@ impl Footplate {
             ));
         }
         let words = takes_words(route);
-        let (width, chars) = takes;
-        let shown = shorten(&words, chars);
-        let whole = (shown != words).then(|| words.clone());
+        let whole = words.clone();
         let takes_cell = div()
             .id(SharedString::from(format!("{selector} takes")))
             .debug_selector({
@@ -4366,7 +4323,7 @@ impl Footplate {
                 move || selector.clone()
             })
             .flex_none()
-            .w(px(width))
+            .w(px(takes))
             .pr(px(12.))
             .flex()
             .flex_col()
@@ -4383,16 +4340,15 @@ impl Footplate {
                         let selector = format!("{selector} takes value");
                         move || selector.clone()
                     })
-                    .whitespace_nowrap()
+                    .min_w_0()
+                    .truncate()
                     .overflow_hidden()
                     .text_size(rems(TYPE_CODE))
                     .line_height(rems(VALUE_LINE))
                     .when_some(mono.cloned(), |el, mono| el.font_family(mono))
-                    .child(shown),
+                    .child(words),
             )
-            .when_some(whole, |el, whole| {
-                el.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
-            });
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
         // The ⋯ stands selected while its menu, its band's panel or its
         // popover does.
         let key = route_menu_key(&id);
@@ -5115,27 +5071,26 @@ mod tests {
 
     /// A page's names stand whole in a column as wide as the longest needs,
     /// where the band leaves it the room; past that the column is the room
-    /// and each name is cut to what it holds, so that no band wraps its
-    /// fields under its name.
+    /// (and no less than `NAME_LEAST`), so that no band wraps its fields under
+    /// its name.
     #[test]
     fn the_name_column_holds_the_longest_name_where_the_band_has_the_room() {
         // A mono face's char is 0.6 of a rem: 13 chars at the name size.
         let short = fit_names(13, 0.6, 20.);
-        assert_eq!(short.chars, 13);
         assert!((short.width - (17. / 16. + 0.25 + 13. * 0.6 * TYPE_LABEL)).abs() < 1e-4);
-        // A long name in a narrow room: the room, and what it holds.
+        // A long name in a narrow room: the room.
         let long = fit_names(34, 0.6, 10.);
         assert_eq!(long.width, 10.);
-        assert_eq!(long.chars, 17, "{long:?}");
         // No room at all: the least column.
         assert_eq!(fit_names(34, 0.6, 2.).width, NAME_LEAST);
         // The room of a band in the pane a 1200 window leaves beside the
         // view's 220 list: enough for the 34-character name in the shot.
         let room = name_room((1200. - 64. - 220.) / 16.);
         assert!(room * 16. > 290. && room * 16. < 310., "{}", room * 16.);
-        assert_eq!(fit_names(34, 0.62, room).chars, 34);
+        assert!(fit_names(34, 0.62, room).width <= room);
         // A pane twice as wide holds the longest name whole.
-        assert_eq!(fit_names(34, 0.6, name_room(1900. / 16.)).chars, 34);
+        let wide = name_room(1900. / 16.);
+        assert!(fit_names(34, 0.6, wide).width < wide);
     }
 
     /// The Routing entry lists a route where a link of it names an agent
@@ -5385,14 +5340,11 @@ mod tests {
         assert_eq!(route_menu_items()[0].2, "G");
         // The Takes column holds the frame's 150 at the least, the stage's
         // longest words where they need more, and no more than its most.
-        let (width, chars) = takes_column(10, 0.6);
-        assert!(width == TAKES_LEAST && chars > 10, "{width} {chars}");
-        let (width, chars) = takes_column(30, 0.6);
-        assert!(
-            width > TAKES_LEAST && width < TAKES_MOST && chars == 30,
-            "{width} {chars}"
-        );
-        assert_eq!(takes_column(80, 0.6).0, TAKES_MOST);
+        let width = takes_column(10, 0.6);
+        assert_eq!(width, TAKES_LEAST);
+        let width = takes_column(30, 0.6);
+        assert!(width > TAKES_LEAST && width < TAKES_MOST, "{width}");
+        assert_eq!(takes_column(80, 0.6), TAKES_MOST);
     }
 
     /// A save sends the changed settings alone, each held to the value read

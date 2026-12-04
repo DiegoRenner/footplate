@@ -392,8 +392,10 @@ pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
 /// controls everywhere else. Raised, with the strong border and the text
 /// colour. Pressed takes no step: gpui styles one only on an element with
 /// an id, and this helper names none.
-pub(crate) fn small_button(text: String, palette: Palette) -> Div {
+pub(crate) fn small_button(text: impl IntoElement, palette: Palette) -> Div {
     div()
+        .max_w_full()
+        .min_w_0()
         .min_h(px(32.))
         .flex()
         .items_center()
@@ -409,7 +411,7 @@ pub(crate) fn small_button(text: String, palette: Palette) -> Div {
         .text_color(palette.text)
         .cursor_pointer()
         .hover(|style| style.bg(palette.hover))
-        .child(text)
+        .child(div().min_w_0().truncate().overflow_hidden().child(text))
 }
 
 /// A control that is a word and no button, for what acts on the text it
@@ -554,17 +556,43 @@ pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
     .flex_none()
 }
 
-/// `text` cut after its first `budget` chars and ended with an ellipsis where
-/// it is longer than that, else as it is. A char is a Unicode scalar value, so
-/// the cut is never inside a multi-byte one, though it can part a letter from
-/// the accent after it. gpui-pre's `truncate()` now draws the ellipsis inside
-/// a shrunk flex item (`gpui_pre_truncate_in_a_shrunk_flex_item`); this helper
-/// and its budgets (`metrics.rs`) stay until footplate-p4c2 removes them.
-pub(crate) fn shorten(text: &str, budget: usize) -> String {
-    match text.char_indices().nth(budget) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_string(),
+#[cfg(test)]
+thread_local! {
+    static TEXT_LAYOUTS: std::cell::RefCell<std::collections::HashMap<String, gpui::TextLayout>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Renders `text`, capturing its gpui `TextLayout` under `key` in tests so
+/// window tests can assert the drawn text ends in `"…"` inside its element's
+/// bounds. In non-test builds this hands the string straight to gpui.
+pub(crate) fn text_measured(key: &str, text: impl Into<SharedString>) -> AnyElement {
+    #[cfg(test)]
+    {
+        let styled = gpui::StyledText::new(text.into());
+        let layout = styled.layout().clone();
+        TEXT_LAYOUTS.with(|map| {
+            map.borrow_mut().insert(key.to_string(), layout);
+        });
+        styled.into_any_element()
     }
+    #[cfg(not(test))]
+    {
+        let _ = key;
+        text.into().into_any_element()
+    }
+}
+
+/// Returns the last painted `(text, bounds)` captured by [`text_measured`]
+/// under `key`.
+#[cfg(test)]
+pub(crate) fn measured_text(key: &str) -> (String, gpui::Bounds<Pixels>) {
+    TEXT_LAYOUTS.with(|map| {
+        let map = map.borrow();
+        let layout = map
+            .get(key)
+            .unwrap_or_else(|| panic!("no measured text layout recorded for {key:?}"));
+        (layout.text(), layout.bounds())
+    })
 }
 
 /// The fewest choices a Select offers before the kit adds its search box.
@@ -636,6 +664,7 @@ impl SelectItem for Choice {
             .w_full()
             .min_w_0()
             .truncate()
+            .overflow_hidden()
             .child(self.words.clone())
     }
 }
@@ -688,21 +717,29 @@ impl SelectDelegate for ChoiceList {
         let selector = item.selector.clone();
         let name = div()
             .when_some(item.name_selector.clone(), |el, at| {
-                el.debug_selector(move || at.to_string())
-                    .max_w(rems(16.))
-                    .truncate()
+                el.debug_selector(move || at.to_string()).max_w(rems(16.))
             })
-            .flex_none()
-            .child(item.words.clone());
+            .flex_shrink_0()
+            .min_w_0()
+            .truncate()
+            .overflow_hidden()
+            .child(match item.name_selector.as_deref() {
+                Some(key) => text_measured(key, item.words.clone()),
+                None => item.words.clone().into_any_element(),
+            });
         let right = div()
             .when_some(item.note_selector.clone(), |el, at| {
                 el.debug_selector(move || at.to_string())
             })
             .min_w_0()
             .truncate()
+            .overflow_hidden()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(note.clone());
+            .child(match item.note_selector.as_deref() {
+                Some(key) => text_measured(key, note.clone()),
+                None => note.clone().into_any_element(),
+            });
         let check = Icon::new(IconName::Check)
             .xsmall()
             .flex_shrink_0()
@@ -1087,54 +1124,4 @@ pub(crate) fn checkbox(label: String, checked: bool, palette: Palette) -> Div {
                 }),
         )
         .child(div().text_sm().child(label))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Where the text is within its budget it is left as it is, and a cut
-    /// that is one char past it replaces that char by the ellipsis. The
-    /// budget counts chars, not bytes: `日本語` is nine bytes and three
-    /// chars, and a cut among chars of two, three and four bytes falls
-    /// between two of them.
-    #[test]
-    fn a_string_is_cut_after_its_budget_of_chars_and_no_sooner() {
-        for (text, budget, shown) in [
-            ("", 0, ""),
-            ("", 3, ""),
-            ("abc", 3, "abc"),
-            ("abc", 4, "abc"),
-            ("abcd", 3, "abc…"),
-            ("abcd", 0, "…"),
-            (
-                "coreaudio:AppleUSBAudioEngine:Apple Inc.:Studio Display:4D7",
-                18,
-                "coreaudio:AppleUSB…",
-            ),
-            ("日本語", 3, "日本語"),
-            ("日本語のマイク", 3, "日本語…"),
-            ("éé", 2, "éé"),
-            ("ééé", 2, "éé…"),
-            ("🎤🎧", 2, "🎤🎧"),
-            ("🎤🎧🎙🔊", 2, "🎤🎧…"),
-            ("a日🎤z", 2, "a日…"),
-            ("a日🎤z", 3, "a日🎤…"),
-        ] {
-            assert_eq!(shorten(text, budget), shown, "{text:?} in {budget}");
-        }
-
-        // At every budget, from none to past the string's end, the result
-        // is its first chars and the ellipsis or the string whole: chars of
-        // every width never have a cut through one.
-        let text = "aé日🎤z日é🎤a";
-        let chars: Vec<char> = text.chars().collect();
-        for budget in 0..=chars.len() + 2 {
-            let expected = match budget < chars.len() {
-                true => format!("{}…", chars[..budget].iter().collect::<String>()),
-                false => text.to_string(),
-            };
-            assert_eq!(shorten(text, budget), expected, "budget {budget}");
-        }
-    }
 }

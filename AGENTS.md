@@ -427,7 +427,9 @@ The window, its state and the yard:
     outside a flow, the stage detail with its
     Rule line, chain, Other rules and next stages, its stage file and
     prompts each a chip (`line_text_row`: the kind, the text's first line
-    cut to the pane by `metrics.rs`'s `line_chip_budget`, its lines counted,
+    omitted where `metrics.rs`'s `line_chip_first_fits` says the pane has no
+    room for six meta advances and otherwise ending in gpui's `truncate()`
+    ellipsis, its lines counted,
     the accent edge while open, kept in `line_reads` by the row's key), whose
     press opens the path and the text whole in place with, after them, an
     Edit on a prompt the read answers carriable, group and crew alike, or
@@ -473,15 +475,16 @@ The window, its state and the yard:
     from `model::line_flow_door`, which Build's "+" asks too. The shot posing
     of Build's changes is `shot_build_changes`.
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
-    sizes the words set in rems, the char budgets of the rows that end a long
-    string in an ellipsis (`ui::shorten`), the small functions that fit a
+    sizes the words set in rems, the small functions that fit a
     pane or a drawer to them (the Providers bands' least pane for one line,
     `LEDGER_LEAST` and `ledger_fits`; the Agents view's list, `AGENTS_LIST`,
-    and its pane, `pane_width_at`), what the conversation's list measures
-    beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and Build's track:
-    the step and where it starts (`build_track`), how many stops the pane
-    holds at the least step (`build_room`), the words' budgets and the levels
-    its curves stand at (`build_levels`), and the "+" (`BUILD_PLUS`). The
+    and its pane, `pane_width_at`; whether a Line chip has room for its first
+    line, `line_chip_first_fits`; whether a panel track head has room for its
+    chip beside the flow name, `panel_head_chip_fits`), what the conversation's
+    list measures beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and
+    Build's track: the step and where it starts (`build_track`), how many stops
+    the pane holds at the least step (`build_room`), the levels its curves stand
+    at (`build_levels`), and the "+" (`BUILD_PLUS`). The
     column of the yardmaster's conversation beside Build is `BUILD_COLUMN`
     wide where the pane keeps more than its floor (`build_column_fits`), and
     Build's pane is what the rail and the column leave (`build_pane`); its
@@ -677,9 +680,9 @@ The window, its state and the yard:
     around gpui-kit's `Textarea` over `TextareaState` (used by Routing's
     wrapping condition field, the stage file and prompt editor, Feedback's
     message and the composer `line`, with `set_textarea_value` for async and
-    window-less updates), and `ui::shorten`, which ends a string in an
-    ellipsis after a char budget (kept until footplate-p4c2 removes it now that
-    gpui-pre's `truncate()` draws the ellipsis in a shrunk flex item).
+    window-less updates). Long single-line strings end in gpui-pre's own
+    `truncate()` ellipsis at their drawn width (with `min_w_0` and
+    `overflow_hidden`), with no char budget.
   - `src/window/waiting.rs`: the parked beads' moves: the block that offers the moves
     the yard serves it (`Waiting`'s actions, one button each, with the line
     for their note), and what the moves do: pick, note, make (`MoveBead`),

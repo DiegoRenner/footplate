@@ -30,21 +30,14 @@ use gpui_kit::component::input::Position;
 use super::Footplate;
 use super::ask::card_button;
 use super::context::counted_lines;
-use super::metrics::{
-    LINE_CHIP_H, LINE_CHIP_KIND_CHARS, LINE_TRACK_CELL, line_chip_budget, line_flow_dir_budget,
-    line_track_overflows,
-};
+use super::metrics::{LINE_CHIP_H, LINE_TRACK_CELL, line_chip_first_fits, line_track_overflows};
 use super::panel::{buffer_stop, panel_track_line};
 use super::stagefile::StageAt;
-use super::ui::{fold_chevron, input as kit_input, shorten, small_button};
+use super::ui::{fold_chevron, input as kit_input, small_button, text_measured};
 use crate::api::{Event, Line, LineFlow, LinePrompt, LineStage};
 use crate::model::{self, Model, PromptOwner, Selected};
 use crate::select;
 use crate::theme::{Palette, TYPE_CODE, TYPE_META};
-
-/// How many characters of the yardmaster's answer the row shows: the
-/// rest is in its mail.
-const ANSWER_CHARS: usize = 600;
 
 /// The last stage or server filing the Line window mailed: what it
 /// asked for, in the window's words, and the yardmaster's answer once
@@ -181,12 +174,10 @@ pub(crate) fn filed_said(
     if let Some(answer) = answer {
         row = row.child(
             div()
+                .min_w_0()
                 .text_sm()
                 .debug_selector(move || format!("{selector} answer"))
-                .child(format!(
-                    "The yardmaster wrote: {}",
-                    shorten(answer, ANSWER_CHARS)
-                )),
+                .child(format!("The yardmaster wrote: {answer}")),
         );
     }
     row
@@ -619,23 +610,9 @@ impl Footplate {
                         false => format!("{} {name} {source}", named.flow_type),
                     };
                     let selector = format!("line flow {selector}");
-                    // A directory flow's button ends its path in an
-                    // ellipsis past the row's room; the rest stands whole.
-                    let words = match named.directory.is_empty() {
-                        true => model::line_flow_words(named),
-                        false => {
-                            let whole = model::line_flow_words(named);
-                            let budget = line_flow_dir_budget(
-                                pane_width,
-                                rem,
-                                whole.chars().count(),
-                                named.directory.chars().count(),
-                            );
-                            model::line_flow_dir_words(named, &shorten(&named.directory, budget))
-                        }
-                    };
+                    let words = model::line_flow_words(named);
                     flow_row = flow_row.child(
-                        small_button(words, palette)
+                        small_button(text_measured(&selector, words), palette)
                             .id(SharedString::from(selector.clone()))
                             .debug_selector({
                                 let selector = selector.clone();
@@ -1918,19 +1895,19 @@ impl Footplate {
             editor,
         } = part;
         let (first, lines) = model::line_text_glance(text);
-        let kind = shorten(&kind, LINE_CHIP_KIND_CHARS);
         let count = counted_lines(lines);
         // Where the pane has no room for a line worth showing the chip
         // names its kind and its lines alone.
-        let first = match line_chip_budget(
+        let show_first = line_chip_first_fits(
             pane_width,
             rem,
             kind.chars().count(),
             count.chars().count(),
             first.chars().count(),
-        ) {
-            Some(budget) => shorten(first, budget),
-            None => String::new(),
+        );
+        let first = match show_first {
+            true => first.to_string(),
+            false => String::new(),
         };
         let toggles = editor.is_none();
         let chip = div()
@@ -1954,7 +1931,9 @@ impl Footplate {
             .text_size(rems(TYPE_META))
             .child(
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
+                    .overflow_hidden()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text)
                     .child(kind),
@@ -1964,7 +1943,12 @@ impl Footplate {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .overflow_hidden()
                     .text_color(palette.faint)
+                    .when(show_first && !first.is_empty(), |el| {
+                        let first_selector = format!("{selector} first");
+                        el.debug_selector(move || first_selector.clone())
+                    })
                     .child(first),
             )
             .child(div().flex_none().text_color(palette.faint).child(count))
