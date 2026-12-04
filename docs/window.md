@@ -1382,10 +1382,11 @@ the yard's words under it (`Codex is run by crew porter: move them to another
 harness first`), and a button for the sign-in or install the kind needs where
 it needs one. It stands until the next act, `esc`, or the view shut.
 
-A band's ⋯ floats its menu over the page under it, nothing under it moving,
-each item with its key: `Show its groups` (G: Agent groups, walked to the
-first of its groups), `Ask its limits again` (⌘R, Ctrl+R
-elsewhere: the status read again), then under a rule the turns of a band of
+A band's ⋯ floats its menu over the page under it, nothing under it moving.
+The kit menu does not show shortcut hints beside its press-handler items:
+`Show its groups` (G: Agent groups, walked to the first of its groups),
+`Ask its limits again` (⌘R, Ctrl+R elsewhere: the status read again), then
+under a rule the turns of a band of
 several kinds and, in red, `Remove Kimi's sign-in…` (⌘⌫, Ctrl+Backspace
 elsewhere) where the kind is signed in and off (every group of it paused, or
 none running it; a band under "Not in use" has it as its one button). That

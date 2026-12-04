@@ -159,6 +159,7 @@ pub(crate) fn number_key(place: usize) -> Option<String> {
 /// the line's words, `x` puts aside, `d` declines, `a` asks about this,
 /// `e` expands.
 pub fn bind_keys(cx: &mut App) {
+    crate::theme::kit_ensure(cx);
     for context in [CONTEXT, NO_LINE_CONTEXT, AGENTS_CONTEXT] {
         cx.bind_keys([
             KeyBinding::new("tab", Next, Some(context)),
@@ -704,6 +705,13 @@ pub struct Footplate {
     /// card's is (esc, a second press, an item, another entry, the view),
     /// and kept nowhere.
     providers_menu: Option<String>,
+    /// The kit `PopupMenu` entity for the open ⋯ menu (`providers_menu`).
+    open_menu: Option<agents::OpenMenu>,
+    /// Whether the next frame's newly opened ⋯ menu was opened by keyboard
+    /// (`.`), so its first item is highlighted once drawn.
+    menu_select_first: bool,
+    /// The kit `PopupMenu` entity for the open picture menu (`picture_menu`).
+    open_picture_menu: Option<agents::OpenPictureMenu>,
     /// Which of Decide's column sections the pane shows.
     decide_section: decide::DecideSection,
     /// Whether Decide's pane draws every parked bead, past the fold: set by
@@ -1314,6 +1322,9 @@ impl Footplate {
             agents_entry: AgentsEntry::default(),
             agents_stage: None,
             providers_menu: None,
+            open_menu: None,
+            menu_select_first: false,
+            open_picture_menu: None,
             decide_section: decide::DecideSection::default(),
             decide_parked_all: false,
             decide_opened: std::cell::Cell::new(None),
@@ -1479,6 +1490,7 @@ impl Render for Footplate {
         self.sync_route_fields(window, cx);
         self.sync_voice_fields(window, cx);
         self.sync_build_fields(window, cx);
+        self.sync_menus(window, cx);
         self.reconcile_scroll(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -1835,7 +1847,7 @@ impl Render for Footplate {
         // The menu of a picture, in the thread or full size, over that:
         // Esc shuts it before the image.
         let shown = match &self.picture_menu {
-            Some(menu) => shown.child(self.picture_menu_layer(menu, palette, cx)),
+            Some(menu) => shown.child(self.picture_menu_layer(menu, cx)),
             None => shown,
         };
         // A session's screen over the image, where one is: Esc shuts
@@ -8906,17 +8918,17 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(overlay_image(&view, cx), None);
         assert!(line_focused(&view, cx));
-        // A right press on the thumbnail in the thread opens a menu that
-        // offers the same save, where the pointer is, and opens nothing
-        // full size. The line keeps the keys it had.
+        // A right press on the thumbnail in the thread opens a kit PopupMenu
+        // that offers the same save, where the pointer is, and opens nothing
+        // full size. The menu takes focus while open so ↑↓ ⏎ walk it, and
+        // returns focus to the line when it shuts.
         assert_eq!(picture_menu_of(&view, cx), None);
         right_click_on(cx, &format!("image open {image}"));
         assert_eq!(picture_menu_of(&view, cx), Some(image.clone()));
         assert!(drawn(cx, "image menu"));
         assert!(drawn(cx, "image menu save"));
         assert_eq!(overlay_image(&view, cx), None);
-        assert!(line_focused(&view, cx));
-        // Esc shuts it and nothing else.
+        // Esc shuts it and nothing else, returning focus to the line.
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert_eq!(picture_menu_of(&view, cx), None);
@@ -24083,8 +24095,8 @@ yardr.dev
         let button = bounds_of(cx, "providers menu block word claude");
         let list = bounds_of(cx, "providers menu list block word claude");
         assert!(
-            button.size.height >= px(28.),
-            "the menu button is shorter than the control target: {button:?}"
+            button.size.height >= px(24.),
+            "the menu button is shorter than the kit small icon button: {button:?}"
         );
         assert!(
             button.right() <= px(WINDOW_MIN)
@@ -24093,10 +24105,20 @@ yardr.dev
                 && list.bottom() <= px(WINDOW_MIN_H),
             "the menu leaves the window: {button:?} {list:?}"
         );
+        // Walking the open kit PopupMenu with ↓ and ⏎ reaches every item
+        // (including items with no page shortcut key); Esc shuts it.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(menu(cx), None);
         // Show its groups walks the provider's first group and scrolls that
         // row into view even when earlier groups fill several screens.
         cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-        click_on(cx, "providers menu item block word claude groups");
+        click_on(cx, "providers menu block word claude");
+        wait(cx, "the menu", |cx| {
+            drawn(cx, "providers menu item block word claude groups")
+        });
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
         wait(cx, "the provider's first group", |cx| {
             drawn(cx, "agents group builders")
         });
@@ -25426,12 +25448,30 @@ yardr.dev
                 "Ctrl+C"
             }
         );
+        // A press outside the menu shuts it and does nothing more (pressing
+        // the switch outside does not pull it).
+        click_on(cx, "agents group builders switch");
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
+        assert!(yard.asked("PutGroupSettings").is_empty());
+        // Reopen and pick Copy command by click, then verify ↓ ⏎ walks it too.
+        click_on(cx, "agents group builders menu");
+        assert!(drawn(cx, "agents group builders menu copy"));
         click_on(cx, "agents group builders menu copy");
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()),
             Some("yardr group show builders".to_string())
         );
         assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
+        click_on(cx, "agents group builders menu");
+        assert!(drawn(cx, "agents group builders menu edit"));
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("yardr group show builders".to_string())
+        );
 
         // A pull of a running group: the switch is off before the yard
         // answers, and the call is its limit alone, over the one read.
@@ -26748,7 +26788,7 @@ yardr.dev
         a_yard_of_jo(&yard);
         yard.answer("Providers", &providers_answer(""));
         yard.answer("Groups", &frame_groups_answer());
-        yard.answer("Routes", &frame_routes_answer(held));
+        yard.answer("Routes", &frame_routes_answer(held.clone()));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the reads", |cx| {
             groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
@@ -26846,6 +26886,33 @@ yardr.dev
         click_on(cx, "agents route r-2 menu group");
         assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("builders"));
+
+        // The menu's Show its group resolves the route again when picked;
+        // a Routes refresh while it is open may have changed its first link.
+        click_on(cx, "agents entry routing");
+        click_on(cx, "agents route r-2 menu");
+        let mut changed_routes: Value = serde_json::from_str(&frame_routes_answer(held)).unwrap();
+        let route = changed_routes["result"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|route| route["id"] == "r-2")
+            .unwrap();
+        route["group"] = json!("muse-wonder");
+        route["now"][0]["group"] = json!("muse-wonder");
+        yard.answer("Routes", &changed_routes.to_string());
+        yard.emit(r#"{"seq": 21, "kind": "route_set", "actor": "yard", "data": {}}"#);
+        wait(cx, "the refreshed route", |cx| {
+            routes_of(&view, cx).is_some_and(|routes| {
+                routes
+                    .iter()
+                    .any(|route| route.id == "r-2" && route.group == "muse-wonder")
+            })
+        });
+        assert!(drawn(cx, "agents route r-2 menu group"));
+        click_on(cx, "agents route r-2 menu group");
+        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(band(cx).as_deref(), Some("muse-wonder"));
 
         // Once builders takes a plain task, the head says so.
         yard.answer(

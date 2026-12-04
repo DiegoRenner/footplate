@@ -404,12 +404,21 @@ pub fn kit_init(cx: &mut App) {
     cx.set_global(KitBuilt(None));
 }
 
+/// Puts the kit in if it has not been initialized yet, before footplate's
+/// own bindings are registered or before a bare test window renders kit
+/// controls.
+pub fn kit_ensure(cx: &mut App) {
+    if cx.try_global::<KitBuilt>().is_none() {
+        kit_init(cx);
+    }
+}
+
 /// Builds the kit's theme again from `palette` and `rem` where they are not
 /// what it was last built from, and switches the kit to it. The window
 /// calls it as it is drawn, so it follows the look chosen, the desktop's
-/// under Auto and the text size, each wherever it changes. Without the kit
-/// (a window a test opens bare) there is nothing to follow.
+/// under Auto and the text size, each wherever it changes.
 pub fn kit_follow(palette: Palette, rem: Pixels, cx: &mut App) {
+    kit_ensure(cx);
     let Some(built) = cx.try_global::<KitBuilt>() else {
         return;
     };

@@ -18,14 +18,15 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseDownEvent, Rgba, SharedString, Stateful, div,
-    prelude::*, px, relative, rems,
+    AnyElement, Context, Div, Entity, FontWeight, Rgba, SharedString, Stateful, div, prelude::*,
+    px, relative, rems,
 };
+use gpui_kit::component::menu::PopupMenu;
 
 use super::Footplate;
 use super::agents::{
-    AgentsEntry, DOTS, SWITCH_HIGH, SWITCH_WIDE, Tone, band_shell, confirm_popover, dots_button,
-    failed_edge, float_panel, hang, menu_row, menu_rule, switch_control, why_panel,
+    AgentsEntry, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control,
+    failed_edge, kit_hang, menu_frame, switch_control, why_panel,
 };
 use super::metrics::ROW_LAMP;
 use super::rail::RailTip;
@@ -1252,23 +1253,6 @@ pub(crate) fn remove_words(label: &str) -> String {
     format!("Remove {label}'s sign-in\u{2026}")
 }
 
-/// A key as a menu item and the key bar spell it: ⌘ on macOS, Ctrl
-/// elsewhere (look.md).
-pub(crate) fn command_key(key: &str) -> String {
-    match cfg!(target_os = "macos") {
-        true => format!("\u{2318}{key}"),
-        false => format!("Ctrl+{key}"),
-    }
-}
-
-/// The key of Remove sign-in…: ⌘⌫, Ctrl+Backspace elsewhere.
-fn remove_key() -> String {
-    match cfg!(target_os = "macos") {
-        true => "\u{2318}\u{232b}".to_string(),
-        false => "Ctrl+Backspace".to_string(),
-    }
-}
-
 /// The fix a refused step's popover offers for a kind: the step it needs
 /// first where that is a sign-in or an install, as its band offers it (with
 /// the open card that stands for it), and the words of its button (`Sign in
@@ -1518,43 +1502,35 @@ fn step_control(
         })
 }
 
-/// A band's open ⋯ menu (the frame's): Show its groups and Ask its limits
-/// again, each with its key, then, under a rule, Turn off or
-/// Turn on each kind of a band of several, and Remove <Label>'s sign-in… in
-/// red for each kind that can. A press outside it shuts it and does nothing
-/// more; esc shuts it too.
-fn band_menu(acts: &BandActs, out: bool, palette: Palette, cx: &mut Context<Footplate>) -> Div {
+/// The entries of a Providers band's ⋯ menu (for the kit's `PopupMenu`):
+/// Show its groups and Ask its limits again, then, under a separator,
+/// Turn off or Turn on each kind of a band of several, and Remove <Label>'s
+/// sign-in… in red for each kind that can.
+pub(crate) fn provider_menu_entries(acts: &BandActs, out: bool) -> Vec<MenuEntry> {
     let key = acts.key.clone();
-    let mut rows: Vec<AnyElement> = Vec::new();
-    let band_item =
-        |word: &'static str, label: &str, shown_key: String, cx: &mut Context<Footplate>| {
-            let key = key.clone();
-            menu_row(
-                format!("providers menu item {key} {word}"),
-                label.to_string(),
-                shown_key,
-                false,
-                palette,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| match word {
-                "groups" => this.show_provider_groups(&key, cx),
-                _ => this.ask_limits_again(cx),
-            }))
-            .into_any_element()
-        };
+    let mut entries = Vec::new();
     if !acts.groups.is_empty() {
-        rows.push(band_item("groups", "Show its groups", "G".to_string(), cx));
+        let key = key.clone();
+        entries.push(MenuEntry {
+            selector: format!("providers menu item {key} groups"),
+            label: "Show its groups".to_string(),
+            separated: false,
+            danger: false,
+            disabled: false,
+            act: Box::new(move |this, _, cx| this.show_provider_groups(&key, cx)),
+        });
     }
     if key.starts_with("block ") {
-        rows.push(band_item(
-            "limits",
-            "Ask its limits again",
-            command_key("R"),
-            cx,
-        ));
+        entries.push(MenuEntry {
+            selector: format!("providers menu item {key} limits"),
+            label: "Ask its limits again".to_string(),
+            separated: false,
+            danger: false,
+            disabled: false,
+            act: Box::new(|this, _, cx| this.ask_limits_again(cx)),
+        });
     }
-    let mut after: Vec<AnyElement> = Vec::new();
+    let mut need_sep = !entries.is_empty();
     for (kind, label, on) in &acts.turns {
         let (kind, on) = (kind.clone(), *on);
         let step = if on {
@@ -1563,79 +1539,41 @@ fn band_menu(acts: &BandActs, out: bool, palette: Palette, cx: &mut Context<Foot
             ProviderStep::On
         };
         let words = format!("{} {label}", step.label());
-        after.push(
-            menu_row(
-                format!("providers menu item {kind} {}", step.word()),
-                words,
-                String::new(),
-                false,
-                palette,
-                cx,
-            )
-            .when(out, |el| el.text_color(palette.disabled))
-            .when(!out, |el| {
-                el.on_click(cx.listener(move |this, _, _, cx| this.pull_provider(&kind, !on, cx)))
-            })
-            .into_any_element(),
-        );
+        let separated = std::mem::take(&mut need_sep);
+        entries.push(MenuEntry {
+            selector: format!("providers menu item {kind} {}", step.word()),
+            label: words,
+            separated,
+            danger: false,
+            disabled: out,
+            act: Box::new(move |this, _, cx| this.pull_provider(&kind, !on, cx)),
+        });
     }
     for (kind, label) in &acts.removes {
         let kind = kind.clone();
-        after.push(
-            menu_row(
-                format!("providers menu item {kind} remove"),
-                remove_words(label),
-                remove_key(),
-                true,
-                palette,
-                cx,
-            )
-            .when(out, |el| el.text_color(palette.disabled).cursor_default())
-            .when(!out, |el| {
-                el.on_click(cx.listener(move |this, _, _, cx| this.confirm_remove(&kind, cx)))
-            })
-            .into_any_element(),
-        );
+        let separated = std::mem::take(&mut need_sep);
+        entries.push(MenuEntry {
+            selector: format!("providers menu item {kind} remove"),
+            label: remove_words(label),
+            separated,
+            danger: true,
+            disabled: out,
+            act: Box::new(move |this, _, cx| this.confirm_remove(&kind, cx)),
+        });
     }
-    if !after.is_empty() {
-        if !rows.is_empty() {
-            rows.push(menu_rule(palette).into_any_element());
-        }
-        rows.extend(after);
-    }
-    float_panel(
-        format!("providers menu list {}", acts.key),
-        DOTS / 2.,
-        palette,
-    )
-    .p_1()
-    .flex()
-    .flex_col()
-    .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-        this.providers_menu = None;
-        cx.stop_propagation();
-        cx.notify();
-    }))
-    .children(rows)
+    entries
 }
 
 /// The popover of Remove <Label>'s sign-in…, at the control that opened it:
 /// the one question, with Cancel and Remove in red, which acts at once. A
 /// press outside it shuts it, asking nothing.
-fn confirm_panel(
-    kind: &str,
-    label: &str,
-    notch: f32,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Div {
+fn confirm_panel(kind: &str, label: &str, palette: Palette, cx: &mut Context<Footplate>) -> Div {
     let removed = kind.to_string();
     confirm_popover(
         format!("providers {kind} confirm"),
         "remove",
         remove_question(label),
         "Remove",
-        notch,
         palette,
         cx,
         |this, cx| {
@@ -1995,6 +1933,8 @@ fn lamp_cell(state: Lamp, selector: String, palette: Palette) -> Div {
 /// the band the keys walked to, and whether a step is out.
 pub(crate) struct PageActs<'a> {
     pub open: Option<&'a str>,
+    pub menu: Option<&'a Entity<PopupMenu>>,
+    pub spots: &'a PanelSpots,
     pub confirm: Option<&'a str>,
     pub failed: Option<(&'a str, ProviderStep, &'a str)>,
     pub pulled: Option<&'a (String, bool)>,
@@ -2169,12 +2109,13 @@ impl Footplate {
 /// floats from it.
 #[allow(clippy::too_many_arguments)]
 fn band_end(
+    spot_key: String,
     uses: Option<(String, String)>,
     buttons: Vec<AnyElement>,
     acts: Option<&BandActs>,
     on: Option<bool>,
     page: &PageActs<'_>,
-    why: Option<AnyElement>,
+    why: Option<Div>,
     out: bool,
     palette: Palette,
     cx: &mut Context<Footplate>,
@@ -2213,31 +2154,30 @@ fn band_end(
             acts.removes
                 .iter()
                 .find(|(held, _)| held == kind)
-                .map(|(kind, label)| (kind.clone(), label.clone()))
+                .map(|(kind, label)| confirm_panel(kind, label, palette, cx))
         });
-        let dots =
-            dots_button(format!("providers menu {key}"), open, palette).on_click(cx.listener({
+        let menu = open
+            .then_some(page.menu.cloned())
+            .flatten()
+            .map(|popup| menu_frame(format!("providers menu list {}", acts.key), popup, cx));
+        let dots = dots_control(
+            format!("providers menu {key}"),
+            open,
+            cx.listener({
                 let key = key.clone();
                 move |this, _, _, cx| this.toggle_providers_menu(&key, cx)
-            }));
-        let switch_why = on.is_some().then(|| why.take()).flatten();
-        end = end.child(
-            div()
-                .relative()
-                .flex_none()
-                .child(dots)
-                .when(open, |el| {
-                    el.child(hang(DOTS, band_menu(acts, out, palette, cx)))
-                })
-                .when_some(confirm, |el, (kind, label)| {
-                    el.child(hang(
-                        DOTS,
-                        confirm_panel(&kind, &label, DOTS / 2., palette, cx),
-                    ))
-                })
-                .when_some(why.take(), |el, why| el.child(hang(DOTS, why))),
+            }),
         );
+        let switch_why = on.is_some().then(|| why.take()).flatten();
+        let dots_float = confirm.or(menu).or_else(|| why.take());
+        end = end.child(kit_hang(
+            dots,
+            format!("providers menu {key}"),
+            page.spots,
+            dots_float,
+        ));
         if let (Some(on), Some((kind, _))) = (on, acts.switch.as_ref()) {
+            let kind_key = kind.clone();
             let kind = kind.clone();
             let tip = match on {
                 true => "on: pull to turn it off".to_string(),
@@ -2251,16 +2191,15 @@ fn band_end(
                     )
                 },
             );
-            end = end.child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(switch)
-                    .when_some(switch_why, |el, why| el.child(hang(SWITCH_HIGH, why))),
-            );
+            end = end.child(kit_hang(
+                div().relative().flex_none().child(switch),
+                format!("providers switch {kind_key}"),
+                page.spots,
+                switch_why,
+            ));
         }
     }
-    end.when_some(why, |el, why| el.relative().child(hang(0., why).top_full()))
+    kit_hang(end.relative(), spot_key, page.spots, why)
 }
 
 /// The "Providers" entry's bands: one for each provider that a kind in use
@@ -2386,23 +2325,18 @@ pub(crate) fn providers_available(
     }
     rows.extend(alone.into_iter().map(|row| (row, None)));
     // The popover of a refused step, for the band that holds its kind.
-    let why_for =
-        |kinds: &[&ProviderKind], notch: f32, cx: &mut Context<Footplate>| -> Option<AnyElement> {
-            let (kind, step, words) = page.failed?;
-            let held = kinds.iter().find(|held| held.kind == kind)?;
-            Some(
-                why_panel(
-                    format!("providers {kind}"),
-                    stayed(label(held), step),
-                    words,
-                    kind_fix(held, needing, status, &cards),
-                    notch,
-                    palette,
-                    cx,
-                )
-                .into_any_element(),
-            )
-        };
+    let why_for = |kinds: &[&ProviderKind], cx: &mut Context<Footplate>| -> Option<Div> {
+        let (kind, step, words) = page.failed?;
+        let held = kinds.iter().find(|held| held.kind == kind)?;
+        Some(why_panel(
+            format!("providers {kind}"),
+            stayed(label(held), step),
+            words,
+            kind_fix(held, needing, status, &cards),
+            palette,
+            cx,
+        ))
+    };
     let mut body = body;
     if !rows.is_empty() {
         let mut bands = div().flex_none().flex().flex_col().gap(px(6.));
@@ -2441,17 +2375,14 @@ pub(crate) fn providers_available(
             let state = band_lamp(failed || over || !row.needs.is_empty(), off);
             counts.count(state);
             let (buttons, lines) = extras_drawn(&row.extras, out, palette, cx);
-            let notch = match on {
-                Some(_) => SWITCH_WIDE / 2.,
-                None => DOTS / 2.,
-            };
-            let why = why_for(&kinds, notch, cx);
+            let why = why_for(&kinds, cx);
             let focused = band.is_some_and(|band| page.focused == Some(band.key.as_str()));
             let head = row.head.to_string();
             let selector = match (row.block, row.needs.first()) {
                 (None, Some(need)) => format!("providers need {}", need_key(need)),
                 _ => format!("providers block {head}"),
             };
+            let end_spot = format!("{selector} end");
             let shell = band_shell(
                 selector,
                 match off {
@@ -2485,7 +2416,7 @@ pub(crate) fn providers_available(
                 line = line.child(harness);
             }
             line = line.child(band_end(
-                uses, buttons, *band, on, &page, why, out, palette, cx,
+                end_spot, uses, buttons, *band, on, &page, why, out, palette, cx,
             ));
             bands = bands.child(
                 shell
@@ -2537,13 +2468,12 @@ pub(crate) fn providers_available(
                 .find(|band| band.key == format!("offer {word}"))
                 .is_some_and(|band| band.holds(&word));
             if removes {
-                let confirm = page.confirm == Some(word.as_str());
+                let confirm = (page.confirm == Some(word.as_str()))
+                    .then(|| confirm_panel(&word, label(offer.kind), palette, cx));
                 let next = next(&word, ProviderStep::Remove, &cards);
                 end.push(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(step_control(
+                    kit_hang(
+                        div().relative().flex_none().child(step_control(
                             &format!("{word} remove"),
                             &word,
                             &next,
@@ -2551,14 +2481,12 @@ pub(crate) fn providers_available(
                             out,
                             palette,
                             cx,
-                        ))
-                        .when(confirm, |el| {
-                            el.child(hang(
-                                STEP_BUTTON,
-                                confirm_panel(&word, label(offer.kind), 24., palette, cx),
-                            ))
-                        })
-                        .into_any_element(),
+                        )),
+                        format!("providers offer {word} remove"),
+                        page.spots,
+                        confirm,
+                    )
+                    .into_any_element(),
                 );
             }
             end.extend(offer.state.next.as_ref().map(|next| {
@@ -2573,14 +2501,14 @@ pub(crate) fn providers_available(
                 )
                 .into_any_element()
             }));
-            let why = why_for(&[offer.kind], 24., cx);
+            let why = why_for(&[offer.kind], cx);
             bands = bands.child(
                 shell.child(
                     face()
                         .gap_x(px(18.))
                         .child(offer_cell(offer, failed, narrow, known, &now, palette))
                         .child(offer_steps(offer, palette).flex_1())
-                        .child(
+                        .child(kit_hang(
                             div()
                                 .relative()
                                 .flex_none()
@@ -2588,9 +2516,11 @@ pub(crate) fn providers_available(
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .children(end)
-                                .when_some(why, |el, why| el.child(hang(0., why).top_full())),
-                        ),
+                                .children(end),
+                            format!("providers offer {word} end"),
+                            page.spots,
+                            why,
+                        )),
                 ),
             );
         }

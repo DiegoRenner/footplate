@@ -10,12 +10,14 @@
 //! row per depot (which filters the pane), Put aside and Answered.
 
 use gpui::{
-    Anchor, AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, SharedString, Window,
-    anchored, deferred, div, prelude::*, px, rems,
+    AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, SharedString, Window, div,
+    prelude::*, px, rems,
 };
 
 use super::Footplate;
-use super::agents::{MenuItem, Tone, band_shell, key_bar_fitted, menu_list};
+use super::agents::{
+    MenuEntry, Tone, band_shell, dots_control, key_bar_fitted, kit_hang, menu_frame,
+};
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
 use super::providers::{PANE_HEAD, pill};
@@ -35,8 +37,6 @@ const BAND_CLOSED: f32 = 44.;
 const BAND_GAP: f32 = 6.;
 /// The pane's sides, the bands' inset from its edges.
 const PANE_SIDE: f32 = 24.;
-/// The ⋯ control's square.
-const DOTS: f32 = 28.;
 /// The pane's scroll thumb's width.
 const THUMB: f32 = 4.;
 /// The chars a closed band's question shows before an ellipsis, and the
@@ -70,6 +70,48 @@ pub(crate) fn card_key(card: &DecideCard) -> String {
 /// The key a card's ⋯ menu is kept open by in `providers_menu`.
 pub(crate) fn menu_key(card: &DecideCard) -> String {
     format!("decide {}", card_key(card))
+}
+
+/// The entries of a Decide card's ⋯ menu (for the kit's `PopupMenu`):
+/// Show the bead, Copy its id, and, under a separator on an ask, Put aside.
+pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
+    let prefix = format!("decide band {} menu", card_key(card));
+    let mut entries = vec![
+        MenuEntry {
+            selector: format!("{prefix} show"),
+            label: "Show the bead".to_string(),
+            separated: false,
+            danger: false,
+            disabled: false,
+            act: {
+                let card = card.clone();
+                Box::new(move |this, _, cx| this.decide_menu_act(&card, "show", cx))
+            },
+        },
+        MenuEntry {
+            selector: format!("{prefix} copy"),
+            label: "Copy its id".to_string(),
+            separated: false,
+            danger: false,
+            disabled: false,
+            act: {
+                let card = card.clone();
+                Box::new(move |this, _, cx| this.decide_menu_act(&card, "copy", cx))
+            },
+        },
+    ];
+    if card.ask.is_some() {
+        let card = card.clone();
+        entries.push(MenuEntry {
+            selector: format!("{prefix} aside"),
+            label: "Put aside".to_string(),
+            separated: true,
+            danger: false,
+            disabled: false,
+            act: Box::new(move |this, _, cx| this.decide_menu_act(&card, "aside", cx)),
+        });
+    }
+    entries
 }
 
 /// The key that is ⌘ on macOS and Ctrl elsewhere, as a chip spells it.
@@ -731,93 +773,29 @@ impl Footplate {
             .into_any_element()
     }
 
-    /// A band's ⋯ with its menu floating under it while it stands open.
-    fn band_dots(&self, card: &DecideCard, palette: Palette, cx: &mut Context<Self>) -> Div {
+    /// A band's ⋯ with its kit `PopupMenu` floating under it while it stands open.
+    fn band_dots(&self, card: &DecideCard, _palette: Palette, cx: &mut Context<Self>) -> Div {
         let key = menu_key(card);
         let open = self.providers_menu.as_deref() == Some(key.as_str());
         let selector = format!("decide band {} menu", card_key(card));
         let toggle = key.clone();
-        let dots = div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .size(px(DOTS))
-            .rounded(px(6.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(rems(TYPE_LABEL))
-            .font_weight(FontWeight::SEMIBOLD)
-            .cursor_pointer()
-            .map(|el| match open {
-                true => el.bg(palette.open).text_color(palette.text),
-                false => el
-                    .text_color(palette.faint)
-                    .hover(|style| style.bg(palette.open).text_color(palette.text)),
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let dots = dots_control(
+            selector.clone(),
+            open,
+            cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.providers_menu = match this.providers_menu.as_deref() == Some(&toggle) {
                     true => None,
                     false => Some(toggle.clone()),
                 };
                 cx.notify();
-            }))
-            .child("\u{22ef}");
-        div().relative().flex_none().child(dots).when(open, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .top(px(DOTS))
-                    .right_0()
-                    .size_0()
-                    .child(deferred(
-                        anchored()
-                            .anchor(Anchor::TopRight)
-                            .child(self.decide_menu(card, palette, cx)),
-                    )),
-            )
-        })
-    }
-
-    /// A card's ⋯ menu: Show the bead (⏎), Copy its id (⌘C), and Put aside
-    /// (x) on an ask. The drawing's Open the issue on GitHub is not offered:
-    /// the window reads no issue's address from the yard.
-    fn decide_menu(&self, card: &DecideCard, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let mut items = vec![
-            MenuItem {
-                word: "show",
-                label: "Show the bead".into(),
-                key: "\u{23ce}".into(),
-                separated: false,
-                red: false,
-            },
-            MenuItem {
-                word: "copy",
-                label: "Copy its id".into(),
-                key: format!("{}C", secondary()),
-                separated: false,
-                red: false,
-            },
-        ];
-        if card.ask.is_some() {
-            items.push(MenuItem {
-                word: "aside",
-                label: "Put aside".into(),
-                key: "X".into(),
-                separated: true,
-                red: false,
-            });
-        }
-        let card = card.clone();
-        menu_list(
-            format!("decide band {} menu", card_key(&card)),
-            items,
-            DOTS / 2.,
-            palette,
-            cx,
-            move |this, word, cx| this.decide_menu_act(&card, word, cx),
-        )
+            }),
+        );
+        let menu = open
+            .then(|| self.open_menu_for(&key))
+            .flatten()
+            .map(|popup| menu_frame(format!("{selector} list"), popup, cx));
+        kit_hang(dots, selector, &self.panel_spots, menu)
     }
 
     /// Does what a card's menu item says, and shuts the menu.
@@ -866,6 +844,7 @@ impl Footplate {
         let cards = model.decide_cards();
         if let Some(at) = model.open_card(&cards) {
             self.providers_menu = Some(menu_key(&cards[at]));
+            self.menu_select_first = true;
             cx.notify();
         }
     }

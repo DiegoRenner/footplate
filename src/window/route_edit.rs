@@ -9,15 +9,14 @@
 //! functions here, tested with no screen.
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
-    rems,
+    App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rems,
 };
 
 use super::Footplate;
 use super::agents::{
-    AgentsEntry, DOTS, EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed,
-    shown_stage, undo_key,
+    AgentsEntry, EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed, shown_stage,
+    undo_key,
 };
 use super::ui::{
     Choice, Picker, SEARCH_AT, field, segment, segmented, select as kit_select, small_button,
@@ -907,39 +906,31 @@ impl Footplate {
         id: &str,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Div> {
         if self.agents_route_confirm.as_deref() == Some(id) {
             let deleted = id.to_string();
-            return Some(
-                confirm_popover(
-                    format!("agents route {id} confirm"),
-                    "delete",
-                    DELETE_QUESTION.to_string(),
-                    "Delete",
-                    DOTS / 2.,
-                    palette,
-                    cx,
-                    Footplate::cancel_delete_route,
-                    move |this, cx| this.delete_route(&deleted, cx),
-                )
-                .into_any_element(),
-            );
+            return Some(confirm_popover(
+                format!("agents route {id} confirm"),
+                "delete",
+                DELETE_QUESTION.to_string(),
+                "Delete",
+                palette,
+                cx,
+                Footplate::cancel_delete_route,
+                move |this, cx| this.delete_route(&deleted, cx),
+            ));
         }
         if let Some((_, heading, words)) =
             (self.agents_route_failed.as_ref()).filter(|(band, _, _)| band == id)
         {
-            return Some(
-                super::agents::why_panel(
-                    format!("agents route {id}"),
-                    heading.clone(),
-                    words,
-                    None,
-                    DOTS / 2.,
-                    palette,
-                    cx,
-                )
-                .into_any_element(),
-            );
+            return Some(super::agents::why_panel(
+                format!("agents route {id}"),
+                heading.clone(),
+                words,
+                None,
+                palette,
+                cx,
+            ));
         }
         None
     }

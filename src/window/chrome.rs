@@ -5575,6 +5575,7 @@ impl Footplate {
     pub(crate) fn shut_menu(&mut self) {
         self.yard_menu = None;
         self.providers_menu = None;
+        self.menu_select_first = false;
     }
 
     /// At the start of each frame where the Voice settings stand with voice

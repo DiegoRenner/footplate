@@ -1382,7 +1382,7 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The menu of a picture: one item, Save image, in the kit's popover
+    /// The menu of a picture: one item, Save image, in a kit `PopupMenu`
     /// where the pointer was pressed, held inside the window. A press
     /// outside it shuts it, and a click meant to dismiss a menu does
     /// nothing more, as the switcher's list has it; a right press goes on,
@@ -1391,10 +1391,12 @@ impl Footplate {
     pub(crate) fn picture_menu_layer(
         &self,
         menu: &PictureMenu,
-        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (hash, name) = (menu.hash.clone(), menu.name.clone());
+        let popup = self
+            .open_picture_menu
+            .as_ref()
+            .map(|open| open.menu.clone());
         deferred(
             anchored()
                 .position(menu.at)
@@ -1404,52 +1406,13 @@ impl Footplate {
                     div()
                         .id("image menu")
                         .debug_selector(|| "image menu".to_string())
-                        .occlude()
-                        .flex()
-                        .flex_col()
-                        .p_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(palette.line)
-                        .bg(palette.ground)
-                        // The kit's popover shadow, as the bar of
-                        // reactions has it.
-                        .shadow(vec![gpui::BoxShadow {
-                            color: palette.shadow.into(),
-                            offset: gpui::point(px(0.), px(6.)),
-                            blur_radius: px(20.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
                         .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                             this.shut_picture_menu(cx);
                             if event.button != MouseButton::Right {
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(
-                            div()
-                                .id("image menu save")
-                                .debug_selector(|| "image menu save".to_string())
-                                .min_h(px(32.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|style| style.bg(palette.hover))
-                                // The press takes no focus: the line keeps
-                                // the keys it had.
-                                .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                    window.prevent_default()
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.picture_menu = None;
-                                    this.save_picture(&hash, &name, cx)
-                                }))
-                                .child("Save image"),
-                        ),
+                        .children(popup),
                 ),
         )
     }

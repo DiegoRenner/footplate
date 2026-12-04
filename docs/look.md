@@ -140,28 +140,21 @@ scale above.
   rule says.
 - **The failure at the row.** A failed act turns the band's lamp red
   (`warn`) and its edge the same red at half strength, and opens a
-  popover at the control that failed. The popover has the make of
-  Build's panel: `raised`, a 1px `line` edge, the popover's shadow and
-  an 8px notch toward the control. Its first line says what went back
-  (`<name> went back to paused`), in the label role and `warn`; where
-  the answer was lost, so that the act may have run, it says instead
-  that the thing may not have changed (`<name> may not have changed;
-  reading it again`) and the page reads it again. The
-  next says why, in the body role and the yard's words. Where there is
-  a fix, a small button under the words offers it
-  (`Sign in to <harness>…`). The popover stays until the next act or
-  Esc.
-- **Menus float at the ⋯.** The ⋯ is a button 28 square with a 6px
-  radius (`RADIUS_CONTROL`), its glyph `faint`; while its menu stands
-  it is filled `open` and its glyph is `text`. The menu opens over the
-  page in the same make as the failure's popover, anchored to the
-  button with the notch toward it; nothing under it moves. Each item
-  holds its key at the right in the code role, `faint`. The
-  highlighted item is filled `accent`, with its label and key in
-  `on accent`. An item that removes something stands last, under a 1px
-  `strong` rule, in `warn`, and ends in … because it asks once more. A
-  band whose menu would hold one item shows that item as a button and
-  no ⋯.
+  popover at the control that failed on the kit's popover surface. Its
+  first line says what went back (`<name> went back to paused`), in the
+  label role and `warn`; where the answer was lost, so that the act may
+  have run, it says instead that the thing may not have changed (`<name>
+  may not have changed; reading it again`) and the page reads it again.
+  The next says why, in the body role and the yard's words. Where there
+  is a fix, a kit outline button under the words offers it (`Sign in to
+  <harness>…`). The popover stays until the next act or Esc.
+- **Menus float at the ⋯.** The ⋯ is the kit's small ghost ellipsis
+  button, shown selected while its menu stands open. The menu is the
+  kit's `PopupMenu`, anchored to the button and flipped or clamped inside
+  the window; nothing under it moves. An item that removes something
+  stands last, under a separator, in red, and ends in … because it asks
+  once more. A band whose menu would hold one item shows that item as a
+  button and no ⋯.
 - **The page head.** 52 high with a 1px `line` under it. At the left
   stands the page's title in the title role. At the right stand the
   page's counts as small pills, each a lamp and its number in the meta
@@ -173,8 +166,8 @@ scale above.
   chip like a move button's, with its word after it in the meta role,
   `faint` (`tab switch  space pull  ⏎ edit`). Only keys that act on
   this page stand in it. A key written ⌘ on macOS reads Ctrl on Linux
-  and Windows, in the bar and in a menu. Every act a page offers has a
-  key.
+  and Windows, in the bar. The kit's `PopupMenu` does not show shortcut
+  hints beside press-handler items. Every act a page offers has a key.
 - **No explaining paragraphs.** A page says what it is through its
   title, labels, lamps and states. A sentence of help goes in a tooltip
   or in docs/window.md.
@@ -185,6 +178,12 @@ scale above.
   the page and inside the window (flipping upward where the window has no
   room below), and opens without moving anything; lists longer than ten
   items are searchable.
+- **A ⋯ menu is the kit's PopupMenu, and ask-first and failure popovers
+  stand on the kit's popover surface.** Each floats from its control
+  (or at the pointer for a picture's menu), flipped and held inside the
+  window, without moving anything underneath; menus take focus when they
+  open so ↑↓ and ⏎ walk their items. The kit does not show shortcut hints
+  for these press-handler items.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view.
 - **What opens shuts innermost first.** A menu, a list and a popover each

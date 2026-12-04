@@ -28,30 +28,29 @@ use std::rc::Rc;
 
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, Focusable, FontWeight,
-    MouseDownEvent, Pixels, SharedString, Stateful, Window, anchored, canvas, deferred, div, font,
-    prelude::*, px, rems,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, Entity,
+    FocusHandle, Focusable, FontWeight, MouseDownEvent, Pixels, SharedString, Stateful,
+    Subscription, WeakEntity, Window, canvas, deferred, div, font, prelude::*, px, rems,
 };
+use gpui_kit::base::actions::SelectDown;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
-    Disableable, Sizable, ThemeStyled,
+    ActiveTheme, Disableable, IconName, Selectable, Sizable, ThemeStyled,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
+    menu::{PopupMenu, PopupMenuItem},
 };
 
 use super::Footplate;
-use super::build::paint_notch;
 use super::chrome::row_shell;
-use super::metrics::{
-    BUILD_NOTCH_HIGH, BUILD_NOTCH_WIDE, RADIUS_CARD, RADIUS_CONTROL, RAIL_DOT, RAIL_LABEL,
-    RAIL_TILE, ROW_LAMP, ledger_fits,
-};
+use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
 use super::providers::{
     ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
-    counted, crew, kind_fix, label, lamp, meta_line, providers_available, quiet, when,
+    counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
+    quiet, when,
 };
 use super::rail::RailTip;
-use super::ui::{Choice, Picker, select as kit_select, shorten, small_button};
+use super::ui::{Choice, Picker, select as kit_select, shorten};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
@@ -101,14 +100,14 @@ const NAME_LINE: f32 = 18. / 16.;
 /// stand where a group's do.
 const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
 
-/// A band's ⋯, square, in pixels, and the gap between it and the switch.
-pub(crate) const DOTS: f32 = 28.;
+/// A band's ⋯ room, in pixels, and the gap between it and the switch.
+const DOTS: f32 = 28.;
 const END_GAP: f32 = 10.;
 
 /// A band's switch, in pixels: its track, its knob and the room round the
 /// knob (the frame's 30 by 18, 14 and 2).
-pub(crate) const SWITCH_WIDE: f32 = 30.;
-pub(crate) const SWITCH_HIGH: f32 = 18.;
+const SWITCH_WIDE: f32 = 30.;
+const SWITCH_HIGH: f32 = 18.;
 const KNOB: f32 = 14.;
 const KNOB_ROOM: f32 = 2.;
 
@@ -1870,6 +1869,9 @@ impl Footplate {
             AgentsEntry::Groups => self.toggle_group_menu(&name, cx),
             AgentsEntry::Routing => self.toggle_route_menu(&name, cx),
         }
+        if self.providers_menu.is_some() {
+            self.menu_select_first = true;
+        }
     }
 
     /// ⌘R (Ctrl+R) on Providers: Ask its limits again.
@@ -2781,6 +2783,8 @@ impl Footplate {
                     narrow,
                     PageActs {
                         open: self.providers_menu.as_deref(),
+                        menu: self.open_menu.as_ref().map(|open| &open.menu),
+                        spots: &self.panel_spots,
                         confirm: self.providers_confirm.as_deref(),
                         failed,
                         pulled: self.providers_pulled.as_ref(),
@@ -3010,42 +3014,6 @@ pub(crate) fn key_bar_fitted(
         )
 }
 
-/// The panel a ⋯ menu and a refused pull's popover stand in (look.md: the
-/// make of Build's panel), floating under its control with the notch toward
-/// it, its right edge `right` pixels in from the control's. The frame's
-/// ground and edge are the hover ground and the strong edge, a step over
-/// the raised band it floats on.
-pub(crate) fn float_panel(selector: String, right: f32, palette: Palette) -> Div {
-    let (fill, edge) = (palette.hover, palette.strong);
-    div()
-        .debug_selector(move || selector.clone())
-        .occlude()
-        .relative()
-        .mt(px(HANG))
-        .rounded(px(RADIUS_CARD))
-        .border_1()
-        .border_color(edge)
-        .bg(fill)
-        .shadow(vec![gpui::BoxShadow {
-            color: palette.shadow.into(),
-            offset: gpui::point(px(0.), px(10.)),
-            blur_radius: px(30.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| paint_notch(bounds.origin, fill, edge, window),
-            )
-            .absolute()
-            .top(px(-BUILD_NOTCH_HIGH))
-            .right(px(right - BUILD_NOTCH_WIDE / 2.))
-            .w(px(BUILD_NOTCH_WIDE))
-            .h(px(BUILD_NOTCH_HIGH + 1.)),
-        )
-}
-
 /// The popover that asks before what cannot be undone, at the control that
 /// opened it (look.md: confirm only what cannot be undone, as a popover):
 /// the one question, with Cancel and the act in red, which acts at once.
@@ -3059,7 +3027,6 @@ pub(crate) fn confirm_popover(
     word: &'static str,
     question: String,
     verb: &'static str,
-    notch: f32,
     palette: Palette,
     cx: &mut Context<Footplate>,
     cancel: fn(&mut Footplate, &mut Context<Footplate>),
@@ -3067,7 +3034,10 @@ pub(crate) fn confirm_popover(
 ) -> Div {
     let cancel_selector = format!("{selector} cancel");
     let act_selector = format!("{selector} {word}");
-    float_panel(selector, notch, palette)
+    div()
+        .debug_selector(move || selector.clone())
+        .occlude()
+        .popover_style(cx)
         .w(px(WHY_WIDE))
         .px(px(12.))
         .py(px(10.))
@@ -3086,22 +3056,17 @@ pub(crate) fn confirm_popover(
                 .justify_end()
                 .gap_2()
                 .child(
-                    small_button("Cancel".to_string(), palette)
-                        .id(SharedString::from(cancel_selector.clone()))
+                    Button::new(SharedString::from(cancel_selector.clone()))
                         .debug_selector(move || cancel_selector.clone())
-                        .min_h(px(28.))
-                        .py_0()
-                        .text_size(rems(TYPE_META))
+                        .outline()
+                        .label("Cancel")
                         .on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))),
                 )
                 .child(
-                    small_button(verb.to_string(), palette)
-                        .id(SharedString::from(act_selector.clone()))
+                    Button::new(SharedString::from(act_selector.clone()))
                         .debug_selector(move || act_selector.clone())
-                        .min_h(px(28.))
-                        .py_0()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.warn)
+                        .danger()
+                        .label(verb)
                         .on_click(cx.listener(move |this, _, _, cx| confirm(this, cx))),
                 ),
         )
@@ -3275,28 +3240,27 @@ impl Footplate {
     ) -> AnyElement {
         let name = group.name.clone();
         let key = menu_key(&name);
-        // The ⋯ stands filled while its menu or its band's Edit panel does,
-        // so that the band edited is told by more than the notch.
+        // The ⋯ stands selected while its menu or its band's Edit panel does.
         let editing = (self.agents_editing.as_ref()).filter(|draft| draft.group == name);
         let open = self.providers_menu.as_deref() == Some(key.as_str());
-        let dots = dots_button(
+        let dots = dots_control(
             format!("agents group {name} menu"),
             open || editing.is_some(),
-            palette,
-        )
-        .on_click(cx.listener({
-            let name = name.clone();
-            move |this, _, _, cx| this.toggle_group_menu(&name, cx)
-        }));
+            cx.listener({
+                let name = name.clone();
+                move |this, _, _, cx| this.toggle_group_menu(&name, cx)
+            }),
+        );
         let panel = editing.and_then(|draft| self.edit_panel(draft, palette, cx));
-        let dots = div().relative().flex_none().child(dots).when(open, |el| {
-            el.child(hang(DOTS, group_menu(&name, DOTS / 2., palette, cx)))
-        });
+        let menu = open
+            .then(|| self.open_menu_for(&key))
+            .flatten()
+            .map(|popup| menu_frame(format!("agents group {name} menu list"), popup, cx));
         let dots = kit_hang(
             dots,
             format!("agents group {name} edit"),
             &self.panel_spots,
-            panel,
+            panel.or(menu),
         );
         let switch = switch_control(
             format!("agents group {name} switch"),
@@ -3308,24 +3272,22 @@ impl Footplate {
             let name = name.clone();
             move |this, _, _, cx| this.pull_group(&name, !on, cx)
         }));
-        let switch = div()
-            .relative()
-            .flex_none()
-            .child(switch)
-            .when_some(failed, |el, words| {
-                el.child(hang(
-                    SWITCH_HIGH,
-                    why_panel(
-                        format!("agents group {name}"),
-                        self.refused_heading(&name, on),
-                        words,
-                        fix,
-                        SWITCH_WIDE / 2.,
-                        palette,
-                        cx,
-                    ),
-                ))
-            });
+        let why = failed.map(|words| {
+            why_panel(
+                format!("agents group {name}"),
+                self.refused_heading(&name, on),
+                words,
+                fix,
+                palette,
+                cx,
+            )
+        });
+        let switch = kit_hang(
+            div().relative().flex_none().child(switch),
+            format!("agents group {name} why"),
+            &self.panel_spots,
+            why,
+        );
         div()
             .flex_none()
             .w(rems(BAND_END))
@@ -3657,51 +3619,143 @@ impl Footplate {
     }
 }
 
-/// What floats under a control `top` pixels high, at its right edge: a
-/// point at its bottom right that `panel` hangs from, held inside the
-/// window, over the page, so that nothing of the page moves for it.
-pub(crate) fn hang(top: f32, panel: impl IntoElement) -> Div {
-    div()
-        .absolute()
-        .top(px(top))
-        .right_0()
-        .size_0()
-        .child(deferred(anchored().anchor(Anchor::TopRight).child(panel)))
-}
-
-/// A band's ⋯ (look.md's floating menu's control): square, quiet, filled
-/// while its menu stands open. The caller says what a press does.
-pub(crate) fn dots_button(selector: String, open: bool, palette: Palette) -> Stateful<Div> {
+/// A band's ⋯ control: the kit's small ghost icon Button with the ellipsis
+/// glyph, selected while its menu or its band's panel/popover stands open.
+pub(crate) fn dots_control(
+    selector: String,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
     let marker = selector.clone();
     div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .relative()
         .flex_none()
-        .size(px(DOTS))
-        .rounded(px(RADIUS_CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(rems(TYPE_LABEL))
-        .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .map(|el| match open {
-            true => el.bg(palette.open).text_color(palette.text),
-            false => el
-                .text_color(palette.faint)
-                .hover(|style| style.bg(palette.hover).text_color(palette.text)),
-        })
-        .child("\u{22ef}")
-        // Where it stands filled, a mark a test finds it by
-        // (`<selector> open`), of no size and out of the flow.
-        .when(open, |el| {
-            el.relative().child(
+        .child(
+            Button::new(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .ghost()
+                .small()
+                .icon(IconName::Ellipsis)
+                .selected(selected)
+                .on_click(on_click),
+        )
+        // Where it stands open, a zero-size marker a test finds it by
+        // (`<selector> open`), out of the flow.
+        .when(selected, |el| {
+            el.child(
                 div()
                     .absolute()
                     .size_0()
                     .debug_selector(move || format!("{marker} open")),
             )
         })
+}
+
+/// The action a [`MenuEntry`] runs when picked.
+pub(crate) type MenuAct =
+    Box<dyn Fn(&mut Footplate, &mut Window, &mut Context<Footplate>) + 'static>;
+
+/// One entry of a kit `PopupMenu`: its debug selector, visible label,
+/// whether a separator stands over it, whether it is destructive (red),
+/// whether it is disabled, and what a press does on `Footplate`.
+pub(crate) struct MenuEntry {
+    pub selector: String,
+    pub label: String,
+    pub separated: bool,
+    pub danger: bool,
+    pub disabled: bool,
+    pub act: MenuAct,
+}
+
+/// The kit `PopupMenu` entity currently built for `Footplate::providers_menu`.
+pub(crate) struct OpenMenu {
+    pub key: String,
+    signature: Vec<(String, String, bool, bool, bool)>,
+    pub menu: Entity<PopupMenu>,
+    focused: bool,
+    _sub: Subscription,
+}
+
+/// The kit `PopupMenu` entity currently built for `Footplate::picture_menu`.
+pub(crate) struct OpenPictureMenu {
+    pub hash: String,
+    pub name: String,
+    pub menu: Entity<PopupMenu>,
+    previous_focus: FocusHandle,
+    _sub: Subscription,
+}
+
+/// Builds a kit `PopupMenuItem` from a [`MenuEntry`]. `PopupMenuItem::new`
+/// cannot carry a debug selector, so every item uses `PopupMenuItem::element`
+/// with `.accessibility_label(label)`; `PopupMenuItem::danger()` is a no-op
+/// on `ElementItem`, so destructive items set `cx.theme().danger` on the text
+/// when enabled.
+fn popup_item(entry: MenuEntry, view: WeakEntity<Footplate>) -> PopupMenuItem {
+    let MenuEntry {
+        selector,
+        label,
+        danger,
+        disabled,
+        act,
+        ..
+    } = entry;
+    let shown = label.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let selector = selector.clone();
+        div()
+            .debug_selector(move || selector.clone())
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .when(danger && !disabled, |el| el.text_color(cx.theme().danger))
+            .child(shown.clone())
+    })
+    .accessibility_label(label)
+    .disabled(disabled)
+    .on_click(move |_, window, cx| {
+        let _ = view.update(cx, |this, cx| act(this, window, cx));
+    })
+}
+
+/// Wraps a kit `PopupMenu` for [`kit_hang`]: carries the menu's debug selector
+/// (`<selector> list`) and stops left-presses outside it from reaching controls
+/// underneath once the menu's own `on_mouse_down_out` dismisses it.
+pub(crate) fn menu_frame(
+    selector: String,
+    menu: Entity<PopupMenu>,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    div()
+        .debug_selector(move || selector.clone())
+        .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            this.providers_menu = None;
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .child(menu)
+}
+
+/// Builds a kit `PopupMenu` from `entries`, returning focus to `return_focus`
+/// on dismiss.
+fn build_popup_menu(
+    entries: Vec<MenuEntry>,
+    return_focus: FocusHandle,
+    view: WeakEntity<Footplate>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<PopupMenu> {
+    PopupMenu::build(window, cx, move |mut menu, _, _| {
+        menu = menu.action_context(return_focus);
+        for entry in entries {
+            if entry.separated {
+                menu = menu.separator();
+            }
+            menu = menu.item(popup_item(entry, view.clone()));
+        }
+        menu
+    })
 }
 
 /// A band's switch (look.md: a switch for two states, which acts at once):
@@ -3745,54 +3799,6 @@ pub(crate) fn switch_control(
         )
 }
 
-/// One item of a floating menu: its words, and its key at the right in the
-/// code face (look.md: every item carries its key), the accent's fill under
-/// the pointer; in red where it cannot be undone. The caller says what a
-/// press does.
-pub(crate) fn menu_row(
-    selector: String,
-    label: String,
-    key: String,
-    red: bool,
-    palette: Palette,
-    cx: &App,
-) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .min_w(px(200.))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .px(px(10.))
-        .py(px(6.))
-        .rounded(px(RADIUS_CONTROL))
-        .text_size(rems(TYPE_LABEL))
-        .text_color(match red {
-            true => palette.warn,
-            false => palette.text,
-        })
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .group("item")
-        .hover(|style| style.bg(palette.accent).text_color(palette.on_accent))
-        .child(label)
-        .child(
-            div()
-                .text_size(rems(CAPTION))
-                .text_color(palette.faint)
-                .group_hover("item", |style| style.text_color(palette.on_accent))
-                .when_some(select::mono(cx), |el, mono| el.font_family(mono))
-                .child(key),
-        )
-}
-
-/// The rule between a menu's items and the one that cannot be undone.
-pub(crate) fn menu_rule(palette: Palette) -> Div {
-    div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(palette.strong)
-}
-
 /// The key a group's ⋯ menu is kept open by, among the Agents view's
 /// menus.
 pub(crate) fn menu_key(group: &str) -> String {
@@ -3805,109 +3811,261 @@ pub(crate) fn failed_edge(palette: Palette) -> gpui::Rgba {
     mix(palette.warn, 0.55, palette.raised)
 }
 
-/// One item of a ⋯ menu: its selector's last word, its label, its key, and
-/// whether a separator stands over it.
-pub(crate) struct MenuItem {
-    pub word: &'static str,
-    pub label: String,
-    pub key: String,
-    pub separated: bool,
-    /// Drawn in red: it cannot be undone without asking first.
-    pub red: bool,
-}
-
-/// A ⋯ menu floating under its control (look.md's floating menu): each item
-/// its label with its key at the right, the accent under the pointer, a
-/// separator where an item has one. A press on an item calls `act` with its
-/// word; a press outside shuts the menu and does nothing more; esc shuts it
-/// too. Every page's ⋯ is this one, kept open in `providers_menu`.
-pub(crate) fn menu_list(
-    selector: String,
-    items: Vec<MenuItem>,
-    notch: f32,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-    act: impl Fn(&mut Footplate, &'static str, &mut Context<Footplate>) + Clone + 'static,
-) -> Div {
-    let mono = select::mono(cx);
-    let mut list = float_panel(format!("{selector} list"), notch, palette)
-        .p_1()
-        .flex()
-        .flex_col()
-        .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-            this.providers_menu = None;
-            cx.stop_propagation();
-            cx.notify();
-        }));
-    for item in items {
-        if item.separated {
-            list = list.child(div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(palette.strong));
-        }
-        let item_selector = format!("{selector} {}", item.word);
-        let word = item.word;
-        let act = act.clone();
-        list = list.child(
-            div()
-                .id(SharedString::from(item_selector.clone()))
-                .debug_selector(move || item_selector.clone())
-                .min_w(px(200.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(RADIUS_CONTROL))
-                .text_size(rems(TYPE_LABEL))
-                .text_color(match item.red {
-                    true => palette.warn,
-                    false => palette.text,
-                })
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .group("item")
-                .hover(|style| style.bg(palette.accent).text_color(palette.on_accent))
-                .child(item.label)
-                .child(
-                    div()
-                        .text_size(rems(CAPTION))
-                        .text_color(palette.faint)
-                        .group_hover("item", |style| style.text_color(palette.on_accent))
-                        .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                        .child(item.key),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| act(this, word, cx))),
-        );
+impl Footplate {
+    /// The open kit `PopupMenu` for `key`, if `sync_menus` has built it.
+    pub(crate) fn open_menu_for(&self, key: &str) -> Option<Entity<PopupMenu>> {
+        self.open_menu
+            .as_ref()
+            .filter(|open| open.key == key)
+            .map(|open| open.menu.clone())
     }
-    list
-}
 
-/// A group's open ⋯ menu: Edit… and Copy command, each with its key at the
-/// right. A press outside it shuts it and does nothing more, as
-/// the Providers bands' menus do; esc shuts it too.
-fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footplate>) -> Div {
-    let items = menu_items()
-        .into_iter()
-        .map(|(word, label, key)| MenuItem {
-            word,
-            label: label.to_string(),
-            key,
-            separated: false,
-            red: false,
-        })
-        .collect();
-    let group = name.to_string();
-    menu_list(
-        format!("agents group {name} menu"),
-        items,
-        notch,
-        palette,
-        cx,
-        move |this, word, cx| match word {
-            "edit" => this.edit_group(&group, cx),
-            _ => this.copy_group_command(&group, cx),
-        },
-    )
+    /// The entries and `panel_spots` key of the ⋯ menu currently named by
+    /// `providers_menu`, if that menu stands on the visible view.
+    fn open_menu_spec(&self, key: &str) -> Option<(String, Vec<MenuEntry>)> {
+        if self.agents_shown() {
+            match self.agents_entry {
+                AgentsEntry::Groups => {
+                    let name = key.strip_prefix("group ")?;
+                    let group = name.to_string();
+                    let entries = menu_items()
+                        .into_iter()
+                        .map(|(word, label, _)| {
+                            let group = group.clone();
+                            MenuEntry {
+                                selector: format!("agents group {name} menu {word}"),
+                                label: label.to_string(),
+                                separated: false,
+                                danger: false,
+                                disabled: false,
+                                act: Box::new(move |this, _, cx| match word {
+                                    "edit" => this.edit_group(&group, cx),
+                                    _ => this.copy_group_command(&group, cx),
+                                }),
+                            }
+                        })
+                        .collect();
+                    return Some((format!("agents group {name} edit"), entries));
+                }
+                AgentsEntry::Routing => {
+                    let id = key.strip_prefix("route ")?;
+                    let model = self.model.as_ref()?;
+                    let stages = routed(model);
+                    let shown = shown_stage(&stages, self.agents_stage.as_deref())?;
+                    let (stage, rows) = stages.iter().find(|(s, _)| *s == shown)?;
+                    if !rows.iter().any(|route| route.id == id) {
+                        return None;
+                    }
+                    let stage = (*stage).to_string();
+                    let route_id = id.to_string();
+                    let entries = route_menu_items()
+                        .into_iter()
+                        .map(|(word, label, _, separated)| {
+                            let (stage, route_id) = (stage.clone(), route_id.clone());
+                            MenuEntry {
+                                selector: format!("agents route {id} menu {word}"),
+                                label: label.to_string(),
+                                separated,
+                                danger: word == "delete",
+                                disabled: false,
+                                act: Box::new(move |this, _, cx| match word {
+                                    "group" => {
+                                        let group = this.model.as_ref().and_then(|model| {
+                                            let stages = routed(model);
+                                            let shown =
+                                                shown_stage(&stages, this.agents_stage.as_deref())?;
+                                            let (_, rows) =
+                                                stages.iter().find(|(s, _)| *s == shown)?;
+                                            let route =
+                                                rows.iter().find(|route| route.id == route_id)?;
+                                            Some(
+                                                route_group(route, &this.agent_group_names())
+                                                    .to_string(),
+                                            )
+                                        });
+                                        if let Some(group) = group {
+                                            this.show_group(&group, cx);
+                                        }
+                                    }
+                                    "edit" => this.edit_route(&route_id, cx),
+                                    "delete" => this.confirm_delete_route(&route_id, cx),
+                                    _ => this.copy_route_command(&stage, cx),
+                                }),
+                            }
+                        })
+                        .collect();
+                    return Some((format!("agents route {id} edit"), entries));
+                }
+                AgentsEntry::Providers => {
+                    let model = self.model.as_ref()?;
+                    let out = model.provider_step_out().is_some();
+                    let acts = self
+                        .provider_band_acts()
+                        .into_iter()
+                        .find(|band| band.key == key)?;
+                    let entries = provider_menu_entries(&acts, out);
+                    return Some((format!("providers menu {key}"), entries));
+                }
+            }
+        }
+        if let Some(card) = self.decide_menu_card() {
+            // Only closed bands draw `band_dots` and host a floating `PopupMenu`;
+            // the open band has no ⋯ button (`.` uses Footplate's own keys).
+            let is_open = self.model.as_ref().is_some_and(|m| {
+                let cards = m.decide_cards();
+                m.open_card(&cards)
+                    .and_then(|at| cards.get(at))
+                    .is_some_and(|open| {
+                        super::decide::card_key(open) == super::decide::card_key(&card)
+                    })
+            });
+            if !is_open {
+                let spot = format!("decide band {} menu", super::decide::card_key(&card));
+                let entries = super::decide::decide_menu_entries(&card);
+                return Some((spot, entries));
+            }
+        }
+        None
+    }
+
+    /// At the start of each frame: keeps the kit `PopupMenu` entities for
+    /// `providers_menu` and `picture_menu` in sync with footplate's open
+    /// state, focusing each when it opens and restoring focus when dropped.
+    pub(crate) fn sync_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 1. ⋯ menus (`providers_menu`).
+        let spec = self.providers_menu.clone().and_then(|key| {
+            self.open_menu_spec(&key)
+                .map(|(spot, entries)| (key, spot, entries))
+        });
+        match spec {
+            None => {
+                self.menu_select_first = false;
+                if let Some(old) = self.open_menu.take()
+                    && old.menu.focus_handle(cx).contains_focused(window, cx)
+                {
+                    window.focus(&self.focus, cx);
+                }
+            }
+            Some((key, spot, entries)) => {
+                let signature: Vec<_> = entries
+                    .iter()
+                    .map(|e| {
+                        (
+                            e.selector.clone(),
+                            e.label.clone(),
+                            e.separated,
+                            e.danger,
+                            e.disabled,
+                        )
+                    })
+                    .collect();
+                let same = self
+                    .open_menu
+                    .as_ref()
+                    .is_some_and(|open| open.key == key && open.signature == signature);
+                if !same {
+                    let view = cx.entity().downgrade();
+                    let menu = build_popup_menu(entries, self.focus.clone(), view, window, cx);
+                    let entity_key = key.clone();
+                    let sub =
+                        cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
+                            if this.providers_menu.as_deref() == Some(entity_key.as_str()) {
+                                this.providers_menu = None;
+                                this.open_menu = None;
+                                this.menu_select_first = false;
+                                cx.notify();
+                            }
+                        });
+                    self.open_menu = Some(OpenMenu {
+                        key,
+                        signature,
+                        menu,
+                        focused: false,
+                        _sub: sub,
+                    });
+                }
+                if self.panel_spots.drawn(&spot)
+                    && let Some(open) = self.open_menu.as_mut()
+                {
+                    if !open.focused {
+                        open.focused = true;
+                        open.menu.read(cx).focus_handle(cx).focus(window, cx);
+                    }
+                    if self.menu_select_first {
+                        self.menu_select_first = false;
+                        let menu = open.menu.clone();
+                        cx.defer_in(window, move |_, window, cx| {
+                            let focus = menu.read(cx).focus_handle(cx);
+                            focus.focus(window, cx);
+                            focus.dispatch_action(&SelectDown, window, cx);
+                        });
+                    }
+                }
+            }
+        }
+
+        // 2. Picture right-click menu (`picture_menu`).
+        let pic = self
+            .picture_menu
+            .as_ref()
+            .map(|p| (p.hash.clone(), p.name.clone()));
+        match pic {
+            None => {
+                if let Some(old) = self.open_picture_menu.take()
+                    && old.menu.focus_handle(cx).contains_focused(window, cx)
+                {
+                    window.focus(&old.previous_focus, cx);
+                }
+            }
+            Some((pic_hash, pic_name)) => {
+                let same = self
+                    .open_picture_menu
+                    .as_ref()
+                    .is_some_and(|open| open.hash == pic_hash && open.name == pic_name);
+                if !same {
+                    let previous_focus = self
+                        .open_picture_menu
+                        .as_ref()
+                        .map(|old| old.previous_focus.clone())
+                        .or_else(|| window.focused(cx))
+                        .unwrap_or_else(|| self.focus.clone());
+                    let (hash, name) = (pic_hash.clone(), pic_name.clone());
+                    let entries = vec![MenuEntry {
+                        selector: "image menu save".to_string(),
+                        label: "Save image".to_string(),
+                        separated: false,
+                        danger: false,
+                        disabled: false,
+                        act: Box::new(move |this, _, cx| {
+                            this.picture_menu = None;
+                            this.save_picture(&hash, &name, cx);
+                        }),
+                    }];
+                    let view = cx.entity().downgrade();
+                    let menu = build_popup_menu(entries, previous_focus.clone(), view, window, cx);
+                    let entity_hash = pic_hash.clone();
+                    let sub =
+                        cx.subscribe_in(&menu, window, move |this, _, _: &DismissEvent, _, cx| {
+                            if this
+                                .picture_menu
+                                .as_ref()
+                                .is_some_and(|p| p.hash == entity_hash)
+                            {
+                                this.shut_picture_menu(cx);
+                            }
+                        });
+                    menu.read(cx).focus_handle(cx).focus(window, cx);
+                    self.open_picture_menu = Some(OpenPictureMenu {
+                        hash: pic_hash,
+                        name: pic_name,
+                        menu,
+                        previous_focus,
+                        _sub: sub,
+                    });
+                }
+            }
+        }
+    }
 }
 
 /// The popover of a refused act at its band (look.md's failure at the
@@ -3915,26 +4073,21 @@ fn group_menu(name: &str, notch: f32, palette: Palette, cx: &mut Context<Footpla
 /// under it, and the fix its harness needs where it needs a sign-in or an
 /// install, which takes that step as the Providers band does (or opens the
 /// card that stands for it). `selector` is what its selectors stand under
-/// (`<selector> why`, `<selector> fix`), and `notch` how far in from its
-/// right edge its notch points at the control it hangs from.
+/// (`<selector> why`, `<selector> fix`).
 pub(crate) fn why_panel(
     selector: String,
     heading: String,
     words: &str,
     fix: Option<(String, Next, String)>,
-    notch: f32,
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
     let fix = fix.map(|(kind, next, label)| {
         let fix_selector = format!("{selector} fix");
-        let button = small_button(label, palette)
-            .id(SharedString::from(fix_selector.clone()))
+        let button = Button::new(SharedString::from(fix_selector.clone()))
             .debug_selector(move || fix_selector.clone())
-            .flex_none()
-            .min_h(px(28.))
-            .py_0()
-            .text_size(rems(TYPE_META));
+            .outline()
+            .label(label);
         match next.card {
             Some((bead, ask)) => button.on_click(cx.listener(move |this, _, _, cx| {
                 this.next_act();
@@ -3949,8 +4102,12 @@ pub(crate) fn why_panel(
             }
         }
     });
+    let panel_selector = format!("{selector} why");
     let words_selector = format!("{selector} why words");
-    float_panel(format!("{selector} why"), notch, palette)
+    div()
+        .debug_selector(move || panel_selector.clone())
+        .occlude()
+        .popover_style(cx)
         .w(px(WHY_WIDE))
         .px(px(12.))
         .py(px(10.))
@@ -4139,55 +4296,16 @@ fn answer_pill(answer: &PlainTask, palette: Palette) -> Div {
         )
 }
 
-/// A route's open ⋯ menu: Show its group, Copy command, Edit links… and,
-/// over a separator, Delete route… in red, each with its key, through the
-/// one menu every page's ⋯ opens.
-fn route_menu(
-    id: &str,
-    group: &str,
-    stage: &str,
-    notch: f32,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Div {
-    let items = route_menu_items()
-        .into_iter()
-        .map(|(word, label, key, separated)| MenuItem {
-            word,
-            label: label.to_string(),
-            key,
-            separated,
-            red: word == "delete",
-        })
-        .collect();
-    let (group, stage, route) = (group.to_string(), stage.to_string(), id.to_string());
-    menu_list(
-        format!("agents route {id} menu"),
-        items,
-        notch,
-        palette,
-        cx,
-        move |this, word, cx| match word {
-            "group" => this.show_group(&group, cx),
-            "edit" => this.edit_route(&route, cx),
-            "delete" => this.confirm_delete_route(&route, cx),
-            _ => this.copy_route_command(&stage, cx),
-        },
-    )
-}
-
 impl Footplate {
     /// A route as its band (the frame's H3): its number in the order the
     /// yard tries it, "Takes" over what it takes, its links left to right
     /// with a `›` between, and its ⋯ at the right end with its menu
     /// floating under it while it stands open. The keys' edge is the
     /// accent's.
-    #[allow(clippy::too_many_arguments)]
     fn route_band(
         &self,
         place: usize,
         route: &Route,
-        stage: &str,
         takes: (f32, usize),
         mono: Option<&SharedString>,
         palette: Palette,
@@ -4266,38 +4384,34 @@ impl Footplate {
             .when_some(whole, |el, whole| {
                 el.tooltip(move |_, cx| cx.new(|_| RailTip(whole.clone())).into())
             });
-        let group = route_group(route, &self.agent_group_names()).to_string();
-        // The ⋯ stands filled while its menu, its band's panel or its
-        // popover does, so that the band acted on is told by more than the
-        // notch.
+        // The ⋯ stands selected while its menu, its band's panel or its
+        // popover does.
+        let key = route_menu_key(&id);
         let panel = self.route_band_panel(&id, palette, cx);
         let float = self.route_band_float(&id, palette, cx);
+        let menu = open
+            .then(|| self.open_menu_for(&key))
+            .flatten()
+            .map(|popup| menu_frame(format!("{selector} menu list"), popup, cx));
         let filled = open || panel.is_some() || float.is_some();
-        let dots =
-            dots_button(format!("{selector} menu"), filled, palette).on_click(cx.listener({
+        let dots = dots_control(
+            format!("{selector} menu"),
+            filled,
+            cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.toggle_route_menu(&id, cx)
-            }));
+            }),
+        );
         let end = div()
             .flex_none()
             .w(px(ROUTE_END))
             .flex()
             .justify_end()
             .child(kit_hang(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(dots)
-                    .when(open, |el| {
-                        el.child(hang(
-                            DOTS,
-                            route_menu(&id, &group, stage, DOTS / 2., palette, cx),
-                        ))
-                    })
-                    .when_some(float, |el, float| el.child(hang(DOTS, float))),
+                dots,
                 format!("agents route {id} edit"),
                 &self.panel_spots,
-                panel,
+                panel.or(float).or(menu),
             ));
         band_shell(selector.clone(), Tone::Plain, palette)
             .when(open, |el| el.bg(palette.hover).border_color(palette.strong))
@@ -4357,7 +4471,7 @@ impl Footplate {
             body = body.child(quiet("agents routes none", NO_ROUTES.to_string(), palette));
         }
         let shown = shown_stage(&stages, self.agents_stage.as_deref());
-        let Some((stage, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
+        let Some((_, rows)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) else {
             return body;
         };
         let longest = rows
@@ -4371,9 +4485,7 @@ impl Footplate {
         let bands: Vec<Div> = rows
             .iter()
             .enumerate()
-            .map(|(place, route)| {
-                self.route_band(place, route, stage, takes, mono.as_ref(), palette, cx)
-            })
+            .map(|(place, route)| self.route_band(place, route, takes, mono.as_ref(), palette, cx))
             .collect();
         body.children(bands)
     }

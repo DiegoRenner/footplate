@@ -124,10 +124,11 @@ The window, its state and the yard:
     (`model::answer_lost`: the edge's `no_answer`, a wait that ran out after
     the call was sent, a connection that went, an answer that could not be
     read; the edge's `away` and `busy`, answered before the call was sent,
-    and the yard's own refusals stay refusals). Its ⋯ floats
-    `group_menu` as `providers.rs`'s menus float, kept in
-    `Footplate::providers_menu` by `menu_key` (`menu_items`: Edit… and Copy
-    command, `group_command`). Edit… (and
+    and the yard's own refusals stay refusals). Its ⋯ (`dots_control`,
+    gpui-kit's small ghost ellipsis `Button`) floats a kit `PopupMenu`
+    (`open_menu_spec`, `sync_menus`, `menu_frame`, placed by `kit_hang`),
+    kept in `Footplate::providers_menu` by `menu_key` (`menu_items`: Edit…
+    and Copy command, `group_command`). Edit… (and
     Enter on the walked band, `edit_walked`) floats `edit_panel` from the ⋯
     (`Footplate::agents_editing`, a `GroupDraft`: the `Settings` read and as
     edited, the Effort being the window's field), the first view drawn by
@@ -153,9 +154,10 @@ The window, its state and the yard:
     `edit_shell` (an `EditShell`), which Routing's route panel draws and
     floats by `kit_hang` too, and
     the popover that asks before what cannot be undone is `confirm_popover`
-    (Providers' Remove sign-in… and Routing's Delete route…). The menu and the
-    popover share `float_panel`, Build's notch (`build::paint_notch`) on the
-    hover ground in the strong edge. The names' column is the longest name's
+    (Providers' Remove sign-in… and Routing's Delete route…). Both
+    `confirm_popover` and `why_panel` stand on the kit's popover surface
+    (`popover_style`) with kit `Button`s (`outline` Cancel / fix, `danger`
+    act) and float through `kit_hang`, as the ⋯ menus' `PopupMenu`s do. The names' column is the longest name's
     width where the band leaves the room for it (`name_column`, measured by
     the text system's advance of the code face; `fit_names`, `name_room`),
     and past that the room, each name cut to it. "Routing" (`routing_page`)
@@ -180,10 +182,10 @@ The window, its state and the yard:
     `Weekly over pace` or `5h 95%`; quiet past the last link `now` judges,
     unread from a yard before `now`), its lamp and state line, and
     `link_tip`'s condition and `now: <why>` under the pointer (`LinkTip`);
-    and its ⋯, whose `route_menu` (`menu_list`, kept by `route_menu_key`)
+    and its ⋯, whose kit `PopupMenu` (kept by `route_menu_key`)
     holds Show its group (`route_group`, `Footplate::show_group`, G),
     Copy command (`route_command`, ⌘C), Edit links… (⏎) and, over a
-    separator, Delete route… (⌘⌫, red: `MenuItem::red`), which with the
+    separator, Delete route… (⌘⌫, in red), which with the
     head's New route… (`n`) are `route_edit.rs`'s. ↑↓ walk the routes
     (`Footplate::step_routes`, from `choice`), as Tab does by `walked_names`.
     The words, the counts, the fields, the ladder, the plain task, the
@@ -387,9 +389,10 @@ The window, its state and the yard:
     `WaitingMove::does`, `model::move_does`, with the note's line only once
     `i` focused it; `waiting.rs`'s moves block where the moves fold or the
     flow is broken), the rest by `closed_band` with its ⋯
-    (`band_dots`, `decide_menu` over `agents.rs`'s `menu_list`, kept in
-    `providers_menu` by `menu_key`; `.` opens the open card's, and Enter,
-    Copy and `x` are its items while it stands). The pane is the one
+    (`band_dots`, `decide_menu_entries` in a kit `PopupMenu` via `kit_hang`,
+    kept in `providers_menu` by `menu_key`; `.` opens the open card's with
+    its first item highlighted, and Enter, Copy and `x` are its items while
+    it stands). The pane is the one
     scroller (`Footplate::decision`); a card opened (`open_decide`, through
     the window's row and ask switches, which `step_decide` and so ↑↓ use)
     is stood at its top by `scroll_to_top_of_item`, again until its bead is
@@ -511,10 +514,10 @@ The window, its state and the yard:
     the drawing and the keys (`agents.rs`'s walk) share. The switch
     (`pull_provider`, `ProviderStep::{Off, On}` at once, no card; stood as
     pulled in `Footplate::providers_pulled` until `provider_stepped`) and the
-    menu (`band_menu`: Show its groups, Ask its limits again,
-    then the turns and `remove_words` in red, each with its key) are drawn
-    through `agents.rs`'s `switch_control`, `dots_button`, `menu_row`,
-    `float_panel` and `hang`, as Agent groups draws them. A refused step
+    menu (`provider_menu_entries`: Show its groups, Ask its limits again,
+    then the turns and `remove_words` in red) are drawn through `agents.rs`'s
+    `switch_control`, `dots_control`, `PopupMenu` (`sync_menus`, `menu_frame`)
+    and `kit_hang`, as Agent groups draws them. A refused step
     (`Footplate::providers_failed`, the yard's words the model's
     `provider_step_refused`) is `agents.rs`'s `why_panel` at the switch, the ⋯
     or the band's end: `stayed`, the words, and `kind_fix`. Remove sign-in…
