@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
     relative, rems, rgba,
 };
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{button::Button, tooltip::Tooltip};
 
 use super::Footplate;
 use super::ask::section_head;
@@ -2109,8 +2109,9 @@ impl Footplate {
                 let sel = Selected::LineWindow(line.to_string());
                 el.child(
                     div().pt_2().child(
-                        super::ui::small_button("Line window".to_string(), palette)
-                            .id(SharedString::from(format!("line window open {line}")))
+                        Button::new(SharedString::from(format!("line window open {line}")))
+                            .outline()
+                            .label("Line window")
                             .debug_selector({
                                 let line = line.to_string();
                                 move || format!("line window open {line}")

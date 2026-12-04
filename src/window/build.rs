@@ -23,9 +23,12 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Rgba, SharedString, Window,
     canvas, div, prelude::*, px, rems,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    input::{InputEvent, InputState},
+};
 
-use super::ask::card_button;
 use super::line::filed_said;
 use super::metrics::{
     BUILD_COLUMN_GAP, BUILD_DISC, BUILD_FOLD, BUILD_FOLD_LINES, BUILD_LEVEL, BUILD_MEMBERS_WIDE,
@@ -36,8 +39,8 @@ use super::metrics::{
 };
 use super::stagefile::{StageAt, change_box};
 use super::ui::{
-    Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, link_word, person_glyph, plus_glyph,
-    select as kit_select, small_button, terminal_glyph_at, text_measured, track_glyph_at,
+    Choice, Picker, SEARCH_AT, bot_glyph, input as kit_input, kit_link, person_glyph, plus_glyph,
+    select as kit_select, terminal_glyph_at, text_measured, track_glyph_at,
 };
 use super::{Footplate, expanded_text_key};
 use crate::api::{LineFlow, LineGroup, LinePrompt, LineStage, ReadyStage};
@@ -751,17 +754,19 @@ impl Footplate {
             )
             .when(proposed > 0, |el| {
                 el.child(
-                    small_button("Undo".to_string(), palette)
-                        .id("build undo")
+                    Button::new("build undo")
+                        .outline()
+                        .label("Undo")
                         .debug_selector(|| "build undo".to_string())
                         .on_click(cx.listener(move |this, _, _, cx| this.build_undo(&undo_at, cx))),
                 )
-                .child(card_button(
-                    "build save".to_string(),
-                    "Save".to_string(),
-                    palette,
-                    Some(cx.listener(move |this, _, _, cx| this.build_save(&save_at, cx))),
-                ))
+                .child(
+                    Button::new("build save")
+                        .primary()
+                        .label("Save")
+                        .debug_selector(|| "build save".to_string())
+                        .on_click(cx.listener(move |this, _, _, cx| this.build_save(&save_at, cx))),
+                )
             })
     }
 
@@ -803,16 +808,18 @@ impl Footplate {
                     .flex()
                     .gap_2()
                     .child(
-                        small_button("Read again".to_string(), palette)
-                            .id("build filed read")
+                        Button::new("build filed read")
+                            .outline()
+                            .label("Read again")
                             .debug_selector(|| "build filed read".to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.build_read_again(&read_at, cx)
                             })),
                     )
                     .child(
-                        small_button("Clear".to_string(), palette)
-                            .id("build filed clear")
+                        Button::new("build filed clear")
+                            .outline()
+                            .label("Clear")
                             .debug_selector(|| "build filed clear".to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.build_forget(&clear_at, None, cx)
@@ -1651,8 +1658,9 @@ impl Footplate {
                     )
                     .when(openable, |el| {
                         el.child(
-                            small_button("Build".to_string(), palette)
-                                .id(SharedString::from(format!("build open {heading}")))
+                            Button::new(SharedString::from(format!("build open {heading}")))
+                                .outline()
+                                .label("Build")
                                 .debug_selector({
                                     let heading = heading.clone();
                                     move || format!("build open {heading}")
@@ -2070,8 +2078,9 @@ impl Footplate {
                 Some(_) => "Edit",
                 None => "Add stage file",
             };
-            small_button(words.to_string(), palette)
-                .id("build read stagefile edit")
+            Button::new("build read stagefile edit")
+                .outline()
+                .label(words.to_string())
                 .debug_selector(|| "build read stagefile edit".to_string())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_stage_file(opens.clone(), shown.as_ref(), false, window, cx);
@@ -2155,8 +2164,9 @@ impl Footplate {
             (true, _) => {
                 let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
                 Some(
-                    small_button("Edit".to_string(), palette)
-                        .id("build read prompt edit")
+                    Button::new("build read prompt edit")
+                        .outline()
+                        .label("Edit")
                         .debug_selector(|| "build read prompt edit".to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_prompt(&depot, &owner, &prompt, window, cx);
@@ -2303,17 +2313,11 @@ impl Footplate {
                             .child(words)
                             .child("·")
                             .child(
-                                link_word(
-                                    format!("{selector} whole"),
-                                    "Show the whole file".to_string(),
-                                    palette,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                kit_link(format!("{selector} whole"), "Show the whole file")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         this.build_whole.insert(opens.clone());
                                         cx.notify();
-                                    },
-                                )),
+                                    })),
                             ),
                     );
                 }
@@ -2423,19 +2427,22 @@ impl Footplate {
                                 .child(says),
                         )
                         .child(
-                            small_button("Cancel".to_string(), palette)
-                                .id("build cmd editor cancel")
+                            Button::new("build cmd editor cancel")
+                                .outline()
+                                .label("Cancel")
                                 .debug_selector(|| "build cmd editor cancel".to_string())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.build_cancel_cmd(window, cx)
                                 })),
                         )
-                        .child(card_button(
-                            "build cmd editor propose".to_string(),
-                            "Propose".to_string(),
-                            palette,
-                            propose,
-                        )),
+                        .child(
+                            Button::new("build cmd editor propose")
+                                .primary()
+                                .label("Propose")
+                                .debug_selector(|| "build cmd editor propose".to_string())
+                                .disabled(propose.is_none())
+                                .when_some(propose, |el, click| el.on_click(click)),
+                        ),
                 );
             }
             (None, group) => {
@@ -2464,8 +2471,9 @@ impl Footplate {
                 let edit = group.map(|group| {
                     let (depot, name, text) =
                         (depot.to_string(), group.name.clone(), shown.to_string());
-                    small_button("Edit".to_string(), palette)
-                        .id("build cmd edit")
+                    Button::new("build cmd edit")
+                        .outline()
+                        .label("Edit")
                         .debug_selector(|| "build cmd edit".to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.build_edit_cmd(&depot, &name, &text, window, cx)
@@ -2515,16 +2523,11 @@ impl Footplate {
                         )
                         .child(div().flex().flex_row().child({
                             let depot = depot.to_string();
-                            link_word(
-                                "build cmd moved clear".to_string(),
-                                "Clear".to_string(),
-                                palette,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            kit_link("build cmd moved clear".to_string(), "Clear").on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     this.build_forget(&depot, Some(key.clone()), cx)
-                                },
-                            ))
+                                }),
+                            )
                         }));
                 }
             }
@@ -2796,20 +2799,23 @@ impl Footplate {
             .justify_end()
             .gap_2()
             .child(
-                small_button("Close".to_string(), palette)
-                    .id("build cards close")
+                Button::new("build cards close")
+                    .outline()
+                    .label("Close")
                     .debug_selector(|| "build cards close".to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.build_close_cards(cx))),
             )
-            .child(card_button(
-                "build cards mail".to_string(),
-                match mailing {
-                    true => "Mailing…".to_string(),
-                    false => "Mail the yardmaster".to_string(),
-                },
-                palette,
-                mail,
-            ));
+            .child(
+                Button::new("build cards mail")
+                    .primary()
+                    .label(match mailing {
+                        true => "Mailing…".to_string(),
+                        false => "Mail the yardmaster".to_string(),
+                    })
+                    .debug_selector(|| "build cards mail".to_string())
+                    .disabled(mail.is_none())
+                    .when_some(mail, |el, click| el.on_click(click)),
+            );
         let parts = vec![
             head.into_any_element(),
             div()
@@ -3069,19 +3075,17 @@ impl Footplate {
                             .child(head),
                     )
                     .when(plus.kind.is_some(), |row| {
-                        row.child(
-                            link_word("build naming back".to_string(), "Back".to_string(), palette)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.build_plus_back(window, cx)
-                                })),
-                        )
+                        row.child(kit_link("build naming back".to_string(), "Back").on_click(
+                            cx.listener(|this, _, window, cx| this.build_plus_back(window, cx)),
+                        ))
                     }),
             );
         block = match (plus.kind, &plus.ready) {
             (None, _) => block.child(self.build_type_tiles(palette, cx)).child(
                 div().flex().flex_row().justify_end().child(
-                    small_button("Cancel".to_string(), palette)
-                        .id("build naming cancel")
+                    Button::new("build naming cancel")
+                        .outline()
+                        .label("Cancel")
                         .debug_selector(|| "build naming cancel".to_string())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.build_cancel_plus(window, cx)),
@@ -3147,19 +3151,22 @@ impl Footplate {
                     .child(says),
             )
             .child(
-                small_button("Cancel".to_string(), palette)
-                    .id("build naming cancel")
+                Button::new("build naming cancel")
+                    .outline()
+                    .label("Cancel")
                     .debug_selector(|| "build naming cancel".to_string())
                     .on_click(
                         cx.listener(|this, _, window, cx| this.build_cancel_plus(window, cx)),
                     ),
             )
-            .child(card_button(
-                "build naming add".to_string(),
-                "Add".to_string(),
-                palette,
-                add,
-            ))
+            .child(
+                Button::new("build naming add")
+                    .primary()
+                    .label("Add")
+                    .debug_selector(|| "build naming add".to_string())
+                    .disabled(add.is_none())
+                    .when_some(add, |el, click| el.on_click(click)),
+            )
     }
 
     /// The four type tiles a "+" asks first: who works the stage, each with
@@ -3508,18 +3515,11 @@ impl Footplate {
                         .text_color(palette.faint)
                         .child(words),
                 )
-                .child(
-                    div().flex().flex_row().child(
-                        link_word(
-                            "build flow moved clear".to_string(),
-                            "Clear".to_string(),
-                            palette,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.build_forget(&depot, Some(key.clone()), cx)
-                        })),
-                    ),
-                ),
+                .child(div().flex().flex_row().child(
+                    kit_link("build flow moved clear".to_string(), "Clear").on_click(cx.listener(
+                        move |this, _, _, cx| this.build_forget(&depot, Some(key.clone()), cx),
+                    )),
+                )),
         )
     }
 }

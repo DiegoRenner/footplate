@@ -10,7 +10,11 @@ use gpui::{
     MouseButton, ObjectFit, SharedString, StyledText, Window, div, img, prelude::*, px, relative,
     rems, rgba,
 };
-use gpui_kit::component::input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _};
+use gpui_kit::component::{
+    Disableable as _,
+    button::Button,
+    input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _},
+};
 
 use super::Expanded;
 use super::Footplate;
@@ -37,8 +41,8 @@ use super::metrics::{
 use super::rail::{Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
-    input as kit_input, keys_row, link_word, outcome_glyph, send_held, set_input_masked,
-    set_input_placeholder, set_input_value, set_textarea_placeholder, small_button,
+    input as kit_input, keys_row, kit_link, outcome_glyph, send_held, set_input_masked,
+    set_input_placeholder, set_input_value, set_textarea_placeholder,
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
@@ -4602,7 +4606,7 @@ impl Footplate {
             // In a row of its own: a column's child stretches, and the
             // control would take the block's whole width to press.
             block = block.child(div().flex().child(
-                link_word(format!("{id} fold"), fold_label(left, open), palette).on_click(
+                kit_link(format!("{id} fold"), fold_label(left, open)).on_click(
                     cx.listener(move |this, _, _, cx| this.fold_message(key.clone(), cx)),
                 ),
             ));
@@ -4684,12 +4688,10 @@ impl Footplate {
                     .gap_3()
                     .child(said)
                     .child(
-                        link_word(
-                            format!("code copy {bead} {ask}"),
-                            CODE_COPY.to_string(),
-                            palette,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&at, ask, cx))),
+                        kit_link(format!("code copy {bead} {ask}"), CODE_COPY.to_string())
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.copy_code(&at, ask, cx)),
+                            ),
                     )
                     .into_any_element()
             }
@@ -4750,10 +4752,9 @@ impl Footplate {
             div()
                 .flex()
                 .child(
-                    link_word(
+                    kit_link(
                         format!("read message {bead} {ask}"),
                         read_label(false, delivered.len(), shown),
-                        palette,
                     )
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.read_payloads(seqs.clone(), cx)),
@@ -5112,10 +5113,9 @@ impl Footplate {
             // control would take the section's whole width to press.
             group = group.child(
                 div().flex().pt_2().child(
-                    link_word(
+                    kit_link(
                         format!("run {section} more {bead} {ask}"),
                         plan_more_label(left, open),
-                        palette,
                     )
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.fold_message(key.clone(), cx)),
@@ -6247,8 +6247,9 @@ impl Footplate {
         } else {
             open = open.child(
                 div().flex().child(
-                    small_button("End".to_string(), palette)
-                        .id("pair end")
+                    Button::new("pair end")
+                        .outline()
+                        .label("End")
                         .debug_selector(|| format!("pair end {bead} {ask}"))
                         .on_click(cx.listener(|this, _, _, cx| this.end_approval_pairing(cx))),
                 ),
@@ -6664,8 +6665,9 @@ impl Footplate {
                 );
             } else {
                 head = head.child(
-                    small_button("Remove".to_string(), palette)
-                        .id(SharedString::from(format!("teammates remove {name}")))
+                    Button::new(SharedString::from(format!("teammates remove {name}")))
+                        .outline()
+                        .label("Remove")
                         .debug_selector({
                             let name = name.clone();
                             move || format!("teammates remove {name}")
@@ -6906,8 +6908,9 @@ impl Footplate {
         } else {
             open = open.child(
                 div().flex().child(
-                    small_button("End".to_string(), palette)
-                        .id("pairing end")
+                    Button::new("pairing end")
+                        .outline()
+                        .label("End")
                         .debug_selector(|| "pairing end".to_string())
                         .on_click(cx.listener(|this, _, _, cx| this.close_phone_pairing(cx))),
                 ),
@@ -6958,10 +6961,11 @@ impl Footplate {
         } else {
             let empty = self.device_name.read(cx).value().trim().is_empty();
             let click = (!empty).then(|| cx.listener(|this, _, _, cx| this.open_phone_pairing(cx)));
-            let mut open = small_button("Open".to_string(), palette)
-                .id("pairing open")
+            let mut open = Button::new("pairing open")
+                .outline()
+                .label("Open")
                 .debug_selector(|| "pairing open".to_string())
-                .when(empty, |el| el.opacity(0.5));
+                .disabled(empty);
             if let Some(click) = click {
                 open = open.on_click(click);
             }
@@ -7035,19 +7039,20 @@ pub(crate) fn yard_field(name: &'static str, field: &Entity<InputState>) -> Div 
 }
 
 /// The button under a yard's fields: Enter in a field presses it too.
-/// Dimmed while a pairing or a sign-in is away.
+/// Disabled while a pairing or a sign-in is away.
 pub(crate) fn yard_submit(
     text: &str,
     id: &'static str,
     busy: bool,
-    palette: Palette,
+    _palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
     div().flex().child(
-        small_button(text.to_string(), palette)
-            .id(id)
+        Button::new(id)
+            .outline()
+            .label(text.to_string())
             .debug_selector(move || id.to_string())
-            .when(busy, |el| el.opacity(0.5))
+            .disabled(busy)
             .on_click(cx.listener(|this, _, window, cx| this.submit_yard(window, cx))),
     )
 }

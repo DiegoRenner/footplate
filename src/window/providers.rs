@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, Rgba, SharedString, Stateful, div, prelude::*,
     px, relative, rems,
 };
-use gpui_kit::component::{menu::PopupMenu, tooltip::Tooltip};
+use gpui_kit::component::{Disableable as _, button::Button, menu::PopupMenu, tooltip::Tooltip};
 
 use super::Footplate;
 use super::agents::{
@@ -29,7 +29,7 @@ use super::agents::{
     failed_edge, kit_hang, menu_frame, switch_control, why_panel,
 };
 use super::metrics::ROW_LAMP;
-use super::ui::{link_word, small_button};
+use super::ui::kit_link;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
@@ -1464,37 +1464,34 @@ fn step_control(
     next: &Next,
     words: String,
     out: bool,
-    palette: Palette,
+    _palette: Palette,
     cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
+) -> AnyElement {
     if let Some((bead, ask)) = next.card.clone() {
-        return link_word(
-            format!("providers in decide {key}"),
-            IN_DECIDE.into(),
-            palette,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| this.open_card(bead.clone(), ask, cx)));
+        return kit_link(format!("providers in decide {key}"), IN_DECIDE)
+            .on_click(cx.listener(move |this, _, _, cx| this.open_card(bead.clone(), ask, cx)))
+            .into_any_element();
     }
     let step = next.step;
     let named = kind.to_string();
     let selector = format!("providers step {key}");
-    small_button(words, palette)
-        .id(SharedString::from(selector.clone()))
+    Button::new(SharedString::from(selector.clone()))
+        .outline()
+        .label(words)
         .debug_selector(move || selector.clone())
         .flex_none()
         .min_h(px(STEP_BUTTON))
         .py_0()
         .text_size(rems(TYPE_META))
-        .when(out, |el| el.text_color(palette.disabled).cursor_default())
-        .when(!out, |el| {
-            el.on_click(cx.listener(move |this, _, _, cx| match step {
-                ProviderStep::Remove => this.confirm_remove(&named, cx),
-                _ => {
-                    this.next_provider_act();
-                    this.change(cx, |m| m.provider_step(&named, step));
-                }
-            }))
-        })
+        .disabled(out)
+        .on_click(cx.listener(move |this, _, _, cx| match step {
+            ProviderStep::Remove => this.confirm_remove(&named, cx),
+            _ => {
+                this.next_provider_act();
+                this.change(cx, |m| m.provider_step(&named, step));
+            }
+        }))
+        .into_any_element()
 }
 
 /// The entries of a Providers band's ⋯ menu (for the kit's `PopupMenu`):

@@ -8,16 +8,18 @@ use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
     dialog::{Dialog, DialogFooter},
     input::{Enter, InputEvent, InputState, TextareaState},
     tooltip::Tooltip,
 };
 
 use super::Footplate;
-use super::ask::{SEND_WORDS, card_button};
+use super::ask::SEND_WORDS;
 use super::metrics::{RAIL_LABEL, RAIL_TILE};
 use super::ui::{
-    input as kit_input, set_input_value, set_textarea_value, small_button, textarea as kit_textarea,
+    input as kit_input, set_input_value, set_textarea_value, textarea as kit_textarea,
 };
 use crate::feedback;
 use crate::theme::Palette;
@@ -272,9 +274,11 @@ impl Footplate {
                 })
                 .footer(
                     DialogFooter::new().child(
-                        small_button("Close (esc)".to_string(), palette)
-                            .id("feedback close")
+                        Button::new("feedback close")
+                            .outline()
+                            .label("Close (esc)")
                             .debug_selector(|| "feedback close".to_string())
+                            .tab_stop(false)
                             .on_click(move |_, window, cx| {
                                 let _ = button_weak
                                     .update(cx, |this, cx| this.shut_feedback(window, cx));
@@ -345,20 +349,25 @@ impl Footplate {
             .footer(
                 DialogFooter::new()
                     .child(
-                        small_button("Cancel (esc)".to_string(), palette)
-                            .id("feedback cancel")
+                        Button::new("feedback cancel")
+                            .outline()
+                            .label("Cancel (esc)")
                             .debug_selector(|| "feedback cancel".to_string())
+                            .tab_stop(false)
                             .on_click(move |_, window, cx| {
                                 let _ = cancel_weak
                                     .update(cx, |this, cx| this.shut_feedback(window, cx));
                             }),
                     )
-                    .child(card_button(
-                        "feedback send".to_string(),
-                        send,
-                        palette,
-                        click,
-                    )),
+                    .child(
+                        Button::new("feedback send")
+                            .primary()
+                            .label(send)
+                            .debug_selector(|| "feedback send".to_string())
+                            .disabled(click.is_none())
+                            .tab_stop(false)
+                            .when_some(click, |el, click| el.on_click(click)),
+                    ),
             )
     }
 }

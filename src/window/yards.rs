@@ -8,10 +8,14 @@ use gpui::{
     AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Window, div, img,
     prelude::*, px, rems,
 };
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    tooltip::Tooltip,
+};
 
 use super::Footplate;
-use super::ask::{OutsideKind, PAIRING_GIVES, card_button, read_label};
+use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::keys::SECONDARY;
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
 use super::number_key;
@@ -19,10 +23,7 @@ use super::state::{
     Adding, AgentsBusy, Away, Counts, LoginDid, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
 };
-use super::ui::{
-    input as kit_input, keys_hint, link_word, quiet_button, segment, segmented, set_input_value,
-    small_button,
-};
+use super::ui::{input as kit_input, keys_hint, kit_link, segment, segmented, set_input_value};
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
@@ -1381,14 +1382,15 @@ impl Footplate {
                     .child(faint(format!(
                         "FOOTPLATE_YARD is set, and this window is of the one yard it names: {address}. The yards of the settings are for a start without it."
                     )))
-                    .child(div().flex().child(card_button(
-                        "yard again".to_string(),
-                        "pair again".to_string(),
-                        palette,
-                        Some(cx.listener(|this, _, window, cx| {
-                            this.pair_again(None, window, cx)
-                        })),
-                    )));
+                    .child(div().flex().child(
+                        Button::new("yard again")
+                            .primary()
+                            .label("pair again")
+                            .debug_selector(|| "yard again".to_string())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.pair_again(None, window, cx)
+                            })),
+                    ));
             }
             None => {
                 for listed in &self.settings.yards {
@@ -1403,8 +1405,9 @@ impl Footplate {
                         // A yard of this machine is reached by its socket,
                         // which Windows has not.
                         .children(cfg!(unix).then(|| {
-                            small_button("add a yard of this machine".to_string(), palette)
-                                .id("add near")
+                            Button::new("add near")
+                                .outline()
+                                .label("add a yard of this machine")
                                 .debug_selector(|| "add near".to_string())
                                 .when(self.adding == Some(Adding::Near), |el| el.bg(palette.open))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1412,8 +1415,9 @@ impl Footplate {
                                 }))
                         }))
                         .child(
-                            small_button("add a yard at an address".to_string(), palette)
-                                .id("add far")
+                            Button::new("add far")
+                                .outline()
+                                .label("add a yard at an address")
                                 .debug_selector(|| "add far".to_string())
                                 .when(self.adding == Some(Adding::Far), |el| el.bg(palette.open))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1421,8 +1425,9 @@ impl Footplate {
                                 })),
                         )
                         .child(
-                            small_button("add a hosted yard".to_string(), palette)
-                                .id("add hosted")
+                            Button::new("add hosted")
+                                .outline()
+                                .label("add a hosted yard")
                                 .debug_selector(|| "add hosted".to_string())
                                 .when(self.adding == Some(Adding::Hosted), |el| {
                                     el.bg(palette.open)
@@ -1464,8 +1469,9 @@ impl Footplate {
         if !open {
             let at = format!("yard open {name}");
             actions = actions.child(
-                small_button("open".to_string(), palette)
-                    .id(SharedString::from(at.clone()))
+                Button::new(SharedString::from(at.clone()))
+                    .outline()
+                    .label("open")
                     .debug_selector(move || at.clone())
                     .on_click(cx.listener({
                         let name = name.clone();
@@ -1477,22 +1483,24 @@ impl Footplate {
         // button is theirs, beside the yard.
         if listed.member().is_some() {
             let at = format!("yard pair this {name}");
-            actions = actions.child(card_button(
-                at.clone(),
-                "pair this device".to_string(),
-                palette,
-                Some(cx.listener({
-                    let name = name.clone();
-                    move |this, _, window, cx| this.pair_this_device(&name, window, cx)
-                })),
-            ));
+            actions = actions.child(
+                Button::new(SharedString::from(at.clone()))
+                    .primary()
+                    .label("pair this device")
+                    .debug_selector(move || at.clone())
+                    .on_click(cx.listener({
+                        let name = name.clone();
+                        move |this, _, window, cx| this.pair_this_device(&name, window, cx)
+                    })),
+            );
         }
         let at = format!("yard menu {name}");
         actions = actions.child(
-            small_button("…".to_string(), palette)
-                .id(SharedString::from(at.clone()))
+            Button::new(SharedString::from(at.clone()))
+                .outline()
+                .label("…")
                 .debug_selector(move || at.clone())
-                .tooltip(|window, cx| Tooltip::new("Yard actions").build(window, cx))
+                .tooltip("Yard actions")
                 .on_click(cx.listener({
                     let name = name.clone();
                     move |this, _, _, cx| this.toggle_menu(&name, cx)
@@ -1768,8 +1776,9 @@ impl Footplate {
                             )
                             .child(
                                 div().flex().child(
-                                    small_button("try again".to_string(), palette)
-                                        .id("agents again")
+                                    Button::new("agents again")
+                                        .outline()
+                                        .label("try again")
                                         .debug_selector(|| "agents again".to_string())
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.agents_retry(cx)),
@@ -1837,10 +1846,11 @@ impl Footplate {
                     )
                     .child(
                         div().flex().flex_wrap().items_center().gap_2().child(
-                            small_button("save (enter)".to_string(), palette)
-                                .id("agents save")
+                            Button::new("agents save")
+                                .outline()
+                                .label("save (enter)")
                                 .debug_selector(|| "agents save".to_string())
-                                .when(busy, |el| el.opacity(0.5))
+                                .disabled(busy)
                                 .on_click(cx.listener(|this, _, _, cx| this.save_agents(cx))),
                         ),
                     );
@@ -1971,8 +1981,10 @@ impl Footplate {
                     .child(state),
             );
         if let Some((id, text)) = button {
-            let button = quiet_button(text.to_string(), palette)
-                .id(id)
+            let button = Button::new(id)
+                .ghost()
+                .small()
+                .label(text.to_string())
                 .debug_selector(move || id.to_string())
                 .flex_none();
             row = row.child(match id {
@@ -2068,33 +2080,33 @@ impl Footplate {
                     // them. A click rights the yard instead of opening it.
                     if why == session::SIGN_IN_AGAIN {
                         let again = name.clone();
+                        let sel = format!("switch sign in {name}");
                         second = second.child(
-                            card_button(
-                                format!("switch sign in {name}"),
-                                "sign in again".to_string(),
-                                palette,
-                                Some(cx.listener(move |this, _, window, cx| {
+                            Button::new(SharedString::from(sel.clone()))
+                                .primary()
+                                .label("sign in again")
+                                .debug_selector(move || sel.clone())
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.switching = None;
                                     this.sign_in_again(&again, window, cx);
-                                })),
-                            )
-                            .flex_none(),
+                                }))
+                                .flex_none(),
                         );
                     } else if yard.is_far() {
                         let again = name.clone();
+                        let sel = format!("switch again {name}");
                         second = second.child(
-                            card_button(
-                                format!("switch again {name}"),
-                                "pair again".to_string(),
-                                palette,
-                                Some(cx.listener(move |this, _, window, cx| {
+                            Button::new(SharedString::from(sel.clone()))
+                                .primary()
+                                .label("pair again")
+                                .debug_selector(move || sel.clone())
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.switching = None;
                                     this.pair_again(Some(again.clone()), window, cx);
-                                })),
-                            )
-                            .flex_none(),
+                                }))
+                                .flex_none(),
                         );
                     }
                 }
@@ -2523,18 +2535,18 @@ impl Footplate {
                                         // not there: this run's, and no other. It
                                         // stands filled, as the one to take.
                                         .children(setup_here.then(|| {
-                                            card_button(
-                                                "way here".to_string(),
-                                                "set up a yard here".to_string(),
-                                                palette,
-                                                Some(cx.listener(|this, _, window, cx| {
+                                            Button::new("way here")
+                                                .primary()
+                                                .label("set up a yard here")
+                                                .debug_selector(|| "way here".to_string())
+                                                .on_click(cx.listener(|this, _, window, cx| {
                                                     this.set_up_here(window, cx)
-                                                })),
-                                            )
+                                                }))
                                         }))
                                         .children(ways.map(|(id, text, adding)| {
-                                            small_button(text.to_string(), palette)
-                                                .id(id)
+                                            Button::new(id)
+                                                .outline()
+                                                .label(text.to_string())
                                                 .debug_selector(move || id.to_string())
                                                 .when(self.adding == Some(adding.clone()), |el| {
                                                     el.bg(palette.open)
@@ -2576,25 +2588,23 @@ impl Footplate {
                             .items_center()
                             .gap_2()
                             .children(pair_again.then(|| {
-                                card_button(
-                                    "pair again".to_string(),
-                                    "pair again".to_string(),
-                                    palette,
-                                    Some(cx.listener(|this, _, window, cx| {
+                                Button::new("pair again")
+                                    .primary()
+                                    .label("pair again")
+                                    .debug_selector(|| "pair again".to_string())
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.pair_again(None, window, cx)
-                                    })),
-                                )
+                                    }))
                             }))
                             .children(sign_in_again.then(|| {
-                                card_button(
-                                    "sign in again".to_string(),
-                                    "sign in again".to_string(),
-                                    palette,
-                                    Some(cx.listener(|this, _, window, cx| {
+                                Button::new("sign in again")
+                                    .primary()
+                                    .label("sign in again")
+                                    .debug_selector(|| "sign in again".to_string())
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         let name = this.yard.clone();
                                         this.sign_in_again(&name, window, cx)
-                                    })),
-                                )
+                                    }))
                             })),
                     ),
                 )
@@ -2632,8 +2642,7 @@ impl Footplate {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("yard"))
                     .when(unread > 0, |el| {
                         el.child(
-                            small_button(format!("mark {unread} read (X)"), palette)
-                                .id("mark all read")
+                            Button::new("mark all read").outline().label(format!("mark {unread} read (X)"))
                                 .debug_selector(|| "mark all read".to_string())
                                 .on_click(cx.listener(|this, _, _, cx| this.dismiss_all(cx))),
                         )
@@ -2745,14 +2754,10 @@ impl Footplate {
                     .when(offered, |el| {
                         el.child(
                             div().pl_4().pt_1().flex().child(
-                                link_word(
-                                    format!("read whole {seq}"),
-                                    read_label(true, 1, shown),
-                                    palette,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| this.read_payloads(vec![seq], cx),
-                                )),
+                                kit_link(format!("read whole {seq}"), read_label(true, 1, shown))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.read_payloads(vec![seq], cx)
+                                    })),
                             ),
                         )
                     })

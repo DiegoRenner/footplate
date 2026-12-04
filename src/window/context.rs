@@ -19,7 +19,7 @@ use super::Footplate;
 use super::expanded_text_key;
 use super::metrics::{CONTEXT_WIDTH, context_beside, grown};
 use super::stagefile::StageAt;
-use super::ui::{file_glyph, small_button};
+use super::ui::file_glyph;
 use crate::api::{
     Line, LineFlow, LineGroup, LinePrompt, LineStage, PrimeDepot, PrimeFile, PrimeInputs,
     PrimeMemory, PrimeOperator,
@@ -27,6 +27,7 @@ use crate::api::{
 use crate::model::{self, ContextSubject, Model, PromptOwner};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
+use gpui_kit::component::button::Button;
 
 /// Which of the drawer's tabs stands open: the stage's three — the
 /// stage file, the serving group, the group's prompt — or the crew
@@ -1406,8 +1407,7 @@ impl Footplate {
                 .px_4()
                 .pb_3()
                 .child(
-                    small_button("Served by…".to_string(), palette)
-                        .id("context served")
+                    Button::new("context served").outline().label("Served by…")
                         .debug_selector(|| "context served".to_string())
                         .on_click(cx.listener(|this, _, _, cx| this.context_served(cx))),
                 )
@@ -1851,8 +1851,9 @@ impl Footplate {
                         editable = true;
                         let (depot, prompt) = (depot.clone(), prompt.clone());
                         foot = foot.child(
-                            small_button("Edit".to_string(), palette)
-                                .id("context edit")
+                            Button::new("context edit")
+                                .outline()
+                                .label("Edit")
                                 .debug_selector(|| "context edit".to_string())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.edit_prompt(&depot, &owner, &prompt, window, cx)
@@ -1924,8 +1925,9 @@ impl Footplate {
                 editable = true;
                 let (depot, prompt) = (depot.clone(), prompt.clone());
                 foot = foot.child(
-                    small_button("Edit".to_string(), palette)
-                        .id("context edit")
+                    Button::new("context edit")
+                        .outline()
+                        .label("Edit")
                         .debug_selector(|| "context edit".to_string())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_prompt(&depot, &owner, &prompt, window, cx)

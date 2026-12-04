@@ -22,14 +22,16 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString,
-    Stateful, Task, Window, div, prelude::*, rems,
+    AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString, Task, Window,
+    div, prelude::*, rems,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    input::{InputEvent, InputState},
+};
 
-use super::ask::card_button;
-use super::small_button;
 use super::ui::{input as kit_input, set_input_value};
 use crate::audio::Input;
 use crate::feedback::Project;
@@ -1309,8 +1311,10 @@ impl FirstRun {
                     .child(div().text_color(palette.faint).child(state))
                     .when(installs, |el| {
                         let program = program.clone();
+                        let busy_blocks = !(program == "git" && self.means.apple);
                         el.child(
                             self.button(format!("setup install {program}"), "install", palette)
+                                .disabled(self.busy.is_some() && busy_blocks)
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.install(&program, cx)),
                                 ),
@@ -1387,12 +1391,13 @@ impl FirstRun {
         cx.notify();
     }
 
-    /// A button of the first run, drawn pale while something is underway.
-    fn button(&self, id: String, text: &str, palette: Palette) -> gpui::Stateful<Div> {
-        small_button(text.to_string(), palette)
-            .id(SharedString::from(id.clone()))
+    /// A button of the first run. Callers whose click does nothing while
+    /// `self.busy.is_some()` add `.disabled(self.busy.is_some())`.
+    fn button(&self, id: String, text: &str, _palette: Palette) -> Button {
+        Button::new(SharedString::from(id.clone()))
+            .outline()
+            .label(text.to_string())
             .debug_selector(move || id)
-            .when(self.busy.is_some(), |el| el.opacity(0.5))
             // A click on a button leaves the keys where they are: in the
             // field the person was typing in, or is about to.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -1400,20 +1405,25 @@ impl FirstRun {
 
     /// The step's onward button: the one filled button, standing as the one
     /// to take, with the keys kept where they are as `button` keeps them.
-    /// Quiet, taking no click, while the step is busy or where the step
+    /// Disabled, taking no click, while the step is busy or where the step
     /// passes none: a click then would be refused anyway.
     fn onward(
         &self,
         id: String,
         text: &str,
-        palette: Palette,
+        _palette: Palette,
         click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-    ) -> Stateful<Div> {
+    ) -> Button {
         let click = match self.busy.is_some() {
             true => None,
             false => click,
         };
-        card_button(id, text.to_string(), palette, click)
+        Button::new(SharedString::from(id.clone()))
+            .primary()
+            .label(text.to_string())
+            .debug_selector(move || id)
+            .disabled(click.is_none())
+            .when_some(click, |el, click| el.on_click(click))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
     }
 
@@ -1510,6 +1520,7 @@ impl FirstRun {
                         .gap_2()
                         .children((!ready).then(|| {
                             self.button("setup check".to_string(), "check again", palette)
+                                .disabled(self.busy.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
                         }))
                         .child(
@@ -1906,6 +1917,7 @@ impl FirstRun {
             ))
             .child(
                 self.button("setup later".to_string(), "not now", palette)
+                    .disabled(self.busy.is_some())
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.busy.is_none() {
                             this.talk(cx)
@@ -2013,8 +2025,9 @@ impl FirstRun {
             div()
                 .flex()
                 .child(
-                    small_button("stop this login".to_string(), palette)
-                        .id("setup stop login")
+                    Button::new("setup stop login")
+                        .outline()
+                        .label("stop this login")
                         .debug_selector(|| "setup stop login".to_string())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.leave_login(cx);
@@ -2112,8 +2125,9 @@ impl Render for FirstRun {
                                         ),
                                 )
                                 .child(
-                                    small_button("leave (esc)".to_string(), palette)
-                                        .id("setup leave")
+                                    Button::new("setup leave")
+                                        .outline()
+                                        .label("leave (esc)")
                                         .debug_selector(|| "setup leave".to_string())
                                         .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
                                 ),

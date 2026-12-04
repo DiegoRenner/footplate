@@ -15,6 +15,7 @@ use gpui::{
     ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollHandle, SharedString,
     WeakEntity, Window, anchored, deferred, div, img, list, prelude::*, px, rems, rgba, white,
 };
+use gpui_kit::component::button::Button as KitButton;
 use gpui_kit::component::input::{
     Backspace, Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, OutdentInline,
     RopeExt as _,
@@ -34,9 +35,7 @@ use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
-use super::ui::{
-    keys_hint, send_held, set_textarea_value_at_end, small_button, textarea as kit_textarea,
-};
+use super::ui::{keys_hint, send_held, set_textarea_value_at_end, textarea as kit_textarea};
 use super::words::{
     answered_words, ask_words, bead_back_name, bead_sub, remark_color, worker_words,
 };
@@ -2542,8 +2541,9 @@ impl Footplate {
             .child(div().child(ask.question.clone()))
             .child(
                 div().flex().flex_row().child(
-                    small_button("Open card".to_string(), palette)
-                        .id(SharedString::from(format!("open card {bead} {ask_seq}")))
+                    KitButton::new(SharedString::from(format!("open card {bead} {ask_seq}")))
+                        .outline()
+                        .label("Open card")
                         .debug_selector({
                             let bead = bead.clone();
                             move || format!("open card {bead} {ask_seq}")

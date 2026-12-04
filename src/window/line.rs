@@ -23,17 +23,20 @@ use gpui::{
     AnyElement, Context, Div, Entity, Focusable, FontWeight, SharedString, div, prelude::*, px,
     rems,
 };
-use gpui_kit::component::input::InputState;
 #[cfg(debug_assertions)]
 use gpui_kit::component::input::Position;
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    input::InputState,
+};
 
 use super::Footplate;
-use super::ask::card_button;
 use super::context::counted_lines;
 use super::metrics::{LINE_CHIP_H, LINE_TRACK_CELL, line_chip_first_fits, line_track_overflows};
 use super::panel::{buffer_stop, panel_track_line};
 use super::stagefile::StageAt;
-use super::ui::{fold_chevron, input as kit_input, small_button, text_measured};
+use super::ui::{fold_chevron, input as kit_input, text_measured};
 use crate::api::{Event, Line, LineFlow, LinePrompt, LineStage};
 use crate::model::{self, Model, PromptOwner, Selected};
 use crate::select;
@@ -559,8 +562,9 @@ impl Footplate {
             let name = listed.name.clone();
             let sel = Selected::LineWindow(name.clone());
             depot_row = depot_row.child(
-                small_button(name.clone(), palette)
-                    .id(SharedString::from(format!("line depot {name}")))
+                Button::new(SharedString::from(format!("line depot {name}")))
+                    .outline()
+                    .label(name.clone())
                     .debug_selector({
                         let name = name.clone();
                         move || format!("line depot {name}")
@@ -612,8 +616,17 @@ impl Footplate {
                     let selector = format!("line flow {selector}");
                     let words = model::line_flow_words(named);
                     flow_row = flow_row.child(
-                        small_button(text_measured(&selector, words), palette)
-                            .id(SharedString::from(selector.clone()))
+                        Button::new(SharedString::from(selector.clone()))
+                            .outline()
+                            .max_w_full()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .overflow_hidden()
+                                    .child(text_measured(&selector, words)),
+                            )
                             .debug_selector({
                                 let selector = selector.clone();
                                 move || selector.clone()
@@ -1170,30 +1183,32 @@ impl Footplate {
             let picked = name == current;
             let is_marked = marked.as_deref() == Some(name.as_str());
             row = row.child(
-                small_button(label, palette)
-                    .id(SharedString::from(format!(
-                        "line serve {stage} {token} {name}"
-                    )))
-                    .debug_selector({
-                        let (stage, token, name) = (stage.clone(), token.clone(), name.clone());
-                        move || format!("line serve {stage} {token} {name}")
-                    })
-                    .when(picked, |el| el.bg(palette.open))
-                    .when(is_marked, |el| el.border_color(palette.accent))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if name == current {
-                            this.line_served_marks.remove(&key);
-                        } else {
-                            this.line_served_marks.insert(key.clone(), name.clone());
-                        }
-                        cx.notify();
-                    })),
+                Button::new(SharedString::from(format!(
+                    "line serve {stage} {token} {name}"
+                )))
+                .outline()
+                .label(label)
+                .debug_selector({
+                    let (stage, token, name) = (stage.clone(), token.clone(), name.clone());
+                    move || format!("line serve {stage} {token} {name}")
+                })
+                .when(picked, |el| el.bg(palette.open))
+                .when(is_marked, |el| el.border_color(palette.accent))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if name == current {
+                        this.line_served_marks.remove(&key);
+                    } else {
+                        this.line_served_marks.insert(key.clone(), name.clone());
+                    }
+                    cx.notify();
+                })),
             );
         }
         if new_group {
             row = row.child(
-                small_button("New group…".to_string(), palette)
-                    .id(SharedString::from("line newgroup open"))
+                Button::new(SharedString::from("line newgroup open"))
+                    .outline()
+                    .label("New group…")
                     .debug_selector(|| "line newgroup open".to_string())
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.line_new_group.is_none() {
@@ -1263,12 +1278,15 @@ impl Footplate {
                         })
                         .child(words),
                 )
-                .child(card_button(
-                    format!("line served {stage} {token} send"),
-                    send.to_string(),
-                    palette,
-                    click,
-                )),
+                .child({
+                    let id = format!("line served {stage} {token} send");
+                    Button::new(SharedString::from(id.clone()))
+                        .primary()
+                        .label(send.to_string())
+                        .debug_selector(move || id.clone())
+                        .disabled(click.is_none())
+                        .when_some(click, |el, click| el.on_click(click))
+                }),
         );
         if new_group && let Some(form) = &self.line_new_group {
             picker = picker.child(self.line_new_group_form(depot, stage, form, palette, cx));
@@ -1293,19 +1311,17 @@ impl Footplate {
         for runner in GROUP_RUNNERS {
             let picked = form.runner == runner;
             runners = runners.child(
-                small_button(
-                    format!("{runner} ({})", model::line_runner_words(runner)),
-                    palette,
-                )
-                .id(SharedString::from(format!("line newgroup runner {runner}")))
-                .debug_selector(move || format!("line newgroup runner {runner}"))
-                .when(picked, |el| el.bg(palette.open))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(form) = this.line_new_group.as_mut() {
-                        form.runner = runner.to_string();
-                    }
-                    cx.notify();
-                })),
+                Button::new(SharedString::from(format!("line newgroup runner {runner}")))
+                    .outline()
+                    .label(format!("{runner} ({})", model::line_runner_words(runner)))
+                    .debug_selector(move || format!("line newgroup runner {runner}"))
+                    .when(picked, |el| el.bg(palette.open))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(form) = this.line_new_group.as_mut() {
+                            form.runner = runner.to_string();
+                        }
+                        cx.notify();
+                    })),
             );
         }
         let (depot, stage) = (depot.to_string(), stage.to_string());
@@ -1332,8 +1348,7 @@ impl Footplate {
                     .flex()
                     .gap_2()
                     .child(
-                        small_button("Cancel".to_string(), palette)
-                            .id(SharedString::from("line newgroup cancel"))
+                        Button::new(SharedString::from("line newgroup cancel")).outline().label("Cancel")
                             .debug_selector(|| "line newgroup cancel".to_string())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.line_new_group = None;
@@ -1341,8 +1356,7 @@ impl Footplate {
                             })),
                     )
                     .child(
-                        small_button("File change…".to_string(), palette)
-                            .id(SharedString::from("line newgroup file"))
+                        Button::new(SharedString::from("line newgroup file")).outline().label("File change…")
                             .debug_selector(|| "line newgroup file".to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let Some(form) = this.line_new_group.as_ref() else {
@@ -1475,8 +1489,9 @@ impl Footplate {
         let mut buttons = div().flex().flex_row().flex_wrap().gap_2();
         buttons = buttons
             .child(
-                small_button("Add stage…".to_string(), palette)
-                    .id(SharedString::from(format!("line stages {stage_name} add")))
+                Button::new(SharedString::from(format!("line stages {stage_name} add")))
+                    .outline()
+                    .label("Add stage…")
                     .debug_selector({
                         let stage = stage_name.clone();
                         move || format!("line stages {stage} add")
@@ -1491,8 +1506,9 @@ impl Footplate {
                     })),
             )
             .child(
-                small_button("Move up".to_string(), palette)
-                    .id(SharedString::from(format!("line stages {stage_name} up")))
+                Button::new(SharedString::from(format!("line stages {stage_name} up")))
+                    .outline()
+                    .label("Move up")
                     .debug_selector({
                         let stage = stage_name.clone();
                         move || format!("line stages {stage} up")
@@ -1510,8 +1526,9 @@ impl Footplate {
                     })),
             )
             .child(
-                small_button("Move down".to_string(), palette)
-                    .id(SharedString::from(format!("line stages {stage_name} down")))
+                Button::new(SharedString::from(format!("line stages {stage_name} down")))
+                    .outline()
+                    .label("Move down")
                     .debug_selector({
                         let stage = stage_name.clone();
                         move || format!("line stages {stage} down")
@@ -1531,61 +1548,63 @@ impl Footplate {
                     })),
             )
             .child(
-                small_button("Remove…".to_string(), palette)
-                    .id(SharedString::from(format!(
-                        "line stages {stage_name} remove"
-                    )))
-                    .debug_selector({
-                        let stage = stage_name.clone();
-                        move || format!("line stages {stage} remove")
-                    })
-                    .on_click(cx.listener({
-                        let (depot, flow, stage) =
-                            (depot.clone(), flow.clone(), stage_name.clone());
-                        move |this, _, _, cx| {
-                            let open = flow
-                                .stages
-                                .iter()
-                                .find(|s| s.stage == stage)
-                                .map_or(0, |s| s.open);
-                            if open > 0 {
-                                let beads = this.model.as_ref().map_or(Vec::new(), |m| {
-                                    m.line_stage_beads(&depot, &flow.name, &flow.flow_type, &stage)
-                                });
-                                this.line_refused =
-                                    Some(model::line_removal_refused(&stage, &beads, open));
-                                return cx.notify();
-                            }
-                            let proposed = model::line_stage_removed(&flow.stages, &stage);
-                            this.file_flow_change(&depot, &flow, &proposed, Some(&stage), cx);
+                Button::new(SharedString::from(format!(
+                    "line stages {stage_name} remove"
+                )))
+                .outline()
+                .label("Remove…")
+                .debug_selector({
+                    let stage = stage_name.clone();
+                    move || format!("line stages {stage} remove")
+                })
+                .on_click(cx.listener({
+                    let (depot, flow, stage) = (depot.clone(), flow.clone(), stage_name.clone());
+                    move |this, _, _, cx| {
+                        let open = flow
+                            .stages
+                            .iter()
+                            .find(|s| s.stage == stage)
+                            .map_or(0, |s| s.open);
+                        if open > 0 {
+                            let beads = this.model.as_ref().map_or(Vec::new(), |m| {
+                                m.line_stage_beads(&depot, &flow.name, &flow.flow_type, &stage)
+                            });
+                            this.line_refused =
+                                Some(model::line_removal_refused(&stage, &beads, open));
+                            return cx.notify();
                         }
-                    })),
+                        let proposed = model::line_stage_removed(&flow.stages, &stage);
+                        this.file_flow_change(&depot, &flow, &proposed, Some(&stage), cx);
+                    }
+                })),
             );
         row = row.child(buttons);
         if let Some(input) = &self.line_new_stage {
             let (depot, flow, stage) = (depot.clone(), flow.clone(), stage_name.clone());
-            row = row.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .debug_selector({
-                                let stage = stage_name.clone();
-                                move || format!("line stages {stage} newname")
-                            })
-                            .child(kit_input(input)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                small_button("Cancel".to_string(), palette)
-                                    .id(SharedString::from(format!(
+            row =
+                row.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector({
+                                    let stage = stage_name.clone();
+                                    move || format!("line stages {stage} newname")
+                                })
+                                .child(kit_input(input)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    Button::new(SharedString::from(format!(
                                         "line stages {stage_name} add cancel"
                                     )))
+                                    .outline()
+                                    .label("Cancel")
                                     .debug_selector({
                                         let stage = stage_name.clone();
                                         move || format!("line stages {stage} add cancel")
@@ -1594,12 +1613,13 @@ impl Footplate {
                                         this.line_new_stage = None;
                                         cx.notify();
                                     })),
-                            )
-                            .child(
-                                small_button("Add".to_string(), palette)
-                                    .id(SharedString::from(format!(
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!(
                                         "line stages {stage_name} add send"
                                     )))
+                                    .outline()
+                                    .label("Add")
                                     .debug_selector({
                                         let stage = stage_name.clone();
                                         move || format!("line stages {stage} add send")
@@ -1613,25 +1633,20 @@ impl Footplate {
                                             || flow.stages.iter().any(|s| s.stage == name)
                                         {
                                             return this.notice(
-                                                format!(
-                                                    "a stage named {name} cannot be added to flow {}",
-                                                    flow.name
-                                                ),
-                                                cx,
-                                            );
+                                            format!(
+                                                "a stage named {name} cannot be added to flow {}",
+                                                flow.name
+                                            ),
+                                            cx,
+                                        );
                                         }
-                                        let proposed = model::line_stage_added(
-                                            &flow.stages,
-                                            &stage,
-                                            &name,
-                                        );
-                                        this.file_flow_change(
-                                            &depot, &flow, &proposed, None, cx,
-                                        );
+                                        let proposed =
+                                            model::line_stage_added(&flow.stages, &stage, &name);
+                                        this.file_flow_change(&depot, &flow, &proposed, None, cx);
                                     })),
-                            ),
-                    ),
-            );
+                                ),
+                        ),
+                );
         }
         row = row.child(
             div()
@@ -1684,8 +1699,9 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         filed_said("line filed", &filed.words, filed.answer.as_deref(), palette).child(
-            small_button("Clear".to_string(), palette)
-                .id(SharedString::from("line filed clear"))
+            Button::new(SharedString::from("line filed clear"))
+                .outline()
+                .label("Clear")
                 .debug_selector(|| "line filed clear".to_string())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.line_filed = None;
@@ -1846,12 +1862,13 @@ impl Footplate {
         selector: &str,
         prompt: &LinePrompt,
         cx: &mut Context<Self>,
-        palette: Palette,
+        _palette: Palette,
     ) -> AnyElement {
         let selector = format!("{selector} edit");
         let (depot, owner, prompt) = (depot.to_string(), owner.clone(), prompt.clone());
-        small_button("Edit".to_string(), palette)
-            .id(SharedString::from(selector.clone()))
+        Button::new(SharedString::from(selector.clone()))
+            .outline()
+            .label("Edit")
             .debug_selector(move || selector.clone())
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_prompt(&depot, &owner, &prompt, window, cx)

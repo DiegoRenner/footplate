@@ -21,6 +21,8 @@ use gpui::{
     Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, relative, rems, rgba,
 };
 use gpui_kit::component::{
+    Disableable as _,
+    button::Button,
     dialog::{Dialog, DialogFooter},
     tooltip::Tooltip,
 };
@@ -62,7 +64,7 @@ use super::state::{
 use super::ui::{
     Choice, Picker, SEARCH_AT, band, checkbox, gear_glyph, input as kit_input, keys_hint,
     lamp_glyph, segment, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
-    set_input_value, small_button, track_glyph,
+    set_input_value, track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
@@ -5988,8 +5990,9 @@ impl Footplate {
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Settings"))
             .child(
-                small_button("back (esc)".to_string(), palette)
-                    .id("settings back")
+                Button::new("settings back")
+                    .outline()
+                    .label("back (esc)")
                     .debug_selector(|| "settings back".to_string())
                     .flex_none()
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
@@ -6015,10 +6018,11 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .child(
-                    small_button("smaller".to_string(), palette)
-                        .id("text smaller")
+                    Button::new("text smaller")
+                        .outline()
+                        .label("smaller")
                         .debug_selector(|| "text smaller".to_string())
-                        .when(text == settings::TEXT_MIN, |el| el.opacity(0.5))
+                        .disabled(text == settings::TEXT_MIN)
                         .on_click(cx.listener(|this, _, _, cx| this.resize(-1, cx))),
                 )
                 .child(div().debug_selector(|| "text size".to_string()).child(
@@ -6029,17 +6033,19 @@ impl Footplate {
                     },
                 ))
                 .child(
-                    small_button("larger".to_string(), palette)
-                        .id("text larger")
+                    Button::new("text larger")
+                        .outline()
+                        .label("larger")
                         .debug_selector(|| "text larger".to_string())
-                        .when(text == settings::TEXT_MAX, |el| el.opacity(0.5))
+                        .disabled(text == settings::TEXT_MAX)
                         .on_click(cx.listener(|this, _, _, cx| this.resize(1, cx))),
                 )
                 .child(
-                    small_button("the usual size".to_string(), palette)
-                        .id("text usual")
+                    Button::new("text usual")
+                        .outline()
+                        .label("the usual size")
                         .debug_selector(|| "text usual".to_string())
-                        .when(text == settings::TEXT, |el| el.opacity(0.5))
+                        .disabled(text == settings::TEXT)
                         .on_click(cx.listener(|this, _, _, cx| this.usual_size(cx))),
                 ),
         );
@@ -6169,8 +6175,9 @@ impl Footplate {
         )
         .child(
             div().flex().child(
-                small_button("show".to_string(), palette)
-                    .id("about show")
+                Button::new("about show")
+                    .outline()
+                    .label("show")
                     .debug_selector(|| "about show".to_string())
                     .on_click(cx.listener(|this, _, window, cx| this.show_about(window, cx))),
             ),
@@ -6471,8 +6478,9 @@ impl Footplate {
                     .items_center()
                     .gap_2()
                     .child(
-                        small_button("save (enter)".to_string(), palette)
-                            .id("view save")
+                        Button::new("view save")
+                            .outline()
+                            .label("save (enter)")
                             .debug_selector(|| "view save".to_string())
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.submit_view(window, cx)),
@@ -6568,8 +6576,9 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .child(
-                    small_button("save (enter)".to_string(), palette)
-                        .id("run save")
+                    Button::new("run save")
+                        .outline()
+                        .label("save (enter)")
                         .debug_selector(|| "run save".to_string())
                         .on_click(cx.listener(|this, _, window, cx| this.submit_run(window, cx))),
                 )
@@ -6660,8 +6669,9 @@ impl Footplate {
             )
             .child(
                 div().flex().flex_wrap().items_center().gap_2().child(
-                    small_button("save (enter)".to_string(), palette)
-                        .id("voice save")
+                    Button::new("voice save")
+                        .outline()
+                        .label("save (enter)")
                         .debug_selector(|| "voice save".to_string())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.submit_voice_key(window, cx)),
@@ -6877,8 +6887,9 @@ impl Footplate {
                 )
                 .child(
                     div().flex().child(
-                        small_button("try again".to_string(), palette)
-                            .id("telemetry again")
+                        Button::new("telemetry again")
+                            .outline()
+                            .label("try again")
                             .debug_selector(|| "telemetry again".to_string())
                             .on_click(cx.listener(|this, _, _, cx| this.telemetry_retry(cx))),
                     ),
@@ -6919,16 +6930,14 @@ impl Footplate {
                                 .child(preview.install_id.clone()),
                         )
                         .child(
-                            small_button(
-                                match copied {
+                            Button::new("telemetry copy")
+                                .outline()
+                                .label(match copied {
                                     true => "copied".to_string(),
                                     false => "copy".to_string(),
-                                },
-                                palette,
-                            )
-                            .id("telemetry copy")
-                            .debug_selector(|| "telemetry copy".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.telemetry_copy(cx))),
+                                })
+                                .debug_selector(|| "telemetry copy".to_string())
+                                .on_click(cx.listener(|this, _, _, cx| this.telemetry_copy(cx))),
                         ),
                 );
             }
@@ -7004,8 +7013,9 @@ impl Footplate {
                 };
                 section = section.child(
                     div().flex().child(
-                        small_button(label.to_string(), palette)
-                            .id(id)
+                        Button::new(id)
+                            .outline()
+                            .label(label.to_string())
                             .debug_selector(move || id.to_string())
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.telemetry_turn(turns, cx)),
@@ -7113,7 +7123,7 @@ impl Footplate {
     pub(crate) fn stop_question(
         &self,
         down: &setup::Down,
-        palette: Palette,
+        _palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let named = down.named();
@@ -7171,14 +7181,12 @@ impl Footplate {
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                small_button("Stop them".to_string(), palette)
-                                    .id("stop them")
+                                Button::new("stop them").outline().label("Stop them")
                                     .debug_selector(|| "stop them".to_string())
                                     .on_click(cx.listener(|this, _, _, cx| this.stop_confirmed(cx))),
                             )
                             .child(
-                                small_button("Leave running".to_string(), palette)
-                                    .id("leave running")
+                                Button::new("leave running").outline().label("Leave running")
                                     .debug_selector(|| "leave running".to_string())
                                     .on_click(cx.listener(|this, _, _, cx| this.stop_left(cx))),
                             ),
@@ -7378,8 +7386,9 @@ impl Footplate {
             })
             .footer(
                 DialogFooter::new().child(
-                    small_button("close (esc)".to_string(), palette)
-                        .id("about close")
+                    Button::new("about close")
+                        .outline()
+                        .label("close (esc)")
                         .debug_selector(|| "about close".to_string())
                         .on_click(move |_, _, cx| {
                             let _ = button_weak.update(cx, |this, cx| this.shut_about(cx));
@@ -8283,8 +8292,9 @@ impl Footplate {
                                 .child(bead.clone()),
                         )
                         .child(
-                            small_button("Open".to_string(), palette)
-                                .id("drawer open")
+                            Button::new("drawer open")
+                                .outline()
+                                .label("Open")
                                 .debug_selector(|| "drawer open".to_string())
                                 .text_color(palette.text_accent)
                                 .on_click(cx.listener(move |this, _, window, cx| {

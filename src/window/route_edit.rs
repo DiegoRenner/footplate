@@ -12,7 +12,10 @@ use gpui::{
     App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rems,
 };
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::{
+    button::Button,
+    input::{InputEvent, InputState, TextareaState},
+};
 
 use super::Footplate;
 use super::agents::{
@@ -21,7 +24,7 @@ use super::agents::{
 };
 use super::ui::{
     Choice, Picker, SEARCH_AT, input as kit_input, segment, segmented, select as kit_select,
-    small_button, textarea as kit_textarea,
+    textarea as kit_textarea,
 };
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
 use crate::model::Model;
@@ -1005,8 +1008,9 @@ impl Footplate {
     /// The head's New route… button on Routing, with the panel floating
     /// under it while New route… stands open.
     pub(crate) fn new_route_button(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let button = small_button("New route\u{2026}".to_string(), palette)
-            .id("agents new route")
+        let button = Button::new("agents new route")
+            .outline()
+            .label("New route\u{2026}")
             .debug_selector(|| "agents new route".to_string())
             .min_h(px(28.))
             .py_0()
@@ -1138,8 +1142,9 @@ impl Footplate {
                 palette,
             ));
         }
-        let more = small_button("+ else".to_string(), palette)
-            .id("agents edit else")
+        let more = Button::new("agents edit else")
+            .outline()
+            .label("+ else")
             .debug_selector(|| "agents edit else".to_string())
             .min_h(px(26.))
             .py_0()

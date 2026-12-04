@@ -15,7 +15,7 @@ use super::words::plural;
 use super::{APPROVE_KEY, Footplate};
 use crate::api;
 use crate::model::{self, DecidedDetail, DecisionAsk};
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META, TYPE_SECTION};
+use crate::theme::{Palette, TYPE_META, TYPE_SECTION};
 
 /// A section's head in the left list: its title on the left, its count
 /// on the right, quiet. "Decisions" counts the open ones, "Crew" the
@@ -1106,47 +1106,6 @@ pub(crate) fn answer_move_button(
                     .child(small),
             )
         })
-}
-
-/// The primary button: one filled button, standing as the one to take,
-/// with what a click on it does: a card's that sends or approves, or the
-/// away screen's that sets a yard up. Without that it is drawn quiet, and
-/// takes no click. The stateful element itself is returned, so a caller
-/// with more to say (the switcher's no-shrink, the first run's kept keys)
-/// can say it.
-pub(crate) fn card_button(
-    id: String,
-    text: String,
-    palette: Palette,
-    click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Stateful<Div> {
-    let enabled = click.is_some();
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px_3()
-        .py_1()
-        .text_size(rems(TYPE_LABEL))
-        .rounded_md()
-        .when(enabled, |el| {
-            el.bg(palette.button)
-                .text_color(palette.on_button)
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.button_hover))
-                .active(|style| style.bg(palette.button_pressed))
-        })
-        .when(!enabled, |el| {
-            el.text_color(palette.disabled)
-                .border_1()
-                .border_color(palette.line)
-        })
-        .when_some(click, |el, click| el.on_click(click))
-        .child(text)
 }
 
 /// What the button on a secret ask's card says: `Give` with the name the

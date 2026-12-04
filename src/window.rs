@@ -71,7 +71,6 @@ use state::{
     About, Adding, AgentsBusy, Anchor, ApprovalPairing, Away, Held, MailSeen, Piece, Place,
     SwitchBusy, SwitchFor, Talk,
 };
-use ui::small_button;
 use words::count_words;
 
 /// The application's icon: the macOS frame (assets/footplate-macos.svg)
@@ -13069,14 +13068,19 @@ yardr.dev
         assert_eq!(settings_of(&view, cx).text, 15);
         click_on(cx, "text usual");
         assert_eq!(settings_of(&view, cx).text, 14);
-        // The ends hold.
+        // The ends hold, and the bound button takes no click while disabled.
         for _ in 0..12 {
             cx.simulate_keystrokes("secondary-=");
         }
         assert_eq!(settings_of(&view, cx).text, settings::TEXT_MAX);
+        click_on(cx, "text larger");
+        assert_eq!(settings_of(&view, cx).text, settings::TEXT_MAX);
         for _ in 0..12 {
             cx.simulate_keystrokes("secondary--");
         }
+        assert_eq!(settings_of(&view, cx).text, settings::TEXT_MIN);
+        assert_eq!(Settings::read(&file).text, settings::TEXT_MIN);
+        click_on(cx, "text smaller");
         assert_eq!(settings_of(&view, cx).text, settings::TEXT_MIN);
         assert_eq!(Settings::read(&file).text, settings::TEXT_MIN);
 

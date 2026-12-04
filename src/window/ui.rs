@@ -1,12 +1,12 @@
 //! The small pieces the window draws with: its glyphs, the band of its
-//! top, its buttons, its fields, its segments, its checkboxes and its
+//! top, its links, its fields, its segments, its checkboxes and its
 //! selects.
 
 use std::cell::Cell;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
-    FontWeight, Pixels, Rgba, SharedString, Stateful, Task, Window, div, prelude::*, px, rems,
+    FontWeight, Pixels, Rgba, SharedString, Task, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
@@ -359,24 +359,6 @@ pub(crate) fn band(top: f32, palette: Palette) -> Div {
         .border_color(palette.line)
 }
 
-/// The quiet button: words that take a click, without the border. The
-/// status row at the list's head ends in one, in the title bar's strip, so
-/// it stands at its words' height and not the control's: any taller and the
-/// band stands past the strip. The hover's ground is what says so, with the
-/// words in the text colour. Pressed takes no step: gpui styles one only on
-/// an element with an id, and this helper names none.
-pub(crate) fn quiet_button(text: String, palette: Palette) -> Div {
-    div()
-        .px_2()
-        .rounded_md()
-        .text_size(rems(0.8))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.faint)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover).text_color(palette.text))
-        .child(text)
-}
-
 /// Why Send does nothing while the yard is reconnecting, beside the
 /// control that sends: the draft stays as typed, and goes on Enter once
 /// the yard answers.
@@ -388,45 +370,16 @@ pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
         .child("sends when the yard answers")
 }
 
-/// The secondary button at the card's smaller padding: Later and
-/// Decline beside the send button, with their keys, and the small bordered
-/// controls everywhere else. Raised, with the strong border and the text
-/// colour. Pressed takes no step: gpui styles one only on an element with
-/// an id, and this helper names none.
-pub(crate) fn small_button(text: impl IntoElement, palette: Palette) -> Div {
-    div()
-        .max_w_full()
-        .min_w_0()
-        .min_h(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.strong)
-        .bg(palette.raised)
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.text)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover))
-        .child(div().min_w_0().truncate().overflow_hidden().child(text))
-}
-
 /// A control that is a word and no button, for what acts on the text it
-/// stands beside: the link colour in the meta role, with a pointer, as the
-/// run block's `Copy` is. `id` names it and the test finds it by that name.
-pub(crate) fn link_word(id: String, label: String, palette: Palette) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id.clone())
+/// stands beside: the kit's `Link` in the meta role, as the run block's
+/// `Copy` is. `id` names it and the test finds it by that name, on the
+/// words inside, since `Link` takes no selector of its own.
+pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
+    let label = label.into();
+    Link::new(SharedString::from(id.clone()))
         .flex_none()
         .text_size(rems(TYPE_META))
-        .text_color(palette.link)
-        .cursor_pointer()
-        .child(label)
+        .child(div().debug_selector(move || id).child(label))
 }
 
 /// "? all keys", which opens the cheatsheet of the open view's keys:

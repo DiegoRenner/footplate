@@ -35,15 +35,18 @@
 //! and gate.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, FontWeight, SharedString,
-    Stateful, Window, div, prelude::*, px, rems,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, FontWeight, SharedString, Window,
+    div, prelude::*, px, rems,
 };
-use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    input::{InputEvent, InputState, Position, TextareaState},
+};
 
 use super::Footplate;
-use super::ask::card_button;
 use super::line::{remap_flow_text_reads, sendable};
-use super::ui::{input as kit_input, set_input_value, small_button, textarea as kit_textarea};
+use super::ui::{input as kit_input, set_input_value, textarea as kit_textarea};
 use super::words::plural;
 use crate::api::{CopiedFlows, Error, Line, LineFlow, LinePrompt, LineStage, LineStageFile};
 use crate::model::{self, DiffRow, LineDiff, PromptOwner, PromptUses, STAGE_FILE_NONE};
@@ -1849,11 +1852,12 @@ impl Footplate {
     fn stage_control(
         selector: String,
         text: &str,
-        palette: Palette,
+        _palette: Palette,
         click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Stateful<Div> {
-        small_button(text.to_string(), palette)
-            .id(SharedString::from(selector.clone()))
+    ) -> Button {
+        Button::new(SharedString::from(selector.clone()))
+            .outline()
+            .label(text.to_string())
             .debug_selector(move || selector.clone())
             .on_click(click)
     }
@@ -2220,12 +2224,15 @@ impl Footplate {
                     palette,
                     cx.listener(|this, _, window, cx| this.cancel_copy_flow(window, cx)),
                 ))
-                .child(card_button(
-                    format!("{selector} confirm"),
-                    label.to_string(),
-                    palette,
-                    click,
-                )),
+                .child({
+                    let id = format!("{selector} confirm");
+                    Button::new(SharedString::from(id.clone()))
+                        .primary()
+                        .label(label.to_string())
+                        .debug_selector(move || id.clone())
+                        .disabled(click.is_none())
+                        .when_some(click, |el, click| el.on_click(click))
+                }),
         )
     }
 
@@ -2520,12 +2527,15 @@ impl Footplate {
                     ));
                 let click = enabled
                     .then(|| cx.listener(|this, _, window, cx| this.review_stage_edit(window, cx)));
-                buttons = buttons.child(card_button(
-                    format!("{selector} save"),
-                    "Save…".to_string(),
-                    palette,
-                    click,
-                ));
+                let save_id = format!("{selector} save");
+                buttons = buttons.child(
+                    Button::new(SharedString::from(save_id.clone()))
+                        .primary()
+                        .label("Save…")
+                        .debug_selector(move || save_id.clone())
+                        .disabled(click.is_none())
+                        .when_some(click, |el, click| el.on_click(click)),
+                );
             }
             StageStep::Review => {
                 let copies = self.edit_copies_first(at);
@@ -2626,6 +2636,7 @@ impl Footplate {
                     false => "Confirm save",
                 };
                 let back = !edit.sending;
+                let confirm_id = format!("{selector} confirm");
                 buttons = buttons
                     .child(
                         Self::stage_control(
@@ -2634,14 +2645,20 @@ impl Footplate {
                             palette,
                             cx.listener(|this, _, window, cx| this.back_to_stage_edit(window, cx)),
                         )
-                        .when(!back, |el| el.opacity(0.5)),
+                        .disabled(!back),
                     )
-                    .child(card_button(
-                        format!("{selector} confirm"),
-                        label.to_string(),
-                        palette,
-                        enabled.then(|| cx.listener(|this, _, _, cx| this.confirm_stage_edit(cx))),
-                    ));
+                    .child(
+                        Button::new(SharedString::from(confirm_id.clone()))
+                            .primary()
+                            .label(label)
+                            .debug_selector(move || confirm_id.clone())
+                            .disabled(!enabled)
+                            .when(enabled, |el| {
+                                el.on_click(
+                                    cx.listener(|this, _, _, cx| this.confirm_stage_edit(cx)),
+                                )
+                            }),
+                    );
             }
         }
         if moved {

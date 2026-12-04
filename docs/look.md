@@ -204,14 +204,19 @@ scale above.
 - **The About card and the Feedback form are the kit's Dialog.** Each is
   modal, takes focus while open and restores it on close, and shuts on
   Esc, its Close or Cancel button, or a click on the backdrop.
-- **A card's move, send, Approve and Show buttons are the kit's Button, with
-  key chips as the kit's Kbd, and `? all keys` is the kit's Link.** The card's
-  one filled button (Answer, Give, Approve, or a chosen move) uses `.primary()`
-  and the rest `.outline()`. Buttons whose action is unavailable use the kit's
-  disabled state; Show stays enabled. All stay out of tab order so clicks that
-  leave the card open keep focus where it stood. Each move button carries its
-  key on a `Kbd` inside the button; `? all keys` opens the cheatsheet as a
-  `Link`.
+- **Filled, bordered and quiet buttons are the kit's Button, with key chips as
+  the kit's Kbd, and inline link words and `? all keys` are the kit's Link.**
+  The one filled primary button of a card, dialog, editor, first-run step,
+  switcher or away screen uses `.primary()`, bordered secondary buttons use
+  `.outline()`, and the status row's quiet control uses `.ghost()` at small
+  size. Controls whose action is unavailable (at a setting's bound, while a
+  form is empty or sending, or while a card action is held) use the kit's
+  disabled state and take no click; Show stays enabled. Card buttons and
+  Feedback's dialog footer buttons stay out of tab order so clicks and Tab keep
+  focus where it stood. Each card move button carries its key on a `Kbd` inside
+  the button; inline link words (`Copy`, `Read whole`, `Read message`, `Show
+  all`, `Show K more`, `Show the whole file`, `Back`, `Clear`, `In Decide`) and
+  `? all keys` draw as the kit's `Link`.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view.
 - **What opens shuts innermost first.** A menu, a list and a popover each
@@ -338,7 +343,7 @@ a refusal is the card's warn line, in the yard's words.
 
 The first run's step of what the machine needs keeps the rule: its one fill
 is "go on", and "install", "open its page", "check again" and the rest are
-secondary buttons (`raised` with the `strong` edge, 32 high). Where a row
+kit outline buttons. Where a row
 says how to install by hand ("To install it: …", in yardr's words) and
 yardr names the command to paste, "copy" is one more of them: it puts that
 command alone on the clipboard, and the step says "Copied." under its rows.
@@ -638,8 +643,7 @@ differs from the repository's, one line follows it, in the accent text colour
 and never in `warn`, since a difference is no error (`differs from the
 repository's file: …` on the stage whose file differs, `this flow
 differs from the repository's: …` on any other stage of the flow). Then
-the controls as small buttons, 32 high with the strong
-edge: Edit, or Add stage file where none stands, and Restore prior text…
+the controls as kit outline buttons: Edit, or Add stage file where none stands, and Restore prior text…
 where the yard kept the text before the last save; a repository's stage has
 them too. While the editor stands over the stage the controls give way to it,
 and the file's rendered text with them.
@@ -658,8 +662,8 @@ Build's sheet.
 
 The editor, a stage file's and a prompt's alike, is the window's field (the
 `side` ground, a hairline, 8 rems high at the least) with one quiet line of
-what Save… does, and Cancel and Save…, the button held (outlined, in the
-disabled text) while there is nothing to save. Save… opens the review in its
+what Save… does, and Cancel and Save…, the primary button disabled
+while there is nothing to save. Save… opens the review in its
 place: `Review change` in the label role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
 change in a box on the `raised` ground with a hairline and a 6px radius,
 and under it the weight in the accent text colour, as a card's head
