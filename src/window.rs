@@ -27356,6 +27356,48 @@ yardr.dev
             drawn(cx, "agents route r-put-1")
         });
         assert!(!route_bar_words(&view, cx).contains(&undo));
+
+        // The condition textarea strips line breaks (shift+Enter never reaches
+        // the saved route), Esc in it shuts the panel unsaved, and plain Enter
+        // saves the panel.
+        let editing_last = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                (v.agents_route_editing.as_ref()).map(|d| d.id().unwrap_or("new").to_string())
+            })
+        };
+        click_on(cx, "agents route r-put-1 menu");
+        click_on(cx, "agents route r-put-1 menu edit");
+        assert_eq!(editing_last(cx).as_deref(), Some("r-put-1"));
+        click_on(cx, "agents edit link 0 when");
+        cx.simulate_input("5h<90");
+        cx.simulate_keystrokes("shift-enter");
+        cx.simulate_input(",weekly<80");
+        assert_eq!(yard.asked("PutRoute").len(), 2);
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.route_now(cx).map(|r| r.when)),
+            Some("5h<90,weekly<80".to_string())
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(editing_last(cx), None);
+        assert!(agents_open(&view, cx));
+        assert_eq!(yard.asked("PutRoute").len(), 2);
+
+        click_on(cx, "agents route r-put-1 menu");
+        click_on(cx, "agents route r-put-1 menu edit");
+        click_on(cx, "agents edit link 0 when");
+        cx.simulate_input("5h<90");
+        cx.simulate_keystrokes("shift-enter");
+        cx.simulate_input(",weekly<80");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the enter save", |_| yard.asked("PutRoute").len() == 3);
+        wait(cx, "the panel shut", |cx| editing_last(cx).is_none());
+        assert_eq!(
+            yard.asked("PutRoute")[2],
+            json!({"op": "set", "id": "r-put-1",
+                "edit": {"group": {"name": "builders", "when": "5h<90,weekly<80"}, "else": []},
+                "expect": {"group": "builders"},
+                "actor": "jo", "weighed": true})
+        );
     }
 
     /// A plain route whose `now` ends at a link the yard cannot judge reads

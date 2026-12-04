@@ -669,7 +669,9 @@ The window, its state and the yard:
     Microphone and Build's depot picker), `ui::input` around gpui-kit's
     `Input` over `InputState` (used by every plain one-line field in the
     window, with `set_input_value` and `set_input_placeholder` for async and
-    window-less updates), `ui::field` for the remaining `Line` fields,
+    window-less updates), `ui::textarea` around gpui-kit's `Textarea` over
+    `TextareaState` (used by Routing's wrapping condition field), `ui::field`
+    for the remaining `Line` fields,
     and `ui::shorten`, which ends a string in an ellipsis after a char budget:
     gpui 0.2.2's `truncate()` clips mid-glyph, with no ellipsis, in a flex item
     that shrinks, so a row whose text may outrun it shortens the string too.

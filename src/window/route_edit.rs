@@ -12,7 +12,7 @@ use gpui::{
     App, Context, Div, Entity, Focusable, FontWeight, InteractiveElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rems,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 
 use super::Footplate;
 use super::agents::{
@@ -21,7 +21,7 @@ use super::agents::{
 };
 use super::ui::{
     Choice, Picker, SEARCH_AT, input as kit_input, segment, segmented, select as kit_select,
-    small_button,
+    small_button, textarea as kit_textarea,
 };
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
 use crate::model::Model;
@@ -274,11 +274,17 @@ pub(crate) fn group_choices(current: &str, groups: &[String]) -> Vec<String> {
     choices
 }
 
+/// A route condition is one line: strip line breaks that shift+Enter or
+/// paste can insert in the wrapping condition textarea.
+fn condition_line(raw: &str) -> String {
+    raw.replace(['\r', '\n'], "")
+}
+
 /// One link of the panel: its group, picked, and its condition, typed.
 #[derive(Clone)]
 pub(crate) struct LinkDraft {
     pub group: String,
-    pub when: Entity<InputState>,
+    pub when: Entity<TextareaState>,
 }
 
 /// The New route… panel's filters, each a field of the window's: a bead
@@ -397,10 +403,13 @@ impl Footplate {
         when: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
+    ) -> Entity<TextareaState> {
         let initial = when.to_string();
         let field = cx.new(|cx| {
-            let input = InputState::new(window, cx).placeholder("always");
+            let input = TextareaState::new(window, cx)
+                .auto_grow(1, 3)
+                .submit_on_enter(true)
+                .placeholder("always");
             match initial.is_empty() {
                 true => input,
                 false => input.default_value(initial),
@@ -491,7 +500,12 @@ impl Footplate {
         let draft = self.agents_route_editing.as_ref()?;
         let chain = Chain {
             links: (draft.links.iter())
-                .map(|link| (link.group.clone(), link.when.read(cx).value().to_string()))
+                .map(|link| {
+                    (
+                        link.group.clone(),
+                        condition_line(&link.when.read(cx).value()),
+                    )
+                })
                 .collect(),
             wait: draft.wait,
         };
@@ -554,9 +568,14 @@ impl Footplate {
             .read
             .is_none()
             .then(|| self.agents_route_filters.all());
-        (draft.links.iter().map(|link| &link.when))
-            .chain(filters.into_iter().flatten())
-            .any(|field| field.focus_handle(cx).is_focused(window))
+        (draft.links.iter().map(|link| link.when.focus_handle(cx)))
+            .chain(
+                filters
+                    .into_iter()
+                    .flatten()
+                    .map(|field| field.focus_handle(cx)),
+            )
+            .any(|handle| handle.is_focused(window))
     }
 
     /// At the start of each frame where a route's Edit panel stands: the
@@ -1084,7 +1103,7 @@ impl Footplate {
                 .min_w_0()
                 .text_size(rems(TYPE_CODE))
                 .when_some(mono.clone(), |el, mono| el.font_family(mono))
-                .child(kit_input(&link.when));
+                .child(kit_textarea(&link.when));
             let remove_selector = format!("agents edit link {at} remove");
             let removable = !only;
             let remove = div()
@@ -1273,6 +1292,10 @@ mod tests {
             serde_json::json!({"stage": "new", "type": "task", "label": "eyes",
                 "bead_priority": 1, "group": "builders", "when": "5h<90",
                 "else": [{"name": "muse"}, {"name": "wait"}]})
+        );
+        assert_eq!(
+            condition_line("5h<90,\nweekly<80\r\n,machine.load<80"),
+            "5h<90,weekly<80,machine.load<80"
         );
     }
 

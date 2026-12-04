@@ -12,7 +12,7 @@ use gpui::{
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable,
-    input::{Input, InputState},
+    input::{Input, InputState, Textarea, TextareaState},
     select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
 };
 
@@ -832,6 +832,11 @@ pub(crate) fn select(picker: &Picker) -> Select<ChoiceList> {
 /// The kit's one-line Input element over an [`InputState`].
 pub(crate) fn input(state: &Entity<InputState>) -> Input {
     Input::new(state)
+}
+
+/// The kit's multi-line Textarea element over a [`TextareaState`].
+pub(crate) fn textarea(state: &Entity<TextareaState>) -> Textarea {
+    Textarea::new(state)
 }
 
 /// Sets a kit [`InputState`]'s text where the caller has no `&mut Window` in
