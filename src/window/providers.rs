@@ -2178,14 +2178,17 @@ fn band_end(
                 true => "on: pull to turn it off".to_string(),
                 false => "off: pull to turn it on".to_string(),
             };
-            let switch = switch_control(format!("providers switch {kind}"), on, tip, palette).when(
-                !out,
-                |el| {
-                    el.on_click(
-                        cx.listener(move |this, _, _, cx| this.pull_provider(&kind, !on, cx)),
-                    )
-                },
-            );
+            let selector = format!("providers switch {kind}");
+            let click = (!out).then(|| {
+                cx.listener(move |this, _: &bool, window, cx| {
+                    // The kit's Switch focuses itself on click even with
+                    // tab_stop(false); returning focus keeps Agents keys active
+                    // when Tab leaves this entry.
+                    window.focus(&this.focus, cx);
+                    this.pull_provider(&kind, !on, cx);
+                })
+            });
+            let switch = switch_control(selector, on, tip, click);
             end = end.child(kit_hang(
                 div().relative().flex_none().child(switch),
                 format!("providers switch {kind_key}"),

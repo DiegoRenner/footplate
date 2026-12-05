@@ -13,7 +13,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    button::Button,
+    Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
     input::{InputEvent, InputState, TextareaState},
 };
 
@@ -23,8 +24,7 @@ use super::agents::{
     undo_key,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, input as kit_input, segment, segmented, select as kit_select,
-    textarea as kit_textarea,
+    Choice, Picker, SEARCH_AT, input as kit_input, select as kit_select, textarea as kit_textarea,
 };
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
 use crate::model::Model;
@@ -1150,20 +1150,24 @@ impl Footplate {
             .py_0()
             .text_size(rems(TYPE_META))
             .on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx)));
-        let end = segmented(
-            [(WAIT, true), (END_NONE, false)]
-                .into_iter()
-                .map(|(word, wait)| {
-                    let selector = format!("agents edit end {word}");
-                    segment(word.to_string(), draft.wait == wait, palette)
-                        .text_size(rems(TYPE_META))
-                        .id(SharedString::from(selector.clone()))
-                        .debug_selector(move || selector.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_route_end(wait, cx)))
-                })
-                .collect(),
-            palette,
-        );
+        let end = ButtonGroup::new("agents edit end")
+            .outline()
+            .small()
+            .children(
+                [(WAIT, true), (END_NONE, false)]
+                    .into_iter()
+                    .map(|(word, wait)| {
+                        let selector = format!("agents edit end {word}");
+                        Button::new(SharedString::from(selector.clone()))
+                            .label(word)
+                            .selected(draft.wait == wait)
+                            .tab_stop(false)
+                            .debug_selector(move || selector.clone())
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.set_route_end(wait, cx)),
+                            )
+                    }),
+            );
         lines = lines.child(edit_line(
             "End",
             div()

@@ -1,12 +1,11 @@
 //! The small pieces the window draws with: its glyphs, the band of its
-//! top, its links, its fields, its segments, its checkboxes and its
-//! selects.
+//! top, its links, its fields and its selects.
 
 use std::cell::Cell;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
-    FontWeight, Pixels, Rgba, SharedString, Task, Window, div, prelude::*, px, rems,
+    Pixels, Rgba, SharedString, Task, Window, div, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
 use gpui_kit::component::{
@@ -431,42 +430,6 @@ pub(crate) fn keys_row(
         }))
         .children(prose.then(|| div().child("·")))
         .child(keys_hint(hint, cx))
-}
-
-/// One segment of a segmented control: the choice `label`, filled with
-/// the accent where it is chosen, quiet text otherwise. The caller joins
-/// the segments with [`segmented`] and puts the clicks on them.
-pub(crate) fn segment(label: String, chosen: bool, palette: Palette) -> Div {
-    div()
-        .px_3()
-        .py_1()
-        .text_sm()
-        .cursor_pointer()
-        .when(chosen, |el| {
-            el.bg(palette.accent)
-                .text_color(palette.on_accent)
-                .font_weight(FontWeight::SEMIBOLD)
-        })
-        .when(!chosen, |el| {
-            el.text_color(palette.faint)
-                .hover(|style| style.bg(palette.hover).text_color(palette.text))
-        })
-        .child(label)
-}
-
-/// Joins `segments` into one segmented control: a single bordered row
-/// with a hairline between each two, rounded at its ends.
-pub(crate) fn segmented(segments: Vec<gpui::Stateful<Div>>, palette: Palette) -> Div {
-    let mut row = div()
-        .flex()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .overflow_hidden();
-    for (at, segment) in segments.into_iter().enumerate() {
-        row = row.child(segment.when(at > 0, |el| el.border_l_1().border_color(palette.line)));
-    }
-    row
 }
 
 /// A fold's chevron, which says that a head opens its rows: Lucide's
@@ -1021,57 +984,4 @@ impl Picker {
             focus.dispatch_action(&SelectDown, window, cx);
         });
     }
-}
-
-/// A drawn check mark, so the checkbox does not depend on a text glyph.
-pub(crate) fn checkmark(color: Rgba) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let scale = f32::from(bounds.size.width) / 16.;
-            let at = |x: f32, y: f32| {
-                gpui::point(
-                    bounds.origin.x + px(x * scale),
-                    bounds.origin.y + px(y * scale),
-                )
-            };
-            let mut path = gpui::PathBuilder::stroke(px(1.8 * scale));
-            path.move_to(at(3.2, 8.2));
-            path.line_to(at(6.5, 11.2));
-            path.line_to(at(12.8, 4.8));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(rems(1.))
-    .flex_none()
-}
-
-/// A checkbox: a box with a tick where `checked`, beside its label. The
-/// caller puts the click on.
-pub(crate) fn checkbox(label: String, checked: bool, palette: Palette) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_h(px(32.))
-        .cursor_pointer()
-        .child(
-            div()
-                .size(rems(1.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_sm()
-                .border_1()
-                .border_color(palette.line)
-                .when(checked, |el| {
-                    el.bg(palette.accent)
-                        .border_color(palette.accent)
-                        .child(checkmark(palette.on_accent))
-                }),
-        )
-        .child(div().text_sm().child(label))
 }

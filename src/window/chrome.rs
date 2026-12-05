@@ -21,8 +21,9 @@ use gpui::{
     Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, relative, rems, rgba,
 };
 use gpui_kit::component::{
-    Disableable as _,
-    button::Button,
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
+    checkbox::Checkbox,
     dialog::{Dialog, DialogFooter},
     tooltip::Tooltip,
 };
@@ -62,9 +63,8 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, band, checkbox, gear_glyph, input as kit_input, keys_hint,
-    lamp_glyph, segment, segmented, select as kit_select, semaphore_glyph, set_input_placeholder,
-    set_input_value, track_glyph,
+    Choice, Picker, SEARCH_AT, band, gear_glyph, input as kit_input, keys_hint, lamp_glyph,
+    select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value, track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
@@ -6055,18 +6055,18 @@ impl Footplate {
             format!("{SECONDARY}+shift+l the next of auto, light, dark · auto is the desktop's"),
         )
         .child(
-            div().flex().child(segmented(
-                Look::ALL
-                    .into_iter()
-                    .map(|look| {
-                        segment(look.name().to_string(), look == picked, palette)
-                            .id(SharedString::from(format!("look {}", look.name())))
+            div()
+                .flex()
+                .child(ButtonGroup::new("look").outline().small().children(
+                    Look::ALL.into_iter().map(|look| {
+                        Button::new(SharedString::from(format!("look {}", look.name())))
+                            .label(look.name())
+                            .selected(look == picked)
+                            .tab_stop(false)
                             .debug_selector(move || format!("look {}", look.name()))
                             .on_click(cx.listener(move |this, _, _, cx| this.look(look, cx)))
-                    })
-                    .collect(),
-                palette,
-            )),
+                    }),
+                )),
         );
         let yard = self.talk_yards(setting, palette, cx);
         let view = self.view_setting(setting, palette, cx);
@@ -6077,24 +6077,23 @@ impl Footplate {
         // What the system tells of: nothing, or the kinds that are chosen,
         // and what the system said if it does not let footplate notify.
         let notify = self.settings.notifications;
-        let mut notifications = setting(
-            "notifications".to_string(),
-            "Notify me about things I can't see right now.".to_string(),
-        )
-        .child(
-            div().flex().child(segmented(
-                [("off", false), ("on", true)]
-                    .map(|(name, on)| {
-                        segment(name.to_string(), on == notify.on, palette)
-                            .id(SharedString::from(format!("notify {name}")))
+        let mut notifications =
+            setting(
+                "notifications".to_string(),
+                "Notify me about things I can't see right now.".to_string(),
+            )
+            .child(div().flex().child(
+                ButtonGroup::new("notify").outline().small().children(
+                    [("off", false), ("on", true)].map(|(name, on)| {
+                        Button::new(SharedString::from(format!("notify {name}")))
+                            .label(name)
+                            .selected(on == notify.on)
+                            .tab_stop(false)
                             .debug_selector(move || format!("notify {name}"))
                             .on_click(cx.listener(move |this, _, _, cx| this.notify_on(on, cx)))
-                    })
-                    .into_iter()
-                    .collect(),
-                palette,
-            )),
-        );
+                    }),
+                ),
+            ));
         if notify.on {
             notifications = notifications.child(
                 div().flex().flex_col().gap_2().children(
@@ -6104,10 +6103,14 @@ impl Footplate {
                         ("the yard's notices", Kind::Notice),
                     ]
                     .map(|(name, kind)| {
-                        checkbox(name.to_string(), notify.chosen(kind), palette)
-                            .id(SharedString::from(format!("notify {name}")))
+                        Checkbox::new(SharedString::from(format!("notify {name}")))
+                            .label(name)
+                            .checked(notify.chosen(kind))
+                            .tab_stop(false)
                             .debug_selector(move || format!("notify {name}"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.notify_of(kind, cx)))
+                            .on_click(
+                                cx.listener(move |this, _: &bool, _, cx| this.notify_of(kind, cx)),
+                            )
                     }),
                 ),
             );
@@ -6133,18 +6136,22 @@ impl Footplate {
                     false => "while it is on, footplate has an item in the desktop's tray, where a bar or a panel draws one: its icon says how many things wait, a click on it shows the window, and its menu lists the yards · off, there is no item".to_string(),
                 },
             )
-            .child(div().flex().child(segmented(
-                [("off", false), ("on", true)]
-                    .map(|(name, on)| {
-                        segment(name.to_string(), on == self.settings.menu_bar, palette)
-                            .id(SharedString::from(format!("menu bar {name}")))
-                            .debug_selector(move || format!("menu bar {name}"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.menu_bar_on(on, cx)))
-                    })
-                    .into_iter()
-                    .collect(),
-                palette,
-            )))
+            .child(
+                div().flex().child(
+                    ButtonGroup::new("menu bar").outline().small().children(
+                        [("off", false), ("on", true)].map(|(name, on)| {
+                            Button::new(SharedString::from(format!("menu bar {name}")))
+                                .label(name)
+                                .selected(on == self.settings.menu_bar)
+                                .tab_stop(false)
+                                .debug_selector(move || format!("menu bar {name}"))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.menu_bar_on(on, cx)),
+                                )
+                        }),
+                    ),
+                ),
+            )
         };
         // The item's mark, beside its switch: white, black, or as the
         // system draws it.
@@ -6154,18 +6161,18 @@ impl Footplate {
             "Auto matches the menu bar (Mac) or uses black (Linux tray).".to_string(),
         )
         .child(
-            div().flex().child(segmented(
-                Look::ALL
-                    .into_iter()
-                    .map(|mark| {
-                        segment(mark.name().to_string(), mark == picked, palette)
-                            .id(SharedString::from(format!("tray {}", mark.name())))
+            div()
+                .flex()
+                .child(ButtonGroup::new("tray").outline().small().children(
+                    Look::ALL.into_iter().map(|mark| {
+                        Button::new(SharedString::from(format!("tray {}", mark.name())))
+                            .label(mark.name())
+                            .selected(mark == picked)
+                            .tab_stop(false)
                             .debug_selector(move || format!("tray {}", mark.name()))
                             .on_click(cx.listener(move |this, _, _, cx| this.tray_mark(mark, cx)))
-                    })
-                    .collect(),
-                palette,
-            )),
+                    }),
+                )),
         );
         // The About card's second door: the application's menu has the
         // first, where a desktop shows one, and a Linux desktop shows none.
@@ -6620,24 +6627,23 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let on = self.settings.voice;
-        let mut section = setting(
-            "voice".to_string(),
-            "Talk with the yard by voice, in the open conversation".to_string(),
-        )
-        .child(
-            div().flex().child(segmented(
-                [("off", false), ("on", true)]
-                    .map(|(name, voiced)| {
-                        segment(name.to_string(), voiced == on, palette)
-                            .id(SharedString::from(format!("voice {name}")))
+        let mut section =
+            setting(
+                "voice".to_string(),
+                "Talk with the yard by voice, in the open conversation".to_string(),
+            )
+            .child(div().flex().child(
+                ButtonGroup::new("voice").outline().small().children(
+                    [("off", false), ("on", true)].map(|(name, voiced)| {
+                        Button::new(SharedString::from(format!("voice {name}")))
+                            .label(name)
+                            .selected(voiced == on)
+                            .tab_stop(false)
                             .debug_selector(move || format!("voice {name}"))
                             .on_click(cx.listener(move |this, _, _, cx| this.voice_on(voiced, cx)))
-                    })
-                    .into_iter()
-                    .collect(),
-                palette,
-            )),
-        );
+                    }),
+                ),
+            ));
         if on {
             section = section.child(
                 div()
@@ -6714,20 +6720,22 @@ impl Footplate {
                     .items_center()
                     .gap_2()
                     .child(voice_label("ends after"))
-                    .child(div().flex().child(segmented(
-                        [2u8, 5, 10, 30]
-                            .map(|minutes| {
-                                segment(format!("{minutes} min"), minutes == idle, palette)
-                                    .id(SharedString::from(format!("voice idle {minutes}")))
-                                    .debug_selector(move || format!("voice idle {minutes}"))
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.voice_idle(minutes, cx)),
-                                    )
-                            })
-                            .into_iter()
-                            .collect(),
-                        palette,
-                    ))),
+                    .child(
+                        div().flex().child(
+                            ButtonGroup::new("voice idle").outline().small().children(
+                                [2u8, 5, 10, 30].map(|minutes| {
+                                    Button::new(SharedString::from(format!("voice idle {minutes}")))
+                                        .label(format!("{minutes} min"))
+                                        .selected(minutes == idle)
+                                        .tab_stop(false)
+                                        .debug_selector(move || format!("voice idle {minutes}"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.voice_idle(minutes, cx)
+                                        }))
+                                }),
+                            ),
+                        ),
+                    ),
             )
             .child(
                 div()

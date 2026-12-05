@@ -172,9 +172,8 @@ pub struct Palette {
     /// themselves are told by their hairline alone.
     pub hover: Rgba,
     /// The yard-rust fill for what waits on the person reading (unread
-    /// mail, open asks, a bead held by them) and the states that say yes:
-    /// the chosen segment, the checked box, the rail's waiting badge. The
-    /// filled button takes `button` instead: a button and a state never
+    /// mail, open asks, a bead held by them) and the rail's waiting badge.
+    /// The filled button takes `button` instead: a button and a state never
     /// share a fill. Text on the fill uses `on_accent`; waiting text uses
     /// `text_accent`.
     pub accent: Rgba,

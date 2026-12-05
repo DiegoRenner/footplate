@@ -35,8 +35,9 @@ No screen names a colour of its own.
 
 A button and a state never share a fill: the filled button is the
 deeper rust (`button`, hover `#C0552A`, pressed `#8F3C19`) and the
-accent at the brighter step fills only states — the chosen segment,
-the checked box, the rail's waiting badge. Green is only the running
+accent at the brighter step fills only states — the rail's waiting
+badge. A chosen segment is the kit's `ButtonGroup`'s selected `Button`.
+Green is only the running
 dot, a crew member's working lamp and an approval's mark in the
 history; red (`#E5675A` dark, `#B3382C` light) is only errors and the
 states that say a thing failed.
@@ -130,8 +131,8 @@ scale above.
   holds the ⋯ and the band's switch where it has them, and nothing
   else.
 - **A switch for two states.** Anything with two states the person
-  owns (on and off, running and paused) is a switch at the band's right
-  end, 30 by 18: `accent` when on, `strong` when off, its knob white.
+  owns (on and off, running and paused) is the kit's small `Switch` at
+  the band's right end, 28 by 16: the theme's primary when on.
   Pulling it acts at once. Nothing asks first, no card opens and no
   Undo text stands, since pulling it back is the undo. A pull the yard
   refuses goes back to where it stood and fails at the row, as the next
@@ -217,6 +218,10 @@ scale above.
   the button; inline link words (`Copy`, `Read whole`, `Read message`, `Show
   all`, `Show K more`, `Show the whole file`, `Back`, `Clear`, `In Decide`) and
   `? all keys` draw as the kit's `Link`.
+- **A checkbox is the kit's Checkbox, and a segmented control is the
+  kit's small outline ButtonGroup.** Both stay out of tab order; each
+  segment is a `Button` whose `.selected` state marks the choice and
+  whose own click handler acts at once.
 - **A control acts on the thing it sits on, or shows that thing.** None
   only jumps to another view.
 - **What opens shuts innermost first.** A menu, a list and a popover each

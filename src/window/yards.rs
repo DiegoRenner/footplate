@@ -9,8 +9,8 @@ use gpui::{
     prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup, ButtonVariants as _},
     tooltip::Tooltip,
 };
 
@@ -23,7 +23,7 @@ use super::state::{
     Adding, AgentsBusy, Away, Counts, LoginDid, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
 };
-use super::ui::{input as kit_input, keys_hint, kit_link, segment, segmented, set_input_value};
+use super::ui::{input as kit_input, keys_hint, kit_link, set_input_value};
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
@@ -1668,19 +1668,17 @@ impl Footplate {
                             .items_center()
                             .gap_2()
                             .child(div().child("start at login"))
-                            .child(segmented(
-                                [("off", false), ("on", true)]
-                                    .map(|(name, want)| {
-                                        segment(name.to_string(), want == on, palette)
-                                            .id(SharedString::from(format!("login {name}")))
-                                            .debug_selector(move || format!("login {name}"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.set_login(want, cx)
-                                            }))
-                                    })
-                                    .into_iter()
-                                    .collect(),
-                                palette,
+                            .child(ButtonGroup::new("login").outline().small().children(
+                                [("off", false), ("on", true)].map(|(name, want)| {
+                                    Button::new(SharedString::from(format!("login {name}")))
+                                        .label(name)
+                                        .selected(want == on)
+                                        .tab_stop(false)
+                                        .debug_selector(move || format!("login {name}"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.set_login(want, cx)
+                                        }))
+                                }),
                             ))
                             .when(self.switch_busy.is_some(), |el| el.opacity(0.5)),
                     )
@@ -1800,60 +1798,63 @@ impl Footplate {
             SwitchFor::Near(_) => {
                 let chosen = self.agents_style;
                 let busy = self.agents_busy.is_some();
-                let mut section = setting("Agents & you".to_string(), help.to_string())
-                    .child(
-                        div().flex().child(
-                            segmented(
-                                setup::STYLES
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(at, (key, _, _))| {
-                                        let name = setup::style_name(at);
-                                        segment(name, at == chosen, palette)
-                                            .id(SharedString::from(format!("agents style {key}")))
+                let mut section =
+                    setting("Agents & you".to_string(), help.to_string())
+                        .child(
+                            div().flex().child(
+                                ButtonGroup::new("agents style")
+                                    .outline()
+                                    .small()
+                                    .children(setup::STYLES.iter().enumerate().map(
+                                        |(at, (key, _, _))| {
+                                            let name = setup::style_name(at);
+                                            Button::new(SharedString::from(format!(
+                                                "agents style {key}"
+                                            )))
+                                            .label(name)
+                                            .selected(at == chosen)
+                                            .tab_stop(false)
                                             .debug_selector(move || format!("agents style {key}"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.agents_style = at;
                                                 cx.notify();
                                             }))
-                                    })
-                                    .collect(),
-                                palette,
-                            )
-                            .when(busy, |el| el.opacity(0.5)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(setup::STYLES[chosen].2.to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w(rems(6.)).flex_none().child("about you"))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .max_w(rems(28.))
-                                    .debug_selector(|| "agents about".to_string())
-                                    .child(kit_input(&self.agents_about)),
+                                        },
+                                    ))
+                                    .when(busy, |el| el.opacity(0.5)),
                             ),
-                    )
-                    .child(
-                        div().flex().flex_wrap().items_center().gap_2().child(
-                            Button::new("agents save")
-                                .outline()
-                                .label("save (enter)")
-                                .debug_selector(|| "agents save".to_string())
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.save_agents(cx))),
-                        ),
-                    );
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.faint)
+                                .child(setup::STYLES[chosen].2.to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(rems(6.)).flex_none().child("about you"))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .max_w(rems(28.))
+                                        .debug_selector(|| "agents about".to_string())
+                                        .child(kit_input(&self.agents_about)),
+                                ),
+                        )
+                        .child(
+                            div().flex().flex_wrap().items_center().gap_2().child(
+                                Button::new("agents save")
+                                    .outline()
+                                    .label("save (enter)")
+                                    .debug_selector(|| "agents save".to_string())
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_agents(cx))),
+                            ),
+                        );
                 if let Some(said) = &self.agents_said {
                     section = section.child(
                         div()

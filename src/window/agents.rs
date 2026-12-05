@@ -40,6 +40,7 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
+    switch::Switch,
     tooltip::Tooltip,
 };
 
@@ -91,21 +92,17 @@ const VALUE_LINE: f32 = 17. / 16.;
 const NAME_LINE: f32 = 18. / 16.;
 
 /// The room at a band's right end, in rems: an agent group's ⋯ and its
-/// switch with the gap between them (the frame's 28, 10 and 30). A band
-/// that has neither (a crew member's) keeps it empty, so that its columns
-/// stand where a group's do.
+/// switch with the gap between them (28, 10 and the kit's small switch, 28).
+/// A band that has neither (a crew member's) keeps it empty, so that its
+/// columns stand where a group's do.
 const BAND_END: f32 = (DOTS + END_GAP + SWITCH_WIDE) / 16.;
 
 /// A band's ⋯ room, in pixels, and the gap between it and the switch.
 const DOTS: f32 = 28.;
 const END_GAP: f32 = 10.;
 
-/// A band's switch, in pixels: its track, its knob and the room round the
-/// knob (the frame's 30 by 18, 14 and 2).
-const SWITCH_WIDE: f32 = 30.;
-const SWITCH_HIGH: f32 = 18.;
-const KNOB: f32 = 14.;
-const KNOB_ROOM: f32 = 2.;
+/// A band's switch width, in pixels: the kit's small `Switch` (28 by 16).
+const SWITCH_WIDE: f32 = 28.;
 
 /// A group's band, in pixels: its face at least this high inside its edge,
 /// with this much above and under its line, and the gap between two bands
@@ -3205,12 +3202,17 @@ impl Footplate {
             format!("agents group {name} switch"),
             on,
             switch_tip(group),
-            palette,
-        )
-        .on_click(cx.listener({
-            let name = name.clone();
-            move |this, _, _, cx| this.pull_group(&name, !on, cx)
-        }));
+            Some(cx.listener({
+                let name = name.clone();
+                move |this, _: &bool, window, cx| {
+                    // The kit's Switch focuses itself on click even with
+                    // tab_stop(false); returning focus keeps Agents keys active
+                    // when Tab leaves this entry.
+                    window.focus(&this.focus, cx);
+                    this.pull_group(&name, !on, cx);
+                }
+            })),
+        );
         let why = failed.map(|words| {
             why_panel(
                 format!("agents group {name}"),
@@ -3698,44 +3700,27 @@ fn build_popup_menu(
 }
 
 /// A band's switch (look.md: a switch for two states, which acts at once):
-/// the accent's track with its knob at the right while on, the strong
-/// edge's with it at the left while off; what it does is under the pointer.
-/// The knob's selector says which way it stands (`<selector> on`). The
-/// caller says what a pull does.
+/// the kit's small `Switch` with its tooltip and optional pull handler. The
+/// outer div carries `<selector>` and its child `<selector> on|off`, since the
+/// kit `Switch` takes no `debug_selector` of its own.
 pub(crate) fn switch_control(
     selector: String,
     on: bool,
     tip: String,
-    palette: Palette,
-) -> Stateful<Div> {
-    let knob = format!("{selector} {}", if on { "on" } else { "off" });
+    on_click: Option<impl Fn(&bool, &mut Window, &mut App) + 'static>,
+) -> impl IntoElement {
+    let state = format!("{selector} {}", if on { "on" } else { "off" });
+    let id = SharedString::from(selector.clone());
+    let switch = Switch::new(id)
+        .checked(on)
+        .small()
+        .tooltip(tip)
+        .tab_stop(false)
+        .when_some(on_click, |el, click| el.on_click(click));
     div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
         .flex_none()
-        .relative()
-        .w(px(SWITCH_WIDE))
-        .h(px(SWITCH_HIGH))
-        .rounded(px(SWITCH_HIGH / 2.))
-        .cursor_pointer()
-        .bg(match on {
-            true => palette.accent,
-            false => palette.strong,
-        })
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(
-            div()
-                .debug_selector(move || knob.clone())
-                .absolute()
-                .top(px(KNOB_ROOM))
-                .left(px(match on {
-                    true => SWITCH_WIDE - KNOB - KNOB_ROOM,
-                    false => KNOB_ROOM,
-                }))
-                .size(px(KNOB))
-                .rounded_full()
-                .bg(gpui::white()),
-        )
+        .debug_selector(move || selector.clone())
+        .child(div().debug_selector(move || state.clone()).child(switch))
 }
 
 /// The key a group's ⋯ menu is kept open by, among the Agents view's

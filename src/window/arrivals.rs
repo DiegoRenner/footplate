@@ -8,7 +8,11 @@ use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
     relative, rems, rgba,
 };
-use gpui_kit::component::{button::Button, tooltip::Tooltip};
+use gpui_kit::component::{
+    Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
+    tooltip::Tooltip,
+};
 
 use super::Footplate;
 use super::ask::section_head;
@@ -21,7 +25,7 @@ use super::panel::{
     buffer_stop, column_rule, lines_too_old, panel_card, panel_stage_name, waits_head,
 };
 use super::screen::screen_control;
-use super::ui::{fold_chevron, outcome_glyph, segment, segmented, text_measured};
+use super::ui::{fold_chevron, outcome_glyph, text_measured};
 use super::words::{
     bead_words, chip_you, decide_move_words, depot_lamp, flow_path, flow_status, flow_words,
     headcode_color, lamp_dot, landed_age, line_counts, moving_quiet_words, next_stage,
@@ -892,38 +896,42 @@ impl Footplate {
                                     .child(sub),
                             ),
                     )
-                    .child(self.arrivals_toggle(model, palette, cx)),
+                    .child(self.arrivals_toggle(model, cx)),
             )
             .children(self.panel_stats(model, palette, cx))
     }
 
-    /// The head's Panel/Departures toggle: the kit's segmented control,
+    /// The head's Panel/Departures toggle: the kit's ButtonGroup,
     /// each half opening its view.
     pub(crate) fn arrivals_toggle(
         &self,
         model: &Model,
-        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let departures = model.departures();
-        div().flex_none().child(segmented(
-            [
-                ("Panel", false, !departures),
-                ("Departures", true, departures),
-            ]
-            .into_iter()
-            .map(|(word, to, open)| {
-                segment(word.to_string(), open, palette)
-                    .id(SharedString::from(format!(
-                        "arrivals {}",
-                        word.to_lowercase()
-                    )))
-                    .debug_selector(move || format!("arrivals {}", word.to_lowercase()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_departures(to, cx)))
-            })
-            .collect(),
-            palette,
-        ))
+        div().flex_none().child(
+            ButtonGroup::new("arrivals toggle")
+                .outline()
+                .small()
+                .children(
+                    [
+                        ("Panel", false, !departures),
+                        ("Departures", true, departures),
+                    ]
+                    .into_iter()
+                    .map(|(word, to, open)| {
+                        Button::new(SharedString::from(format!(
+                            "arrivals {}",
+                            word.to_lowercase()
+                        )))
+                        .label(word)
+                        .selected(open)
+                        .tab_stop(false)
+                        .debug_selector(move || format!("arrivals {}", word.to_lowercase()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_departures(to, cx)))
+                    }),
+                ),
+        )
     }
 
     /// The head's stats over the panel: what is worked and what waits
@@ -2366,23 +2374,19 @@ impl Footplate {
                         }),
                 )
             })
-            .child(
-                div().flex_none().child(segmented(
-                    FlowView::ALL
-                        .into_iter()
-                        .map(|to| {
-                            let word = to.label();
-                            segment(word.to_string(), to == view, palette)
-                                .id(SharedString::from(format!("flow {}", word.to_lowercase())))
-                                .debug_selector(move || format!("flow {}", word.to_lowercase()))
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.set_flow_view(to, cx)),
-                                )
-                        })
-                        .collect(),
-                    palette,
-                )),
-            )
+            .child(div().flex_none().child(
+                ButtonGroup::new("flow view").outline().small().children(
+                    FlowView::ALL.into_iter().map(|to| {
+                        let word = to.label();
+                        Button::new(SharedString::from(format!("flow {}", word.to_lowercase())))
+                            .label(word)
+                            .selected(to == view)
+                            .tab_stop(false)
+                            .debug_selector(move || format!("flow {}", word.to_lowercase()))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_flow_view(to, cx)))
+                    }),
+                ),
+            ))
     }
 
     /// The flow's stages as a strip: each but the backlog's a knot on

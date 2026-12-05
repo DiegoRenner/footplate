@@ -25598,7 +25598,7 @@ yardr.dev
         assert_eq!(second.top() - first.bottom(), px(6.));
         // The switch and the ⋯ stand at the band's right end.
         let switch = bounds_of(cx, "agents group builders switch");
-        assert_eq!((switch.size.width, switch.size.height), (px(30.), px(18.)));
+        assert_eq!((switch.size.width, switch.size.height), (px(28.), px(16.)));
         assert!(
             first.right() - switch.right() <= px(14.),
             "{switch:?} in {first:?}"
@@ -34262,7 +34262,7 @@ yardr.dev
         assert!(!drawn(cx, "notify mail"));
         click_on(cx, "notify on");
         assert!(settings_of(&view, cx).notifications.on);
-        assert!(bounds_of(cx, "notify mail").size.height >= px(32.));
+        assert!(drawn(cx, "notify mail"));
         assert!(Settings::read(&file).notifications.on);
         assert_eq!(told.asked.get(), 1);
         assert!(drawn(cx, "notify said"));

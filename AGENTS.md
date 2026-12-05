@@ -523,8 +523,9 @@ The window, its state and the yard:
     pulled in `Footplate::providers_pulled` until `provider_stepped`) and the
     menu (`provider_menu_entries`: Show its groups, Ask its limits again,
     then the turns and `remove_words` in red) are drawn through `agents.rs`'s
-    `switch_control`, `dots_control`, `PopupMenu` (`sync_menus`, `menu_frame`)
-    and `kit_hang`, as Agent groups draws them. A refused step
+    `switch_control` (which wraps the kit's small `Switch`), `dots_control`,
+    `PopupMenu` (`sync_menus`, `menu_frame`) and `kit_hang`, as Agent groups
+    draws them. A refused step
     (`Footplate::providers_failed`, the yard's words the model's
     `provider_step_refused`) is `agents.rs`'s `why_panel` at the switch, the ⋯
     or the band's end: `stayed`, the words, and `kind_fix`. Remove sign-in…
@@ -670,7 +671,7 @@ The window, its state and the yard:
     what the switch and the settings are asking or doing.
   - `src/window/ui.rs`: the small pieces the window draws with: glyphs, the
     band of its top (`ui::band`), `ui::kit_link` and `ui::keys_hint` around
-    gpui-kit's `Link`, segments, checkboxes, the shared
+    gpui-kit's `Link`, the shared
     `Choice` `SelectItem`, `ChoiceList` delegate and `Picker` wrapper around
     gpui-kit's `Select` (`SelectState<ChoiceList>`, searchable past ten items,
     used by every Select in the window: group Edit, Routing links, Voice,
