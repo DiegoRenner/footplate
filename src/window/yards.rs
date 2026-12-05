@@ -15,6 +15,7 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
+use super::agents::{MenuAct, MenuEntry, kit_hang, menu_frame_through};
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::keys::SECONDARY;
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
@@ -1494,18 +1495,32 @@ impl Footplate {
                     })),
             );
         }
+        // The ⋯ and, while it stands open, its kit menu hung under it, as
+        // the Agents and Decide bands hang theirs.
         let at = format!("yard menu {name}");
-        actions = actions.child(
+        let key = format!("yard {name}");
+        let menu = (self.providers_menu.as_deref() == Some(key.as_str()))
+            .then(|| self.open_menu_for(&key))
+            .flatten()
+            .map(|popup| {
+                let spot = self.panel_spots.spot(&at);
+                menu_frame_through(format!("{at} list"), popup, spot, cx)
+            });
+        let dots = div().relative().flex_none().child(
             Button::new(SharedString::from(at.clone()))
                 .outline()
                 .label("…")
-                .debug_selector(move || at.clone())
+                .debug_selector({
+                    let at = at.clone();
+                    move || at.clone()
+                })
                 .tooltip("Yard actions")
                 .on_click(cx.listener({
                     let name = name.clone();
                     move |this, _, _, cx| this.toggle_menu(&name, cx)
                 })),
         );
+        actions = actions.child(kit_hang(dots, at, &self.panel_spots, menu));
         let mut card = div()
             .debug_selector({
                 let name = name.clone();
@@ -1585,50 +1600,6 @@ impl Footplate {
                     .text_right()
                     .child(count),
             );
-        }
-        if self.yard_menu.as_deref() == Some(name.as_str()) {
-            let item = |what: &str, text: &str| {
-                let at = format!("yard {what} {name}");
-                div()
-                    .id(SharedString::from(at.clone()))
-                    .debug_selector(move || at.clone())
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-                    .child(text.to_string())
-            };
-            let mut menu = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .rounded_md()
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.ground)
-                .p_1();
-            if listed.is_far() && listed.member().is_none() {
-                menu = menu.child(item("again", "pair again").on_click(cx.listener({
-                    let name = name.clone();
-                    move |this, _, window, cx| this.pair_again(Some(name.clone()), window, cx)
-                })));
-            }
-            if listed.is_hosted() {
-                menu = menu.child(item("sign in", "sign in again").on_click(cx.listener({
-                    let name = name.clone();
-                    move |this, _, window, cx| this.sign_in_again(&name, window, cx)
-                })));
-            }
-            menu = menu.child(item("rename", "rename").on_click(cx.listener({
-                let name = name.clone();
-                move |this, _, window, cx| this.rename_start(&name, window, cx)
-            })));
-            menu = menu.child(item("remove", "remove").on_click(cx.listener({
-                let name = name.clone();
-                move |this, _, _, cx| this.remove_yard(&name, cx)
-            })));
-            card = card.child(menu);
         }
         if matches!(&self.adding, Some(Adding::Rename(at)) if *at == name) {
             card = card.children(self.rename_asked(&name, palette, cx));
@@ -2340,21 +2311,13 @@ impl Footplate {
     }
     /// The away screen's details line, where no yard was ever made: shut
     /// at first, it opens on a click or Enter.
-    pub(crate) fn away_details_line(
-        &self,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(crate) fn away_details_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.away_details;
-        div()
-            .id("away details")
-            .debug_selector(|| "away details".to_string())
-            .text_sm()
-            .text_color(palette.faint)
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_away_details(cx)))
-            .child(format!("{} details", if open { "▾" } else { "▸" }))
+        kit_link(
+            "away details".to_string(),
+            format!("{} details", if open { "▾" } else { "▸" }),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_away_details(cx)))
     }
     /// What the open details hold: the error and where it was looked for,
     /// as they stood on the screen before.
@@ -2469,7 +2432,7 @@ impl Footplate {
                             // Where no yard was ever made the socket, the error and
                             // the hint at yardr status hide under details, shut at
                             // first; anywhere else they stand as they did.
-                            .children(setup_here.then(|| self.away_details_line(palette, cx)))
+                            .children(setup_here.then(|| self.away_details_line(cx)))
                             .children(
                                 (setup_here && self.away_details)
                                     .then(|| self.away_details_body(why, place.clone(), palette)),
@@ -2814,4 +2777,49 @@ impl Footplate {
                     .child(keys_hint("keys hint yard", cx)),
             )
     }
+}
+
+/// The entries of the ⋯ menu on the card of the yard `listed`, in the
+/// order the card offered them: pair again (a far yard paired by no
+/// member), sign in again (a hosted one), rename and remove.
+pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
+    let name = listed.name.clone();
+    let entry = |what: &str, label: &str, act: MenuAct| MenuEntry {
+        selector: format!("yard {what} {name}"),
+        label: label.to_string(),
+        separated: false,
+        danger: what == "remove",
+        disabled: false,
+        act,
+    };
+    let mut entries = Vec::new();
+    if listed.is_far() && listed.member().is_none() {
+        let name = name.clone();
+        entries.push(entry(
+            "again",
+            "pair again",
+            Box::new(move |this, window, cx| this.pair_again(Some(name.clone()), window, cx)),
+        ));
+    }
+    if listed.is_hosted() {
+        let name = name.clone();
+        entries.push(entry(
+            "sign in",
+            "sign in again",
+            Box::new(move |this, window, cx| this.sign_in_again(&name, window, cx)),
+        ));
+    }
+    let renamed = name.clone();
+    entries.push(entry(
+        "rename",
+        "rename",
+        Box::new(move |this, window, cx| this.rename_start(&renamed, window, cx)),
+    ));
+    let removed = name.clone();
+    entries.push(entry(
+        "remove",
+        "remove",
+        Box::new(move |this, _, cx| this.remove_yard(&removed, cx)),
+    ));
+    entries
 }

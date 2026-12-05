@@ -62,6 +62,7 @@ use crate::api::{
 };
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
+use crate::settings::Section;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
 
 /// What a group's prompt says where it names none.
@@ -3419,6 +3420,11 @@ impl PanelSpots {
     pub(crate) fn drawn(&self, selector: &str) -> bool {
         self.0.borrow().contains_key(selector)
     }
+
+    /// Where the control for `selector` stood when last drawn, if it has.
+    pub(crate) fn spot(&self, selector: &str) -> Option<Bounds<Pixels>> {
+        self.0.borrow().get(selector).copied()
+    }
 }
 
 /// The Edit panel `panel` (under `selector`) floating from the control
@@ -3682,6 +3688,30 @@ pub(crate) fn menu_frame(
         .child(menu)
 }
 
+/// [`menu_frame`] for a menu over a page that stays live around it (a yard
+/// card's in the settings): a press outside it shuts it and goes on to what
+/// it lands on, as the card's hand-drawn menu let it, save a press on the
+/// control that opened it (`opener`, where it stood), which only shuts it,
+/// so that a second press on the ⋯ shuts the menu rather than opening it
+/// again.
+pub(crate) fn menu_frame_through(
+    selector: String,
+    menu: Entity<PopupMenu>,
+    opener: Option<Bounds<Pixels>>,
+    cx: &mut Context<Footplate>,
+) -> Div {
+    div()
+        .debug_selector(move || selector.clone())
+        .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            this.providers_menu = None;
+            if opener.is_some_and(|at| at.contains(&event.position)) {
+                cx.stop_propagation();
+            }
+            cx.notify();
+        }))
+        .child(menu)
+}
+
 /// Builds a kit `PopupMenu` from `entries`, returning focus to `return_focus`
 /// on dismiss.
 fn build_popup_menu(
@@ -3835,6 +3865,17 @@ impl Footplate {
                     return Some((format!("providers menu {key}"), entries));
                 }
             }
+        }
+        // A yard card's ⋯ menu, while the settings stand on their yards.
+        if self.settings_open
+            && self.settings.section == Section::Yards
+            && let Some(name) = key.strip_prefix("yard ")
+        {
+            let listed = self.settings.yard(name)?;
+            return Some((
+                format!("yard menu {name}"),
+                super::yards::yard_card_entries(listed),
+            ));
         }
         if let Some(card) = self.decide_menu_card() {
             // Only closed bands draw `band_dots` and host a floating `PopupMenu`;

@@ -700,11 +700,12 @@ pub struct Footplate {
     /// the list column: none for the first the yard's routes have, and one
     /// the routes no longer have reads as none. Kept as the entry is.
     agents_stage: Option<String>,
-    /// The band of the Agents view whose "…" menu stands open under it, by
-    /// the key the band gives it (a Providers row's, or `group <name>` for
-    /// an agent group's), if one does: one at a time, shut as the yard
-    /// card's is (esc, a second press, an item, another entry, the view),
-    /// and kept nowhere.
+    /// The "…" menu that stands open, by the key its control gives it: a
+    /// band's of the Agents view (a Providers row's, or `group <name>` for
+    /// an agent group's), a Decide band's, or `yard <name>` for a yard
+    /// card's in the settings, if one does: one at a time, shut by esc, a
+    /// second press, an item, another entry or section, or the view, and
+    /// kept nowhere.
     providers_menu: Option<String>,
     /// The kit `PopupMenu` entity for the open ⋯ menu (`providers_menu`).
     open_menu: Option<agents::OpenMenu>,
@@ -902,10 +903,6 @@ pub struct Footplate {
     telemetry_busy: Option<bool>,
     telemetry_said: Option<String>,
     telemetry_copied: Option<String>,
-    /// The yard whose ⋯ menu stands open on its card, if one does:
-    /// pair again, rename and remove, and the sign-in again of a hosted
-    /// yard.
-    yard_menu: Option<String>,
     /// The row to open once the yard has it: the yardmaster's, after the
     /// first run, whose yard may not have answered yet.
     wanted_row: Option<Selected>,
@@ -1498,7 +1495,6 @@ impl Footplate {
             telemetry_busy: None,
             telemetry_said: None,
             telemetry_copied: None,
-            yard_menu: None,
             wanted_row: None,
             system,
             permission: None,
@@ -13655,15 +13651,15 @@ yardr.dev
         assert!(!drawn(cx, "yard again this machine"));
         cx.simulate_keystrokes("escape");
         assert!(settings_open(&view, cx));
-        assert_eq!(view.read_with(cx, |v, _| v.yard_menu.clone()), None);
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
         click_on(cx, "yard menu this machine");
         click_on(cx, "settings back");
         assert!(!settings_open(&view, cx));
-        assert_eq!(view.read_with(cx, |v, _| v.yard_menu.clone()), None);
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
         click_on(cx, "settings section yards");
-        assert_eq!(view.read_with(cx, |v, _| v.yard_menu.clone()), None);
+        assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
         // Agents: the operator's styles, the line about them, and save.
         click_on(cx, "settings section agents");
         wait(cx, "the operator's settings read", |cx| {

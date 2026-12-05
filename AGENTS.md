@@ -698,7 +698,11 @@ The window, its state and the yard:
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
   - `src/window/yards.rs`: the yards' views: the switcher with its rows, each
-    yard's card with its login switch and agents settings, pairing and
+    yard's card with its login switch and agents settings and its ⋯ menu
+    (`yard_card_entries`, a kit `PopupMenu` through `agents.rs`'s
+    `open_menu_spec` and `kit_hang`, kept in `providers_menu` as
+    `yard <name>`, and framed by `menu_frame_through`, since a press outside
+    it goes on to the settings around it), pairing and
     signing in, and the away screen with the reconnecting strip; and the
     yard row's notices, a hook delivery's with `Read whole` for the
     operator's window alone, which draws `asks.rs`'s `outside_block`.

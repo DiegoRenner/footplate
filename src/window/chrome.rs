@@ -63,8 +63,9 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, band, gear_glyph, input as kit_input, keys_hint, lamp_glyph,
-    select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value, track_glyph,
+    Choice, Picker, SEARCH_AT, band, gear_glyph, input as kit_input, keys_hint, kit_link,
+    lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value,
+    track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
@@ -4719,10 +4720,10 @@ impl Footplate {
             cx.notify();
             return;
         }
-        // A Providers row's menu counts while the view stands: a mode that
-        // shut the view leaves its state behind, and an esc is not its.
-        if self.yard_menu.is_some()
-            || (self.providers_menu.is_some() && self.agents_shown())
+        // A Providers row's menu counts while the view stands, and a yard
+        // card's while the settings do: a mode that shut the view leaves
+        // its state behind, and an esc is not its.
+        if (self.providers_menu.is_some() && (self.agents_shown() || self.settings_open))
             || self.decide_menu_card().is_some()
         {
             self.shut_menu();
@@ -5603,17 +5604,17 @@ impl Footplate {
     /// The ⋯ menu of the yard called `name` stands open on its card, or
     /// shuts again: one menu at a time.
     pub(crate) fn toggle_menu(&mut self, name: &str, cx: &mut Context<Self>) {
-        match self.yard_menu.as_deref() == Some(name) {
-            true => self.yard_menu = None,
-            false => self.yard_menu = Some(name.to_string()),
+        let key = format!("yard {name}");
+        match self.providers_menu.as_deref() == Some(key.as_str()) {
+            true => self.providers_menu = None,
+            false => self.providers_menu = Some(key),
         }
         cx.notify();
     }
 
-    /// No menu stands open: no yard's ⋯ menu and no row's of the Agents
-    /// view's Providers entry.
+    /// No menu stands open: no ⋯ menu of a yard's card, of the Agents
+    /// view or of Decide.
     pub(crate) fn shut_menu(&mut self) {
-        self.yard_menu = None;
         self.providers_menu = None;
         self.menu_select_first = false;
     }
@@ -6280,14 +6281,8 @@ impl Footplate {
                             .gap_1()
                             .child(div().text_sm().text_color(palette.faint).child("·"))
                             .child(
-                                div()
-                                    .id("settings reveal")
-                                    .debug_selector(|| "settings reveal".to_string())
-                                    .text_sm()
-                                    .text_color(palette.link)
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, cx| (open)(&url, cx))
-                                    .child("reveal"),
+                                kit_link("settings reveal".to_string(), "reveal")
+                                    .on_click(move |_, _, cx| (open)(&url, cx)),
                             )
                     })),
             )
@@ -6494,18 +6489,9 @@ impl Footplate {
                             ),
                     )
                     .when_some(overridden.then_some(()), |el, _| {
-                        el.child(
-                            div()
-                                .id("view reset")
-                                .debug_selector(|| "view reset".to_string())
-                                .text_sm()
-                                .text_color(palette.link)
-                                .cursor_pointer()
-                                .child("reset")
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.usual_view(window, cx)),
-                                ),
-                        )
+                        el.child(kit_link("view reset".to_string(), "reset").on_click(
+                            cx.listener(|this, _, window, cx| this.usual_view(window, cx)),
+                        ))
                     }),
             );
         if let Some(said) = &self.view_said {
@@ -6591,16 +6577,9 @@ impl Footplate {
                 )
                 .when_some(overridden.then_some(()), |el, _| {
                     el.child(
-                        div()
-                            .id("run reset")
-                            .debug_selector(|| "run reset".to_string())
-                            .text_sm()
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .child("reset")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.usual_run(window, cx)),
-                            ),
+                        kit_link("run reset".to_string(), "reset").on_click(
+                            cx.listener(|this, _, window, cx| this.usual_run(window, cx)),
+                        ),
                     )
                 }),
         );
@@ -6990,14 +6969,8 @@ impl Footplate {
                 if let Some(url) = self.telemetry_page_url() {
                     let open = self.means.open.clone();
                     row = row.child(
-                        div()
-                            .id("telemetry open")
-                            .debug_selector(|| "telemetry open".to_string())
-                            .text_sm()
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                            .child("Open"),
+                        kit_link("telemetry open".to_string(), "Open")
+                            .on_click(move |_, _, cx| (open)(&url, cx)),
                     );
                 }
                 section = section.child(row);
