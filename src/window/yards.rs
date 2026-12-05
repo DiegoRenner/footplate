@@ -2202,18 +2202,9 @@ impl Footplate {
                         .truncate()
                         .child("↑↓ move · ↵ open · esc close ·"),
                 )
-                .child(
-                    div()
-                        .id("switch add")
-                        .debug_selector(|| "switch add".to_string())
-                        .flex_none()
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(palette.text))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.add_yard_from_switcher(window, cx)
-                        }))
-                        .child("+ add a yard"),
-                )
+                .child(kit_link("switch add".to_string(), "+ add a yard").on_click(
+                    cx.listener(|this, _, window, cx| this.add_yard_from_switcher(window, cx)),
+                ))
                 .child(
                     div()
                         .flex()

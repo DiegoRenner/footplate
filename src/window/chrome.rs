@@ -22,7 +22,7 @@ use gpui::{
 };
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
+    button::{Button, ButtonGroup, ButtonRounded, ButtonVariants as _},
     checkbox::Checkbox,
     dialog::{Dialog, DialogFooter},
     tooltip::Tooltip,
@@ -7250,16 +7250,14 @@ impl Footplate {
                     ),
             )
             .child(
-                div()
-                    .id("keys close")
+                Button::new("keys close")
+                    .ghost()
+                    .small()
+                    .label("×")
                     .debug_selector(|| "keys close".to_string())
                     .absolute()
                     .top(rems(0.75))
                     .right(rems(1.))
-                    .text_xl()
-                    .text_color(palette.faint)
-                    .cursor_pointer()
-                    .child("×")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx))),
             )
     }
@@ -8194,32 +8192,23 @@ impl Footplate {
     /// The control that jumps to the newest message: an arrow over the
     /// mail, with how many mails arrived below while the view stood
     /// scrolled up, marked in the accent when there are any.
-    pub(crate) fn jump_button(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn jump_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let marked = self.new_below > 0;
         let label = match marked {
             true => format!("↓ {}", self.new_below),
             false => "↓".to_string(),
         };
-        div()
-            .id("jump newest")
+        Button::new("jump newest")
             .debug_selector(|| "jump newest".to_string())
             .absolute()
             .bottom(rems(0.75))
             .right(rems(0.75))
-            .px_3()
-            .py_1()
-            .rounded_full()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .when(marked, |el| {
-                el.bg(palette.accent)
-                    .text_color(palette.on_accent)
-                    .border_color(palette.accent)
-                    .font_weight(FontWeight::SEMIBOLD)
+            .rounded(ButtonRounded::Large)
+            .small()
+            .map(|button| match marked {
+                true => button.primary(),
+                false => button.outline(),
             })
-            .when(!marked, |el| el.hover(|style| style.bg(palette.hover)))
-            .cursor_pointer()
             .child(
                 div()
                     .when(marked, |el| {
@@ -8283,13 +8272,11 @@ impl Footplate {
                                 })),
                         )
                         .child(
-                            div()
-                                .id("drawer close")
+                            Button::new("drawer close")
+                                .ghost()
+                                .small()
+                                .label("×")
                                 .debug_selector(|| "drawer close".to_string())
-                                .text_xl()
-                                .text_color(palette.faint)
-                                .cursor_pointer()
-                                .child("×")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.drawer = None;
                                     cx.notify();

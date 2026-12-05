@@ -15,14 +15,14 @@ use gpui::{
     ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollHandle, SharedString,
     WeakEntity, Window, anchored, deferred, div, img, list, prelude::*, px, rems, rgba, white,
 };
-use gpui_kit::component::button::Button as KitButton;
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::{
     Backspace, Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, OutdentInline,
     RopeExt as _,
 };
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input::{MoveToEnd, MoveToStart};
-use gpui_kit::component::{Size as KitSize, tooltip::Tooltip};
+use gpui_kit::component::{Disableable as _, Size as KitSize, tooltip::Tooltip};
 
 use super::Expanded;
 use super::ask::ask_preview_head;
@@ -35,7 +35,9 @@ use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
-use super::ui::{keys_hint, send_held, set_textarea_value_at_end, textarea as kit_textarea};
+use super::ui::{
+    keys_hint, kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea,
+};
 use super::words::{
     answered_words, ask_words, bead_back_name, bead_sub, remark_color, worker_words,
 };
@@ -863,13 +865,13 @@ impl Footplate {
     /// Voice and Stop secondaries; a disabled Send quiet, with no tap. The
     /// words are the design system's plainest, as it has no mark for voice
     /// or send. A tap sends as Enter does, or starts or ends the session. A
-    /// press here claims no focus of its own: the composer's frame has it
-    /// for the line, so what is typed stays there.
+    /// press here claims no focus of its own (the kit's `Button` lets no
+    /// press focus it): the composer's frame has it for the line, so what
+    /// is typed stays there.
     fn composer_control(
         &self,
         button: Button,
         with: &str,
-        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (id, words, tip) = match button {
@@ -885,49 +887,22 @@ impl Footplate {
                 Some("voice: tap to end the session".to_string()),
             ),
         };
-        div()
-            .id(id)
+        KitButton::new(id)
+            .label(words)
             .debug_selector(|| id.to_string())
             .flex_none()
-            .min_w(rems(4.))
-            .min_h(px(32.))
-            .px_3()
-            .py_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_md()
-            .border_1()
-            .text_sm()
             .map(|el| match button {
-                Button::Send => el
-                    .bg(palette.button)
-                    .border_color(palette.button)
-                    .text_color(palette.on_button)
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.button_hover))
-                    .active(|style| style.bg(palette.button_pressed)),
-                Button::SendDisabled => el.border_color(palette.line).text_color(palette.disabled),
-                Button::Voice | Button::Stop => el
-                    .bg(palette.raised)
-                    .border_color(palette.strong)
-                    .text_color(palette.text)
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-                    .active(|style| style.bg(palette.open)),
+                Button::Send => el.primary(),
+                Button::SendDisabled => el.primary().disabled(true),
+                Button::Voice | Button::Stop => el.outline(),
             })
-            .when_some(tip, |el, tip| {
-                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
+            .when_some(tip, |el, tip| el.tooltip(tip))
             .when(button != Button::SendDisabled, |el| {
                 el.on_click(cx.listener(move |this, _, window, cx| match button {
                     Button::Send => this.send(window, cx),
                     _ => this.toggle_voice(cx),
                 }))
             })
-            .child(words)
     }
 
     /// The session's state beside the composer's button: quiet words, while
@@ -1324,7 +1299,6 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
         let saveable = matches!(self.images.get(&open.hash), Some(Picture::Here(_)));
         let hash = open.hash.clone();
         let shown = match self.images.get(&open.hash) {
@@ -1432,22 +1406,10 @@ impl Footplate {
                     .when(saveable, |row| {
                         let (hash, name) = (open.hash.clone(), open.name.clone());
                         row.child(
-                            div()
-                                .id("image save")
+                            KitButton::new("image save")
+                                .outline()
+                                .label("Save")
                                 .debug_selector(|| "image save".to_string())
-                                .h(px(32.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(palette.line)
-                                .bg(palette.side)
-                                .text_sm()
-                                .text_color(palette.text)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(palette.hover))
-                                .child("Save")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.save_picture(&hash, &name, cx)
@@ -1758,13 +1720,9 @@ impl Footplate {
                     };
                     let run = self.means.open.clone();
                     row.child(
-                        div()
-                            .id(SharedString::from(format!("page run {hash}")))
-                            .debug_selector(move || format!("page run {hash}"))
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| (run)(&url, cx))
-                            .child("run"),
+                        kit_link(format!("page run {hash}"), "run")
+                            .text_sm()
+                            .on_click(move |_, _, cx| (run)(&url, cx)),
                     )
                     .into_any_element()
                 }
@@ -1794,16 +1752,9 @@ impl Footplate {
                 };
                 let open = self.means.open.clone();
                 let row = row.child(label).child(
-                    div()
-                        .id(SharedString::from(format!("page open {hash}")))
-                        .debug_selector({
-                            let hash = hash.clone();
-                            move || format!("page open {hash}")
-                        })
-                        .text_color(palette.link)
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| (open)(&url, cx))
-                        .child("Open"),
+                    kit_link(format!("page open {hash}"), "Open")
+                        .text_sm()
+                        .on_click(move |_, _, cx| (open)(&url, cx)),
                 );
                 // No run for a mail's page: the sandbox origin
                 // serves no mail's bytes, and that stays.
@@ -1822,13 +1773,9 @@ impl Footplate {
                         };
                         let run = self.means.open.clone();
                         row.child(
-                            div()
-                                .id(SharedString::from(format!("page run {hash}")))
-                                .debug_selector(move || format!("page run {hash}"))
-                                .text_color(palette.link)
-                                .cursor_pointer()
-                                .on_click(move |_, _, cx| (run)(&url, cx))
-                                .child("run"),
+                            kit_link(format!("page run {hash}"), "run")
+                                .text_sm()
+                                .on_click(move |_, _, cx| (run)(&url, cx)),
                         )
                         .into_any_element()
                     }
@@ -1943,16 +1890,9 @@ impl Footplate {
                 let open = self.means.open.clone();
                 row.child(label)
                     .child(
-                        div()
-                            .id(SharedString::from(format!("file open {hash}")))
-                            .debug_selector({
-                                let hash = hash.clone();
-                                move || format!("file open {hash}")
-                            })
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                            .child("Open"),
+                        kit_link(format!("file open {hash}"), "Open")
+                            .text_sm()
+                            .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
                     .into_any_element()
             }
@@ -2792,9 +2732,7 @@ impl Footplate {
             .flex()
             .flex_col()
             .child(mail)
-            .when(self.shows_jump(), |el| {
-                el.child(self.jump_button(palette, cx))
-            });
+            .when(self.shows_jump(), |el| el.child(self.jump_button(cx)));
 
         let focus = self.line.focus_handle(cx);
         let attached = self.drafts.attachments(with);
@@ -2905,7 +2843,7 @@ impl Footplate {
                                             .justify_end()
                                             .children(self.voice_words(palette)),
                                     )
-                                    .child(self.composer_control(button, with, palette, cx)),
+                                    .child(self.composer_control(button, with, cx)),
                             ),
                     ),
                 ),
@@ -2982,32 +2920,15 @@ impl Footplate {
                     .justify_between()
                     .gap_2()
                     .child(
-                        div()
-                            .id("bead back")
-                            .debug_selector(|| "bead back".to_string())
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(palette.text))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select(back.clone(), window, cx)
-                            }))
-                            .child(back_name),
+                        kit_link("bead back".to_string(), back_name).on_click(cx.listener(
+                            move |this, _, window, cx| this.select(back.clone(), window, cx),
+                        )),
                     )
                     .children(url.map(|url| {
                         let open = self.means.open.clone();
                         let bead = detail.bead.clone();
-                        div()
-                            .id(SharedString::from(format!("bead open {bead}")))
-                            .debug_selector({
-                                let bead = bead.clone();
-                                move || format!("bead open {bead}")
-                            })
-                            .text_sm()
-                            .text_color(palette.link)
-                            .cursor_pointer()
+                        kit_link(format!("bead open {bead}"), "Open")
                             .on_click(move |_, _, cx| (open)(&url, cx))
-                            .child("Open")
                     })),
             )
             .child(
@@ -3133,7 +3054,7 @@ impl Footplate {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
+                                .gap_0p5()
                                 .child(
                                     div()
                                         .flex()
@@ -3160,37 +3081,24 @@ impl Footplate {
                                 }),
                         )
                         .child(
-                            div()
-                                .id(SharedString::from(format!(
-                                    "bead ask {} {ask_seq}",
-                                    detail.bead
-                                )))
-                                .debug_selector({
-                                    let bead = detail.bead.clone();
-                                    move || format!("bead ask {bead} {ask_seq}")
-                                })
-                                .flex_none()
-                                .min_h(px(32.))
-                                .px_3()
-                                .py_1()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(palette.button)
-                                .bg(palette.button)
-                                .text_size(rems(TYPE_LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(palette.on_button)
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
-                                .hover(|style| style.bg(palette.button_hover))
-                                .active(|style| style.bg(palette.button_pressed))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            KitButton::new(SharedString::from(format!(
+                                "bead ask {} {ask_seq}",
+                                detail.bead
+                            )))
+                            .primary()
+                            .label("Answer in Decide")
+                            .debug_selector({
+                                let bead = detail.bead.clone();
+                                move || format!("bead ask {bead} {ask_seq}")
+                            })
+                            .flex_none()
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     this.drawer = None;
                                     this.select(Selected::Decision(bead_click.clone()), window, cx);
                                     this.select_ask(bead_click.clone(), ask_seq, cx);
-                                }))
-                                .child("Answer in Decide"),
+                                },
+                            )),
                         ),
                 );
             }
