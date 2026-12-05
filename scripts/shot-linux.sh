@@ -4,7 +4,9 @@
 # runs in it against a throwaway home, and grim writes the PNG. gpui draws
 # through Vulkan, and the container has no GPU, so footplate is pointed at
 # Mesa's software driver (lavapipe) alone: the picture proves that is enough.
-# Run it on the Mac, from anywhere: `scripts/shot-linux.sh [<state>] [output.png]`.
+# Run it on the Mac, from anywhere: `scripts/shot-linux.sh [<state>] [output.png]`,
+# or `scripts/shot-linux.sh <state> <state>... <dir>` for several states in
+# one container, one build and one sway, each picture `<dir>/<state>.png`.
 # A state opens the window against a fake yard serving it (src/shot.rs),
 # in the debug build alone, or with no yard where the state says none:
 # `yardmaster` (the conversation with the
@@ -230,7 +232,27 @@ caller=$PWD
 shot_rs=$(dirname "$0")/../src/shot.rs
 . "$(dirname "$0")/shot-states.sh"
 state=""
-if [ $# -ge 2 ]; then
+# Several states and a directory: every argument but the last is a state,
+# shot in the order given into the one container. `shots` lists them, and
+# stays empty for the one-state forms below, which are as they ever were.
+shots=""
+shot_dir=""
+if [ $# -ge 3 ]; then
+    while [ $# -gt 1 ]; do
+        if ! is_state "$1"; then
+            echo "shot-linux.sh: no such state: $1 ($states)" >&2
+            exit 2
+        fi
+        shots="$shots $1"
+        shift
+    done
+    shot_dir=$1
+    shift
+    case "$shot_dir" in
+        /*) ;;
+        *) shot_dir=$caller/$shot_dir ;;
+    esac
+elif [ $# -ge 2 ]; then
     if is_state "$1"; then
         state=$1
         shift
@@ -246,11 +268,13 @@ fi
 # this Mac shares /tmp, and under one fixed name there two shots at once
 # would overwrite each other, and a note could carry another bead's picture.
 # The path is printed at the end, as with an argument.
-out=${1:-$(mktemp -d)/footplate-shot.png}
-case "$out" in
-    /*) ;;
-    *) out=$caller/$out ;;
-esac
+if [ -z "$shots" ]; then
+    out=${1:-$(mktemp -d)/footplate-shot.png}
+    case "$out" in
+        /*) ;;
+        *) out=$caller/$out ;;
+    esac
+fi
 cd "$(dirname "$0")/.."
 root=$PWD
 . ./scripts/linux-container.sh
@@ -290,15 +314,18 @@ esac
 # Away, signedout, screen-hosted, setup-edge, the page-unset and the edge shots write
 # their own settings (src/shot.rs), which carry no text size, so one asked
 # of them would be dropped without a word: it is refused here, before any
-# container is touched.
-case "$state" in
-    away|signedout|screen-hosted|setup-edge|page-unset|page-unset-many|mail-edge|settings-connection-edge)
-        if [ -n "$text" ]; then
-            echo "shot-linux.sh: SHOT_TEXT is not read for the $state state, which writes its own settings: shoot it at the usual text size" >&2
-            exit 2
-        fi
-        ;;
-esac
+# container is touched. A run of several states asks it of each, so one
+# refused state fails the run before any build.
+for refused in $state $shots; do
+    case "$refused" in
+        away|signedout|screen-hosted|setup-edge|page-unset|page-unset-many|mail-edge|settings-connection-edge)
+            if [ -n "$text" ]; then
+                echo "shot-linux.sh: SHOT_TEXT is not read for the $refused state, which writes its own settings: shoot it at the usual text size" >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
 if ! command -v docker >/dev/null 2>&1; then
     echo "shot-linux.sh: docker is not on PATH" >&2
     exit 1
@@ -411,16 +438,24 @@ if ! docker exec "$name" sh -c '{ [ -f /tmp/shots/sway.pid ] && kill -0 "$(cat /
     sleep 5
 fi
 
-# The pidfile holds dbus-run-session's PID. Stop its Footplate child first.
-docker exec "$name" sh /src/scripts/shot-linux-stop.sh /tmp/shots/footplate.pid >&2
+# shoot_state <state> <out>: one footplate launched in the running sway with
+# that state, shot until its frame settles, and the picture copied to <out>.
+# Everything above is once a run; this is once a state, so a run of several
+# states pays for one container, one build and one sway.
+shoot_state() {
+    state=$1
+    out=$2
+    # The pidfile holds dbus-run-session's PID. Stop its Footplate child first:
+    # the last state's window, where this run shot one.
+    docker exec "$name" sh /src/scripts/shot-linux-stop.sh /tmp/shots/footplate.pid >&2
 
-# The window opens against a throwaway home, as docs/yards.md's "Trying the
-# setup without touching your yard" has it: nothing of this yard's socket or
-# pairing is in reach. VK_ICD_FILENAMES leaves lavapipe as the only Vulkan
-# driver, so the picture is drawn in software and says so. A state opens it
-# against a fake yard serving that state instead, which the debug build
-# alone reads; empty, the first screen is shot.
-docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
+    # The window opens against a throwaway home, as docs/yards.md's "Trying the
+    # setup without touching your yard" has it: nothing of this yard's socket or
+    # pairing is in reach. VK_ICD_FILENAMES leaves lavapipe as the only Vulkan
+    # driver, so the picture is drawn in software and says so. A state opens it
+    # against a fake yard serving that state instead, which the debug build
+    # alone reads; empty, the first screen is shot.
+    docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
     export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
     scratch=$(mktemp -d /tmp/shots/scratch.XXXXXX)
     # config/footplate is made here, since the settings file written below
@@ -460,46 +495,59 @@ docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" "$name" sh -c 'export XDG_
     chown -R shot:shot "$scratch"
     su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
 
-# The window is waited for, not slept for: sway's tree names it by app_id.
-# Three seconds past that, the first paint is up, and grim shoots until
-# the frame settles.
-i=0
-while [ "$i" -lt 45 ]; do
-    if docker exec "$name" sh -c 'SWAYSOCK=$(ls /run/user/1000/sway-ipc.*.sock | head -n 1); su shot -c "XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$SWAYSOCK swaymsg -t get_tree"' 2>/dev/null | grep -q '"app_id"'; then
-        break
+    # The window is waited for, not slept for: sway's tree names it by app_id.
+    # Three seconds past that, the first paint is up, and grim shoots until
+    # the frame settles.
+    i=0
+    while [ "$i" -lt 45 ]; do
+        if docker exec "$name" sh -c 'SWAYSOCK=$(ls /run/user/1000/sway-ipc.*.sock | head -n 1); su shot -c "XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$SWAYSOCK swaymsg -t get_tree"' 2>/dev/null | grep -q '"app_id"'; then
+            break
+        fi
+        i=$((i + 1))
+        sleep 2
+    done
+    if [ "$i" -ge 45 ]; then
+        echo "shot-linux.sh: no window in 90 seconds; footplate's log:" >&2
+        docker exec "$name" sh -c 'cat "$(cat /tmp/shots/last-scratch)/footplate.log"' >&2
+        exit 1
     fi
-    i=$((i + 1))
-    sleep 2
-done
-if [ "$i" -ge 45 ]; then
-    echo "shot-linux.sh: no window in 90 seconds; footplate's log:" >&2
-    docker exec "$name" sh -c 'cat "$(cat /tmp/shots/last-scratch)/footplate.log"' >&2
-    exit 1
-fi
-sleep 3
-# The first paint is not the settled frame: under load the card's bead
-# read answers after grim's first shot, so shoot until two frames in a row
-# agree (grim's bytes are deterministic for identical pixels: two shots of
-# a settled window cmp equal). A round compares two frames; at most ten
-# rounds, then the last frame is kept with a warning, since a loaded
-# machine must still get a picture.
-docker exec "$name" sh -c 'su shot -c "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 grim /tmp/shots/footplate.png"' >&2
-docker exec "$name" sh -c 'cp /tmp/shots/footplate.png /tmp/shots/prev.png' >&2
-i=0
-settled=0
-while [ "$i" -lt 10 ]; do
-    sleep 1
+    sleep 3
+    # The first paint is not the settled frame: under load the card's bead
+    # read answers after grim's first shot, so shoot until two frames in a row
+    # agree (grim's bytes are deterministic for identical pixels: two shots of
+    # a settled window cmp equal). A round compares two frames; at most ten
+    # rounds, then the last frame is kept with a warning, since a loaded
+    # machine must still get a picture.
     docker exec "$name" sh -c 'su shot -c "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 grim /tmp/shots/footplate.png"' >&2
-    i=$((i + 1))
-    if docker exec "$name" cmp -s /tmp/shots/prev.png /tmp/shots/footplate.png; then
-        settled=1
-        break
-    fi
     docker exec "$name" sh -c 'cp /tmp/shots/footplate.png /tmp/shots/prev.png' >&2
-done
-if [ "$settled" -eq 0 ]; then
-    echo "shot-linux.sh: frame never settled after 10 tries; look at the picture" >&2
-fi
-docker cp "$name:/tmp/shots/footplate.png" "$out"
+    i=0
+    settled=0
+    while [ "$i" -lt 10 ]; do
+        sleep 1
+        docker exec "$name" sh -c 'su shot -c "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 grim /tmp/shots/footplate.png"' >&2
+        i=$((i + 1))
+        if docker exec "$name" cmp -s /tmp/shots/prev.png /tmp/shots/footplate.png; then
+            settled=1
+            break
+        fi
+        docker exec "$name" sh -c 'cp /tmp/shots/footplate.png /tmp/shots/prev.png' >&2
+    done
+    if [ "$settled" -eq 0 ]; then
+        echo "shot-linux.sh: frame never settled after 10 tries; look at the picture" >&2
+    fi
+    docker cp "$name:/tmp/shots/footplate.png" "$out"
+}
 
-echo "$out"
+if [ -z "$shots" ]; then
+    shoot_state "$state" "$out"
+    echo "$out"
+else
+    mkdir -p "$shot_dir"
+    for shot in $shots; do
+        shoot_state "$shot" "$shot_dir/$shot.png"
+    done
+    # Each picture's path on its own line, once all are shot.
+    for shot in $shots; do
+        echo "$shot_dir/$shot.png"
+    done
+fi

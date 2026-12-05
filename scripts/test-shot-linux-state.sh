@@ -1,7 +1,8 @@
 #!/bin/sh
 # A state reaches footplate as FOOTPLATE_SHOT, and the picture still goes
 # where it is told: `shot-linux.sh <state> [file]`, and with no state the
-# first screen, as ever. An unknown state with a file is refused. A look or
+# first screen, as ever; `shot-linux.sh <state> <state>... <dir>` shoots each
+# into <dir> from one container. An unknown state with a file is refused. A look or
 # a text size asked for rides in the settings file the container's script
 # writes, except for the states that write their own (src/shot.rs): those
 # are given no file, and away, signedout, screen-hosted, setup-edge and the page-unset
@@ -50,9 +51,10 @@ case "$command" in
         exit 0
         ;;
     exec)
-        shift
+        # Keep options such as -i and -e, which precede the container name.
         printf '%s\n' "$*" >> "$MOCK_LOG"
         case "$*" in
+            *sway.pid*kill*) exit 1 ;;
             *swaymsg*-t\ get_tree*) echo '{"app_id":"footplate"}' ;;
         esac
         exit 0
@@ -166,6 +168,56 @@ case "$err" in
 esac
 [ ! -e "$tmp/shot-bogus.png" ] || fail "an unknown state wrote its file"
 [ ! -e "$tmp/log-bogus-state" ] || fail "an unknown state reached docker"
+
+# Several states and a directory: one container, one build and one sway for
+# them all, a footplate launched for each in the order given, each picture
+# <dir>/<state>.png in a directory made where it was missing, named against
+# the caller's directory, and every path printed on its own line at the end.
+export MOCK_LOG=$tmp/log-many
+out=$(cd "$tmp/cwd" && PATH="$tmp/bin:$PATH" MOCK_LOG="$MOCK_LOG" SHOT_LOOK=dark SHOT_SIZE=960x600 SHOT_TEXT=16 "$script" plain lines settings many/shots)
+want=$(printf '%s\n' "$tmp/cwd/many/shots/plain.png" "$tmp/cwd/many/shots/lines.png" "$tmp/cwd/many/shots/settings.png")
+[ "$out" = "$want" ] || fail "several states printed [$out]"
+for st in plain lines settings; do
+    [ -f "$tmp/cwd/many/shots/$st.png" ] || fail "several states wrote no $st.png"
+    expect_launch "several states" "$MOCK_LOG" "$st"
+done
+expect_cleanup "several states" "$MOCK_LOG"
+[ "$(grep -c '^run ' "$MOCK_LOG")" = 1 ] || fail "several states started more than one container"
+[ "$(grep -c 'cargo build --locked' "$MOCK_LOG")" = 1 ] || fail "several states built more than once"
+[ "$(grep -F -c -- "-e SHOT_LOOK=dark -e SHOT_TEXT=16 $name sh -c export" "$MOCK_LOG")" = 3 ] || fail "several states did not pass the look and text size to every launch"
+[ "$(grep -F -c -- "'960' '600'" "$MOCK_LOG")" = 1 ] || fail "several states did not size their shared sway"
+sway_starts=$(grep -F -c -- "sway -c /tmp/shots/sway-config" "$MOCK_LOG" || true)
+[ "$sway_starts" = 1 ] || fail "several states started $sway_starts sway processes"
+launched=$(sed -n 's/.*FOOTPLATE_SHOT=\([a-z-]*\) dbus-run-session.*/\1/p' "$MOCK_LOG" | tr '\n' ' ')
+[ "$launched" = "plain lines settings " ] || fail "several states launched [$launched]"
+[ "$(grep -c 'shot-linux-stop.sh' "$MOCK_LOG")" = 3 ] || fail "several states did not stop the last window before each launch"
+
+# Every name but the last must be a state: one that is not is refused,
+# before anything is written or any container is touched.
+export MOCK_LOG=$tmp/log-many-bogus
+rc=0
+err=$(PATH="$tmp/bin:$PATH" "$script" plain bogus "$tmp/many-bogus" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "several states with an unknown one exited $rc, not 2: $err"
+case "$err" in
+    *"no such state: bogus"*) ;;
+    *) fail "several states with an unknown one said: $err" ;;
+esac
+[ ! -e "$tmp/many-bogus" ] || fail "several states with an unknown one made the directory"
+[ ! -e "$MOCK_LOG" ] || fail "several states with an unknown one reached docker"
+
+# A text size is asked of every state of the run: one that refuses it fails
+# the run before any container is touched, though the state before it would
+# take it.
+export MOCK_LOG=$tmp/log-many-text
+rc=0
+err=$(PATH="$tmp/bin:$PATH" SHOT_TEXT=16 "$script" plain away "$tmp/many-text" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "several states at a text size exited $rc, not 2: $err"
+case "$err" in
+    "shot-linux.sh: SHOT_TEXT is not read for the away state, which writes its own settings: shoot it at the usual text size") ;;
+    *) fail "several states at a text size said: $err" ;;
+esac
+[ ! -e "$tmp/many-text" ] || fail "several states at a text size made the directory"
+[ ! -e "$MOCK_LOG" ] || fail "several states at a text size reached docker"
 
 # settings_given <state> <look> <text>: shoots the state against the stub,
 # with the look and the text size asked for (either may be empty), then runs

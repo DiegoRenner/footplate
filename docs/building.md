@@ -314,6 +314,13 @@ first screen, or with no yard where the state says none:
 
     scripts/shot-linux.sh <state> "$shot"
 
+Several states are shot in one run, into a directory, each picture
+`<dir>/<state>.png`, with every path printed at the end; the run provisions
+one container, builds once and starts one sway for them all, where a run
+for each state would pay for each of those again:
+
+    scripts/shot-linux.sh plain lines settings "$(mktemp -d)"
+
 The window is drawn in the desktop's look, which in the container is
 light; `SHOT_LOOK=dark` or `SHOT_LOOK=light` in the environment draws it
 in that look instead. `scripts/shot-mac.sh` takes the look as its second
