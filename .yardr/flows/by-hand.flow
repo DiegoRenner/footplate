@@ -1,0 +1,19 @@
+# by-hand: a flow a footplate bead takes by a pin (meta flow=by-hand), where a
+# person works the bead on their own machine and no builder of the yard does.
+# Their agent takes the bead over MCP (take_this_work), works it, and pushes
+# yard/<bead> to origin; the person then answers the card in work. fetch takes
+# that branch as the remote has it then (yardr's contrib/byhand/take-branch, the
+# cmd of an exec group; contrib/byhand/README.md in yardr has its rules), and
+# review, review-security and landing follow as for any bead. The review's
+# changes, a failed fetch and a failed landing go back to work, to the same
+# person. This is the default flow with new read as work, plus fetch, and with
+# no siding or ready: a siding folds into a carrier that goes to new, where a
+# builder would build what a person was meant to work.
+backlog -> work | decide
+work -> fetch on done | decide on question | backlog
+fetch -> review on done | work on failed
+review -> review-security on done | approved on done-safe | work on changes | decide on question
+review-security -> approved on done | work on changes | decide on question
+approved -> merged on done | work on failed | decide on question
+decide -> backlog | work
+merged terminal

@@ -1139,6 +1139,11 @@ Setup, release and tests:
   shelve, back to backlog, so that the next hand-out starts a branch with no
   commits of the person's from the base as it is then); the groups and routes
   are the yard's, not this repository's.
+- A bead worked by a person on their own machine: `.yardr/flows/by-hand.flow`
+  is a named flow a bead takes by a pin (`yardr bead update <id> --meta
+  flow=by-hand`), its stage files in `.yardr/flows/by-hand/`. Its `work` is
+  taken over MCP (`take_this_work`) and its `fetch` is yardr's
+  `contrib/byhand/take-branch`; the groups and routes are the yard's.
 
 ## Conventions
 
