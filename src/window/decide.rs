@@ -20,6 +20,7 @@ use super::agents::{
 };
 use super::ask::answer_move_button;
 use super::chrome::row_shell;
+use super::metrics::SUB_ROW_INDENT;
 use super::providers::{PANE_HEAD, pill};
 use super::ui::keys_hint;
 use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
@@ -242,9 +243,9 @@ impl Footplate {
                     .id(SharedString::from(id.clone()))
                     .debug_selector(move || id.clone())
                     .mx_1()
-                    .pl(px(22.))
-                    .pr(px(10.))
-                    .py(px(4.))
+                    .pl(px(SUB_ROW_INDENT))
+                    .pr_2p5()
+                    .py_1()
                     .rounded(px(6.))
                     .flex()
                     .items_center()
@@ -612,8 +613,8 @@ impl Footplate {
                 .flex()
                 .items_center()
                 .gap_3()
-                .pb(px(10.))
-                .mb(px(10.))
+                .pb_2p5()
+                .mb_2p5()
                 .border_b_1()
                 .border_color(palette.line)
                 .cursor_pointer()
@@ -649,9 +650,9 @@ impl Footplate {
                 .border_1()
                 .border_b_0()
                 .border_color(palette.strong)
-                .px(px(16.))
-                .pt(px(12.))
-                .pb(px(14.))
+                .px_4()
+                .pt_3()
+                .pb_3p5()
                 .shadow(vec![gpui::BoxShadow {
                     color: palette.shadow.into(),
                     offset: gpui::point(px(0.), px(-10.)),
@@ -762,7 +763,7 @@ impl Footplate {
                 div()
                     .flex_none()
                     .w(px(92.))
-                    .pr(px(10.))
+                    .pr_2p5()
                     .flex()
                     .justify_end()
                     .text_size(rems(TYPE_META))
@@ -899,10 +900,10 @@ impl Footplate {
             })
             .bg(palette.hover)
             .border_color(palette.strong)
-            .px(px(16.))
-            .pt(px(14.))
-            .pb(px(16.))
-            .gap(px(8.))
+            .px_4()
+            .pt_3p5()
+            .pb_4()
+            .gap_2()
             .child(head);
         match card.ask {
             Some(ask) => match model.decision_detail(&card.bead, &now) {
@@ -963,7 +964,7 @@ impl Footplate {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap_2()
             .child(
                 div()
                     .debug_selector({
@@ -999,11 +1000,7 @@ impl Footplate {
                     .child(format!("! {}", detail.template_error)),
             )
         })
-        .child(
-            div()
-                .pt(px(4.))
-                .child(self.moves_row(detail, "", palette, cx)),
-        )
+        .child(div().pt_1().child(self.moves_row(detail, "", palette, cx)))
         .when(noting, |el| {
             el.child(self.composer_box(cx).debug_selector({
                 let bead = bead.clone();

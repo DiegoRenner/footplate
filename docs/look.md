@@ -20,8 +20,8 @@ No screen names a colour of its own.
 | ground | `#161718` | `#F7F7F6` | the list's and the conversation's ground |
 | side | `#101112` | `#EDEDEB` | the rail, a field, a run or setup block, a stranger's message |
 | raised | `#1C1D1F` | `#FFFFFF` | a decided card's frame, a secondary button |
-| line | `#27282B` | `#E2E2DF` | hairlines: bands, the rules between asks, field borders |
-| strong | `#333538` | `#CFCFCB` | a secondary button's edge |
+| line | `#27282B` | `#E2E2DF` | hairlines: bands, the rules between asks |
+| strong | `#333538` | `#CFCFCB` | a secondary button's edge, a field's border |
 | open | `#2A2B2E` | `#E2E2DF` | the open row, filled |
 | text | `#E3E5E8` | `#22242A` | the primary text |
 | faint | `#ABADB0` | `#5B5E64` | quiet words, counts, metadata |
@@ -325,7 +325,7 @@ its lines. In what changes the lines are mono at the code role, with a `+` in
 `ok` before what is put in and a `−` in the accent text colour before what is
 taken out, as the board draws them; in what differs (`<field>: yard <old>, line
 <new>`) and what already matches they are in the meta role, `faint`. Rows are
-ruled apart by hairlines, 10 above and below in what changes and 7 in what
+ruled apart by hairlines, 10 above and below in what changes and 6 in what
 differs and what matches. A section shows three rows
 (`PLAN_ROWS_SHOWN`) and the rest stand behind `Show K more`, a link word in the
 meta role under them that opens them in place and reads `Fold` once they are

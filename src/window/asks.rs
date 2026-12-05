@@ -11,8 +11,8 @@ use gpui::{
     rems, rgba,
 };
 use gpui_kit::component::{
-    Disableable as _,
-    button::Button,
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
     input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _},
 };
 
@@ -2999,12 +2999,12 @@ impl Footplate {
             // the fold's own top margin is for a head that starts a section.
             body = body.child(
                 fold_head("decided", "Decided", decided_words(decided), open, palette)
-                    .mt(px(0.))
+                    .mt_0()
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_decided(cx))),
             );
             if open {
                 body = body.child(self.decided_filter(palette, cx));
-                body = body.child(self.decided_chips(model, palette, cx));
+                body = body.child(self.decided_chips(model, cx));
                 let groups = model.decided_groups(&chrono::Local::now());
                 if groups.iter().all(|group| group.rows.is_empty()) {
                     body = body.child(
@@ -3122,52 +3122,43 @@ impl Footplate {
     pub(crate) fn decided_chips(
         &self,
         model: &Model,
-        palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut chips = div().mx_1().px_2().py_1().flex().flex_wrap().gap_1();
-        for (chip, count) in model.decided_chip_counts() {
-            let word = match chip {
-                None => "All".to_string(),
-                Some(outcome) => outcome.chip().to_string(),
-            };
-            let current = model.decided_chip() == chip;
-            let id = match chip {
-                None => "decided chip all".to_string(),
-                Some(outcome) => format!("decided chip {}", outcome.word()),
-            };
-            chips = chips.child(
-                div()
-                    .id(SharedString::from(id.clone()))
-                    .debug_selector({
-                        let id = id.clone();
-                        move || id.clone()
-                    })
-                    .px_2()
-                    .rounded_full()
-                    .border_1()
-                    .text_xs()
-                    .cursor_pointer()
-                    .when(current, |el| {
-                        el.bg(palette.accent)
-                            .border_color(palette.accent)
-                            .text_color(palette.on_accent)
-                    })
-                    .when(!current, |el| {
-                        el.border_color(palette.line)
-                            .text_color(palette.faint)
-                            .hover(|style| style.bg(palette.hover))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.change(cx, |m| {
-                            m.set_decided_chip(chip);
-                            Vec::new()
-                        })
-                    }))
-                    .child(format!("{word} {count}")),
-            );
-        }
-        chips
+    ) -> impl IntoElement + use<> {
+        div()
+            .mx_1()
+            .px_2()
+            .py_1()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .children(
+                model
+                    .decided_chip_counts()
+                    .into_iter()
+                    .map(|(chip, count)| {
+                        let word = match chip {
+                            None => "All".to_string(),
+                            Some(outcome) => outcome.chip().to_string(),
+                        };
+                        let current = model.decided_chip() == chip;
+                        let id = match chip {
+                            None => "decided chip all".to_string(),
+                            Some(outcome) => format!("decided chip {}", outcome.word()),
+                        };
+                        Button::new(SharedString::from(id.clone()))
+                            .xsmall()
+                            .map(|el| if current { el.primary() } else { el.outline() })
+                            .label(format!("{word} {count}"))
+                            .tab_stop(false)
+                            .debug_selector(move || id.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.change(cx, |m| {
+                                    m.set_decided_chip(chip);
+                                    Vec::new()
+                                })
+                            }))
+                    }),
+            )
     }
 
     /// The grants row, last of decisions where the window is the
@@ -4314,7 +4305,7 @@ impl Footplate {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(2.))
+                .gap_0p5()
                 .child(move_button(
                     format!("{prefix}approve {bead_id} {ask_seq}"),
                     approve_move_label(&self.yard, matches!(approval, Approval::Unlock)),
@@ -5177,7 +5168,7 @@ impl Footplate {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(3.))
+            .gap_0p5()
             .child(subject);
         for (at_line, line) in row.lines.iter().enumerate() {
             let key = expanded_text_key(
@@ -5189,11 +5180,7 @@ impl Footplate {
             words = words.child(match moving {
                 true => {
                     let (mark, rest) = plan_mark(line);
-                    let mut one = div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(6.))
-                        .text_size(rems(TYPE_CODE));
+                    let mut one = div().flex().flex_row().gap_1p5().text_size(rems(TYPE_CODE));
                     if let Some(mono) = &mono {
                         one = one.font_family(mono.clone());
                     }
@@ -5217,16 +5204,16 @@ impl Footplate {
                     .child(select::verbatim(key, line.clone(), &self.selection)),
             });
         }
-        // The board's measures: a row of what changes stands 10 high above
-        // and below its words and one of what matches 7, and the lines of a
-        // row are 3 apart.
+        // On gpui's scale: a row of what changes stands 10 high above and
+        // below its words, one of what matches 6, and the lines of a row are
+        // 2 apart.
         div()
             .debug_selector(|| format!("run {section} {bead} {ask} {ix}"))
             .flex()
             .flex_row()
             .items_start()
             .gap_3()
-            .py(px(if moving { 10. } else { 7. }))
+            .map(|el| if moving { el.py_2p5() } else { el.py_1p5() })
             .border_b_1()
             .border_color(palette.line)
             .child(
@@ -7180,7 +7167,7 @@ fn decided_lines(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.))
+                .gap_0p5()
                 .child(
                     div()
                         .min_w_0()

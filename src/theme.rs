@@ -155,9 +155,9 @@ pub struct Palette {
     /// The raised ground: an ask card's frame, the centred card over the
     /// window, a secondary button.
     pub raised: Rgba,
-    /// The hairline: bands, separators, card and field borders.
+    /// The hairline: bands, separators, card borders.
     pub line: Rgba,
-    /// The strong border: a secondary button's edge.
+    /// The strong border: a secondary button's edge, a field's border.
     pub strong: Rgba,
     /// The primary text, kept a shade off the token's ink.
     pub text: Rgba,
@@ -350,7 +350,7 @@ pub fn kit_theme(palette: Palette, rem: Pixels, mono: Option<SharedString>) -> T
     colours.popover = hex(palette.raised);
     colours.secondary = hex(palette.raised);
     colours.border = hex(palette.line);
-    colours.input = hex(palette.line);
+    colours.input = hex(palette.strong);
     colours.sidebar_border = hex(palette.line);
     colours.secondary_active = hex(palette.strong);
     colours.switch = hex(palette.strong);
@@ -821,9 +821,19 @@ mod tests {
                 "{look:?}: accent"
             );
             assert_eq!(
-                (theme.popover, theme.border, theme.muted_foreground),
-                (kit(palette.raised), kit(palette.line), kit(palette.faint)),
-                "{look:?}: raised, line, faint"
+                (
+                    theme.popover,
+                    theme.border,
+                    theme.input,
+                    theme.muted_foreground
+                ),
+                (
+                    kit(palette.raised),
+                    kit(palette.line),
+                    kit(palette.strong),
+                    kit(palette.faint)
+                ),
+                "{look:?}: raised, line, strong, faint"
             );
             // The rem and the code role at it; the faces footplate's own.
             assert_eq!(theme.font_size, px(18.));
