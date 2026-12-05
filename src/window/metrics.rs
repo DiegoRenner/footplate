@@ -94,6 +94,15 @@ pub(crate) fn ledger_fits(pane: f32, rem: f32) -> bool {
 pub(crate) const ROW_LAMP: f32 = 8.;
 pub(crate) const ROW_LAMP_GAP: f32 = 8.;
 
+/// Left indent of a sub-row nested under a `row_shell` entry in a list
+/// column, in pixels: Routing's stages under "Routing" and Decide's depots
+/// under "Waiting".
+pub(crate) const SUB_ROW_INDENT: f32 = 22.;
+
+/// Vertical offset of a [`ROW_LAMP`] beside a top-aligned [`TYPE_LABEL`]
+/// line, in pixels, so the dot sits centred against the first line of text.
+pub(crate) const LAMP_LINE_OFFSET: f32 = 5.;
+
 /// A dealt with row's outcome mark in pixels: Lucide's glyph, at a size
 /// that sits in the lamp's room with a gap before the title.
 pub(crate) const ROW_MARK: f32 = 12.;

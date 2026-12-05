@@ -74,7 +74,9 @@ the rail carries no reading text.
 ## Spacing and measures
 
 Fixed in pixels where the frame stands fixed, in rems where the words
-in it set the size (`src/window/metrics.rs`).
+in it set the size (`src/window/metrics.rs`). Gaps and paddings inside
+a view are gpui's spacing scale (the kit's), in rems; heights, widths
+and the frame stay in pixels.
 
 - The window opens at 960×640; its floor is 624×389 (560 and the
   rail, and the 360 the rail's foot held Feedback and the gear in, with
@@ -157,9 +159,11 @@ scale above.
 - **The page head.** 52 high with a 1px `line` under it. At the left
   stands the page's title in the title role. At the right stand the
   page's counts as small pills, each a lamp and its number in the meta
-  role (`● 14  ○ 9`), and after them the page's one button, a small
-  button, where the page has one. No large heading and no answer line
-  stand in the head or under it.
+  role (`● 14  ○ 9`, not a `Tag`), and after them the page's one button,
+  a small button, where the page has one. The framed pills of Providers
+  and Routing (a harness chip, the plain-task pill) are the kit's small
+  outline `Tag`. No large heading and no answer line stand in the head
+  or under it.
 - **The key hint bar.** The page's foot is one line, 32 high, under a
   1px `line` hairline: each key that acts on this page now, in the kit's
   `Kbd`, with its word after it in the meta role, `faint` (`tab switch

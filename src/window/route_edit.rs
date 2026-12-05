@@ -1132,7 +1132,7 @@ impl Footplate {
             let control = div()
                 .flex()
                 .items_start()
-                .gap(px(6.))
+                .gap_1p5()
                 .child(column)
                 .child(condition)
                 .child(remove);

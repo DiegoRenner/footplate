@@ -41,12 +41,16 @@ use gpui_kit::component::{
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
     switch::Switch,
+    tag::Tag,
     tooltip::Tooltip,
 };
 
 use super::Footplate;
 use super::chrome::row_shell;
-use super::metrics::{RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ledger_fits};
+use super::metrics::{
+    RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
+    ledger_fits,
+};
 use super::providers::{
     ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
     counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
@@ -1445,9 +1449,9 @@ pub(crate) fn piece_band(piece: Piece<'_>, mono: Option<&SharedString>, palette:
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_y(px(4.))
-                .pl(px(16.))
-                .pr(px(12.))
+                .gap_y_1()
+                .pl(px(ROW_LAMP + ROW_LAMP_GAP))
+                .pr_3()
                 .py(px(pad))
                 .min_h(px(least))
                 // The gap after each cell is its own margin: gpui's layout
@@ -1485,7 +1489,7 @@ fn heading(selector: String, name: &str, count: String, palette: Palette) -> Div
         .debug_selector(move || selector.clone())
         .flex()
         .items_baseline()
-        .gap(px(10.))
+        .gap_2p5()
         .child(head)
         .child(meta_line(count, palette))
 }
@@ -2549,9 +2553,9 @@ impl Footplate {
             .debug_selector(move || id.clone())
             .mx_1()
             .mb(px(1.))
-            .pl(px(22.))
-            .pr(px(10.))
-            .py(px(5.))
+            .pl(px(SUB_ROW_INDENT))
+            .pr_2p5()
+            .py_1()
             .rounded_md()
             .flex()
             .items_center()
@@ -2579,7 +2583,7 @@ impl Footplate {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .children(state.map(|state| {
                         let selector = format!("{lamp_selector} {state:?}");
                         lamp(state, palette).debug_selector(move || selector.clone())
@@ -2670,7 +2674,7 @@ impl Footplate {
                         .child(stage.to_string()),
                 );
                 if let Some(answer) = plain_task(routes) {
-                    beside.push(answer_pill(&answer, palette).ml(px(6.)));
+                    beside.push(answer_pill(&answer, palette).ml_1p5());
                 }
                 pills.push(
                     div()
@@ -2681,7 +2685,7 @@ impl Footplate {
                         .child(counted(routes.len(), "route", "routes")),
                 );
                 if model.is_operator() {
-                    pills.push(self.new_route_button(palette, cx).ml(px(10.)));
+                    pills.push(self.new_route_button(palette, cx).ml_2p5());
                 }
             }
         }
@@ -2697,7 +2701,7 @@ impl Footplate {
             .when(self.agents_entry == AgentsEntry::Groups, |el| {
                 el.track_scroll(&self.agents_groups_scroll)
             })
-            .when(narrow, |el| el.px(px(14.)).py_4())
+            .when(narrow, |el| el.px_3p5().py_4())
             .when(!narrow, |el| el.px_6().py_5())
             .flex()
             .flex_col()
@@ -2783,7 +2787,7 @@ impl Footplate {
             .flex()
             .items_center()
             .gap_2()
-            .when(narrow, |el| el.px(px(14.)))
+            .when(narrow, |el| el.px_3p5())
             .when(!narrow, |el| el.px_6())
             .border_b_1()
             .border_color(palette.line)
@@ -2857,7 +2861,7 @@ fn count_pill(selector: String, count: usize, state: Lamp, palette: Palette) -> 
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .text_size(rems(TYPE_META))
         .text_color(palette.faint)
         .child(lamp(state, palette))
@@ -2885,8 +2889,8 @@ pub(crate) fn key_bar_of(
         .h(px(FOOT_HIGH))
         .flex()
         .items_center()
-        .gap(px(18.))
-        .when(narrow, |el| el.px(px(14.)))
+        .gap_4()
+        .when(narrow, |el| el.px_3p5())
         .when(!narrow, |el| el.px_6())
         .border_t_1()
         .border_color(palette.line)
@@ -2898,7 +2902,7 @@ pub(crate) fn key_bar_of(
                 .debug_selector(move || selector.clone())
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .gap_1()
                 .child(Kbd::label(key.to_string()))
                 .child(word.to_string())
         }))
@@ -2943,7 +2947,7 @@ pub(crate) fn key_bar_fitted(page: &'static str, keys: &[(&str, &str)], palette:
                         .h(px(FOOT_HIGH))
                         .flex()
                         .items_center()
-                        .gap(px(5.))
+                        .gap_1()
                         .child(Kbd::label(key.to_string()))
                         .child(word.to_string())
                 })),
@@ -2975,11 +2979,11 @@ pub(crate) fn confirm_popover(
         .occlude()
         .popover_style(cx)
         .w(px(WHY_WIDE))
-        .px(px(12.))
-        .py(px(10.))
+        .px_3()
+        .py_2p5()
         .flex()
         .flex_col()
-        .gap(px(10.))
+        .gap_2p5()
         .text_size(rems(TYPE_BODY))
         .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
             cancel(this, cx);
@@ -3120,7 +3124,7 @@ impl Footplate {
                     counted(crew.len(), "member", "members"),
                     palette,
                 )
-                .mt(px(10.)),
+                .mt_2p5(),
             );
             body = body.children(crew.into_iter().enumerate().map(|(index, used)| {
                 piece_band(
@@ -3139,7 +3143,7 @@ impl Footplate {
                     mono.as_ref(),
                     palette,
                 )
-                .when(index == 0, |el| el.mt(px(10.)))
+                .when(index == 0, |el| el.mt_2p5())
             }));
         }
         body
@@ -3253,7 +3257,7 @@ pub(crate) fn edit_line(label: &'static str, control: impl IntoElement, palette:
     div()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap_2p5()
         .child(
             div()
                 .flex_none()
@@ -3310,7 +3314,7 @@ pub(crate) fn edit_shell(
             .debug_selector(move || selector.clone())
             .flex()
             .items_baseline()
-            .gap(px(10.))
+            .gap_2p5()
             .child(
                 div()
                     .flex_none()
@@ -3361,9 +3365,9 @@ pub(crate) fn edit_shell(
     let foot = div()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .px(px(14.))
-        .py(px(10.))
+        .gap_1p5()
+        .px_3p5()
+        .py_2p5()
         .border_t_1()
         .border_color(palette.line)
         .children(changes)
@@ -3371,10 +3375,10 @@ pub(crate) fn edit_shell(
         .children(weight)
         .child(
             div()
-                .pt(px(2.))
+                .pt_0p5()
                 .flex()
                 .justify_end()
-                .gap(px(8.))
+                .gap_2()
                 .child(cancel)
                 .child(save),
         );
@@ -3398,7 +3402,7 @@ pub(crate) fn edit_shell(
                 cancel_act(this, None, cx);
             }
         }))
-        .child(lines.flex().flex_col().gap(px(10.)).px(px(14.)).py(px(12.)))
+        .child(lines.flex().flex_col().gap_2p5().px_3p5().py_3())
         .child(foot)
 }
 
@@ -3504,7 +3508,7 @@ impl Footplate {
         let limit = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .child(
                 step("agents edit limit less", "\u{2212}")
                     .disabled(now.limit <= 1)
@@ -4079,12 +4083,12 @@ pub(crate) fn why_panel(
         .occlude()
         .popover_style(cx)
         .w(px(WHY_WIDE))
-        .px(px(12.))
-        .py(px(10.))
+        .px_3()
+        .py_2p5()
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(4.))
+        .gap_1()
         .text_size(rems(TYPE_BODY))
         .child(
             div()
@@ -4099,7 +4103,7 @@ pub(crate) fn why_panel(
                 .text_color(palette.text)
                 .child(words.to_string()),
         )
-        .children(fix.map(|button| div().pt(px(4.)).child(button)))
+        .children(fix.map(|button| div().pt_1().child(button)))
 }
 
 /// What a route band's number stands in, and its "Takes" column at the
@@ -4199,7 +4203,7 @@ fn route_link(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(3.))
+                        .gap_0p5()
                         .when(!condition.is_empty(), |el| {
                             el.child(
                                 div()
@@ -4221,32 +4225,31 @@ fn route_link(
 }
 
 /// The pill of the Routing page's head (the frame's H4): who takes a plain
-/// task in the stage now, its lamp first.
+/// task in the stage now, its lamp first, in a small outline `Tag`.
 fn answer_pill(answer: &PlainTask, palette: Palette) -> Div {
+    let tag = Tag::custom(
+        palette.raised.into(),
+        palette.text.into(),
+        palette.strong.into(),
+    )
+    .outline()
+    .rounded_full()
+    .small()
+    .gap_1p5()
+    .whitespace_nowrap()
+    .child(lamp(answer.lamp(), palette))
+    .child(
+        div()
+            .debug_selector({
+                let words = format!("agents plain {}", answer.words());
+                move || words.clone()
+            })
+            .child(answer.words()),
+    );
     div()
         .debug_selector(|| "agents plain".to_string())
         .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .h(px(24.))
-        .px(px(10.))
-        .rounded_full()
-        .border_1()
-        .border_color(palette.strong)
-        .bg(palette.raised)
-        .text_size(rems(TYPE_META))
-        .text_color(palette.text)
-        .whitespace_nowrap()
-        .child(lamp(answer.lamp(), palette))
-        .child(
-            div()
-                .debug_selector({
-                    let words = format!("agents plain {}", answer.words());
-                    move || words.clone()
-                })
-                .child(answer.words()),
-        )
+        .child(tag)
 }
 
 impl Footplate {
@@ -4280,7 +4283,7 @@ impl Footplate {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_y(px(4.));
+            .gap_y_1();
         for (at, rung) in rungs.iter().enumerate() {
             if at > 0 {
                 links = links.child(
@@ -4309,7 +4312,7 @@ impl Footplate {
             })
             .flex_none()
             .w(px(takes))
-            .pr(px(12.))
+            .pr_3()
             .flex()
             .flex_col()
             .child(
@@ -4372,8 +4375,8 @@ impl Footplate {
                     .flex()
                     .items_center()
                     .min_h(px(GROUP_FACE))
-                    .py(px(4.))
-                    .px(px(12.))
+                    .py_1()
+                    .px_3()
                     .child(
                         div()
                             .flex_none()

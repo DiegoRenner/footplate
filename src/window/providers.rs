@@ -21,14 +21,16 @@ use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, Rgba, SharedString, Stateful, div, prelude::*,
     px, relative, rems,
 };
-use gpui_kit::component::{Disableable as _, button::Button, menu::PopupMenu, tooltip::Tooltip};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _, button::Button, menu::PopupMenu, tag::Tag, tooltip::Tooltip,
+};
 
 use super::Footplate;
 use super::agents::{
     AgentsEntry, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control,
     failed_edge, kit_hang, menu_frame, switch_control, why_panel,
 };
-use super::metrics::ROW_LAMP;
+use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
 use super::ui::kit_link;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
@@ -85,10 +87,6 @@ pub(crate) const END_LEAST: f32 = 150. / 16.;
 
 /// The pane's head, in pixels: as high as the list column's head beside it.
 pub(crate) const PANE_HEAD: f32 = 44.;
-
-/// The head's pills and a harness's chip, in pixels.
-const PILL_HEIGHT: f32 = 22.;
-const CHIP_HEIGHT: f32 = 20.;
 
 /// The gap between a row's lamp and its text, in pixels.
 pub(crate) const LAMP_GAP: f32 = 9.;
@@ -842,9 +840,9 @@ pub(crate) enum Lamp {
     Next,
 }
 
-/// A pill of the pane's head: a count in a rounded outline, quiet; with the
-/// green lamp before it for what is in use, or in the accent for what needs
-/// the person.
+/// A pill of the pane's head: a count in a small outline `Tag`, quiet; with
+/// the green lamp before it for what is in use, or in the accent for what
+/// needs the person.
 pub(crate) fn pill(
     selector: &'static str,
     words: String,
@@ -852,31 +850,28 @@ pub(crate) fn pill(
     needs: bool,
     palette: Palette,
 ) -> Div {
-    div()
-        .debug_selector(move || selector.to_string())
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(PILL_HEIGHT))
-        .px(px(9.))
+    let fg = match needs {
+        true => palette.text_accent,
+        false => palette.faint,
+    };
+    let border = match needs {
+        true => tint_edge(palette),
+        false => palette.strong,
+    };
+    let tag = Tag::custom(palette.ground.into(), fg.into(), border.into())
+        .outline()
         .rounded_full()
-        .border_1()
-        .border_color(match needs {
-            true => tint_edge(palette),
-            false => palette.strong,
-        })
-        .text_size(rems(TYPE_META))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(match needs {
-            true => palette.text_accent,
-            false => palette.faint,
-        })
+        .small()
+        .gap_1p5()
         .whitespace_nowrap()
         .when(green, |el| {
             el.child(div().flex_none().size(px(7.)).rounded_full().bg(palette.ok))
         })
-        .child(words)
+        .child(words);
+    div()
+        .debug_selector(move || selector.to_string())
+        .flex_none()
+        .child(tag)
 }
 
 /// A count of things as a pill says it: `1 group`, `2 groups`.
@@ -887,30 +882,27 @@ pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-/// A harness's chip: its label in a small rounded outline on the hover
-/// ground, in the accent's outline where the row's need is about it.
+/// A harness's chip: its label in a small outline `Tag`, in the accent's
+/// outline where the row's need is about it.
 fn chip(selector: String, words: String, needs: bool, palette: Palette) -> Div {
+    let fg = match needs {
+        true => palette.text_accent,
+        false => palette.text,
+    };
+    let border = match needs {
+        true => tint_edge(palette),
+        false => palette.strong,
+    };
+    let tag = Tag::custom(palette.hover.into(), fg.into(), border.into())
+        .outline()
+        .rounded_full()
+        .small()
+        .whitespace_nowrap()
+        .child(words);
     div()
         .debug_selector(move || selector.clone())
         .flex_none()
-        .flex()
-        .items_center()
-        .h(px(CHIP_HEIGHT))
-        .px_2()
-        .rounded_full()
-        .bg(palette.hover)
-        .border_1()
-        .border_color(match needs {
-            true => tint_edge(palette),
-            false => palette.strong,
-        })
-        .text_size(rems(TYPE_META))
-        .text_color(match needs {
-            true => palette.text_accent,
-            false => palette.text,
-        })
-        .whitespace_nowrap()
-        .child(words)
+        .child(tag)
 }
 
 /// What a window says under the pointer: its whole label and when it resets,
@@ -1075,7 +1067,7 @@ fn window_line(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(caption(shown.label.clone(), palette))
         .child(
-            div().flex().items_center().gap(px(8.)).child(bar).child(
+            div().flex().items_center().gap_2().child(bar).child(
                 div()
                     .debug_selector(move || percent_selector.clone())
                     .flex_none()
@@ -1382,7 +1374,7 @@ where
         .min_w_0()
         .flex()
         .items_baseline()
-        .gap(px(4.))
+        .gap_1()
         .text_size(rems(CAPTION))
         .line_height(rems(CAPTION_LINE))
         .text_color(palette.faint)
@@ -1671,10 +1663,14 @@ where
     };
     let state = band_lamp(failed || !offer.needs.is_empty(), true);
     who(narrow)
-        .child(lamp(state, palette).mt(px(5.)).debug_selector({
-            let word = word.clone();
-            move || format!("providers dot {word}")
-        }))
+        .child(
+            lamp(state, palette)
+                .mt(px(LAMP_LINE_OFFSET))
+                .debug_selector({
+                    let word = word.clone();
+                    move || format!("providers dot {word}")
+                }),
+        )
         .child(
             who_words(narrow)
                 .child(
@@ -1725,7 +1721,7 @@ fn offer_steps(offer: &Offer<'_>, palette: Palette) -> Div {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_1p5()
             .child(lamp(shown, palette))
             .child(
                 div()
@@ -1744,7 +1740,7 @@ fn offer_steps(offer: &Offer<'_>, palette: Palette) -> Div {
         .flex_wrap()
         .items_center()
         .gap_x(px(WINDOW_GAP))
-        .gap_y(px(4.))
+        .gap_y_1()
         .min_w_0()
         .children(lamps)
         .when(offer.kind.installed == Some(false), |el| {
@@ -1775,12 +1771,7 @@ fn usage_cell<Tz: TimeZone>(
 where
     Tz::Offset: Display,
 {
-    let mut windows = div()
-        .flex()
-        .flex_wrap()
-        .gap_x(px(4.))
-        .gap_y(px(4.))
-        .min_w_0();
+    let mut windows = div().flex().flex_wrap().gap_x_1().gap_y_1().min_w_0();
     let mut said: Vec<(String, String, Option<String>)> = Vec::new();
     let logins = row.limits.len() > 1;
     for (at, limits) in row.limits.iter().enumerate() {
@@ -1906,9 +1897,9 @@ fn face() -> Div {
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_y(px(6.))
-        .px(px(12.))
-        .py(px(4.))
+        .gap_y_1p5()
+        .px_3()
+        .py_1()
         .min_h(px(BAND_FACE))
 }
 
@@ -2121,7 +2112,7 @@ fn band_end(
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(10.));
+        .gap_2p5();
     if let Some((selector, words)) = uses {
         end = end.child(
             div()
@@ -2337,7 +2328,7 @@ pub(crate) fn providers_available(
     };
     let mut body = body;
     if !rows.is_empty() {
-        let mut bands = div().flex_none().flex().flex_col().gap(px(6.));
+        let mut bands = div().flex_none().flex().flex_col().gap_1p5();
         for (row, band) in &rows {
             let kinds: Vec<&ProviderKind> = match row.block {
                 Some(block) => block.kinds.clone(),
@@ -2435,7 +2426,7 @@ pub(crate) fn providers_available(
                 .text_color(palette.faint)
                 .child(NOT_IN_USE),
         );
-        let mut bands = div().flex_none().flex().flex_col().gap(px(6.));
+        let mut bands = div().flex_none().flex().flex_col().gap_1p5();
         for offer in &offers {
             let word = offer.kind.kind.clone();
             let failed = page.failed.is_some_and(|(kind, ..)| kind == word);
@@ -2503,7 +2494,7 @@ pub(crate) fn providers_available(
             bands = bands.child(
                 shell.child(
                     face()
-                        .gap_x(px(18.))
+                        .gap_x_4()
                         .child(offer_cell(offer, failed, narrow, known, &now, palette))
                         .child(offer_steps(offer, palette).flex_1())
                         .child(kit_hang(
