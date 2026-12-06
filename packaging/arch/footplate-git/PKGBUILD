@@ -56,7 +56,10 @@ check() {
     # yardr and are not run here. One thread: the tests of the login shell
     # start and stop shells, and in the parallel run one of them fails now
     # and then under load, which single-threading avoids.
-    cargo test --frozen --release --bin footplate -- --test-threads=1
+    # A debug build, as upstream's CI tests: gpui-pre's debug_selector, which
+    # the window tests look elements up by, works only with debug assertions.
+    # It compiles the dependency tree a second time, and that is accepted.
+    cargo test --frozen --bin footplate -- --test-threads=1
 }
 
 package() {
