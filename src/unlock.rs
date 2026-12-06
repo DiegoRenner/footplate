@@ -23,15 +23,6 @@ pub fn approve_reason(command: &str, yard: &str) -> String {
     }
 }
 
-/// What the system shows with its prompt for a setup ask's approval: the
-/// connector, and in which yard.
-pub fn setup_reason(pack: &str, yard: &str) -> String {
-    match pack.is_empty() {
-        true => format!("approve the setup in {yard}"),
-        false => format!("approve the setup of connector {pack} in {yard}"),
-    }
-}
-
 /// What the system shows with its prompt for a secret ask's giving: the
 /// names, and in which yard.
 pub fn give_reason(names: &[String], yard: &str) -> String {
@@ -384,10 +375,6 @@ mod tests {
             "approve yardr peer allow airy --mail-limit 300 in plantime"
         );
         assert_eq!(
-            setup_reason("courier", "plantime"),
-            "approve the setup of connector courier in plantime"
-        );
-        assert_eq!(
             give_reason(&["BOOKS_TOKEN".to_string()], "plantime"),
             "give BOOKS_TOKEN in plantime"
         );
@@ -403,10 +390,6 @@ mod tests {
         );
         // Never empty: the call throws on an empty reason.
         assert_eq!(approve_reason("", "plantime"), "approve in plantime");
-        assert_eq!(
-            setup_reason("", "plantime"),
-            "approve the setup in plantime"
-        );
         assert_eq!(give_reason(&[], "plantime"), "give the secret in plantime");
         // A stage file's change, a prompt's and a repository flow's copy are
         // named the same way, and are never empty either.

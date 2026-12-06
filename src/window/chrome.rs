@@ -1054,7 +1054,6 @@ impl Footplate {
         self.older_at = None;
         self.set_line(String::new(), cx);
         self.forget_secret(cx);
-        self.forget_host(cx);
         cx.notify();
     }
 
@@ -1460,19 +1459,6 @@ impl Footplate {
                     {
                         model.toggle_texts(&bead, ask);
                         self.returning = Some(((Selected::Decision(bead), px(1_000_000.)), false));
-                    }
-                    // The setup-host and setup-edge shots stand at the
-                    // card's end, so the host field above the account's shows with the host
-                    // posed in it: as above, past its end, where the
-                    // layout stops. A debug build's alone.
-                    #[cfg(debug_assertions)]
-                    if matches!(
-                        std::env::var("FOOTPLATE_SHOT").as_deref(),
-                        Ok("setup-host") | Ok("setup-edge")
-                    ) && let Some(Selected::Decision(bead)) = model.selected()
-                    {
-                        self.returning =
-                            Some(((Selected::Decision(bead.clone()), px(1_000_000.)), false));
                     }
                     // The waiting-end shot stands the parked bead's card at its
                     // end, where its moves and the line for their note are,
@@ -8377,8 +8363,8 @@ fn shot_section() -> Option<Section> {
 /// The row a screenshot state opens on instead of the yard's own: the
 /// refused mail's conversation for the undelivered shot, the open card
 /// for the plain, plain-select, page, run, run-texts, frame, teammates,
-/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card,
-/// setup-host, setup-edge and pair-ask shots (the refused shot's with its refusal), the decided
+/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card
+/// and pair-ask shots (the refused shot's with its refusal), the decided
 /// pairing card for the pair-qr and pair-ended shots, the board for the arrivals
 /// and departures shots, one arrival's bead for the arrival shot, yardr's line
 /// for the flow shot, the first parked bead's card for the waiting shots,
@@ -8443,8 +8429,6 @@ fn shot_selected() -> Option<Selected> {
         | Ok("secret-harness")
         | Ok("secret-harness-empty")
         | Ok("code-card")
-        | Ok("setup-host")
-        | Ok("setup-edge")
         | Ok("pair-ask") => {
             return Some(Selected::Decision("bead-s".into()));
         }

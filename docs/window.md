@@ -35,7 +35,7 @@ it), and it joins the band once the foot scrolls into view. A 4 px thumb
 stands at the pane's right only where the bands overrun it. Opening a card,
 by the arrows, the next card's line or after an answer, stands its band's
 top at the pane's top. The head says `Decide` and a pill a kind (`33 to
-triage`, `2 questions`, `1 to run`, `1 setup`, `2 to move`), which add up
+triage`, `2 questions`, `1 to run`, `2 to move`), which add up
 to the bands shown. A band's ⋯ (or `.` for the open one) floats its menu:
 Show the bead (Enter), Copy its id (cmd+c), and Put aside (`x`) on a
 question; the drawing's Open the issue on GitHub is not offered, since the
@@ -476,37 +476,6 @@ ran:` there, with the command and, under it, what it printed; one the yard
 has not carried out yet reads `approved, being carried out:`, and one whose
 carrying out failed reads `approved, failed:` with the failure under it.
 
-A setup ask proposes a source pack to set up, with the account and the
-grants that go with it: its card has the yard's block with what approving
-does, in one line, and the yard's sentences for what it changes, each on
-its own line — the pack, each source with where its credential goes and
-each call with its method and path, the mint with its digest, the
-account, and the grants with their grantee. Under the block is the
-account choice: each candidate the yard lists with the account its file
-holds, to take with a tap, or the secret field to type another in. The
-presets stand to pick under that, each with what it grants, and the
-take-backs close the block; the ask's own texts stand behind one tap, for
-checking the yard's reading against them. ⌘↵ (`ctrl+enter` on Linux) or
-the Approve button approves the preset pick with the account together;
-Enter alone approves nothing. Afterwards the window says `approved, being
-carried out:` with the connector, the preset and who the grants are for, since
-the server carries the setup out after the call; among the decided it
-reads `approved, ran:` once the yard has carried it out, or `approved,
-failed:` where that failed, with what it printed under it. An approval
-the yard refuses is shown whole on the card, as when the yard has changed
-since the ask was written, and a call that ends with no answer is never
-said to be approved or refused: the card waits as a run ask's does, while
-the queue is read again for what the yard says. Where the yard takes no
-approval from this window, the card says so
-in place of the button, with the command that approves in a terminal in a
-block that copies it. Every setup ask is weighty: its card shows the
-yard's lines for what approving does first, in rust, and its approval
-passes the system unlock first, as a run ask's does. Where no system
-unlock is offered, the card asks for its number before the account in a
-separate field, and approves only when the number matches. `x` puts a setup ask
-aside and `d` declines it with words; one put aside can be approved from
-its card under "Decided".
-
 | Key | Does |
 |---|---|
 | `enter` | sends the draft, the line and the files attached, as one mail to the one whose conversation is open (a long text as several: "A long text"), as the Send button does; on a card, the pick with the line's words; on a parked bead's card, or the details of one in Lines, the move its button names, with the line's words as its note |
@@ -531,8 +500,8 @@ its card under "Decided".
 | `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, choose a move; they act even while words are typed, from the first row of the words up and from the last down |
 | `.`, in Decide | floats the open card's ⋯ menu; with it open, Enter shows the bead, cmd+c (ctrl+c) copies its id and `x` puts it aside |
 | `cmd+z` (`ctrl+z` on Linux), in Decide | opens the last ask this window answered, read-only in Answered, where it can be picked again |
-| `i`, on a card | on a weighty card without a system unlock, types the ask's number first, then a secret, a setup account or words; otherwise types words or the secret or account in its field; on a parked bead's card or its details in Lines, the note for its move. The window holds the card's keys |
-| `cmd+enter` (`ctrl+enter` on Linux), on a run or setup ask's card | approves it: the yard runs the command the card shows, or applies the setup with the preset pick and the account. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
+| `i`, on a card | on a weighty card without a system unlock, types the ask's number first, then a secret or words; otherwise types words or the secret in its field; on a parked bead's card or its details in Lines, the note for its move. The window holds the card's keys |
+| `cmd+enter` (`ctrl+enter` on Linux), on a run ask's card | approves it: the yard runs the command the card shows. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
 | `x`, on the open `yard` row | marks one notice read; a notice never needs more than one key |
 | shift-`x`, on the open `yard` row | marks every notice read, as the button in the row's head does, shown with their count while one is unread |
 | `x`, on an open card | puts the ask aside |

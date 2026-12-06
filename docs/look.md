@@ -18,7 +18,7 @@ No screen names a colour of its own.
 | Token | Dark | Light | Stands for |
 | --- | --- | --- | --- |
 | ground | `#161718` | `#F7F7F6` | the list's and the conversation's ground |
-| side | `#101112` | `#EDEDEB` | the rail, a field, a run or setup block, a stranger's message |
+| side | `#101112` | `#EDEDEB` | the rail, a field, a run block, a stranger's message |
 | raised | `#1C1D1F` | `#FFFFFF` | a decided card's frame, a secondary button |
 | line | `#27282B` | `#E2E2DF` | hairlines: bands, the rules between asks |
 | strong | `#333538` | `#CFCFCB` | a secondary button's edge, a field's border |
@@ -181,8 +181,8 @@ scale above.
   one-line field and every secret field (`secret`, `password`, `voice_key`,
   first run's `code`) draws through `ui::input` over `InputState` (Enter
   submits as before, shift+Enter does nothing, Esc leaves as before;
-  cmd/ctrl+Enter still approves from a card's typeback, host and setup
-  secret fields). Secret fields run in the kit's masked mode (the kit's own
+  cmd/ctrl+Enter still approves from a card's typeback field). Secret
+  fields run in the kit's masked mode (the kit's own
   mask toggle stays off; a card's Show/Hide switches `set_masked` while
   still blocking Copy and Cut on the wrapper). Routing's wrapping condition
   field draws through `ui::textarea` over `TextareaState` (auto-growing up
@@ -280,7 +280,7 @@ line (`footplate-q2rd · ask 1`, to select and copy) and the bead whole's
 disclosure (`▸ details (e)`); the question (the current ask's in the
 question role, the rest in the title role); the context in the body
 role; then the ask's own body, its field, its files and its refusal, the
-action row and the keys line. A run or setup ask's question and context
+action row and the keys line. A run ask's question and context
 lines each carry the asker's label (`yardmaster says:`), quiet in the
 faint colour at the regular weight: every line the asker wrote is marked
 as theirs, so none reads as the yard's.
@@ -303,14 +303,12 @@ its why stands under its label inside the lever. No option lever is ever
 filled.
 
 One filled control per ask: the card's only fill is its Answer button
-(a pick or words ask) or its Approve button (a run or setup ask), in
+(a pick or words ask) or its Approve button (a run ask), in
 `button` with white on it. A card's moves stand in one row of buttons
 with key chips — Approve or Answer filled, Ask about this (`a`), Put
 aside (`x`) and Decline (`d`) outlined, each with its key on a chip beside
 its label. A run ask's command stands in a block on the side ground
-with Copy as a link word beside it, returning the plain command; a
-setup ask's taken account is outlined, as a lever is, and its Approve
-is the card's one fill likewise.
+with Copy as a link word beside it, returning the plain command.
 
 A depot pack ask's plan stands in the run block, between the command and the
 yard's sentences. Its first line says what it comes to, in the body role. Then

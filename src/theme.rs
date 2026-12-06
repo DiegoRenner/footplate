@@ -150,7 +150,7 @@ pub struct Palette {
     pub dark: bool,
     /// The conversation's ground, and the list's: the token's app surface.
     pub ground: Rgba,
-    /// The sunken ground: the rail, a field, a run or setup block.
+    /// The sunken ground: the rail, a field, a run block.
     pub side: Rgba,
     /// The raised ground: an ask card's frame, the centred card over the
     /// window, a secondary button.

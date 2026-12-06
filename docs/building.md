@@ -488,11 +488,7 @@ what it takes, naming the harness the key is of),
 `code-card` (an open card of a harness's device sign-in: the page to sign
 in on in its context, the code the yard holds drawn large under its
 question with Copy beside it, and its one option, Done),
-`setup-host` (an open card of a setup ask whose account
-stands, posed with a host typed above it), `setup-edge` (that card opened
-plainly through the edge on a yard its operator runs: no account field,
-and in its place the warn line on pairing with the QR over the command
-that approves on the yard's machine), `switcher` (the switcher's
+`switcher` (the switcher's
 list open over four yards, one of them away), `switcher-shut` (that
 list, shut a second after
 it drew as a click outside it shuts it: the scripts drive no pointer, so

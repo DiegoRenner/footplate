@@ -199,11 +199,11 @@ The window, its state and the yard:
   - `src/window/ask.rs`: the words and keys of an ask's card: its heads and
     counts (a section head, and the one that folds its rows), its buttons,
     and the texts a run holds (`run_texts`: each of `run.files` under its
-    name) or a setup holds (`setup_texts`).
+    name).
   - `src/window/asks.rs`: the decisions' views: the column under
     `decide.rs`'s sections, with its decided history (a page at a time, a
     row for more), the grants, teammates and pairing rows,
-    each open ask's card with its secret, run and setup blocks, and what the
+    each open ask's card with its secret and run blocks, and what the
     cards do (answer, note, approve, give, decline, put aside). Each of
     those is the card's wait too, one at a time: `Model::sending` says it is
     with the yard (`Out`) or that its call got no answer (`Unsure`, the yard

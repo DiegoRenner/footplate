@@ -401,12 +401,6 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
     let settings = client.settings().unwrap_or_default();
     let operator = settings.operator.clone();
     let is_operator = !operator.is_empty() && operator == user.name;
-    // Where a setup card's account is typed: a yard its operator runs,
-    // reached plainly down the edge link, takes no typed account, so the
-    // card says to approve on its machine. Only the yard's own "false"
-    // says so: a yard that does not say keeps the field, and the approval
-    // decides again as it is sent.
-    let account_on_the_yard = client.hosted() && !client.sealed() && settings.hosted == "false";
     // Who the Telemetry section is offered to: the yard's operator, and
     // no one else, on a yard that serves the calls to such a window. The
     // yard serves neither call to a device that comes down the link from
@@ -510,7 +504,6 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         pairing_notice,
         pairing_too_old,
         grants_on_the_yard,
-        account_on_the_yard,
         // The yard serves a session's screen down the link from its edge to
         // a paired device of the operator's, so no client starts without
         // it. Nothing is asked for it here: a yard from before that
@@ -1418,32 +1411,6 @@ mod tests {
         assert!(hosted.grants_on_the_yard);
         assert!(!hosted.screen_on_the_yard);
         assert_eq!(yard.asked("SourceGrants"), vec![json!({})]);
-        // A setup card's account is typed where the yard takes it: a yard
-        // that does not say whether it is hosted, or says it is, keeps
-        // the field; one its operator runs, reached plainly through the
-        // edge, takes no typed account, and the card says to approve on
-        // its machine. The same yard at its own address keeps the field.
-        assert!(!direct.account_on_the_yard);
-        assert!(!hosted.account_on_the_yard);
-        yard.answer(
-            "Settings",
-            r#"{"result": {"operator": "jo", "hosted": "true"}}"#,
-        );
-        assert!(
-            !load(&edge.client_with(TOKEN, SESSION), "jo")
-                .unwrap()
-                .account_on_the_yard
-        );
-        yard.answer(
-            "Settings",
-            r#"{"result": {"operator": "jo", "hosted": "false"}}"#,
-        );
-        assert!(
-            load(&edge.client_with(TOKEN, SESSION), "jo")
-                .unwrap()
-                .account_on_the_yard
-        );
-        yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
         // The state asks for no screen: the Screen is offered, and the yard
         // is asked when one opens. One from before it served the screen down
         // the link refuses in words the window takes for where the screen is

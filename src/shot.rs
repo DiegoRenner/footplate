@@ -102,8 +102,7 @@ use crate::yard::Env;
 /// refusal of its answer, the card of a harness key's ask, which says where
 /// the value goes in the harness's words, an open card of a code card, a
 /// harness's device sign-in, with the code the yard holds drawn large under
-/// its question and the page to sign in on above it, an open card of a setup ask whose account
-/// stands, posed with a host typed above it, the switcher's list open over four yards, one
+/// its question and the page to sign in on above it, the switcher's list open over four yards, one
 /// of them away, that list shut a second after it drew, as a click
 /// outside it shuts it, that list over an own and a member hosted yard,
 /// the member marked, the settings' yards with a member yard's pair this
@@ -293,8 +292,6 @@ pub const STATES: &[&str] = &[
     "secret-harness",
     "secret-harness-empty",
     "code-card",
-    "setup-host",
-    "setup-edge",
     "switcher",
     "switcher-shut",
     "switcher-member",
@@ -1283,8 +1280,8 @@ const PAGE_UNSET_HASH_2: &str = "34343434343434343434343434343434343434343434343
 pub(super) struct ShotYard {
     yard: std::sync::Arc<Yard>,
     directory: PathBuf,
-    /// The hosted yard and the edge in front of it, for `signedout`,
-    /// `screen-hosted` and `setup-edge` alone: the window opens the yard
+    /// The hosted yard and the edge in front of it, for `signedout` and
+    /// `screen-hosted` alone: the window opens the yard
     /// through the edge, whose session is none the edge knows for the
     /// first, and one it still knows for the others.
     edge: Option<(Yard, Router)>,
@@ -1585,14 +1582,12 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             std::process::exit(1);
         }
     };
-    if matches!(state, "signedout" | "screen-hosted" | "setup-edge") {
+    if matches!(state, "signedout" | "screen-hosted") {
         // The window opens south through the edge, as the sign-in-again
         // test has it: the session stands in its file, and the edge
         // knows it until it is revoked there. Signedout's is revoked,
         // so the window opens on the away screen; the hosted screen's
-        // stands, so the window opens on the yard. The setup-edge shot's
-        // yard says it is no hosted one: the device is paired plainly, so
-        // its setup card takes no typed account.
+        // stands, so the window opens on the yard.
         let hosted = Yard::start_tcp();
         populate(&hosted, state);
         let edge = Router::start(&hosted, crate::fake::SESSION);
@@ -1730,7 +1725,7 @@ fn look_named(name: &str) -> crate::theme::Look {
     }
 }
 
-/// The settings the `signedout`, `screen-hosted` and `setup-edge` shots open: the
+/// The settings the `signedout` and `screen-hosted` shots open: the
 /// hosted yard south at the edge's address, with the account it was
 /// signed in as, its device token and the session in files beside them,
 /// as the sign-in-again test keeps them. The shot script runs against a
@@ -3752,34 +3747,6 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
             yard.emit(r#"{"seq": 21, "kind": "peer_message_failed", "actor": "yard", "data": {"peer": "north", "kind": "mail", "id": "m1", "attempts": 1, "reason": "peer north: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
             yard.emit(r#"{"seq": 22, "kind": "mail", "actor": "yard", "at": "2026-10-13T20:31:00Z", "data": {"to": "jo", "to_user": true, "undelivered": "m1", "limit": 30, "until": "2026-10-13T21:00:00Z", "text": "your mail to clerk@north of 10-13 20:31 was not delivered: refused by the peer: it takes 30 mails an hour from this yard; send again after 21:00"}}"#);
-        }
-        "setup-host" | "setup-edge" => {
-            // An open card of a setup ask whose account stands, with a
-            // host template: the host field above the account's, posed
-            // with a host typed, and the yard's host line among the
-            // Does lines. The setup-edge shot opens it plainly through
-            // the edge on a yard its operator runs, which takes no typed
-            // account from there: the card says to approve on the yard's
-            // machine in the account field's place.
-            if state == "setup-edge" {
-                yard.answer(
-                    "Settings",
-                    r#"{"result": {"operator": "jo", "hosted": "false"}}"#,
-                );
-            }
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_setup_host()], "decided": []}}).to_string(),
-            );
-            yard.answer("Bead", &bead_setup_host());
         }
         "secret"
         | "secret-shown"
@@ -6145,70 +6112,6 @@ fn bead_secret(unconcealed: bool, harness: bool) -> String {
     .to_string()
 }
 
-/// The setup-host shot's card: the courier pack on a yard where its
-/// account stands, with the address a host fills. The yard's lines, as
-/// it writes them: the pack, the credential, the call and the mint, the
-/// host above the account's, and the grants.
-const SETUP_HOST_TEMPLATE: &str = "https://{host}/api";
-const SETUP_HOST_PACK: &str = "connector courier (embedded in yardr 1.2.3), into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.";
-const SETUP_HOST_CREDENTIAL: &str = "source courier: its calls go to https://courier.example.com/api. Its credential is the variable COURIER_TOKEN (the name, never the value), minted from COURIER_ACCOUNT by courier-mint, sent in the header \"Authorization: Bearer {credential}\" on every call.";
-const SETUP_HOST_CALL: &str =
-    "call ping (read): GET /me. It takes no parameter, and sends no query.";
-const SETUP_HOST_MINT: &str = "its mint courier-mint is copied to <home>/sources/courier/courier-mint, sha256 275239824e00e61b0a220e61a41791c7e9b4bd726f8b0c27077a338f8131c9dc mode 0700. It runs with the operator's local logins, and a mint_command the operator sets wins over it.";
-const SETUP_HOST_LINE: &str = "the host of source courier: its calls go to https://courier.example.com/api. To send them to a server of your own instead, give its host with --host <host> (a name or an address with an optional port, yours to type): they then go to https://<host>/api, and the account below is given for that host. The account that stands was given for the host in use, so a new host holds it back until you type it again.";
-const SETUP_HOST_ACCOUNT: &str = "the account COURIER_ACCOUNT: given, in /home/jo/.yardr/sources/courier.env. Type another unseen to change it, or approve keeping it with a bare preset pick (written to /home/jo/.yardr/sources/courier.env, named in the answer, never the value).";
-const SETUP_HOST_GRANTS: &str = "grants to crew yardmaster — pick one:";
-const SETUP_HOST_BACK: &str =
-    "yardr source rm courier; yardr source revoke courier <what> --crew yardmaster";
-const SETUP_HOST_DECLARATION: &str = "name: courier\nbase: https://courier.example.com/api\nbase_template: https://{host}/api\ncredential: COURIER_TOKEN\n";
-const SETUP_HOST_MINT_FILE: &str = "#!/bin/sh\n# mint COURIER_TOKEN from COURIER_ACCOUNT\nexec courier-mint \"$COURIER_ACCOUNT\"\n";
-const SETUP_HOST_MINT_SHA: &str =
-    "275239824e00e61b0a220e61a41791c7e9b4bd726f8b0c27077a338f8131c9dc";
-
-/// What the setup-host shot's ask proposes.
-fn setup_host_of() -> serde_json::Value {
-    json!({"pack": "courier", "account": ["COURIER_ACCOUNT"],
-           "account_file": "/home/jo/.yardr/sources/courier.env",
-           "host_template": SETUP_HOST_TEMPLATE, "given": true,
-           "candidates": [],
-           "does": [SETUP_HOST_PACK, SETUP_HOST_CREDENTIAL, SETUP_HOST_CALL,
-                    SETUP_HOST_MINT, SETUP_HOST_LINE, SETUP_HOST_ACCOUNT,
-                    SETUP_HOST_GRANTS],
-           "back": SETUP_HOST_BACK,
-           "carried": [{"name": "courier", "text": SETUP_HOST_DECLARATION,
-                         "files": [{"program": "courier-mint", "text": SETUP_HOST_MINT_FILE,
-                                    "sha256": SETUP_HOST_MINT_SHA}]}],
-           "presets": [{"name": "read", "grants": [{"source": "courier", "calls": ["read"]}]},
-                       {"name": "everything",
-                        "grants": [{"source": "courier", "calls": ["read", "put"]}]}],
-           "to": [{"crew": "yardmaster"}]})
-}
-
-/// The setup ask 7 on bead-s as the queue lists it, open.
-fn queued_setup_host() -> serde_json::Value {
-    json!({
-        "bead": "bead-s", "bead_title": "The courier", "topic": "", "ask": 7,
-        "question": "Set up courier for the yardmaster?", "asker": "yardmaster",
-        "since": "2026-10-10T10:00:00Z", "setup": setup_host_of()
-    })
-}
-
-/// The bead of that ask, with two presets and `you decide`.
-fn bead_setup_host() -> String {
-    json!({"result": {"id": "bead-s", "title": "The courier", "body": "The body.",
-        "stage": "new", "labels": [], "notes": [], "asks": [
-            {"ask": 7, "to": "jo", "asker": "yardmaster",
-             "since": "2026-10-10T10:00:00Z",
-             "question": "Set up courier for the yardmaster?",
-             "context": ["The yardmaster reads the courier to work beads."],
-             "options": [{"label": "read", "consequence": "may make every read call of the source courier (https://courier.example.com/api): today that is ping"},
-                         {"label": "everything", "consequence": "may make every call of the source courier (https://courier.example.com/api)"},
-                         {"label": "You decide", "consequence": "the recommended preset, read, is granted"}],
-             "recommend": 1, "why": "reading is the job",
-             "state": "open", "setup": setup_host_of()}]}})
-    .to_string()
-}
-
 /// The open ask of the decisions states: a question that wraps to two
 /// lines in the list, with four options on its card.
 fn queued_links() -> serde_json::Value {
@@ -7396,37 +7299,6 @@ mod tests {
                     assert_eq!(bead.asks.len(), 1, "{state}");
                     assert!(bead.asks[0].run.is_some(), "{state}");
                 }
-                "setup-host" => {
-                    assert_eq!(loaded.asks.open.len(), 1, "{state}");
-                    let setup = loaded.asks.open[0].setup.as_ref().unwrap();
-                    assert_eq!(setup.host_template, SETUP_HOST_TEMPLATE, "{state}");
-                    assert!(setup.given, "{state}");
-                    assert_eq!(setup.does.len(), 7, "{state}");
-                    let bead = yard.client().bead("bead-s").unwrap();
-                    assert_eq!(bead.asks.len(), 1, "{state}");
-                    assert_eq!(bead.asks[0].options.len(), 3, "{state}");
-                    assert!(bead.asks[0].setup.is_some(), "{state}");
-                }
-                "setup-edge" => {
-                    // The setup-host card, opened plainly through the edge
-                    // on a yard that says it is no hosted one: the state
-                    // says the account is typed on the yard's machine.
-                    assert_eq!(loaded.asks.open.len(), 1, "{state}");
-                    let setup = loaded.asks.open[0].setup.as_ref().unwrap();
-                    assert_eq!(setup.host_template, SETUP_HOST_TEMPLATE, "{state}");
-                    assert!(!loaded.account_on_the_yard, "{state}");
-                    let south = Yard::start_tcp();
-                    populate(&south, state);
-                    let edge = Router::start(&south, crate::fake::SESSION);
-                    let hosted = session::load(
-                        &edge.client_with(crate::fake::TOKEN, crate::fake::SESSION),
-                        "shot",
-                    )
-                    .unwrap();
-                    assert_eq!(hosted.me, "jo", "{state}");
-                    assert_eq!(hosted.asks.open.len(), 1, "{state}");
-                    assert!(hosted.account_on_the_yard, "{state}");
-                }
                 "secret" | "secret-shown" | "secret-refused" => {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     // The card is drawn from the queue's secret, which
@@ -8353,7 +8225,7 @@ mod tests {
                 assert!(far.path().join("yard-far.token").is_file(), "{state}");
             }
 
-            for state in ["signedout", "screen-hosted", "setup-edge"] {
+            for state in ["signedout", "screen-hosted"] {
                 let hosted = tempfile::tempdir().unwrap();
                 let file = hosted.path().join("settings.json");
                 keep_hosted_settings(&file, "https://edge.example.net", look, state);

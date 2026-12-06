@@ -1,5 +1,5 @@
 //! What an ask's card says and takes: its heads and counts, its keys,
-//! its buttons, and the texts a run or a setup holds.
+//! its buttons, and the texts a run holds.
 
 use gpui::{
     App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
@@ -341,7 +341,7 @@ pub(crate) fn approve_label(yard: &str) -> String {
     format!("Approve in {yard} ({APPROVE_KEY})")
 }
 
-/// What the control that approves a weighty run or setup ask reads where
+/// What the control that approves a weighty run ask reads where
 /// the Mac's unlock stands in front of it: the yard, and that unlocking
 /// comes first.
 pub(crate) fn approve_unlock_label(yard: &str) -> String {
@@ -379,48 +379,17 @@ pub(crate) fn description_line(description: &str) -> String {
     format!("what the command does: {description}")
 }
 
-/// Who may run the command that takes the change back, as a terminal
-/// says it: the yard's words, or anyone where it sends none.
-pub(crate) fn take_back_label(back_by: &str) -> String {
-    match back_by.is_empty() {
-        true => "anyone can take it back:".to_string(),
-        false => format!("{back_by} can take it back:"),
-    }
-}
-
 /// What it says over the command of one that takes no approval any more.
 pub(crate) const RUN_PROPOSED: &str = "the command this ask proposed:";
-
-/// What a setup ask's card says over what approving does, while it can be
-/// approved: the words `yardr chat` has for it, led by the yard the setup
-/// runs in. With several yards in one window, the sentence over a setup
-/// is where it must be plain which of them runs it.
-pub(crate) fn setup_runs(yard: &str) -> String {
-    format!(
-        "in {yard}, when you approve, the yard applies the connector, takes the account, and grants the preset you pick, and nothing else:"
-    )
-}
-
-/// What it says over the setup of one that takes no approval any more.
-pub(crate) const SETUP_PROPOSED: &str = "the setup this ask proposed:";
-
-/// What a setup ask's card says over its candidates: a tap takes one, and
-/// a filled secret field types another.
-pub(crate) const SETUP_TAKE: &str = "take one with a tap, or type another below:";
 
 /// What a run ask's card says in place of the control that approves, where
 /// the yard does not have the call or does not serve it to this window.
 pub(crate) const APPROVE_ELSEWHERE: &str =
     "this yard takes no approval from footplate. Approve in a terminal on the yard's machine:";
 
-/// What a setup ask's card says in place of its account field, where the
-/// yard is one its operator runs, reached plainly down the edge link: it
-/// takes no typed account from there, and says how it would.
-pub(crate) const SETUP_ACCOUNT_ON_THE_YARD: &str = "a typed account crosses the edge only from a sealed device, and pairing this one with the QR makes it sealed. Until then, take a listed account, or type it in a terminal on the yard's machine:";
-
 /// What a weighty card says over its number field where this window has
 /// no gate: what to type and why, in the terminal's words. `verb` is what
-/// the number lets through: approving a run or setup ask, giving a secret.
+/// the number lets through: approving a run ask, giving a secret.
 pub(crate) fn typeback_line(ask: u64, verb: &str) -> String {
     format!("type the ask's number, {ask}, to {verb} this weighty card")
 }
@@ -447,40 +416,6 @@ pub(crate) fn run_keys(approval: Approval) -> String {
     keys.join(" · ")
 }
 
-/// The keys of a setup ask's card, beside what its buttons say: the
-/// approval and ask-about-this stand on their buttons' chips, so the
-/// line names only the field that types the account and the same answer
-/// in a terminal on the yard's machine. Where the yard takes no approval
-/// from this window, the card says where it does in place of the
-/// control, and lists no keys. Where it takes no typed account from this
-/// window (`account_on_the_yard`), the card has no account field, and `i`
-/// types the number alone where the card takes it back.
-pub(crate) fn setup_keys(
-    bead: &str,
-    ask: u64,
-    setup: &api::Setup,
-    approval: Approval,
-    account_on_the_yard: bool,
-) -> String {
-    let mut keys: Vec<String> = Vec::new();
-    if !matches!(approval, Approval::Nowhere) {
-        keys.push("enter alone approves nothing".to_string());
-        match (approval, account_on_the_yard) {
-            (Approval::TypeBack, false) => {
-                keys.push("i types the number, then the account".to_string())
-            }
-            (Approval::TypeBack, true) => keys.push("i types the number".to_string()),
-            (_, false) => keys.push("i types the account".to_string()),
-            (_, true) => {}
-        }
-        keys.push(format!(
-            "or in a terminal: {}",
-            model::setup_approve_command(bead, ask, setup)
-        ));
-    }
-    keys.join(" · ")
-}
-
 /// A command as a text that is drawn as one code block: whole, wrapped
 /// where the window is narrower and never cut, with the control that copies
 /// it exactly. The fence is longer than any run of backticks in the
@@ -501,60 +436,6 @@ pub(crate) struct RunText {
     pub(crate) heading: String,
     pub(crate) text: String,
     pub(crate) section: &'static str,
-}
-
-/// Every text a setup ask's carried sources hold, in the order a terminal
-/// prints them: each declaration, command files, file changes and removed
-/// entries' texts. The headings are the terminal's words, so the readings
-/// agree. An empty text is no text: a removed entry that is not text
-/// stands in the yard's sentences alone.
-pub(crate) fn setup_texts(carried: &[api::SetupSource]) -> Vec<RunText> {
-    let mut texts = Vec::new();
-    for carried in carried {
-        texts.push(RunText {
-            heading: format!(
-                "the declaration of source {}, whole as carried:",
-                model::plain(&carried.name)
-            ),
-            text: carried.text.clone(),
-            section: "declaration",
-        });
-        for file in &carried.files {
-            texts.push(RunText {
-                heading: format!(
-                    "the command file {} (sha256 {}), whole as carried:",
-                    model::plain(&file.program),
-                    model::plain(&file.sha256),
-                ),
-                text: file.text.clone(),
-                section: "command file",
-            });
-        }
-        for change in &carried.old {
-            texts.push(RunText {
-                heading: format!(
-                    "the change to command file {} (sha256 {} -> {}), whole as carried:",
-                    model::plain(&change.program),
-                    or_none(&change.old_sha256),
-                    or_none(&change.new_sha256),
-                ),
-                text: change.diff.clone(),
-                section: "file change",
-            });
-        }
-        for removed in carried.removed.iter().filter(|r| !r.text.is_empty()) {
-            texts.push(RunText {
-                heading: format!(
-                    "the entry {} the copy would remove (sha256 {}), whole as carried:",
-                    model::plain(&removed.path),
-                    model::plain(&removed.sha256),
-                ),
-                text: removed.text.clone(),
-                section: "removed entry",
-            });
-        }
-    }
-    texts
 }
 
 /// Every file a run ask carries, in the yard's order: its name over its
@@ -695,14 +576,6 @@ pub(crate) fn teammate_role(role: &str) -> String {
 /// then asked again.
 pub(crate) const TEAMMATE_CORRECTION: &str = "approval runs this command as shown: to change the name or role, decline with words naming the corrected invite";
 
-/// A hash the card names, or that there is none, as the terminal says it.
-pub(crate) fn or_none(sha: &str) -> String {
-    match sha.is_empty() {
-        true => "(none)".to_string(),
-        false => model::plain(sha),
-    }
-}
-
 /// What the tap behind a run ask's sentences reads: how many texts it
 /// holds, and whether they stand shown.
 pub(crate) fn texts_label(count: usize, shown: bool) -> String {
@@ -778,7 +651,7 @@ pub(crate) fn approve_button(
         .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
 }
 
-/// What a run or setup card's Approve move reads beside its key chip:
+/// What a run card's Approve move reads beside its key chip:
 /// the yard that runs the command, and unlocking first where the Mac's
 /// unlock stands in front. The chip carries the key, so the label names
 /// no key: `Approve in home`, chipped `⌘↵`.
@@ -857,34 +730,6 @@ pub(crate) fn give_unlock_label(secret: &api::Secret, typed: usize) -> String {
     }
 }
 
-/// One candidate of a setup ask's account choice: the source with the
-/// account its file holds, in the yard's own words (`setupAccountLine` in
-/// internal/store/runask_setup.go of the yardr repository).
-pub(crate) fn candidate_line(candidate: &api::SetupCandidate) -> String {
-    let pairs: Vec<String> = candidate
-        .values
-        .iter()
-        .map(|(name, value)| format!("{}={}", model::plain(name), model::plain(value)))
-        .collect();
-    format!(
-        "{} — {} (in {})",
-        model::plain(&candidate.source),
-        pairs.join(", "),
-        model::plain(&candidate.file)
-    )
-}
-
-/// A setup candidate the card took, named in words beside its account.
-/// Selection is also shown by the raised row; it needs no glyph.
-pub(crate) fn candidate_choice_line(candidate: &api::SetupCandidate, taken: &str) -> String {
-    let line = candidate_line(candidate);
-    if candidate.source == taken {
-        format!("taken: {line}")
-    } else {
-        line
-    }
-}
-
 /// The toggle beside a secret ask's field: `Show` draws what is typed as
 /// typed, for a look, `Hide` draws marks again. The value is unchanged
 /// either way: it goes in its call as ever.
@@ -902,7 +747,7 @@ pub(crate) fn show_button(id: String, shown: bool, cx: &mut Context<Footplate>) 
 /// them, and with a recommendation and no pick the recommendation's does;
 /// on another yard's bead words alone go as no note.
 pub(crate) fn words_send(ask: &DecisionAsk, foreign: bool) -> bool {
-    if ask.secret.is_some() || ask.run.is_some() || ask.setup.is_some() || ask.chosen != 0 {
+    if ask.secret.is_some() || ask.run.is_some() || ask.chosen != 0 {
         return false;
     }
     if ask.options.is_empty() {

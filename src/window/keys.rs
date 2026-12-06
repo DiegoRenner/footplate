@@ -26,12 +26,11 @@ pub(crate) const CONTEXT: &str = "Footplate";
 /// those keys are the line's text.
 pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 
-/// Where the account of a setup ask is typed in, or the number of a
-/// weighty card with no gate: its approval's key approves from the field
-/// too, with what the field holds. Only that key is bound here: a
-/// decline's words must not approve, and no other card's field approves
-/// anything.
-pub(crate) const SETUP_SECRET_CONTEXT: &str = "FootplateSetupSecret";
+/// Where the number of a weighty card with no gate is typed back: its
+/// approval's key approves from the field too, with what the field holds.
+/// Only that key is bound here: a decline's words must not approve, and
+/// no other card's field approves anything.
+pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 
 /// Where the Agents view stands: no field takes text there, so space, `.`
 /// and Copy are the Agent groups and Providers pages' (space pulls the band
@@ -185,7 +184,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ),
             (
                 format!("{SECONDARY}+enter"),
-                "on a run or setup ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered"
+                "on a run ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered"
                     .into(),
             ),
             (

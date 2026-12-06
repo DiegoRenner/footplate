@@ -148,9 +148,7 @@ pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String
         n => format!("1\u{2013}{n}"),
     };
     match kind {
-        CardKind::Run | CardKind::Setup => {
-            keys.push((format!("{}\u{23ce}", secondary()), "approve".into()))
-        }
+        CardKind::Run => keys.push((format!("{}\u{23ce}", secondary()), "approve".into())),
         CardKind::Triage | CardKind::Move => {
             if !picks.is_empty() {
                 keys.push((picks, "answer".into()));
@@ -374,7 +372,6 @@ impl Footplate {
                     CardKind::Triage => "decide pill triage",
                     CardKind::Question => "decide pill question",
                     CardKind::Run => "decide pill run",
-                    CardKind::Setup => "decide pill setup",
                     CardKind::Move => "decide pill move",
                 };
                 pill(selector, kind.pill(n), false, false, palette)
