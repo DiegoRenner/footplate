@@ -3094,8 +3094,12 @@ impl Footplate {
                     .flex_row()
                     .items_center()
                     .gap_2()
+                    // The line wraps where the drawer's 320 px have no
+                    // room for it, and Screen keeps its width beside it.
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_sm()
                             .text_color(palette.faint)
                             .debug_selector({

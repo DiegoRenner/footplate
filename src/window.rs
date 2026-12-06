@@ -11262,7 +11262,11 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("UserAsks", &asks_decided(1, "Switch to attention"));
-        yard.answer("Bead", &bead_decided());
+        let label = format!("{}!", "Switch to attention ".repeat(10).trim_end());
+        assert_eq!(label.len(), 200);
+        let mut bead: Value = serde_json::from_str(&bead_decided()).unwrap();
+        bead["result"]["asks"][0]["options"][0]["label"] = json!(label);
+        yard.answer("Bead", &bead.to_string());
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
             bind_keys(cx);
@@ -11272,6 +11276,7 @@ yardr.dev
             window.focus(&view.line.focus_handle(cx), cx);
             view
         });
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         // Nothing open: the yardmaster's conversation is, with the decided
         // folded under the decisions.
         wait(cx, "the yardmaster's conversation", |cx| {
@@ -11285,6 +11290,15 @@ yardr.dev
 
         open_decided(&view, cx, "bead-d", 11);
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-d"));
+        wait(cx, "the options", |cx| drawn(cx, "pick words bead-d 11 1"));
+        let card = bounds_of(cx, "decided card bead-d 11");
+        let line = cx.update(|window, _| window.line_height());
+        for n in 1..=4 {
+            let words = bounds_of(cx, &format!("pick words bead-d 11 {n}"));
+            assert!(words.right() <= card.right(), "{n}: {words:?} {card:?}");
+        }
+        let long = bounds_of(cx, "pick words bead-d 11 1");
+        assert!(long.size.height > line, "it wraps: {long:?}");
 
         // The decided card's header names the yard, with its dot.
         assert!(drawn(cx, "in this machine bead-d 11"));
@@ -28146,6 +28160,42 @@ yardr.dev
             worked.top() >= sub.bottom() - px(1.),
             "the worked-by line stands under the id line: {sub:?} {worked:?}"
         );
+    }
+
+    /// A worked bead's worked-by line wraps inside the drawer's 320 px:
+    /// a long one runs past no edge of it.
+    #[gpui::test]
+    fn a_worked_bead_s_long_worker_line_wraps_inside_the_drawer(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_two_beads(&yard);
+        let mut flows: Value = serde_json::from_str(&flows_board()).unwrap();
+        flows["result"]["depots"][0]["flows"][0]["stages"][0]["beads"][0] = json!(
+            {"bead": "yd-zulu", "title": "Zulu's late turn",
+             "expected": "5h–8h", "remark": "late", "tone": "amber",
+             "working": true, "worker": "herdr yd-zulu-new",
+             "group": "muse builders of the long night shift on the eastern line",
+             "kind": "muse", "model": "muse spark one point three contributor edition"}
+        );
+        yard.answer("Flows", &flows.to_string());
+        let mail = "over in bead-a after yd-zulu";
+        mails(&yard, &[mail]);
+        let (view, cx) = opened(&yard, &[mail], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        click(cx, 12, mail, 24, 1.);
+        wait(cx, "yd-zulu read whole", |cx| {
+            has_bead(&view, cx, "yd-zulu")
+        });
+        assert_eq!(drawer_of(&view, cx), Some("yd-zulu".to_string()));
+        wait(cx, "the worked-by line", |cx| {
+            drawn(cx, "bead worker yd-zulu")
+        });
+        let (drawer, worker) = (
+            bounds_of(cx, "drawer"),
+            bounds_of(cx, "bead worker yd-zulu"),
+        );
+        let line = cx.update(|window, _| window.line_height());
+        assert!(worker.right() <= drawer.right(), "{worker:?} {drawer:?}");
+        assert!(worker.size.height > line, "it wraps: {worker:?}");
     }
 
     /// An arrival's asks line counts its open questions, among the

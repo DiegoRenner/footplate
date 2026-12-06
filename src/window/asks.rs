@@ -3533,6 +3533,7 @@ impl Footplate {
                                                     .flex_1()
                                                     .min_w_0()
                                                     .text_size(rems(TYPE_LABEL))
+                                                    .font_weight(FontWeight::MEDIUM)
                                                     .child(lever_text(
                                                         &label,
                                                         &consequence,
@@ -4922,23 +4923,22 @@ impl Footplate {
                                 el.hover(|style| style.border_color(palette.line))
                             })
                             .on_click(cx.listener(move |this, _, _, cx| this.pick(n, cx)))
+                            // One text, as the open card's levers are, so
+                            // that a long label and its consequence wrap
+                            // inside the card as one paragraph: as two
+                            // boxes with no least width the label ran past
+                            // the card's edge.
                             .child(
                                 div()
+                                    .debug_selector(|| format!("pick words {bead} {ask} {n}"))
+                                    .flex_1()
+                                    .min_w_0()
                                     .when(picked, |el| {
                                         el.font_weight(FontWeight::SEMIBOLD)
                                             .text_color(palette.text_accent)
                                     })
                                     .when(!picked, |el| el.font_weight(FontWeight::MEDIUM))
-                                    .child(format!("{pick} ")),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(match picked {
-                                        true => palette.text_accent,
-                                        false => palette.faint,
-                                    })
-                                    .child(consequence),
+                                    .child(lever_text(&pick, &consequence, palette)),
                             ),
                     );
                     // The words sent with the pick stand under it.
@@ -6276,28 +6276,22 @@ pub(crate) const WHY: &str = "why";
 /// key), as the key hint bar and Decide's column say it.
 pub(crate) const PUT_ASIDE: &str = "Put aside";
 
-/// A lever's words as one text: the label in its weight, then the
-/// consequence, quiet, after it. One text wraps as a paragraph does, its
-/// second line under the label's start.
+/// A lever's words as one text: the label, then the consequence, quiet,
+/// after it. One text wraps as a paragraph does, its second line under the
+/// label's start. The label takes the weight and colour of the box that
+/// holds it (medium, or a decided card's pick in semibold and the accent),
+/// and the consequence keeps the regular weight under either.
 fn lever_text(label: &str, consequence: &str, palette: Palette) -> StyledText {
     let text = format!("{label}  {consequence}");
     let at = label.len();
-    StyledText::new(text.clone()).with_highlights([
-        (
-            0..at,
-            HighlightStyle {
-                font_weight: Some(FontWeight::MEDIUM),
-                ..Default::default()
-            },
-        ),
-        (
-            at..text.len(),
-            HighlightStyle {
-                color: Some(palette.faint.into()),
-                ..Default::default()
-            },
-        ),
-    ])
+    StyledText::new(text.clone()).with_highlights([(
+        at..text.len(),
+        HighlightStyle {
+            color: Some(palette.faint.into()),
+            font_weight: Some(FontWeight::NORMAL),
+            ..Default::default()
+        },
+    )])
 }
 
 /// The recommended option's reason: `why` in the accent, then the reason,
