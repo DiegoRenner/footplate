@@ -11208,10 +11208,20 @@ where
         // A run ask's answer is the command the yard ran, whole; what it
         // printed stands under it on the card. One the yard has not
         // carried out yet reads as being carried out, and one whose
-        // carrying out failed as failed, with the failure under it.
+        // carrying out failed as failed, with the failure under it. The
+        // command is the card's own words where the card proposed what
+        // ran, as the approval's answer says it: an import's argv is the
+        // yard's `pack`, which its card words as a connector or a line.
         "answered" if ask.ran.is_some() => {
             let ran = ask.ran.as_ref().unwrap();
-            let line = plain(&ran.line(ask.run.as_ref()));
+            let line = match ask
+                .run
+                .as_ref()
+                .filter(|run| run.argv == ran.argv && !run.command.is_empty())
+            {
+                Some(run) => plain(&run.command),
+                None => plain(&ran.line()),
+            };
             if ran.failed {
                 format!("approved, failed: {line}")
             } else if ran.result == CARRY_PENDING {
@@ -11396,7 +11406,7 @@ pub fn approved_line(approved: &api::Approved) -> String {
         failed: false,
     };
     let line = match approved.command.is_empty() {
-        true => plain(&ran.line(None)),
+        true => plain(&ran.line()),
         false => plain(&approved.command),
     };
     if ran.result == CARRY_PENDING {
@@ -31296,11 +31306,6 @@ mod tests {
                 .map(String::from)
                 .to_vec(),
             command: "yardr peer allow airy --mail-limit 300".into(),
-            does: vec![
-                "the link with airy (it calls itself yardr, key 6lHks9_z…) takes 300 mails and asks an hour from it. It takes 30 now."
-                    .into(),
-            ],
-            back: "yardr peer allow airy --mail-limit 30".into(),
             ..Run::default()
         }
     }

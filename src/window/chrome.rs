@@ -1449,6 +1449,18 @@ impl Footplate {
                         self.returning =
                             Some(((Selected::Decision(bead.clone()), px(1_000_000.)), false));
                     }
+                    // The run-texts shot opens the run card's tap and
+                    // stands at the card's end, so its files show: as
+                    // above, past its end, where the layout stops. A debug
+                    // build's alone.
+                    #[cfg(debug_assertions)]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("run-texts")
+                        && let Some(Selected::Decision(bead)) = model.selected().cloned()
+                        && let Some((_, ask)) = model.current_ask()
+                    {
+                        model.toggle_texts(&bead, ask);
+                        self.returning = Some(((Selected::Decision(bead), px(1_000_000.)), false));
+                    }
                     // The setup-host and setup-edge shots stand at the
                     // card's end, so the host field above the account's shows with the host
                     // posed in it: as above, past its end, where the
@@ -8364,7 +8376,7 @@ fn shot_section() -> Option<Section> {
 
 /// The row a screenshot state opens on instead of the yard's own: the
 /// refused mail's conversation for the undelivered shot, the open card
-/// for the plain, plain-select, page, run, run-pack, run-pack-differs, frame, teammates,
+/// for the plain, plain-select, page, run, run-texts, frame, teammates,
 /// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card,
 /// setup-host, setup-edge and pair-ask shots (the refused shot's with its refusal), the decided
 /// pairing card for the pair-qr and pair-ended shots, the board for the arrivals
@@ -8420,8 +8432,7 @@ fn shot_selected() -> Option<Selected> {
             ));
         }
         Ok("run")
-        | Ok("run-pack")
-        | Ok("run-pack-differs")
+        | Ok("run-texts")
         | Ok("teammates")
         | Ok("weighty")
         | Ok("weighty-mapping")

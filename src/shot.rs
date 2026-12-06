@@ -201,8 +201,7 @@ pub const STATES: &[&str] = &[
     "plain-select",
     "lines",
     "run",
-    "run-pack",
-    "run-pack-differs",
+    "run-texts",
     "frame",
     "decide",
     "decide-triage",
@@ -4583,42 +4582,6 @@ fn populate(yard: &Yard, state: &str) {
             );
             yard.answer("Bead", &bead_teammate());
         }
-        "run-pack" => {
-            // An open card of a depot pack's re-apply, whose plan the card
-            // draws as what changes and what already matches, as the
-            // design board's run card for the contributors pack does.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_pack()], "decided": []}}).to_string(),
-            );
-            yard.answer("Bead", &bead_pack());
-        }
-        "run-pack-differs" => {
-            // An open card of a depot pack's re-apply whose plan holds a
-            // `differs` flow and a `differs` group, drawn in `The yard's
-            // own version stays` between What changes and Already matches.
-            yard.answer(
-                "UserInbox",
-                r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
-            );
-            yard.answer(
-                "Conversation",
-                r#"{"result": [{"seq": 12, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}]}"#,
-            );
-            yard.answer(
-                "UserAsks",
-                &json!({"result": {"open": [queued_pack_differs()], "decided": []}}).to_string(),
-            );
-            yard.answer("Bead", &bead_pack_differs());
-        }
         _ => {
             // The run ask is the forged one of the run card's test
             // (window::tests::a_forged_run_ask_s_card_marks_every_asker_line):
@@ -5981,131 +5944,21 @@ fn queued_run(question: &str) -> serde_json::Value {
     json!({
         "bead": "bead-s", "bead_title": "The link with airy", "topic": "", "ask": 7,
         "question": question, "asker": "yardmaster",
-        "since": "2026-10-10T10:00:00Z", "run": run_of()
+        "since": "2026-10-10T10:00:00Z", "run": run_with_files()
     })
 }
 
-/// The pack re-apply the run-pack shot proposes: the contributors pack
-/// into the depot signalbox, with the plan the yard sent, in the shape of
-/// the design board's card: a flow and a hook it would change, and a crew
-/// member, two groups and the flow of the depot's pull requests that the
-/// yard keeps as they are.
-fn pack_run_of() -> serde_json::Value {
-    json!({
-        "command": "yardr line apply contributors --depot signalbox",
-        "argv": ["pack", "apply", "contributors", "--depot", "signalbox"],
-        "description": "Import a line into depot signalbox: set the yard to what it says",
-        "does": [
-            "line contributors (embedded in yardr 5a4122c7c0b1), of kind dir, into depot signalbox: 0 to create, 2 to change, 4 unchanged, and 0 dropped and left where they stand. It asks nothing.",
-            "flow contributors.pr: change, stage triage added: triage on pushed",
-            "stage map gh (as yardmaster): change, one mapping added: pull_request synchronize, stage=triage, type=pr, to pushed.",
-            "4 objects already match the yard, and are not changed.",
-        ],
-        "back": "no one command takes it back: read the standing state with yardr line check contributors --depot signalbox in a terminal",
-        "back_by": "the operator",
-        "pack": {"name": "contributors", "kind": "dir", "depot": "signalbox",
-                 "label": "yardr 5a4122c7c0b1",
-                 "plan": {"objects": [
-                     {"kind": "flow", "name": "contributors.pr", "action": "change",
-                      "changes": [{"field": "stage triage", "old": "",
-                                   "new": "triage on pushed"}]},
-                     {"kind": "map", "name": "gh", "action": "change",
-                      "changes": [{"field": "map", "old": "",
-                                   "new": "pull_request synchronize · stage=triage · type=pr → pushed"}]},
-                     {"kind": "crew", "name": "yardmaster", "action": "kept",
-                      "keeps": ["its role: the yard's copy, and the line's roles/yardmaster.md is not set on it"]},
-                     {"kind": "group", "name": "reviewers", "action": "kept",
-                      "keeps": ["limit 4: the group is the yard's, and the line's limit 2 is not set on it"]},
-                     {"kind": "group", "name": "signalbox-assembly", "action": "kept",
-                      "keeps": ["its cmd: set by hand, and the line's scripts/merge-local is not set on it"]}
-                 ], "governs": [
-                     {"type": "pr", "flow": "contributors.pr", "now": "contributors.pr"}
-                 ]}}
-    })
-}
-
-/// The pack ask 7 on bead-s as the queue lists it.
-fn queued_pack() -> serde_json::Value {
-    json!({
-        "bead": "bead-s", "bead_title": "Contributors line: move PRs on when pushed",
-        "topic": "", "ask": 7,
-        "question": "Apply the contributors line again, so pull requests waiting for a maintainer move on when the contributor pushes?",
-        "asker": "yardmaster",
-        "since": "2026-10-10T10:00:00Z", "run": pack_run_of()
-    })
-}
-
-/// The bead of that ask.
-fn bead_pack() -> String {
-    json!({"result": {"id": "bead-s",
-        "title": "Contributors line: move PRs on when the contributor pushes",
-        "body": "The body.", "stage": "new", "labels": [], "notes": [], "asks": [
-            {"ask": 7, "to": "jo", "asker": "yardmaster",
-             "since": "2026-10-10T10:00:00Z",
-             "question": "Apply the contributors line again, so pull requests waiting for a maintainer move on when the contributor pushes?",
-             "context": ["The upgrade moved the line past the depot."],
-             "options": [], "state": "open", "run": pack_run_of()}]}})
-    .to_string()
-}
-
-/// The pack re-apply the run-pack-differs shot proposes: the starter line
-/// into depot web, creating one missing group while leaving a differing
-/// flow, a differing group and a differing stage file as the yard has
-/// them, beside what already matches.
-fn pack_differs_run_of() -> serde_json::Value {
-    json!({
-        "command": "yardr line apply starter --depot web",
-        "argv": ["pack", "apply", "starter", "--depot", "web"],
-        "description": "Import a line into depot web: set the yard to what it says",
-        "does": [
-            "line starter (embedded in yardr 0077eb255), of kind git, into depot web: 1 to create, 0 to change, 2 unchanged, 3 differ, and 0 dropped and left where they stand. It asks nothing.",
-            "group web-checkers: create",
-            "flow starter.default: differs, stages yard new, triage, review, merged, line new, review, merged; left as the yard has it",
-            "group web-builders: differs, limit yard 3, line 2; left as the yard has it",
-            "file flows/default/new.md: differs; left as the yard has it",
-            "2 objects already match the yard, and are not changed.",
-        ],
-        "back": "no one command takes it back: read the standing state with yardr line check starter --depot web in a terminal",
-        "back_by": "the operator",
-        "pack": {"name": "starter", "kind": "git", "depot": "web",
-                 "label": "yardr 0077eb255",
-                 "plan": {"objects": [
-                     {"kind": "group", "name": "web-checkers", "action": "create"},
-                     {"kind": "flow", "name": "starter.default", "action": "differs",
-                      "changes": [{"field": "stages", "old": "new, triage, review, merged",
-                                   "new": "new, review, merged"}]},
-                     {"kind": "group", "name": "web-builders", "action": "differs",
-                      "changes": [{"field": "limit", "old": "3", "new": "2"}]},
-                     {"kind": "file", "name": "flows/default/new.md", "action": "differs"},
-                     {"kind": "file", "name": "roles/reviewer.md", "action": "unchanged"}
-                 ], "governs": [
-                     {"type": "", "flow": "starter.default", "now": "starter.default"}
-                 ]}}
-    })
-}
-
-/// The pack-differs ask 7 on bead-s as the queue lists it.
-fn queued_pack_differs() -> serde_json::Value {
-    json!({
-        "bead": "bead-s", "bead_title": "Apply starter line to web",
-        "topic": "", "ask": 7,
-        "question": "Apply the starter line to depot web to restore the missing checkers group?",
-        "asker": "yardmaster",
-        "since": "2026-10-10T10:00:00Z", "run": pack_differs_run_of()
-    })
-}
-
-/// The bead of that ask.
-fn bead_pack_differs() -> String {
-    json!({"result": {"id": "bead-s",
-        "title": "Apply starter line to web",
-        "body": "The body.", "stage": "new", "labels": [], "notes": [], "asks": [
-            {"ask": 7, "to": "jo", "asker": "yardmaster",
-             "since": "2026-10-10T10:00:00Z",
-             "question": "Apply the starter line to depot web to restore the missing checkers group?",
-             "context": ["The checkers group was removed; the yard's edited flow and builders limit stay as they are."],
-             "options": [], "state": "open", "run": pack_differs_run_of()}]}})
-    .to_string()
+/// The run shots' command with the two files its ask carries: a source's
+/// declaration and a command file, which the card holds behind its tap.
+fn run_with_files() -> serde_json::Value {
+    let mut run = run_of();
+    run["files"] = json!([
+        {"name": "airy.yaml",
+         "text": "name: airy\nbase: https://airy.example.net\ncredential: AIRY_TOKEN\ncalls:\n  mail:\n    kind: update\n    request: POST /mail\n"},
+        {"name": "airy/relay",
+         "text": "#!/bin/sh\n# hand each mail on to the yard's inbox\nexec jq -c '{from: .sender, text: .body}'\n"}
+    ]);
+    run
 }
 
 /// The arrival yd-zulu whole, as the Bead call answers it.
@@ -6145,7 +5998,7 @@ fn bead_run(question: &str, context: &[&str]) -> String {
              "since": "2026-10-10T10:00:00Z",
              "question": question,
              "context": context,
-             "options": [], "state": "open", "run": run_of()}]}})
+             "options": [], "state": "open", "run": run_with_files()}]}})
     .to_string()
 }
 
@@ -7329,77 +7182,15 @@ mod tests {
                         assert_eq!(added.text("originator"), "jo", "{state}");
                     }
                 }
-                "run" => {
+                "run" | "run-texts" => {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
-                    assert!(loaded.asks.open[0].run.is_some(), "{state}");
+                    let run = loaded.asks.open[0].run.as_ref().unwrap();
+                    let names: Vec<&str> = run.files.iter().map(|f| f.name.as_str()).collect();
+                    assert_eq!(names, ["airy.yaml", "airy/relay"], "{state}");
                     let bead = yard.client().bead("bead-s").unwrap();
                     assert_eq!(bead.asks.len(), 1, "{state}");
                     assert_eq!(bead.asks[0].question.lines().count(), 3, "{state}");
                     assert!(bead.asks[0].run.is_some(), "{state}");
-                }
-                "run-pack" => {
-                    // The plan the card draws as rows: five objects and the
-                    // depot's flow of its pull requests, the flow and the
-                    // map to change, the rest kept as they stand.
-                    assert_eq!(loaded.asks.open.len(), 1, "{state}");
-                    let run = loaded.asks.open[0].run.as_ref().unwrap();
-                    let plan = run.pack.as_ref().unwrap().plan.as_ref().unwrap();
-                    let moves: Vec<(&str, &str)> = plan
-                        .objects
-                        .iter()
-                        .map(|o| (o.kind.as_str(), o.action.as_str()))
-                        .collect();
-                    assert_eq!(
-                        moves,
-                        [
-                            ("flow", "change"),
-                            ("map", "change"),
-                            ("crew", "kept"),
-                            ("group", "kept"),
-                            ("group", "kept"),
-                        ],
-                        "{state}"
-                    );
-                    assert!(
-                        plan.objects[2..].iter().all(|o| o.keeps.len() == 1),
-                        "{state}"
-                    );
-                    assert_eq!(plan.governs.len(), 1, "{state}");
-                    assert_eq!(plan.governs[0].now, plan.governs[0].flow, "{state}");
-                    let bead = yard.client().bead("bead-s").unwrap();
-                    assert_eq!(bead.asks.len(), 1, "{state}");
-                    assert_eq!(bead.asks[0].run.as_ref(), Some(run), "{state}");
-                }
-                "run-pack-differs" => {
-                    // The plan with `differs` objects (a flow, a group with
-                    // changes, and a file with none) beside a created group
-                    // and what already matches.
-                    assert_eq!(loaded.asks.open.len(), 1, "{state}");
-                    let run = loaded.asks.open[0].run.as_ref().unwrap();
-                    let plan = run.pack.as_ref().unwrap().plan.as_ref().unwrap();
-                    let actions: Vec<(&str, &str)> = plan
-                        .objects
-                        .iter()
-                        .map(|o| (o.kind.as_str(), o.action.as_str()))
-                        .collect();
-                    assert_eq!(
-                        actions,
-                        [
-                            ("group", "create"),
-                            ("flow", "differs"),
-                            ("group", "differs"),
-                            ("file", "differs"),
-                            ("file", "unchanged"),
-                        ],
-                        "{state}"
-                    );
-                    assert_eq!(plan.objects[1].changes.len(), 1, "{state}");
-                    assert_eq!(plan.objects[2].changes.len(), 1, "{state}");
-                    assert!(plan.objects[3].changes.is_empty(), "{state}");
-                    assert_eq!(plan.governs.len(), 1, "{state}");
-                    let bead = yard.client().bead("bead-s").unwrap();
-                    assert_eq!(bead.asks.len(), 1, "{state}");
-                    assert_eq!(bead.asks[0].run.as_ref(), Some(run), "{state}");
                 }
                 "decide-triage" | "decide-menu" | "decide-ask" | "decide-run" | "decide-many"
                 | "decide-ask-long" => {

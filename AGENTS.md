@@ -203,10 +203,8 @@ The window, its state and the yard:
     with no flow.
   - `src/window/ask.rs`: the words and keys of an ask's card: its heads and
     counts (a section head, and the one that folds its rows), its buttons,
-    and the texts a run or a setup holds, with the rows of a depot pack
-    ask's plan (`plan_rows`: what changes, what differs and stays as the
-    yard has it, and what already matches, as plain functions) and the
-    words that sum them.
+    and the texts a run holds (`run_texts`: each of `run.files` under its
+    name) or a setup holds (`setup_texts`).
   - `src/window/asks.rs`: the decisions' views: the column under
     `decide.rs`'s sections, with its decided history (a page at a time, a
     row for more), the grants, teammates and pairing rows,
@@ -231,11 +229,8 @@ The window, its state and the yard:
     stay while the yard is not known to have taken them; a give's value is
     kept in the secret field and `secret_typed` alone (the call hands it
     back, `give_kept`), never the line, and leaving the card forgets it.
-    A depot pack ask's run block draws the plan the yard sent over the yard's
-    sentences (`plan_block`: a line of what it comes to, `What changes`,
-    `The yard's own version stays` and `Already matches`, each section's
-    first three rows and its `Show K more`, which is the model's fold of
-    a message, kept by card and section).
+    A run ask's block is its command, its help line and, behind one tap,
+    each file the ask carries (`run.files`), under its name.
     A mapping card's held messages (`IdentityHeldPayloads`, open or put
     aside, between the card's words and its options) and the hook
     deliveries its pick released (`HookPayload`, behind `Read message`)

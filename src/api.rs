@@ -2009,58 +2009,54 @@ pub struct Run {
     /// Absent on a yard from before the card said it.
     #[serde(default)]
     pub description: String,
-    /// The yard's sentences for what the command changes and what is there
-    /// now. For a source or a pack they are the whole card: every call,
-    /// command and object, each on its own line, never a summary.
+    /// Every file the ask carries, in the yard's order: each source's
+    /// declaration, each command file, and a role, flow, test, hook table
+    /// or address the command would write, whole, for checking behind the
+    /// card. Absent where the ask carries none.
     #[serde(default, deserialize_with = "or_default")]
-    pub does: Vec<String>,
-    /// The command that takes the change back.
-    #[serde(default)]
-    pub back: String,
-    /// Who may run `back`, in words that stand before "can take it back".
-    /// Absent where that is anyone.
-    #[serde(default)]
-    pub back_by: String,
-    /// What adding a source takes, for an ask that adds one: each source's
-    /// declaration with its command files' texts, the yard's own bytes for
-    /// checking behind the card. Absent on any other command.
-    #[serde(default, deserialize_with = "or_default")]
-    pub carried: Vec<RunSource>,
-    /// The pack a pack apply ask names, with a depot kind's plan. Absent
-    /// on any other command.
-    #[serde(default)]
-    pub pack: Option<RunPack>,
+    pub files: Vec<RunFile>,
 }
 
-/// What adding one source takes, carried on a run ask: the source's name,
-/// the declaration's whole text, and each command file's bytes. A pack
-/// that would replace a source also carries each command file's change
-/// and each entry the copy would remove. The yard carries the whole
-/// destination inventory beside these for its own stale holding, which no
-/// card shows and this struct does not keep.
+/// One file a run ask carries: its name (`<source>.yaml`, a program's
+/// name, `role`, `flow`, `test`, `hook table` or `address`) and its whole
+/// text.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunSource {
+pub struct RunFile {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// What adding one source takes, carried on a setup ask: the source's
+/// name, the declaration's whole text, and each command file's bytes. A
+/// pack that would replace a source also carries each command file's
+/// change and each entry the copy would remove. The yard carries the
+/// whole destination inventory beside these for its own stale holding,
+/// which no card shows and this struct does not keep.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SetupSource {
     #[serde(default)]
     pub name: String,
     /// The declaration's whole text, the ask's own.
     #[serde(default)]
     pub text: String,
     #[serde(default, deserialize_with = "or_default")]
-    pub files: Vec<RunFile>,
+    pub files: Vec<SetupFile>,
     /// Each command file the pack's file would change, with its unified
     /// diff old against new. The old bytes are not carried: the diff is
     /// the showing, and the two hashes are what the approval is held to.
     #[serde(default, deserialize_with = "or_default")]
-    pub old: Vec<RunFileDiff>,
+    pub old: Vec<SetupFileDiff>,
     /// Each entry neither declaration names that the copy would remove.
     #[serde(default, deserialize_with = "or_default")]
-    pub removed: Vec<RunRemoved>,
+    pub removed: Vec<SetupRemoved>,
 }
 
-/// One command file a run ask carries: the program as the declaration
+/// One command file a setup ask carries: the program as the declaration
 /// names it, its whole text, and the sha256 of that text.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunFile {
+pub struct SetupFile {
     #[serde(default)]
     pub program: String,
     #[serde(default)]
@@ -2069,11 +2065,11 @@ pub struct RunFile {
     pub sha256: String,
 }
 
-/// One command file a pack ask would change: its program, the sha256 of
-/// the copy that stands and of the pack's file, whole, and the unified
+/// One command file a setup's pack would change: its program, the sha256
+/// of the copy that stands and of the pack's file, whole, and the unified
 /// diff old against new.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunFileDiff {
+pub struct SetupFileDiff {
     #[serde(default)]
     pub program: String,
     #[serde(default)]
@@ -2088,106 +2084,13 @@ pub struct RunFileDiff {
 /// path, its hash, and its text where it is text, for checking behind
 /// the card. A non-text entry has no text: removing it installs nothing.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunRemoved {
+pub struct SetupRemoved {
     #[serde(default)]
     pub path: String,
     #[serde(default)]
     pub sha256: String,
     #[serde(default)]
     pub text: String,
-}
-
-/// A pack apply ask's pack as the yard's server read it from its own
-/// binary: its name, kind, the depot a depot kind would be re-applied to,
-/// and the build label the pack is embedded in. A depot kind carries the
-/// plan the server built; the card draws its objects and governs as what
-/// changes and what already matches, beside the yard's sentences, and its
-/// file texts and diffs stand behind the card.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunPack {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub kind: String,
-    #[serde(default)]
-    pub depot: String,
-    #[serde(default)]
-    pub label: String,
-    #[serde(default)]
-    pub plan: Option<RunPlan>,
-}
-
-/// A depot pack's plan as a card holds it: every object with its action
-/// and changes, and the flows its depot's beads follow once it is
-/// applied. The card draws the objects as what changes, what differs and
-/// stays as the yard has it, and what already matches, beside the yard's
-/// sentences; the tap shows each changed file's new text and its unified
-/// diff old against new.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunPlan {
-    #[serde(default, deserialize_with = "or_default")]
-    pub objects: Vec<RunPlanObject>,
-    #[serde(default, deserialize_with = "or_default")]
-    pub governs: Vec<RunGovern>,
-}
-
-/// One object of a depot plan: what it is and what the import would do
-/// with it, and of a file its hashes whole, old and new, and for a create
-/// or change its new text and the unified diff old against new, whole,
-/// for the tap. A yard from before the card drew the plan sends none of
-/// `kind`, `action`, `changes` and `keeps`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunPlanObject {
-    /// `file`, `group`, `flow`, `pointer`, `route`, `crew`,
-    /// `subscription`, `map` or `source`.
-    #[serde(default)]
-    pub kind: String,
-    #[serde(default)]
-    pub name: String,
-    /// `create`, `change`, `unchanged`, `differs`, `dropped`, or `takes`;
-    /// older yards also send `kept` and `not_in_pack`.
-    #[serde(default)]
-    pub action: String,
-    /// What a change moves, a field at a time.
-    #[serde(default, deserialize_with = "or_default")]
-    pub changes: Vec<RunPlanChange>,
-    /// What the import leaves as the yard has it though the pack carries
-    /// it, and why: a line each.
-    #[serde(default, deserialize_with = "or_default")]
-    pub keeps: Vec<String>,
-    #[serde(default)]
-    pub file_old_sha256: String,
-    #[serde(default)]
-    pub file_new_sha256: String,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub diff: String,
-}
-
-/// One field of a plan object an import would change, as the yard prints
-/// it: empty on the side that has no value.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunPlanChange {
-    #[serde(default)]
-    pub field: String,
-    #[serde(default)]
-    pub old: String,
-    #[serde(default)]
-    pub new: String,
-}
-
-/// The flow a depot's beads of one type would follow once the plan is
-/// applied, and the one they follow now. The type is empty for the
-/// depot's own flow; `now` is empty where the yard says nothing of it.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunGovern {
-    #[serde(default, rename = "type")]
-    pub flow_type: String,
-    #[serde(default)]
-    pub flow: String,
-    #[serde(default)]
-    pub now: String,
 }
 
 impl Run {
@@ -2222,25 +2125,9 @@ pub struct Ran {
 }
 
 impl Ran {
-    /// The command that ran, whole, in the words of the card that proposed
-    /// it: the yard stores an import's argv as `pack` and words it by what
-    /// the card's first line names, a connector or a line (`CommandOf` in
-    /// internal/store/askran.go of the yardr repository), so a card that
-    /// opens with neither keeps the argv's words.
-    pub fn line(&self, run: Option<&Run>) -> String {
-        let noun = run
-            .filter(|_| self.argv.len() > 1 && self.argv.first().is_some_and(|word| word == "pack"))
-            .and_then(|run| run.does.first())
-            .and_then(|first| first.split(' ').next())
-            .filter(|noun| matches!(*noun, "connector" | "line"));
-        match noun {
-            Some(noun) => {
-                let mut argv = vec![noun.to_string()];
-                argv.extend_from_slice(&self.argv[1..]);
-                command_line(&argv)
-            }
-            None => command_line(&self.argv),
-        }
+    /// The command that ran, whole, as its argv words it.
+    pub fn line(&self) -> String {
+        command_line(&self.argv)
     }
 }
 
@@ -2356,7 +2243,7 @@ pub struct Setup {
     /// What the pack brings: each source's declaration with its command
     /// files' texts, the yard's own bytes for checking behind the card.
     #[serde(default, deserialize_with = "or_default")]
-    pub carried: Vec<RunSource>,
+    pub carried: Vec<SetupSource>,
     /// The pack's presets with their grants, in the order the ask's
     /// options count them.
     #[serde(default, deserialize_with = "or_default")]
@@ -8640,10 +8527,7 @@ mod tests {
         assert_eq!(asks.decided[0].setup.as_ref(), Some(asked));
         assert_eq!(asks.decided[0].given, ["COURIER_ACCOUNT"]);
         let did = asks.decided[0].ran.as_ref().unwrap();
-        assert_eq!(
-            did.line(asks.decided[0].run.as_ref()),
-            "yardr setup courier"
-        );
+        assert_eq!(did.line(), "yardr setup courier");
         assert_eq!(did.result, "approved, to be carried out");
         // Any other ask has none.
         assert_eq!(asks.decided[1].setup, None);
@@ -8703,7 +8587,8 @@ mod tests {
         let run = json!({"argv": ["peer", "allow", "airy", "--mail-limit", "300"],
             "command": "yardr peer allow airy --mail-limit 300",
             "does": ["the link with airy takes 300 mails and asks an hour from it. It takes 30 now."],
-            "back": "yardr peer allow airy --mail-limit 30"});
+            "back": "yardr peer allow airy --mail-limit 30",
+            "files": [{"name": "address", "text": "airy.example.net:8790\n"}]});
         let ran = json!({"argv": ["peer", "allow", "airy", "--mail-limit", "300"],
             "result": "peer airy: takes 300 mails and asks an hour, and 2400 files"});
         yard.answer(
@@ -8721,83 +8606,29 @@ mod tests {
         let asks = yard.client().user_asks("jo").unwrap();
         let asked = asks.open[0].run.as_ref().unwrap();
         assert_eq!(asked.line(), "yardr peer allow airy --mail-limit 300");
-        assert_eq!(asked.does.len(), 1);
-        assert_eq!(asked.back, "yardr peer allow airy --mail-limit 30");
+        // The yard's sentences and take-back command still on the wire
+        // are read past: the card draws neither.
+        assert_eq!(
+            asked.files,
+            [RunFile {
+                name: "address".into(),
+                text: "airy.example.net:8790\n".into()
+            }]
+        );
         assert_eq!(asks.decided[0].run.as_ref(), Some(asked));
         let did = asks.decided[0].ran.as_ref().unwrap();
-        assert_eq!(
-            did.line(Some(asked)),
-            "yardr peer allow airy --mail-limit 300"
-        );
+        assert_eq!(did.line(), "yardr peer allow airy --mail-limit 300");
         assert!(did.result.starts_with("peer airy: takes 300 mails"));
-        // An import's argv stays the yard's `pack`, and what ran is worded
-        // by the noun of its card's first line, as the yard words it; a
-        // card that opens with neither noun, or none, keeps the argv's.
-        let import = |argv: &[&str], does: &[&str]| {
-            let ran = Ran {
-                argv: argv.iter().map(|word| word.to_string()).collect(),
-                ..Ran::default()
-            };
-            let run = Run {
-                does: does.iter().map(|line| line.to_string()).collect(),
-                ..Run::default()
-            };
-            ran.line(Some(&run))
-        };
-        let connector =
-            ["connector telegram (embedded in yardr 1.2.3), into the yard: it adds 1 source."];
-        let line = ["line starter (yardr 1.2.3), of kind git, into depot web: 1 to create."];
-        for (argv, does, want) in [
-            (
-                &["pack", "apply", "telegram"][..],
-                &connector[..],
-                "yardr connector apply telegram",
-            ),
-            (
-                &["pack", "apply", "starter", "--depot", "web"],
-                &line,
-                "yardr line apply starter --depot web",
-            ),
-            (&["peer", "list"], &line, "yardr peer list"),
-        ] {
-            assert_eq!(import(argv, does), want, "{argv:?} {does:?}");
-        }
-        let connector_run = Run {
-            does: connector.iter().map(|line| line.to_string()).collect(),
-            ..Run::default()
-        };
-        let bare_argv = Ran {
-            argv: vec!["pack".into()],
-            ..Ran::default()
-        };
-        assert_eq!(
-            bare_argv.line(Some(&connector_run)),
-            command_line(&bare_argv.argv)
-        );
-        let older_card = Run {
-            does: vec!["older source card wording".into()],
-            ..Run::default()
-        };
-        let older_ran = Ran {
+        // An import's argv stays the yard's `pack`, and what ran keeps the
+        // argv's words.
+        let import = Ran {
             argv: ["pack", "apply", "telegram"]
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
             ..Ran::default()
         };
-        assert_eq!(
-            older_ran.line(Some(&older_card)),
-            command_line(&older_ran.argv)
-        );
-        assert_eq!(
-            older_ran.line(Some(&Run::default())),
-            command_line(&older_ran.argv)
-        );
-        let bare = Ran {
-            argv: vec!["pack".into(), "apply".into(), "telegram".into()],
-            ..Ran::default()
-        };
-        assert_eq!(bare.line(None), command_line(&bare.argv));
+        assert_eq!(import.line(), "yardr pack apply telegram");
         // Any other ask has neither.
         assert_eq!((&asks.decided[1].run, &asks.decided[1].ran), (&None, &None));
         // The words alone are put together as the yard does it.
@@ -8825,126 +8656,57 @@ mod tests {
         assert_eq!(bead.asks[2].run, None);
     }
 
-    /// A run ask that adds a source carries its texts: the yard's one line
-    /// for the command, who may take it back, each declaration with its
-    /// command files, the pack with a depot plan's file texts and diffs,
-    /// what its objects change and keep, and its governs. What the card
-    /// does not show (the yard's stale holding) is ignored.
+    /// A run ask that adds a source carries its files: each declaration
+    /// and command file, whole, in the yard's order. The keys a yard still
+    /// sends beside them (its sentences, the take-back command, the old
+    /// `carried` and `pack`) are read past. An ask that carries none has
+    /// no `files`, which reads as none.
     /// A carrying out that failed says so beside what it printed.
     #[test]
-    fn a_run_ask_that_adds_a_source_carries_its_texts_and_its_pack() {
+    fn a_run_ask_that_adds_a_source_carries_its_files() {
         let run: Run = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
             "command": "yardr connector apply telegram",
             "description": "Import a connector into the yard: set the yard to what it says",
-            "does": ["connector telegram (embedded in yardr ecbab09), into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It grants no call, makes no hook, and sets no credential's file."],
+            "does": ["connector telegram (embedded in yardr ecbab09), into the yard: it adds 1 source."],
             "back": "yardr source rm telegram",
             "back_by": "the operator",
-            "carried": [{
-                "name": "telegram",
-                "text": "name: telegram\nbase: https://api.telegram.org\n",
-                "files": [{"program": "telegram/normalize", "text": "#!/bin/sh\n", "sha256": "dc24"}],
-                "old": [{"program": "telegram/thread", "old_sha256": "aaaa",
-                          "new_sha256": "bbbb", "diff": "--- was\n+++ is\n"}],
-                "removed": [{"path": "old-helper", "sha256": "cccc", "mode": "0700",
-                              "size": 12, "text": "old bytes\n"}],
-                "inventory": [{"path": "telegram/thread", "sha256": "aaaa",
-                                "mode": "0700", "size": 10}]
-            }],
-            "pack": {"name": "telegram", "kind": "source", "label": "ecbab09"}
+            "carried": [{"name": "telegram", "text": "name: telegram\n",
+                         "files": [{"program": "telegram/normalize", "text": "#!/bin/sh\n", "sha256": "dc24"}]}],
+            "pack": {"name": "telegram", "kind": "source", "label": "ecbab09",
+                     "plan": {"objects": [{"kind": "file", "name": "x", "action": "change"}]}},
+            "files": [
+                {"name": "telegram.yaml", "text": "name: telegram\nbase: https://api.telegram.org\n"},
+                {"name": "telegram/normalize", "text": "#!/bin/sh\n"}
+            ]
         }))
         .unwrap();
         assert_eq!(
             run.description,
             "Import a connector into the yard: set the yard to what it says"
         );
-        assert_eq!(run.back_by, "the operator");
-        assert_eq!(run.carried.len(), 1);
-        let carried = &run.carried[0];
         assert_eq!(
-            carried.text,
-            "name: telegram\nbase: https://api.telegram.org\n"
-        );
-        assert_eq!(carried.files[0].program, "telegram/normalize");
-        assert_eq!(carried.old[0].diff, "--- was\n+++ is\n");
-        assert_eq!(carried.removed[0].path, "old-helper");
-        assert_eq!(run.pack.as_ref().unwrap().name, "telegram");
-
-        let depot: Run = serde_json::from_value(json!({
-            "argv": ["pack", "apply", "starter"],
-            "command": "yardr line apply starter",
-            "does": ["line starter (ecbab09), of kind dir, into depot yard: 0 to create, 1 to change, 0 unchanged, and 0 dropped and left where they stand. It asks nothing."],
-            "back": "no one command takes it back: read the standing state with yardr line check starter --depot yard in a terminal",
-            "back_by": "the operator",
-            "pack": {"name": "starter", "kind": "dir", "depot": "yard", "label": "ecbab09",
-                     "plan": {"objects": [
-                         {"kind": "file", "name": "flows/default.md", "action": "change",
-                          "changes": [{"field": "content", "old": "sha256 1111", "new": "sha256 2222"}],
-                          "file_old_sha256": "1111", "file_new_sha256": "2222",
-                          "text": "new text\n", "diff": "--- was\n+++ is\n"},
-                         {"kind": "group", "name": "reviewers", "action": "kept",
-                          "keeps": ["limit 4: the group is the yard's"], "changes": null},
-                         {"kind": "crew", "name": "builders", "action": "unchanged"}
-                     ], "governs": [
-                         {"type": "pr", "flow": "contributors.pr", "now": "none"},
-                         {"flow": "starter"}
-                     ]}}
-        }))
-        .unwrap();
-        let plan = depot.pack.as_ref().unwrap().plan.as_ref().unwrap();
-        assert_eq!(plan.objects.len(), 3);
-        assert_eq!(plan.objects[0].diff, "--- was\n+++ is\n");
-        assert_eq!(plan.objects[2].text, "");
-        // What the card draws of an object: what it is, what the import
-        // does with it, what moves and what stays as the yard has it. A
-        // list the yard sent as null, or left out, is none.
-        let (file, group, crew) = (&plan.objects[0], &plan.objects[1], &plan.objects[2]);
-        assert_eq!(
-            (file.kind.as_str(), file.action.as_str()),
-            ("file", "change")
-        );
-        assert_eq!(
-            file.changes,
-            [RunPlanChange {
-                field: "content".into(),
-                old: "sha256 1111".into(),
-                new: "sha256 2222".into()
-            }]
-        );
-        assert_eq!(group.keeps, ["limit 4: the group is the yard's"]);
-        assert!(group.changes.is_empty());
-        assert!(crew.changes.is_empty() && crew.keeps.is_empty());
-        // The flows the depot's beads follow afterwards: the type is
-        // empty for the depot's own, and `now` for one the yard says
-        // nothing of.
-        assert_eq!(
-            plan.governs,
+            run.files,
             [
-                RunGovern {
-                    flow_type: "pr".into(),
-                    flow: "contributors.pr".into(),
-                    now: "none".into()
+                RunFile {
+                    name: "telegram.yaml".into(),
+                    text: "name: telegram\nbase: https://api.telegram.org\n".into()
                 },
-                RunGovern {
-                    flow_type: String::new(),
-                    flow: "starter".into(),
-                    now: String::new()
+                RunFile {
+                    name: "telegram/normalize".into(),
+                    text: "#!/bin/sh\n".into()
                 }
             ]
         );
-        // A yard from before the card drew the plan sends none of it.
-        let old: Run = serde_json::from_value(json!({
-            "argv": ["pack", "apply", "starter"],
-            "pack": {"name": "starter", "kind": "dir", "depot": "yard",
-                     "plan": {"objects": [{"name": "flows/default.md", "diff": "d"}],
-                              "governs": null}}
+        // None carried: the key absent, or null.
+        let bare: Run = serde_json::from_value(json!({
+            "argv": ["peer", "list"], "command": "yardr peer list"
         }))
         .unwrap();
-        let plan = old.pack.unwrap().plan.unwrap();
-        assert_eq!(plan.objects[0].kind, "");
-        assert_eq!(plan.objects[0].action, "");
-        assert!(plan.objects[0].changes.is_empty() && plan.objects[0].keeps.is_empty());
-        assert!(plan.governs.is_empty());
+        assert!(bare.files.is_empty());
+        let null: Run =
+            serde_json::from_value(json!({"argv": ["peer", "list"], "files": null})).unwrap();
+        assert!(null.files.is_empty());
 
         let failed: Ran = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],

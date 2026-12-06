@@ -1981,8 +1981,8 @@ mod tests {
         SECRET_GOES, SEND_WORDS, answer_label, approval, approve_label, approve_move_label,
         approve_unlock_label, asked_age, candidate_choice_line, card_head, decided_keys,
         description_line, fenced, give_label, give_unlock_label, lever_plate, lever_words,
-        recommended_line, run_keys, run_runs, run_texts, secret_keys, setup_keys, take_back_label,
-        texts_label, typeback_line, typeback_mismatch, words_send,
+        recommended_line, run_keys, run_runs, run_texts, secret_keys, setup_keys, texts_label,
+        typeback_line, typeback_mismatch, words_send,
     };
     use super::asks::{dir_url, file_url};
     use super::bead::{Button, ROWS_BEFORE_MAIL, bar_top, hover_clock};
@@ -43428,48 +43428,25 @@ yardr.dev
             .collect()
     }
 
-    /// telegram's sentences as the yard cards them: the connector line, the
-    /// credential with where it goes, the call with its path whole, the
-    /// body, what it tells, and the command file with its hash whole.
     const PACK_DESCRIPTION: &str = "Import a connector into the yard: set the yard to what it says";
-    const PACK_DOES: [&str; 7] = [
-        "connector telegram (embedded in yardr ecbab0933da6), into the yard: it adds 1 source and copies 2 command files (4 commands), and changes nothing else. It grants no call, makes no hook, and sets no credential's file.",
-        "source telegram: its calls go to https://api.telegram.org. Its credential is the variable TELEGRAM_BOT_TOKEN (the name, never the value), sent in the request path (credential.in_path: true): a call's path holds it, so it stands in the logs of every server on the way. It has no second credential for updates, no mint, and no header of its own.",
-        "call message (update): POST /bot{credential}/sendMessage. It takes chat (string, required, pattern ^-?[0-9]+$), title (string, required, at most 250) and text (string, required, at most 3800), and sends no query.",
-        "call message sends the body {chat_id: \"{chat}\", text: \"{title}\n{text}\"}: the chat and the title and text, no credential but the one in the path. Its answer is returned as it comes. The source names no check call and no idempotency header.",
-        "it can tell a user: the call message, whose chat takes the person's address, read as TELEGRAM_CHAT_ID from the person's own env file; the title fills title and the text fills text, and it takes no link.",
-        "command file telegram/thread: [telegram/thread reply] (thread.reply), [telegram/thread posted] (thread.posted) and [telegram/thread read] (thread.read), each handed the credential as every thread command is: sha256 70e39176f93f2756b16176ea3e46a26b9b523fd0d2febb03a82bcf1d721a457e",
-        "still owed after it: the credential, by a secret ask for telegram; and which user it tells, by yardr user set <user> notify=telegram.",
-    ];
-    const PACK_BACK: &str = "yardr source rm telegram";
     const PACK_DECLARATION: &str = "name: telegram\nbase: https://api.telegram.org\ncredential: TELEGRAM_BOT_TOKEN\nin_path: true\ncalls:\n  message:\n    kind: update\n    request: POST /bot{credential}/sendMessage\n";
     const PACK_FILE: &str = "#!/bin/sh\n# normalize a delivery: `jq` reads the body, and ``` marks nothing here\n# a carried control: \u{001b}\n exec jq -c '{chat: .message.chat.id}'\n";
-    const PACK_DIFF: &str = "--- was\n+++ is\n@@ -1,2 +1,2 @@\n-reply old\n+reply new\n";
-    const PACK_REMOVED: &str = "old bytes\nsecond line\n";
-    const PACK_SHA_NEW: &str = "70e39176f93f2756b16176ea3e46a26b9b523fd0d2febb03a82bcf1d721a457e";
-    const PACK_SHA_OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-    /// The pack apply ask 7 on bead-s: telegram, replacing a source whose
-    /// command copy stands changed.
+    /// The pack apply ask 7 on bead-s: telegram, carrying its declaration
+    /// and its command file. The yard's sentences and take-back command,
+    /// which it still sends, stand beside them and are read past.
     fn run_pack() -> Value {
         json!({
             "argv": ["pack", "apply", "telegram"],
             "command": "yardr connector apply telegram",
             "description": PACK_DESCRIPTION,
-            "does": PACK_DOES,
-            "back": PACK_BACK,
+            "does": ["connector telegram (embedded in yardr ecbab0933da6), into the yard: it adds 1 source."],
+            "back": "yardr source rm telegram",
             "back_by": "the operator",
-            "carried": [{
-                "name": "telegram",
-                "text": PACK_DECLARATION,
-                "files": [{"program": "telegram/normalize", "text": PACK_FILE,
-                           "sha256": "dc249d6fcdbf396dc3237d7e922d1ef71a256a47549b3db670651dcf1957d70a"}],
-                "old": [{"program": "telegram/thread", "old_sha256": PACK_SHA_OLD,
-                          "new_sha256": PACK_SHA_NEW, "diff": PACK_DIFF}],
-                "removed": [{"path": "old-helper", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                              "text": PACK_REMOVED}]
-            }],
-            "pack": {"name": "telegram", "kind": "source", "label": "yardr ecbab0933da6"}
+            "files": [
+                {"name": "telegram.yaml", "text": PACK_DECLARATION},
+                {"name": "telegram/normalize", "text": PACK_FILE}
+            ]
         })
     }
 
@@ -43549,96 +43526,6 @@ yardr.dev
         (view, cx)
     }
 
-    /// A depot re-apply's sentences as the yard cards them: the line's line,
-    /// the changed file with its hashes whole, and the counts.
-    const DEPOT_DOES: [&str; 3] = [
-        "line starter (embedded in yardr ecbab0933da6), of kind dir, into depot yard: 0 to create, 1 to change, 2 unchanged, and 1 dropped and left where they stand. It asks nothing.",
-        "file flows/default.md: change, sha256 1111111111111111111111111111111111111111111111111111111111111111 -> 2222222222222222222222222222222222222222222222222222222222222222, 2 insertions, 1 deletion",
-        "2 objects unchanged, and 1 dropped but left where it stands.",
-    ];
-    const DEPOT_TEXT: &str = "flow: default\nstages:\n  - new\n";
-    const DEPOT_DIFF: &str =
-        "--- was\n+++ is\n@@ -1,3 +1,3 @@\n-flow: old\n+flow: default\n stages:\n";
-
-    /// The pack apply ask 7 on bead-s for a depot kind's re-apply: five
-    /// objects the import moves and four that already match the yard,
-    /// besides one it leaves alone, each section one past what it shows
-    /// before its `Show K more`, and the flows of two types of the depot.
-    fn run_depot() -> Value {
-        json!({
-            "argv": ["pack", "apply", "starter"],
-            "command": "yardr line apply starter",
-            "description": "Import a line into depot yard: set the yard to what it says",
-            "does": DEPOT_DOES,
-            "back": "no one command takes it back: read the standing state with yardr line check starter --depot yard in a terminal",
-            "back_by": "the operator",
-            "pack": {"name": "starter", "kind": "dir", "depot": "yard",
-                     "label": "yardr ecbab0933da6",
-                     "plan": {"objects": [
-                         {"kind": "file", "name": "flows/default.md", "action": "change",
-                          "changes": [{"field": "content", "old": "sha256 111111111111",
-                                       "new": "sha256 222222222222"}],
-                          "file_old_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
-                          "file_new_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
-                          "text": DEPOT_TEXT, "diff": DEPOT_DIFF},
-                         {"kind": "map", "name": "gh", "action": "change",
-                          "changes": [{"field": "map", "old": "",
-                                       "new": "pull_request synchronize · stage=triage → pushed"}]},
-                         {"kind": "file", "name": "roles/pr-reviewer.md", "action": "create"},
-                         {"kind": "file", "name": "scripts/old", "action": "dropped"},
-                         {"kind": "crew", "name": "builders", "action": "unchanged"},
-                         {"kind": "group", "name": "reviewers", "action": "kept",
-                          "keeps": ["limit 4: the group is the yard's"]},
-                         {"kind": "group", "name": "assembly", "action": "takes",
-                          "keeps": ["its cmd: set by hand"]},
-                         {"kind": "file", "name": "notes.md", "action": "not_in_pack"}
-                     ], "governs": [
-                         {"type": "pr", "flow": "contributors.pr", "now": "none"},
-                         {"type": "bug", "flow": "contributors.bug", "now": "contributors.bug"}
-                     ]}}
-        })
-    }
-
-    /// The window on a yard whose one open ask is that depot ask, its card
-    /// open and read.
-    fn opened_on_a_depot_ask<'a>(
-        yard: &Yard,
-        file: &std::path::Path,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
-        a_yard_of_jo(yard);
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [queued_depot()], "decided": []}}).to_string(),
-        );
-        yard.answer("Bead", &bead_depot());
-        yard.answer("DeferAsk", "{}");
-        yard.answer("DeclineAsk", "{}");
-        let at = env_on(yard, file);
-        opened_on_the_ask(at, file, cx)
-    }
-
-    /// That depot ask as the queue lists it, and the bead of it.
-    fn queued_depot() -> Value {
-        json!({
-            "bead": "bead-s", "bead_title": "Keep the depot", "topic": "", "ask": 7,
-            "question": "Re-apply the starter line?",
-            "asker": "yardmaster",
-            "since": "2026-10-10T10:00:00Z", "run": run_depot()
-        })
-    }
-
-    fn bead_depot() -> String {
-        json!({"result": {"id": "bead-s", "title": "Keep the depot", "body": "The body.",
-            "stage": "new", "labels": [], "notes": [], "asks": [
-                {"ask": 7, "to": "jo", "asker": "yardmaster",
-                 "since": "2026-10-10T10:00:00Z",
-                 "question": "Re-apply the starter line?",
-                 "context": ["the upgrade moved the line past the depot."],
-                 "options": [], "state": "open", "run": run_depot()}]}})
-        .to_string()
-    }
-
     /// The key of one carried text of the ask's card: its section with its
     /// place among the texts.
     fn carried_text_key(section: &str, ix: usize, text: &str) -> u64 {
@@ -43706,9 +43593,8 @@ yardr.dev
         assert!(!drawn(cx, "send bead-s 7"));
 
         // The asker's lines are marked as the asker's, each of them, and
-        // none is a block: the card's one block with a copy control is
-        // the yard's take-back command, and the command's own Copy is a
-        // link word beside it.
+        // none is a block: the card has no block with a copy control, and
+        // the command's own Copy is a link word beside it.
         let context = view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             let detail = model.decision_detail("bead-s", &chrono::Utc::now());
@@ -43722,7 +43608,7 @@ yardr.dev
         );
         assert_eq!(
             view.read_with(cx, |v, cx| v.selection.read(cx).chip_count()),
-            1
+            0
         );
 
         // A line that looks like a fence selects as it was written.
@@ -43734,17 +43620,14 @@ yardr.dev
         );
         assert_eq!(selected(&view, cx).as_deref(), Some("```"));
 
-        // The command is whole and wraps, as does its take-back; both
-        // stand inside the yard's block and are selectable as text.
+        // The command is whole and wraps inside the yard's block, and is
+        // selectable as text. No take-back stands under it.
         let block = bounds_of(cx, "run bead-s 7");
-        let (whole, back) = (
-            bounds_of(cx, "run command bead-s 7"),
-            bounds_of(cx, "run back bead-s 7"),
-        );
+        let whole = bounds_of(cx, "run command bead-s 7");
         assert!(whole.size.height > px(40.), "{whole:?}");
         assert!(whole.right() <= block.right(), "{whole:?} in {block:?}");
-        assert!(block.top() <= whole.top() && back.bottom() <= block.bottom());
-        assert!(whole.bottom() <= back.top());
+        assert!(block.top() <= whole.top() && whole.bottom() <= block.bottom());
+        assert!(!drawn(cx, "run back bead-s 7"));
         // Copy beside the command returns the plain command.
         click_on(cx, "run copy bead-s 7");
         assert_eq!(clipboard(cx).as_deref(), Some(command.as_str()));
@@ -44598,23 +44481,18 @@ yardr.dev
         assert!(approvable(&view, cx));
     }
 
-    /// A pack apply's card: the command's one line, every sentence of
-    /// the yard's whole, each on its own line — the credential's path
-    /// whole, each command file's hash whole, never a summary in their
-    /// place — each wrapped where the window is narrower and never cut,
-    /// and the ask's own texts behind one tap, copied to the letter. The
-    /// approval is live with the tap shut, and reads as being carried
-    /// out until the yard says it ran.
+    /// A pack apply's card: the command's one line, and the files the ask
+    /// carries behind one tap, each under its name, in the yard's order,
+    /// copied to the letter. The yard's sentences and take-back command,
+    /// which it still sends, are not drawn. The approval is live with the
+    /// tap shut, and reads as being carried out until the yard says it ran.
     #[gpui::test]
-    fn a_pack_apply_card_shows_every_sentence_whole_and_its_texts_behind_one_tap(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_pack_apply_card_shows_its_files_behind_one_tap(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
         let (view, cx) = opened_on_a_pack_ask(&yard, &file, cx);
 
-        // The yard's sentences stand verbatim on the card.
         let run = view.read_with(cx, |v, _| {
             v.model
                 .as_ref()
@@ -44627,61 +44505,32 @@ yardr.dev
                 .unwrap()
         });
         assert_eq!(run.description, PACK_DESCRIPTION);
-        assert_eq!(run.back_by, "the operator");
-        assert_eq!(run.back, PACK_BACK);
-        assert_eq!(run.does.len(), PACK_DOES.len());
-        for (served, shown) in PACK_DOES.iter().zip(run.does.iter()) {
-            assert_eq!(shown, served);
-        }
-        assert!(
-            run.does[2].contains("POST /bot{credential}/sendMessage"),
-            "the call's path whole: {:?}",
-            run.does[2]
-        );
+        assert_eq!(run.files.len(), 2);
 
-        // Each sentence on its own line, inside the yard's block: wrapped,
-        // never cut — also the unbroken hash.
         assert!(drawn(cx, "run bead-s 7"));
         assert!(drawn(cx, "run description bead-s 7"));
         let block = bounds_of(cx, "run bead-s 7");
         let description = bounds_of(cx, "run description bead-s 7");
         assert!(description.right() <= block.right());
-        for ix in 0..PACK_DOES.len() {
-            let line = bounds_of(cx, &format!("run does bead-s 7 {ix}"));
-            assert!(
-                line.left() >= block.left() && line.right() <= block.right(),
-                "sentence {ix} inside the block: {line:?} in {block:?}"
-            );
-        }
-        // A long sentence wraps: several rows where one line stands one.
-        let tap = bounds_of(cx, "texts bead-s 7");
-        let credential = bounds_of(cx, "run does bead-s 7 1");
-        assert!(
-            credential.size.height > tap.size.height * 1.5,
-            "{credential:?} wraps over {tap:?}"
-        );
+        assert!(!drawn(cx, "run does bead-s 7 0"));
+        assert!(!drawn(cx, "run back bead-s 7"));
 
         // The texts stand behind one tap, and are the ask's own, byte for
-        // byte: the declaration, the command file with its backticks, the
-        // change with its hashes, and the removed entry.
+        // byte: the declaration, then the command file with its backticks.
         assert!(!drawn(cx, "run text bead-s 7 0"));
         click_on(cx, "texts bead-s 7");
-        wait(cx, "the texts", |cx| drawn(cx, "run text bead-s 7 3"));
-        for ix in 0..4 {
+        wait(cx, "the texts", |cx| drawn(cx, "run text bead-s 7 1"));
+        assert!(!drawn(cx, "run text bead-s 7 2"));
+        for ix in 0..2 {
             let text = bounds_of(cx, &format!("run text bead-s 7 {ix}"));
             assert!(
                 text.left() >= block.left() && text.right() <= block.right(),
                 "text {ix} inside the block: {text:?} in {block:?}"
             );
         }
-        for (section, ix, bytes) in [
-            ("declaration", 0, PACK_DECLARATION),
-            ("command file", 1, PACK_FILE),
-            ("file change", 2, PACK_DIFF),
-            ("removed entry", 3, PACK_REMOVED),
-        ] {
-            click_carried_chip(&view, cx, carried_text_key(section, ix, bytes));
-            assert_eq!(clipboard(cx).as_deref(), Some(bytes), "{section}");
+        for (ix, bytes) in [(0, PACK_DECLARATION), (1, PACK_FILE)] {
+            click_carried_chip(&view, cx, carried_text_key("file", ix, bytes));
+            assert_eq!(clipboard(cx).as_deref(), Some(bytes), "file {ix}");
         }
         // Back to the top, and the tap shuts again: the card stands as
         // it stood before the tap, which showed no text. (What was drawn
@@ -44713,7 +44562,7 @@ yardr.dev
         yard.answer(
             "ApproveAsk",
             &json!({"result": {"bead": "bead-s", "ask": 7, "asker": "yardmaster",
-                "argv": ["pack", "apply", "telegram"], "does": PACK_DOES,
+                "argv": ["pack", "apply", "telegram"],
                 "command": "yardr connector apply telegram",
                 "result": "approved, to be carried out"}})
             .to_string(),
@@ -44784,340 +44633,10 @@ yardr.dev
         assert!(!drawn(cx, "approve bead-s 7"));
     }
 
-    /// A depot re-apply's card: each object's action and changes with each
-    /// file's hash whole, each wrapped and never cut, and each changed
-    /// file's diff and new text behind the tap, copied to the letter.
-    #[gpui::test]
-    fn a_depot_re_apply_card_shows_its_objects_and_its_diffs_behind_the_tap(
-        cx: &mut TestAppContext,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        let (view, cx) = opened_on_a_depot_ask(&yard, &file, cx);
-
-        let run = view.read_with(cx, |v, _| {
-            v.model
-                .as_ref()
-                .unwrap()
-                .decision_detail("bead-s", &chrono::Utc::now())
-                .unwrap()
-                .asks[0]
-                .run
-                .clone()
-                .unwrap()
-        });
-        assert_eq!(run.does.len(), DEPOT_DOES.len());
-        assert!(
-            run.does[1]
-                .contains("1111111111111111111111111111111111111111111111111111111111111111"),
-            "the old hash whole: {:?}",
-            run.does[1]
-        );
-
-        assert!(drawn(cx, "run bead-s 7"));
-        let block = bounds_of(cx, "run bead-s 7");
-        for ix in 0..DEPOT_DOES.len() {
-            let line = bounds_of(cx, &format!("run does bead-s 7 {ix}"));
-            assert!(
-                line.left() >= block.left() && line.right() <= block.right(),
-                "sentence {ix} inside the block: {line:?} in {block:?}"
-            );
-        }
-
-        assert!(!drawn(cx, "run text bead-s 7 0"));
-        click_on(cx, "texts bead-s 7");
-        wait(cx, "the texts", |cx| drawn(cx, "run text bead-s 7 1"));
-        assert!(!drawn(cx, "run text bead-s 7 2"));
-        for (section, ix, bytes) in [("plan change", 0, DEPOT_DIFF), ("plan file", 1, DEPOT_TEXT)] {
-            let text = bounds_of(cx, &format!("run text bead-s 7 {ix}"));
-            assert!(
-                text.left() >= block.left() && text.right() <= block.right(),
-                "{section} inside the block: {text:?} in {block:?}"
-            );
-            click_carried_chip(&view, cx, carried_text_key(section, ix, bytes));
-            assert_eq!(clipboard(cx).as_deref(), Some(bytes), "{section}");
-        }
-    }
-
-    /// A depot re-apply's card draws the plan the yard sent as the design
-    /// board does: a line for what it comes to, over a `What changes`
-    /// section and an `Already matches` one, each with a row for the
-    /// objects it holds, its first three and the rest behind `Show K more`,
-    /// which opens that section's in place and folds them again. What the
-    /// pack does not carry has no row. The yard's sentences stand under
-    /// them, where the approval is given. A run ask with no plan, a plain
-    /// run or a source pack, draws none of it.
-    #[gpui::test]
-    fn a_depot_re_apply_card_draws_its_plan_as_what_changes_and_what_already_matches(
-        cx: &mut TestAppContext,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        let (view, cx) = opened_on_a_depot_ask(&yard, &file, cx);
-
-        // The line of what it comes to, the two sections, then the yard's
-        // sentences, in that order and inside the yard's block. An older
-        // yard with no `differs` objects draws no `differs` section.
-        assert!(drawn(cx, "run plan summary bead-s 7"));
-        assert!(!drawn(cx, "run differs head bead-s 7"));
-        let block = bounds_of(cx, "run bead-s 7");
-        let summary = bounds_of(cx, "run plan summary bead-s 7");
-        let changes = bounds_of(cx, "run changes head bead-s 7");
-        let matches = bounds_of(cx, "run matches head bead-s 7");
-        let does = bounds_of(cx, "run does bead-s 7 0");
-        assert!(summary.left() >= block.left() && summary.right() <= block.right());
-        assert!(summary.bottom() <= changes.top(), "{summary:?} {changes:?}");
-        assert!(changes.bottom() <= matches.top(), "{changes:?} {matches:?}");
-        assert!(matches.bottom() <= does.top(), "{matches:?} {does:?}");
-
-        // Each section shows its first three rows, in order, and a control
-        // for the rest; a fourth row is not drawn until it is pressed.
-        for (section, head, next, left) in [
-            ("changes", changes, matches, 2),
-            ("matches", matches, does, 1),
-        ] {
-            let mut above = head.bottom();
-            // A pixel of slack: the rows' heights are fractions.
-            for ix in 0..3 {
-                let row = bounds_of(cx, &format!("run {section} bead-s 7 {ix}"));
-                assert!(
-                    row.top() + px(1.) >= above
-                        && row.left() >= block.left()
-                        && row.right() <= block.right(),
-                    "{section} {ix}: {row:?} under {above:?} in {block:?}"
-                );
-                above = row.bottom();
-            }
-            let more = bounds_of(cx, &format!("run {section} more bead-s 7"));
-            assert!(
-                more.top() + px(1.) >= above && more.bottom() <= next.top() + px(1.),
-                "{section}: {more:?} between {above:?} and {next:?}"
-            );
-            assert!(
-                !drawn(cx, &format!("run {section} bead-s 7 3")),
-                "{left} more"
-            );
-        }
-        let unfolded = |view: &Entity<Footplate>, cx: &mut VisualTestContext, section: &str| {
-            view.read_with(cx, |v, _| {
-                v.model
-                    .as_ref()
-                    .unwrap()
-                    .unfolded(&format!("run {section} bead-s 7"))
-            })
-        };
-        assert!(!unfolded(&view, cx, "changes") && !unfolded(&view, cx, "matches"));
-
-        // The chip is yard text too: it stands as plain, selectable text,
-        // and the selection copies only its word.
-        assert!(drawn(cx, "run changes kind bead-s 7 0"));
-        let kind = bounds_of(cx, "run changes kind bead-s 7 0");
-        drag(
-            cx,
-            gpui::point(kind.left() + px(5.), kind.center().y),
-            gpui::point(kind.right() - px(5.), kind.center().y),
-        );
-        assert_eq!(selected(&view, cx).as_deref(), Some("file"));
-        cx.simulate_keystrokes("secondary-c");
-        assert_eq!(clipboard(cx).as_deref(), Some("file"));
-
-        // The control opens its own section's rest in place, and the other
-        // stays as it was.
-        click_on(cx, "run changes more bead-s 7");
-        wait(cx, "the rest of what changes", |cx| {
-            drawn(cx, "run changes bead-s 7 4")
-        });
-        assert!(drawn(cx, "run changes bead-s 7 3"));
-        assert!(!drawn(cx, "run changes bead-s 7 5"));
-        assert!(unfolded(&view, cx, "changes") && !unfolded(&view, cx, "matches"));
-        assert!(!drawn(cx, "run matches bead-s 7 3"));
-        click_on(cx, "run matches more bead-s 7");
-        wait(cx, "the rest of what already matches", |cx| {
-            drawn(cx, "run matches bead-s 7 3")
-        });
-        assert!(unfolded(&view, cx, "matches"));
-        assert!(!drawn(cx, "run matches bead-s 7 4"));
-        // Pressed again, it folds again. (What was drawn stays drawn to the
-        // test's eyes, so this half reads the model.)
-        click_on(cx, "run changes more bead-s 7");
-        cx.run_until_parked();
-        assert!(!unfolded(&view, cx, "changes") && unfolded(&view, cx, "matches"));
-
-        // The yard's sentences and the tap's texts are the card's own, as
-        // before the rows stood.
-        for ix in 0..DEPOT_DOES.len() {
-            assert!(
-                drawn(cx, &format!("run does bead-s 7 {ix}")),
-                "sentence {ix}"
-            );
-        }
-        assert!(drawn(cx, "texts bead-s 7"));
-
-        // At the window's floor the rows are narrower than their words:
-        // they wrap, and each row stands inside the block.
-        let wide = bounds_of(cx, "run changes bead-s 7 1").size.height;
-        cx.simulate_resize(gpui::size(px(624.), px(640.)));
-        let block = bounds_of(cx, "run bead-s 7");
-        for (section, rows) in [("changes", 3), ("matches", 4)] {
-            for ix in 0..rows {
-                let row = bounds_of(cx, &format!("run {section} bead-s 7 {ix}"));
-                assert!(
-                    row.left() >= block.left()
-                        && row.right() <= block.right()
-                        && row.bottom() <= block.bottom(),
-                    "{section} {ix}: {row:?} in {block:?}"
-                );
-            }
-        }
-        let narrow = bounds_of(cx, "run changes bead-s 7 1").size.height;
-        assert!(
-            narrow > wide,
-            "the hook's mapping wraps: {narrow:?} over {wide:?}"
-        );
-
-        // A yard with `differs` objects draws its own section between
-        // What changes and Already matches, showing the first three rows
-        // and folding the rest behind its own Show K more control.
-        let run_differs = json!({
-            "argv": ["pack", "apply", "starter", "--depot", "web"],
-            "command": "yardr line apply starter --depot web",
-            "description": "Import a line into depot web: set the yard to what it says",
-            "does": ["line starter (embedded in yardr ecbab09), of kind git, into depot web: 1 to create, 0 to change, 2 unchanged, 4 differ, and 0 dropped and left where they stand. It asks nothing."],
-            "back": "no one command takes this back",
-            "back_by": "the operator",
-            "pack": {"name": "starter", "kind": "git", "depot": "web",
-                     "label": "yardr 0077eb255",
-                     "plan": {"objects": [
-                         {"kind": "group", "name": "web-checkers", "action": "create"},
-                         {"kind": "flow", "name": "starter.default", "action": "differs",
-                          "changes": [{"field": "stages", "old": "new, triage, review", "new": "new, review"}]},
-                         {"kind": "group", "name": "web-builders", "action": "differs",
-                          "changes": [{"field": "limit", "old": "3", "new": "2"}]},
-                         {"kind": "file", "name": "flows/default/new.md", "action": "differs"},
-                         {"kind": "pointer", "name": "depot web -> starter.short", "action": "differs",
-                          "changes": [{"field": "flow", "old": "starter.short", "new": "starter.default"}]},
-                         {"kind": "file", "name": "roles/reviewer.md", "action": "unchanged"}
-                     ], "governs": [
-                         {"type": "", "flow": "starter.default", "now": "starter.default"}
-                     ]}}
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [{
-                "bead": "bead-s", "bead_title": "Apply starter", "topic": "", "ask": 7,
-                "question": "Apply starter?", "asker": "yardmaster",
-                "since": "2026-10-10T10:00:00Z", "run": run_differs
-            }], "decided": []}})
-            .to_string(),
-        );
-        yard.answer(
-            "Bead",
-            &json!({"result": {"id": "bead-s", "title": "Apply starter", "body": "The body.",
-            "stage": "new", "labels": [], "notes": [], "asks": [{
-                "ask": 7, "to": "jo", "asker": "yardmaster",
-                "since": "2026-10-10T10:00:00Z",
-                "question": "Apply starter?", "context": [], "options": [],
-                "state": "open", "run": run_differs
-            }]}})
-            .to_string(),
-        );
-        let at = env_on(&yard, &file);
-        let (view, cx) = opened_on_the_ask(at, &file, cx);
-        let changes = bounds_of(cx, "run changes head bead-s 7");
-        let differs = bounds_of(cx, "run differs head bead-s 7");
-        let matches = bounds_of(cx, "run matches head bead-s 7");
-        assert!(changes.bottom() <= differs.top(), "{changes:?} {differs:?}");
-        assert!(differs.bottom() <= matches.top(), "{differs:?} {matches:?}");
-        for ix in 0..3 {
-            assert!(drawn(cx, &format!("run differs bead-s 7 {ix}")), "{ix}");
-        }
-        assert!(!drawn(cx, "run differs bead-s 7 3"));
-        click_on(cx, "run differs more bead-s 7");
-        wait(cx, "the rest of what differs", |cx| {
-            drawn(cx, "run differs bead-s 7 3")
-        });
-        assert!(view.read_with(cx, |v, _| {
-            v.model.as_ref().unwrap().unfolded("run differs bead-s 7")
-        }));
-
-        // A plan whose objects are all `unchanged` or `differs` draws no
-        // What changes section and still draws the summary and differs.
-        let run_unchanged_differs = json!({
-            "argv": ["pack", "apply", "starter", "--depot", "web"],
-            "command": "yardr line apply starter --depot web",
-            "description": "Import a line into depot web: set the yard to what it says",
-            "does": ["line starter (embedded in yardr ecbab09), of kind git, into depot web: 0 to create, 0 to change, 0 unchanged, 1 differ, and 0 dropped and left where they stand. It asks nothing."],
-            "back": "no one command takes this back",
-            "back_by": "the operator",
-            "pack": {"name": "starter", "kind": "git", "depot": "web",
-                     "label": "yardr 0077eb255",
-                     "plan": {"objects": [
-                         {"kind": "group", "name": "web-builders", "action": "differs",
-                          "changes": [{"field": "limit", "old": "3", "new": "2"}]},
-                         {"kind": "file", "name": "roles/reviewer.md", "action": "unchanged"}
-                     ], "governs": []}}
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {"open": [{
-                "bead": "bead-s", "bead_title": "Check starter", "topic": "", "ask": 7,
-                "question": "Check starter?", "asker": "yardmaster",
-                "since": "2026-10-10T10:00:00Z", "run": run_unchanged_differs
-            }], "decided": []}})
-            .to_string(),
-        );
-        yard.answer(
-            "Bead",
-            &json!({"result": {"id": "bead-s", "title": "Check starter", "body": "The body.",
-            "stage": "new", "labels": [], "notes": [], "asks": [{
-                "ask": 7, "to": "jo", "asker": "yardmaster",
-                "since": "2026-10-10T10:00:00Z",
-                "question": "Check starter?", "context": [], "options": [],
-                "state": "open", "run": run_unchanged_differs
-            }]}})
-            .to_string(),
-        );
-        let at = env_on(&yard, &file);
-        let (_view, cx) = opened_on_the_ask(at, &file, cx);
-        assert!(drawn(cx, "run plan summary bead-s 7"));
-        assert!(!drawn(cx, "run changes head bead-s 7"));
-        assert!(drawn(cx, "run differs head bead-s 7"));
-        assert!(drawn(cx, "run matches head bead-s 7"));
-
-        // A plain run and a source pack carry no plan, and draw none.
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        let (_view, cx) = opened_on_a_run_ask(&yard, &file, cx);
-        assert!(drawn(cx, "run bead-s 7"));
-        assert!(drawn(cx, "run does bead-s 7 0"));
-        assert!(!drawn(cx, "run plan summary bead-s 7"));
-        assert!(!drawn(cx, "run changes head bead-s 7"));
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        let yard = Yard::start();
-        let (_view, cx) = opened_on_a_pack_ask(&yard, &file, cx);
-        assert!(drawn(cx, "run bead-s 7"));
-        assert!(drawn(cx, "run does bead-s 7 0"));
-        assert!(!drawn(cx, "run plan summary bead-s 7"));
-        assert!(!drawn(cx, "run matches head bead-s 7"));
-    }
-
     /// A run ask whose question forges the yard's lines, with a context
     /// line as an old yard still serves it: no asker line stands where a
     /// yard line stands, each begins with who says it, the command's Copy
-    /// is a link word beside it, and the only block with a copy control
-    /// is the yard's take-back command.
+    /// is a link word beside it, and no block has a copy control.
     #[gpui::test]
     fn a_forged_run_ask_s_card_marks_every_asker_line(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -45149,7 +44668,7 @@ yardr.dev
         }
         assert_eq!(
             view.read_with(cx, |v, cx| v.selection.read(cx).chip_count()),
-            1
+            0
         );
         // A drag over the words selects them as they were written, and
         // the key copies them without the label.
@@ -45291,11 +44810,11 @@ yardr.dev
             "context line did not wrap: {context_words:?} vs {context_label:?}"
         );
 
-        // The only copy control left belongs to the yard's take-back
-        // command: the command's own Copy is a link word beside it.
+        // No copy control is left: the command's own Copy is a link word
+        // beside it.
         assert_eq!(
             view.read_with(cx, |v, cx| v.selection.read(cx).chip_count()),
-            1
+            0
         );
     }
 
@@ -48015,51 +47534,34 @@ yardr.dev
         assert_eq!(blocks[0].text, "a\n```\nb");
     }
 
-    /// The texts a run ask holds, in the terminal's order and words: each
-    /// carried source's declaration, command files, file changes and
-    /// removed entries, then each plan file's change and new text. An
-    /// empty text is no text.
+    /// The texts a run ask holds: each file it carries, in the yard's
+    /// order, its name over its whole text. The keys a yard still sends
+    /// beside them (the old `carried`, the pack's plan) are no text. The
+    /// card's word for what the command does goes over its help line.
     #[test]
     fn a_run_ask_s_texts_are_the_terminal_s_in_its_order() {
         let run: api::Run = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
             "command": "yardr connector apply telegram",
-            "carried": [{
-                "name": "telegram",
-                "text": "name: telegram\n",
-                "files": [{"program": "telegram/normalize", "text": "#!/bin/sh\n",
-                           "sha256": "dc24"}],
-                "old": [{"program": "telegram/thread", "old_sha256": "aaaa",
-                          "new_sha256": "", "diff": "--- was\n+++ is\n"}],
-                "removed": [
-                    {"path": "old-helper", "sha256": "cccc", "text": "old bytes\n"},
-                    {"path": "old-blob", "sha256": "dddd", "text": ""}
-                ]
-            }],
-            "pack": {"name": "starter", "kind": "dir", "depot": "yard",
-                     "plan": {"objects": [
-                         {"name": "flows/default.md", "file_old_sha256": "1111",
-                          "file_new_sha256": "2222", "text": "new text\n",
-                          "diff": "--- was\n+++ is\n"},
-                         {"name": "roles/x.md", "action": "unchanged"}
-                     ]}}
+            "carried": [{"name": "telegram", "text": "name: telegram\n"}],
+            "pack": {"name": "telegram", "kind": "source",
+                     "plan": {"objects": [{"name": "x", "text": "y", "diff": "z"}]}},
+            "files": [
+                {"name": "telegram.yaml", "text": "name: telegram\n"},
+                {"name": "telegram/normalize", "text": "#!/bin/sh\n"},
+                {"name": "hook table", "text": "a\u{001b}b\n"}
+            ]
         }))
         .unwrap();
         let texts = run_texts(&run);
         let headings: Vec<&str> = texts.iter().map(|t| t.heading.as_str()).collect();
         assert_eq!(
             headings,
-            [
-                "the declaration of source telegram, whole as carried:",
-                "the command file telegram/normalize (sha256 dc24), whole as carried:",
-                "the change to command file telegram/thread (sha256 aaaa -> (none)), whole as carried:",
-                "the entry old-helper the copy would remove (sha256 cccc), whole as carried:",
-                "the change to file flows/default.md (sha256 1111 -> 2222), whole as carried:",
-                "the file flows/default.md as the line would install it, whole as carried:",
-            ]
+            ["telegram.yaml", "telegram/normalize", "hook table"]
         );
         assert_eq!(texts[0].text, "name: telegram\n");
-        assert_eq!(texts[4].text, "--- was\n+++ is\n");
+        assert_eq!(texts[1].text, "#!/bin/sh\n");
+        assert!(texts.iter().all(|t| t.section == "file"));
         // No tap where there is nothing behind it, and the tap names how
         // many texts it holds.
         let bare = api::Run::default();
@@ -48067,24 +47569,9 @@ yardr.dev
         assert_eq!(texts_label(1, false), "show 1 text");
         assert_eq!(texts_label(6, false), "show 6 texts");
         assert_eq!(texts_label(6, true), "hide 6 texts");
-    }
-
-    /// The card's words for what the command does and who may take it
-    /// back, as a terminal says them.
-    #[test]
-    fn a_run_ask_s_card_says_what_the_command_does_and_who_takes_it_back() {
         assert_eq!(
             description_line("Import a connector into the yard"),
             "what the command does: Import a connector into the yard"
-        );
-        assert_eq!(
-            take_back_label("the operator"),
-            "the operator can take it back:"
-        );
-        assert_eq!(take_back_label(""), "anyone can take it back:");
-        assert_eq!(
-            ask::setup_runs("plantime"),
-            "in plantime, when you approve, the yard applies the connector, takes the account, and grants the preset you pick, and nothing else:"
         );
     }
 
