@@ -5,12 +5,13 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
     relative, rems, rgba,
 };
 use gpui_kit::component::{
     Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
+    button::{Button, ButtonGroup, ButtonRounded},
+    tag::Tag,
     tooltip::Tooltip,
 };
 
@@ -25,7 +26,7 @@ use super::panel::{
     buffer_stop, column_rule, lines_too_old, panel_card, panel_stage_name, waits_head,
 };
 use super::screen::screen_control;
-use super::ui::{fold_chevron, outcome_glyph, text_measured};
+use super::ui::{fold_chevron, kit_link, outcome_glyph, text_measured};
 use super::words::{
     bead_words, chip_you, decide_move_words, depot_lamp, flow_path, flow_status, flow_words,
     headcode_color, lamp_dot, landed_age, line_counts, moving_quiet_words, next_stage,
@@ -61,6 +62,30 @@ fn lines_waits_words(
         }
         false => decide_move_words(model.decisions_count(), model.parked_count()),
     }
+}
+
+/// One head stat's words: the numeral semibold, in the text colour or
+/// rust where the stat waits on the reader (`you`), and the rest of its
+/// words after it in the quiet colour or rust.
+fn stat_words(words: String, you: bool, palette: Palette) -> Vec<Div> {
+    let (count, rest) = match words.split_once(' ') {
+        Some((count, rest)) => (count.to_string(), rest.to_string()),
+        None => (words, String::new()),
+    };
+    let (strong, quiet) = match you {
+        true => (palette.text_accent, palette.text_accent),
+        false => (palette.text, palette.faint),
+    };
+    let mut shown = vec![
+        div()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(strong)
+            .child(count),
+    ];
+    if !rest.is_empty() {
+        shown.push(div().text_color(quiet).child(rest));
+    }
+    shown
 }
 
 impl Footplate {
@@ -965,87 +990,52 @@ impl Footplate {
             .gap_1p5();
         if working > 0 {
             let split = model.working_split();
+            let tag = Tag::custom(
+                palette.ground.into(),
+                palette.faint.into(),
+                palette.strong.into(),
+            )
+            .outline()
+            .rounded_full()
+            .text_size(rems(TYPE_META))
+            .gap_1p5()
+            .whitespace_nowrap()
+            .children(stat_words(
+                working_words(working, &split.kinds),
+                false,
+                palette,
+            ))
+            .children(lamp_dot("moving", "stat working dot".to_string(), palette));
             stats = stats.child(
-                Self::stat_pill(
-                    "stat working",
-                    working_words(working, &split.kinds),
-                    false,
-                    palette,
-                )
-                .children(lamp_dot("moving", "stat working dot".to_string(), palette))
-                .when_some(working_tip(&split.groups), |el, tip| {
-                    el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                }),
+                div()
+                    .id("stat working")
+                    .debug_selector(|| "stat working".to_string())
+                    .flex_none()
+                    .child(tag)
+                    .when_some(working_tip(&split.groups), |el, tip| {
+                        el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    }),
             );
         }
-        if let Some(words) = accent {
+        for (id, words, you) in [("stat decide", accent, true), ("stat move", quiet, false)] {
+            let Some(words) = words else {
+                continue;
+            };
             stats = stats.child(
-                Self::stat_pill("stat decide", words, true, palette).on_click(
-                    cx.listener(|this, _, window, cx| this.set_mode(Mode::Decisions, window, cx)),
-                ),
-            );
-        }
-        if let Some(words) = quiet {
-            stats = stats.child(
-                Self::stat_pill("stat move", words, false, palette)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
+                Button::new(id)
+                    .outline()
+                    .small()
+                    .rounded(ButtonRounded::Large)
+                    .gap_1p5()
+                    .when(you, |el| el.border_color(palette.accent))
+                    .debug_selector(move || id.to_string())
+                    .children(stat_words(words, you, palette))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.set_mode(Mode::Decisions, window, cx)
                     })),
             );
         }
         Some(stats)
-    }
-
-    /// One head stat: the numeral semibold with its words, in a pill
-    /// with the strong edge — the accent edge with rust words where the
-    /// stat waits on the reader. The caller gives a pill that opens
-    /// Decide its press, a quiet one its pointer too.
-    fn stat_pill(
-        id: &'static str,
-        words: String,
-        you: bool,
-        palette: Palette,
-    ) -> gpui::Stateful<gpui::Div> {
-        let (count, rest) = match words.split_once(' ') {
-            Some((count, rest)) => (count.to_string(), rest.to_string()),
-            None => (words, String::new()),
-        };
-        let mut pill = div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .h_7()
-            .px_2p5()
-            .rounded_full()
-            .border_1()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1p5()
-            .text_size(rems(TYPE_META))
-            .when(you, |el| {
-                el.border_color(palette.accent)
-                    .text_color(palette.text_accent)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-            })
-            .when(!you, |el| {
-                el.border_color(palette.strong).text_color(palette.faint)
-            })
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(match you {
-                        true => palette.text_accent,
-                        false => palette.text,
-                    })
-                    .child(count),
-            );
-        if !rest.is_empty() {
-            pill = pill.child(rest);
-        }
-        pill
     }
 
     /// The departures board under the toggle: the served rows flat
@@ -2007,16 +1997,11 @@ impl Footplate {
                             .child(words),
                     )
                     .child(
-                        div()
-                            .id("panel loose show")
-                            .debug_selector(|| "panel loose show".to_string())
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        kit_link("panel loose show".to_string(), "Show them").on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.select(Selected::NoLine, window, cx)
-                            }))
-                            .child("Show them"),
+                            }),
+                        ),
                     ),
             )
     }
@@ -2325,22 +2310,14 @@ impl Footplate {
                         .items_baseline()
                         .gap_1p5()
                         .child(
-                            div()
-                                .id(SharedString::from(format!(
-                                    "flow depot {depot} {}",
-                                    flow.name
-                                )))
-                                .debug_selector({
-                                    let (depot, flow) = (depot.to_string(), flow.name.clone());
-                                    move || format!("flow depot {depot} {flow}")
-                                })
-                                .text_size(rems(TYPE_BODY))
-                                .text_color(palette.link)
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select(to.clone(), window, cx)
-                                }))
-                                .child(depot.to_string()),
+                            kit_link(
+                                format!("flow depot {depot} {}", flow.name),
+                                depot.to_string(),
+                            )
+                            .text_size(rems(TYPE_BODY))
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| this.select(to.clone(), window, cx),
+                            )),
                         )
                         .child(
                             div()

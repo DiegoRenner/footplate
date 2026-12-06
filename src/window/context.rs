@@ -11,15 +11,14 @@
 //! rows, drawn here.
 
 use gpui::{
-    ClipboardItem, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
-    rems, rgba,
+    ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rems,
 };
 
 use super::Footplate;
 use super::expanded_text_key;
 use super::metrics::{CONTEXT_WIDTH, context_beside, grown};
 use super::stagefile::StageAt;
-use super::ui::file_glyph;
+use super::ui::{file_glyph, kit_link};
 use crate::api::{
     Line, LineFlow, LineGroup, LinePrompt, LineStage, PrimeDepot, PrimeFile, PrimeInputs,
     PrimeMemory, PrimeOperator,
@@ -27,7 +26,13 @@ use crate::api::{
 use crate::model::{self, ContextSubject, Model, PromptOwner};
 use crate::select;
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META};
-use gpui_kit::component::button::Button;
+use gpui_kit::component::{
+    Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    link::Link,
+    tab::{Tab, TabBar},
+    tag::Tag,
+};
 
 /// Which of the drawer's tabs stands open: the stage's three — the
 /// stage file, the serving group, the group's prompt — or the crew
@@ -603,8 +608,8 @@ impl Footplate {
     }
 
     /// The conversation head's Context button: the member's drawer open
-    /// or shut. It reads in the text colour over the accent's edge
-    /// while the drawer stands on this conversation.
+    /// or shut. It stands selected, its glyph in the text colour, while
+    /// the drawer stands on this conversation.
     pub(crate) fn context_button(
         &self,
         with: &str,
@@ -618,26 +623,11 @@ impl Footplate {
         };
         let member = with.to_string();
         let selector = format!("talk context {with}");
-        div()
-            .id(SharedString::from(selector.clone()))
+        Button::new(SharedString::from(selector.clone()))
+            .outline()
+            .small()
+            .selected(on)
             .debug_selector(move || selector.clone())
-            .h(px(28.))
-            .px_2p5()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1p5()
-            .rounded_md()
-            .border_1()
-            .border_color(match on {
-                true => palette.accent,
-                false => palette.strong,
-            })
-            .text_size(rems(TYPE_META))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(color)
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
             .child(file_glyph(14., color))
             .child("Context")
             .on_click(cx.listener(move |this, _, _, cx| this.open_crew_context(member.clone(), cx)))
@@ -855,21 +845,18 @@ impl Footplate {
             .items_center()
             .gap_2()
             .child(
-                div()
-                    .debug_selector(|| "context kind".to_string())
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(palette.line)
-                    .px_1()
+                div().debug_selector(|| "context kind".to_string()).child(
+                    Tag::custom(
+                        palette.ground.into(),
+                        palette.faint.into(),
+                        palette.line.into(),
+                    )
+                    .outline()
+                    .xsmall()
                     .text_size(rems(TYPE_CODE))
-                    .text_color(palette.faint)
-                    .child({
-                        let mut kicker = div().child(kicker);
-                        if let Some(mono) = select::mono(cx) {
-                            kicker = kicker.font_family(mono);
-                        }
-                        kicker
-                    }),
+                    .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+                    .child(kicker),
+                ),
             )
             .child(
                 div()
@@ -883,21 +870,18 @@ impl Footplate {
                     .child(name),
             )
             .child(
-                div()
-                    .id("context close")
+                Button::new("context close")
+                    .ghost()
+                    .small()
+                    .label("×")
                     .debug_selector(|| "context close".to_string())
-                    .text_xl()
-                    .text_color(palette.faint)
-                    .cursor_pointer()
-                    .child("×")
                     .on_click(cx.listener(|this, _, _, cx| this.shut_context(cx))),
             )
     }
 
     /// The drawer's tabs: the stage file, the serving group and the
     /// group's prompt, or the member's role and its prime with how many
-    /// items it lists. The open one reads in the text colour over the
-    /// accent's edge.
+    /// items it lists, as the kit's underlined `TabBar`.
     fn context_tabs(
         &self,
         open: &ContextOpen,
@@ -918,16 +902,22 @@ impl Footplate {
                 ]
             }
         };
-        let mut tabs = div()
+        let shown: Vec<ContextTab> = listed.iter().map(|(tab, _)| *tab).collect();
+        let picked = shown.iter().position(|tab| *tab == open.tab).unwrap_or(0);
+        let mut tabs = TabBar::new("context tabs")
+            .underline()
+            .small()
             .flex_none()
-            .flex()
-            .flex_row()
-            .gap_1()
             .px_3()
             .border_b_1()
-            .border_color(palette.line);
+            .border_color(palette.line)
+            .selected_index(picked)
+            .on_click(cx.listener(move |this, at: &usize, _, cx| {
+                if let Some(tab) = shown.get(*at) {
+                    this.context_tab(*tab, cx)
+                }
+            }));
         for (tab, label) in listed {
-            let on = open.tab == tab;
             let name = match tab {
                 ContextTab::Stage => "stage",
                 ContextTab::Group => "group",
@@ -937,31 +927,10 @@ impl Footplate {
             };
             let selector = format!("context tab {name}");
             tabs = tabs.child(
-                div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector({
-                        let selector = selector.clone();
-                        move || selector.clone()
-                    })
-                    .h(px(34.))
-                    .px_2()
-                    .mb(px(-1.))
-                    .flex()
-                    .items_center()
+                Tab::new()
+                    .label(label)
                     .text_size(rems(TYPE_META))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(match on {
-                        true => palette.text,
-                        false => palette.faint,
-                    })
-                    .border_b_2()
-                    .border_color(match on {
-                        true => palette.accent,
-                        false => rgba(0x00000000),
-                    })
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.context_tab(tab, cx)))
-                    .child(label),
+                    .debug_selector(move || selector.clone()),
             );
         }
         tabs
@@ -1142,16 +1111,8 @@ impl Footplate {
                     .child(words)
                     .child("·")
                     .child(
-                        div()
-                            .id(SharedString::from(format!("{selector} whole")))
-                            .debug_selector({
-                                let selector = selector.to_string();
-                                move || format!("{selector} whole")
-                            })
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| this.context_unfold(cx)))
-                            .child("Show the whole file"),
+                        kit_link(format!("{selector} whole"), "Show the whole file")
+                            .on_click(cx.listener(|this, _, _, cx| this.context_unfold(cx))),
                     ),
             );
         }
@@ -1309,13 +1270,11 @@ impl Footplate {
                         .child(serves_words(depot, &heading, &stage.stage))
                         .child("·")
                         .child(
-                            div()
-                                .id("context served")
-                                .debug_selector(|| "context served".to_string())
-                                .text_color(palette.link)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.context_served(cx)))
-                                .child("Served by… (change the route)"),
+                            kit_link(
+                                "context served".to_string(),
+                                "Served by… (change the route)",
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.context_served(cx))),
                         ),
                 ),
         );
@@ -1821,7 +1780,7 @@ impl Footplate {
                         .py_2p5()
                         .border_t_1()
                         .border_color(palette.line)
-                        .child(Self::copy_path(&path, palette)),
+                        .child(Self::copy_path(&path)),
                 )
             }
             ContextTab::Prompt => {
@@ -1871,7 +1830,7 @@ impl Footplate {
                     }
                     (false, true) => {}
                 }
-                foot = foot.child(Self::copy_path(&prompt.path, palette));
+                foot = foot.child(Self::copy_path(&prompt.path));
                 if editable {
                     foot = foot.child(
                         div()
@@ -1945,7 +1904,7 @@ impl Footplate {
             }
             (false, true) => {}
         }
-        foot = foot.child(Self::copy_path(&prompt.path, palette));
+        foot = foot.child(Self::copy_path(&prompt.path));
         if editable {
             foot = foot.child(
                 div()
@@ -1960,19 +1919,11 @@ impl Footplate {
     }
 
     /// Copy path: the link word that returns the file's path whole.
-    fn copy_path(path: &str, palette: Palette) -> Stateful<Div> {
-        div()
-            .id("context copy path")
-            .debug_selector(|| "context copy path".to_string())
-            .flex_none()
-            .text_size(rems(TYPE_META))
-            .text_color(palette.link)
-            .cursor_pointer()
-            .on_click({
-                let path = path.to_string();
-                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
-            })
-            .child("Copy path")
+    fn copy_path(path: &str) -> Link {
+        let path = path.to_string();
+        kit_link("context copy path".to_string(), "Copy path").on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
+        })
     }
 }
 

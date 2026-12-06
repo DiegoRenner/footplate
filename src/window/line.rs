@@ -26,7 +26,7 @@ use gpui::{
 #[cfg(debug_assertions)]
 use gpui_kit::component::input::Position;
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Selectable as _,
     button::{Button, ButtonVariants as _},
     input::InputState,
 };
@@ -569,7 +569,7 @@ impl Footplate {
                         let name = name.clone();
                         move || format!("line depot {name}")
                     })
-                    .when(name == depot, |el| el.bg(palette.open))
+                    .selected(name == depot)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.line_flow.clear();
                         this.line_stage.clear();
@@ -631,7 +631,7 @@ impl Footplate {
                                 let selector = selector.clone();
                                 move || selector.clone()
                             })
-                            .when(picked, |el| el.bg(palette.open))
+                            .selected(picked)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.line_flow = key.clone();
                                 this.line_stage.clear();
@@ -1192,7 +1192,7 @@ impl Footplate {
                     let (stage, token, name) = (stage.clone(), token.clone(), name.clone());
                     move || format!("line serve {stage} {token} {name}")
                 })
-                .when(picked, |el| el.bg(palette.open))
+                .selected(picked)
                 .when(is_marked, |el| el.border_color(palette.accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if name == current {
@@ -1315,7 +1315,7 @@ impl Footplate {
                     .outline()
                     .label(format!("{runner} ({})", model::line_runner_words(runner)))
                     .debug_selector(move || format!("line newgroup runner {runner}"))
-                    .when(picked, |el| el.bg(palette.open))
+                    .selected(picked)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(form) = this.line_new_group.as_mut() {
                             form.runner = runner.to_string();
@@ -1513,7 +1513,7 @@ impl Footplate {
                         let stage = stage_name.clone();
                         move || format!("line stages {stage} up")
                     })
-                    .when(at == 0, |el| el.text_color(palette.faint))
+                    .disabled(at == 0)
                     .on_click(cx.listener({
                         let (depot, flow, stage) =
                             (depot.clone(), flow.clone(), stage_name.clone());
@@ -1533,9 +1533,7 @@ impl Footplate {
                         let stage = stage_name.clone();
                         move || format!("line stages {stage} down")
                     })
-                    .when(at + 1 >= flow.stages.len(), |el| {
-                        el.text_color(palette.faint)
-                    })
+                    .disabled(at + 1 >= flow.stages.len())
                     .on_click(cx.listener({
                         let (depot, flow, stage) =
                             (depot.clone(), flow.clone(), stage_name.clone());

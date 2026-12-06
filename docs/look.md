@@ -382,11 +382,12 @@ a flow's its list.
 
 The arrivals head is `Arrivals` in the title role with `N in transit
 across all flows` under it and the Panel/Departures segmented control
-at its right, then the stats, each a 28-high pill only where any
-stands: what is worked (the running dot before it, split by kind
-where two or more work, the working groups with their seats on
-hover), what waits to decide in rust with the accent edge and to move
-after it, each opening Decide. The departures board under the toggle
+at its right, then the stats, each a pill only where any stands: what
+is worked (the kit's small outline `Tag`, the running dot after it,
+split by kind where two or more work, the working groups with their
+seats on hover), what waits to decide in rust with the accent edge and
+to move after it (each the kit's small round outline `Button`), each
+opening Decide. The departures board under the toggle
 keeps its columns: Expected, Bead, Platform, Line, Remark.
 
 The panel opens with the legend of the five nodes, then one section
@@ -592,9 +593,8 @@ with the text: beside the pane where the pane keeps 440 past it (at
 staying in reach either way. Its head is 52 high: the `stage` kicker
 chip in the code role, the depot, the flow and the stage in the label
 role semibold (the type standing between depot and flow where the flow
-is typed), and the drawers' ×. Under it the three tabs stand 34 high
-in the meta role medium and quiet; the open one reads in the text
-colour over a 2px accent edge.
+is typed), and the drawers' × (the kit's small ghost `Button`). Under
+it the three tabs are the kit's small underlined `TabBar`.
 
 Each tab opens with the file line: the path in the code role over one
 meta line and quiet — the depot and the flow's source for a stage
@@ -714,11 +714,10 @@ Cancel and Confirm copy.
 ## Crew
 
 A crew member's conversation head carries a Context button beside its
-screen, on the operator's window alone: 28 high, 10 of padding at its
-sides, a 6px radius, the strong edge, the file-text glyph at 14 with
-`Context` in the meta role medium and quiet. While the drawer stands
-on the conversation the button reads in the text colour over the
-accent's edge.
+screen, on the operator's window alone: the kit's small outline `Button`
+with the file-text glyph at 14 and `Context`, the glyph quiet. While the
+drawer stands on the conversation the button stands selected, its glyph
+in the text colour.
 
 The press opens the member's context drawer: the stage drawer's shell
 with two tabs. Its head is the `crew` kicker chip with `{member}'s

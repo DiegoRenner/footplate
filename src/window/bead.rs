@@ -2564,7 +2564,7 @@ impl Footplate {
                 let entry = model.entry(rows, k, ctx);
                 match part {
                     MailPart::Day => match entry.day {
-                        Some(day) => day_break(day, palette),
+                        Some(day) => day_break(day),
                         None => div().into_any_element(),
                     },
                     // A separator above names the day, over this group or an
