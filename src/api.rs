@@ -2627,12 +2627,9 @@ pub struct Address {
     host: String,
     authority: String,
     port: u16,
-    /// What stands before `/user/`, with no slash at its end.
+    /// What stands before `/user/`, with no slash at its end. A yard's
+    /// web view behind the edge stands under its own, `/y/<name>`.
     path: String,
-    /// The yard the edge is to open, from the web view's `?yard=<name>`;
-    /// empty where the address has none. Only the web view's address
-    /// takes one: it is what the browser enters a yard behind the edge by.
-    yard: String,
 }
 
 /// How the web view answered a probe of its address.
@@ -2701,39 +2698,6 @@ impl AddressOf {
             AddressOf::View | AddressOf::Run => "",
         }
     }
-
-    /// What the refusal of a query says an address has: none, but for the
-    /// view's one.
-    fn query(self) -> &'static str {
-        match self {
-            AddressOf::View => "no query but ?yard=<name>",
-            AddressOf::Yard | AddressOf::Run => "no query",
-        }
-    }
-}
-
-/// The yard a web view's query names. `query` is what follows the `?`, and
-/// holds `yard=` and a name, nothing else: the edge picks the yard a
-/// browser is sent to by it. A name goes into the URL as it is, so it is
-/// made of what needs no encoding (letters, digits and `-`, `.`, `_`, `~`),
-/// or two such parts round one `/`, as the edge names a yard of another
-/// account, `owner/yard` ([`member_yard`]). Anything else, an empty name, a
-/// second parameter, an escape, would reach the edge as a yard it has none
-/// of, and is refused here with why.
-fn view_yard(text: &str, query: &str) -> std::result::Result<String, String> {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
-    match query.strip_prefix("yard=") {
-        Some(name)
-            if !name.is_empty()
-                && name.bytes().all(|b| plain(b) || b == b'/')
-                && (!name.contains('/') || member_yard(name).is_some()) =>
-        {
-            Ok(name.to_string())
-        }
-        _ => Err(format!(
-            "{text:?} is no address of the web view: the one query it takes is ?yard=<name>, with the yard's name as the edge has it (letters, digits and - . _ ~, or owner/yard)"
-        )),
-    }
 }
 
 /// Whether the host is this machine: `localhost` in any letters, or a
@@ -2754,9 +2718,9 @@ impl Address {
 
     /// Reads the web view's base address, as `yardr web start` prints it:
     /// by the same rules as a yard's, since a page's bytes are the yard's
-    /// to keep. Plain HTTP off this machine is refused with them. It takes
-    /// one query a yard's does not, `?yard=<name>`, which is the browser's
-    /// entry at a yard behind the edge (`https://my.yardr.dev/?yard=mac`).
+    /// to keep. Plain HTTP off this machine is refused with them. A yard
+    /// behind the edge is entered by its path, `https://my.yardr.dev/y/mac/`,
+    /// which is the view's as any proxy's path is.
     pub fn parse_view(text: &str) -> std::result::Result<Address, String> {
         Address::parse_as(text, AddressOf::View)
     }
@@ -2780,21 +2744,28 @@ impl Address {
                 "{text:?} is no address of {noun}: one starts with https://, or with http:// for {noun} on this machine"
             ));
         };
-        // The view's one query is read off first, so that no other reaches
-        // a request head; a yard's and the run base's take none.
-        let (rest, yard) = match (of, rest.split_once('?')) {
-            (AddressOf::View, Some((rest, query))) => (rest, view_yard(text, query)?),
-            _ => (rest, String::new()),
-        };
         // The address goes into the head of every request as it is.
         if rest
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '@'))
         {
-            return Err(format!(
-                "{text:?} is no address of {noun}: it has no space, {}, no # and no name before an @",
-                of.query()
-            ));
+            let why = format!(
+                "{text:?} is no address of {noun}: it has no space, no query, no # and no name before an @"
+            );
+            // The edge once took the view's yard from a query; it is the
+            // path now, which the refusal names for whoever kept the old
+            // form.
+            return Err(match (of, rest.split_once('?')) {
+                (AddressOf::View, Some((front, query))) if query.starts_with("yard=") => {
+                    let name = &query["yard=".len()..];
+                    let scheme = if tls { "https" } else { "http" };
+                    let front = front.trim_end_matches('/');
+                    format!(
+                        "{why}. The yard behind the edge is its path: {scheme}://{front}/y/{name}/"
+                    )
+                }
+                _ => why,
+            });
         }
         let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         let no_host = || format!("{text:?} is no address of {noun}: it names no host");
@@ -2844,37 +2815,24 @@ impl Address {
             authority: authority.to_string(),
             port,
             path: path.trim_end_matches('/').to_string(),
-            yard,
         })
     }
 
     /// Whether `other` is the same yard's address: what is connected to
     /// and what is asked for there, however the host's letters are cased
-    /// and whether or not the usual port is written out. The yard the edge
-    /// is to open is asked for too: two yards behind one edge differ by it
-    /// alone.
+    /// and whether or not the usual port is written out. Two yards behind
+    /// one edge differ by their path alone.
     pub fn is(&self, other: &Address) -> bool {
         self.tls == other.tls
             && self.host.eq_ignore_ascii_case(&other.host)
             && self.port == other.port
             && self.path == other.path
-            && self.yard == other.yard
     }
 
-    /// The query that opens the yard at the edge, with its `?`, or nothing
-    /// where the address names none. It ends every URL made of this
-    /// address, after the route.
-    fn query(&self) -> String {
-        match self.yard.is_empty() {
-            true => String::new(),
-            false => format!("?yard={}", self.yard),
-        }
-    }
-
-    /// What the base's front page is asked for as: the path, a slash and
-    /// the query, which is where the browser enters it.
+    /// What the base's front page is asked for as: the path and a slash,
+    /// which is where the browser enters it.
     fn front(&self) -> String {
-        format!("{}/{}", self.path, self.query())
+        format!("{}/", self.path)
     }
 
     /// How the web view answers at this base address: one GET of its front
@@ -2910,17 +2868,12 @@ impl Address {
     /// `/blobs/` route under it, on the view for Open and on the run base
     /// for run. The hash is what a note said, and goes into the URL's
     /// path: one that is no hex names no page, and opens nothing. Every
-    /// URL made of an address ends with its query, where it has one.
+    /// URL made of an address stands under its path.
     pub fn page_url(&self, hash: &str) -> Option<String> {
         if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        Some(format!(
-            "{}{}/blobs/{hash}{}",
-            self.origin(),
-            self.path,
-            self.query()
-        ))
+        Some(format!("{}{}/blobs/{hash}", self.origin(), self.path))
     }
 
     /// The browser's URL for the bead `id` at this base address: the
@@ -2931,11 +2884,10 @@ impl Address {
         match id.is_empty() {
             true => None,
             false => Some(format!(
-                "{}{}/beads/{}{}",
+                "{}{}/beads/{}",
                 self.origin(),
                 self.path,
-                encode_name(id),
-                self.query()
+                encode_name(id)
             )),
         }
     }
@@ -2944,7 +2896,7 @@ impl Address {
     /// address: the `/telemetry` route under it, for Open. The route is
     /// the view's own word and takes no argument, so it always opens.
     pub fn telemetry_url(&self) -> String {
-        format!("{}{}/telemetry{}", self.origin(), self.path, self.query())
+        format!("{}{}/telemetry", self.origin(), self.path)
     }
 
     /// The browser's URL for the file `hash` under `name` at this base
@@ -2959,18 +2911,12 @@ impl Address {
             return None;
         }
         match name.is_empty() {
-            true => Some(format!(
-                "{}{}/blobs/{hash}{}",
-                self.origin(),
-                self.path,
-                self.query()
-            )),
+            true => Some(format!("{}{}/blobs/{hash}", self.origin(), self.path)),
             false => Some(format!(
-                "{}{}/blobs/{hash}/{}{}",
+                "{}{}/blobs/{hash}/{}",
                 self.origin(),
                 self.path,
-                encode_name(name),
-                self.query()
+                encode_name(name)
             )),
         }
     }
@@ -3000,8 +2946,8 @@ fn encode_name(name: &str) -> String {
 
 impl Address {
     /// The sandbox origin's base address for the view at this base
-    /// address: the view's host on the sandbox port, with no path and no
-    /// query: the edge's pick of a yard is the view's alone. A proxied
+    /// address: the view's host on the sandbox port, with no path: the
+    /// edge's pick of a yard is the view's alone. A proxied
     /// second name is set as the run base instead.
     pub fn run_base(&self) -> Address {
         let authority = if self.host.contains(':') {
@@ -3015,7 +2961,6 @@ impl Address {
             authority,
             port: RUN_PORT,
             path: String::new(),
-            yard: String::new(),
         }
     }
 
@@ -3072,15 +3017,11 @@ impl Address {
 }
 
 impl fmt::Display for Address {
-    /// The address as it is typed: where it names a yard at the edge, as the
-    /// browser enters it (`https://my.yardr.dev/?yard=mac`), which reads
-    /// back as the same address.
+    /// The address as it is typed, with no slash at its end: a yard at the
+    /// edge is `https://my.yardr.dev/y/mac`, which the edge sends on to
+    /// `/y/mac/` and which reads back as the same address.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let scheme = if self.tls { "https" } else { "http" };
-        match self.yard.is_empty() {
-            true => write!(f, "{scheme}://{}{}", self.authority, self.path),
-            false => write!(f, "{scheme}://{}{}", self.authority, self.front()),
-        }
+        write!(f, "{}{}", self.origin(), self.path)
     }
 }
 
@@ -7152,8 +7093,8 @@ mod tests {
             "http://[::1]junk",
             "https://jo@mac.example.net",
             "https://mac.example.net/?a=b",
-            // The edge's query is the web view's alone.
-            "https://mac.example.net/?yard=mac",
+            // A yard takes no query.
+            "https://mac.example.net/?x=1",
             "https://mac.example.net#K7QM-2XPD",
             "https://mac.example.net/a b",
             "https://mac.example.net\r\nX-User: jo",
@@ -7183,110 +7124,73 @@ mod tests {
         );
         let why = Address::parse_view("https://mac.example.net:port").unwrap_err();
         assert!(why.contains("is no address of the web view"), "{why}");
-        // The browser enters a yard behind the edge at `?yard=<name>` on
-        // the edge's address: the one query the view's address takes, kept
-        // in the address and shown with it, read back from what is shown.
-        for (typed, shown, yard) in [
+        // The browser enters a yard behind the edge by its path on the
+        // edge's address, `/y/<name>/`, which is kept as any proxy's path
+        // is, shown with no slash at its end and read back from what is
+        // shown. The account's own yard is the edge's root.
+        for (typed, shown, path) in [
+            ("https://my.yardr.dev/", "https://my.yardr.dev", ""),
             (
-                "https://my.yardr.dev/?yard=mac",
-                "https://my.yardr.dev/?yard=mac",
-                "mac",
-            ),
-            // With no slash before it, with the host's port, and under a
-            // proxy's path, alike.
-            (
-                " https://my.yardr.dev?yard=mac ",
-                "https://my.yardr.dev/?yard=mac",
-                "mac",
+                "https://my.yardr.dev/y/mac/",
+                "https://my.yardr.dev/y/mac",
+                "/y/mac",
             ),
             (
-                "https://my.yardr.dev:8443/?yard=mac",
-                "https://my.yardr.dev:8443/?yard=mac",
-                "mac",
+                " https://my.yardr.dev/y/mac ",
+                "https://my.yardr.dev/y/mac",
+                "/y/mac",
             ),
             (
-                "https://my.yardr.dev/yard/?yard=mac",
-                "https://my.yardr.dev/yard/?yard=mac",
-                "mac",
-            ),
-            // A yard of another account is the owner's and its own name,
-            // as the edge names it; a name keeps what needs no encoding.
-            (
-                "https://my.yardr.dev/?yard=jo/mac-2",
-                "https://my.yardr.dev/?yard=jo/mac-2",
-                "jo/mac-2",
-            ),
-            (
-                "http://127.0.0.1:8791/?yard=a.b_c~D",
-                "http://127.0.0.1:8791/?yard=a.b_c~D",
-                "a.b_c~D",
+                "https://my.yardr.dev:8443/y/mac/",
+                "https://my.yardr.dev:8443/y/mac",
+                "/y/mac",
             ),
         ] {
             let address = Address::parse_view(typed).unwrap();
-            assert_eq!(address.yard, yard, "{typed}");
+            assert_eq!(address.path, path, "{typed}");
             assert_eq!(address.to_string(), shown, "{typed}");
             assert_eq!(Address::parse_view(shown).unwrap(), address, "{typed}");
         }
-        // No query is none, and shows as it always has.
+        // Two yards behind one edge differ by their path alone.
         let bare = Address::parse_view("https://my.yardr.dev/").unwrap();
-        assert_eq!(bare.yard, "");
-        assert_eq!(bare.to_string(), "https://my.yardr.dev");
-        // Two yards behind one edge differ by the query alone.
-        let mac = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
-        assert!(mac.is(&Address::parse_view("https://MY.yardr.dev:443/?yard=mac").unwrap()));
-        assert!(!mac.is(&Address::parse_view("https://my.yardr.dev/?yard=north").unwrap()));
+        let mac = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert!(mac.is(&Address::parse_view("https://MY.yardr.dev:443/y/mac").unwrap()));
+        assert!(!mac.is(&Address::parse_view("https://my.yardr.dev/y/north/").unwrap()));
         assert!(!mac.is(&bare));
-        // The run base, which is the origin's and not the edge's, keeps
-        // none.
+        // The run base, which is the origin's and not the edge's, keeps no
+        // path.
         assert_eq!(mac.run_base().to_string(), "https://my.yardr.dev:8789");
-        assert_eq!(mac.run_base().yard, "");
-        // Any other query is refused with why, and so is a name the edge
-        // would take for no yard: the name is a plain word, or an owner's
-        // and a yard's round one slash.
+        assert_eq!(mac.run_base().path, "");
+        // The edge's former form is refused with the path it is now, and
+        // any other query is refused as any query is.
+        let why = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap_err();
+        assert_eq!(
+            why,
+            "\"https://my.yardr.dev/?yard=mac\" is no address of the web view: it has no space, no query, no # and no name before an @. The yard behind the edge is its path: https://my.yardr.dev/y/mac/"
+        );
+        let why = Address::parse_view("https://my.yardr.dev?yard=mac").unwrap_err();
+        assert!(
+            why.ends_with("The yard behind the edge is its path: https://my.yardr.dev/y/mac/"),
+            "{why}"
+        );
         for none in [
             "https://my.yardr.dev/?x=1",
-            "https://my.yardr.dev/?YARD=mac",
-            "https://my.yardr.dev/?yard",
-            "https://my.yardr.dev/?yard=",
-            "https://my.yardr.dev/?yard=a&b=1",
-            "https://my.yardr.dev/?yard=mac&x=1",
-            "https://my.yardr.dev/?x=1&yard=mac",
-            "https://my.yardr.dev/?yard=a=b",
-            "https://my.yardr.dev/?yard=a b",
-            "https://my.yardr.dev/?yard=a%20b",
-            "https://my.yardr.dev/?yard=a?b",
-            "https://my.yardr.dev/??yard=mac",
-            "https://my.yardr.dev/?yard=mac#x",
-            "https://my.yardr.dev/?yard=mac@evil.example",
-            "https://my.yardr.dev/?yard=/mac",
-            "https://my.yardr.dev/?yard=jo/",
-            "https://my.yardr.dev/?yard=a/b/c",
-            "https://my.yardr.dev/?yard=mac\r\nX-User: jo",
+            "https://my.yardr.dev/y/mac/?x=1",
+            "https://my.yardr.dev/#x",
+            "https://my.yardr.dev/y/mac\r\nX-User: jo",
         ] {
             let why = Address::parse_view(none).unwrap_err();
-            assert!(
-                why.contains(
-                    "is no address of the web view: the one query it takes is ?yard=<name>"
+            assert_eq!(
+                why,
+                format!(
+                    "{none:?} is no address of the web view: it has no space, no query, no # and no name before an @"
                 ),
-                "{none:?}: {why}"
             );
         }
-        let why = Address::parse_view("https://my.yardr.dev/?x=1").unwrap_err();
-        assert_eq!(
-            why,
-            "\"https://my.yardr.dev/?x=1\" is no address of the web view: the one query it takes is ?yard=<name>, with the yard's name as the edge has it (letters, digits and - . _ ~, or owner/yard)"
-        );
-        // What else is none is refused as it was, the query no excuse; its
-        // words say the one query the view takes.
-        let why = Address::parse_view("https://my.yardr.dev/#x?yard=mac").unwrap_err();
-        assert_eq!(
-            why,
-            "\"https://my.yardr.dev/#x?yard=mac\" is no address of the web view: it has no space, no query but ?yard=<name>, no # and no name before an @"
-        );
-        // The plain-HTTP rule holds with the query.
-        let why = Address::parse_view("http://my.yardr.dev/?yard=mac").unwrap_err();
+        // The plain-HTTP rule holds under the edge's path.
+        let why = Address::parse_view("http://my.yardr.dev/y/mac/").unwrap_err();
         assert!(
-            why.starts_with("http://my.yardr.dev/?yard=mac is refused: plain http"),
+            why.starts_with("http://my.yardr.dev/y/mac/ is refused: plain http"),
             "{why}"
         );
     }
@@ -7311,12 +7215,12 @@ mod tests {
             ),
             "{why}"
         );
-        // The edge's query is the web view's alone: the run base refuses
-        // it, in the words it always had for a query.
-        let why = Address::parse_run("https://pages.example.net/?yard=mac").unwrap_err();
+        // The edge's old query is no hint here: the run base refuses it,
+        // in the words it always had for a query.
+        let why = Address::parse_run("https://pages.example.net/?x=1").unwrap_err();
         assert_eq!(
             why,
-            "\"https://pages.example.net/?yard=mac\" is no address of the run base: it has no space, no query, no # and no name before an @"
+            "\"https://pages.example.net/?x=1\" is no address of the run base: it has no space, no query, no # and no name before an @"
         );
     }
 
@@ -7338,16 +7242,17 @@ mod tests {
             address.page_url("cd").as_deref(),
             Some("https://mac.example.net/yard/blobs/cd")
         );
-        // At a yard behind the edge the route ends with the edge's query.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path, with no query.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.page_url("cd").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd?yard=mac")
+            Some("https://my.yardr.dev/blobs/cd")
         );
-        let address = Address::parse_view("https://my.yardr.dev/yard/?yard=mac").unwrap();
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
         assert_eq!(
             address.page_url("cd").as_deref(),
-            Some("https://my.yardr.dev/yard/blobs/cd?yard=mac")
+            Some("https://my.yardr.dev/y/mac/blobs/cd")
         );
         // And under the run base, which run hands to the browser.
         let address = Address::parse_view("http://127.0.0.1:8791/")
@@ -7377,11 +7282,17 @@ mod tests {
             address.telemetry_url(),
             "https://mac.example.net/yard/telemetry".to_string()
         );
-        // At a yard behind the edge the route ends with the edge's query.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.telemetry_url(),
-            "https://my.yardr.dev/telemetry?yard=mac".to_string()
+            "https://my.yardr.dev/telemetry".to_string()
+        );
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert_eq!(
+            address.telemetry_url(),
+            "https://my.yardr.dev/y/mac/telemetry".to_string()
         );
     }
 
@@ -7431,20 +7342,29 @@ mod tests {
             address.file_url("cd", "").as_deref(),
             Some("https://mac.example.net/yard/blobs/cd")
         );
-        // At a yard behind the edge the route ends with the edge's query,
-        // after the name, which stays the one segment it was.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path, the name the one segment it was.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.file_url("cd", "report.pdf").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd/report.pdf?yard=mac")
-        );
-        assert_eq!(
-            address.file_url("cd", "a?yard=b#c.pdf").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd/a%3Fyard%3Db%23c.pdf?yard=mac")
+            Some("https://my.yardr.dev/blobs/cd/report.pdf")
         );
         assert_eq!(
             address.file_url("cd", "").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd?yard=mac")
+            Some("https://my.yardr.dev/blobs/cd")
+        );
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert_eq!(
+            address.file_url("cd", "report.pdf").as_deref(),
+            Some("https://my.yardr.dev/y/mac/blobs/cd/report.pdf")
+        );
+        assert_eq!(
+            address.file_url("cd", "a?b#c.pdf").as_deref(),
+            Some("https://my.yardr.dev/y/mac/blobs/cd/a%3Fb%23c.pdf")
+        );
+        assert_eq!(
+            address.file_url("cd", "").as_deref(),
+            Some("https://my.yardr.dev/y/mac/blobs/cd")
         );
     }
 
@@ -7477,11 +7397,17 @@ mod tests {
             Some("http://127.0.0.1:8791/beads/a%20b%2F..%3Fc%23d%25")
         );
         assert_eq!(address.bead_url(""), None);
-        // At a yard behind the edge the route ends with the edge's query.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.bead_url("footplate-vnfq").as_deref(),
-            Some("https://my.yardr.dev/beads/footplate-vnfq?yard=mac")
+            Some("https://my.yardr.dev/beads/footplate-vnfq")
+        );
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert_eq!(
+            address.bead_url("footplate-vnfq").as_deref(),
+            Some("https://my.yardr.dev/y/mac/beads/footplate-vnfq")
         );
         assert_eq!(address.bead_url(""), None);
     }
@@ -7511,16 +7437,15 @@ mod tests {
             );
         }
         // The front page is asked for where the browser enters it, under
-        // a proxy's path and with the edge's query where the address has
-        // one.
+        // a proxy's path and under the edge's path of a named yard.
         let (view, asked) = answering_asked(
             b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         );
         for (address, target) in [
             (view.clone(), "/"),
             (format!("{view}/proxy/"), "/proxy/"),
-            (format!("{view}/?yard=mac"), "/?yard=mac"),
-            (format!("{view}/proxy/?yard=mac"), "/proxy/?yard=mac"),
+            (format!("{view}/y/mac/"), "/y/mac/"),
+            (format!("{view}/y/mac"), "/y/mac/"),
         ] {
             assert_eq!(Address::parse_view(&address).unwrap().answers(), Reach::Up);
             let head = asked.recv_timeout(Duration::from_secs(5)).unwrap();

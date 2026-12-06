@@ -1866,7 +1866,7 @@ fn write_far_settings(address: &str, state: &str) {
 /// The browser's address at the edge, as the edge shots keep it for their
 /// far yard's web view: the one a yard behind the edge is entered by, and
 /// the name of a yard of the shot's account. The shots ask no host at it.
-const EDGE_VIEW: &str = "https://my.yardr.dev/?yard=mac";
+const EDGE_VIEW: &str = "https://my.yardr.dev/y/mac/";
 
 /// The far shots' settings and device token, in `file`'s directory, with
 /// the window in `look`.

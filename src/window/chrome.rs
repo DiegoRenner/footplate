@@ -6436,7 +6436,7 @@ impl Footplate {
         let help = match entry.usual_view(&self.env.socket) {
             Some(_) => "Where a note's pages open. Default: the usual address.",
             None => {
-                "Where a note's pages open. A yard behind the edge takes its browser address, with ?yard=<name>. Empty means no web view."
+                "Where a note's pages open. A yard behind the edge takes its browser address, https://<edge>/y/<name>/. Empty means no web view."
             }
         };
         let overridden = !entry.web_view.trim().is_empty();

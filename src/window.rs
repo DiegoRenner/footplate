@@ -8189,9 +8189,9 @@ yardr.dev
         click_on(cx, &format!("page open {page}"));
         cx.run_until_parked();
         assert_eq!(opened.borrow().as_slice(), [format!("{base}/blobs/{page}")]);
-        // A yard behind the edge is saved as the browser enters it, with
-        // its query, which every page's URL ends with after its route.
-        set_view(&view, cx, &format!("{base}/?yard=mac"));
+        // A yard behind the edge is saved as the browser enters it, at its
+        // path, which every page's URL stands under.
+        set_view(&view, cx, &format!("{base}/y/mac/"));
         wait(cx, "the web view at the edge's address", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
         });
@@ -8199,7 +8199,7 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(
             opened.borrow().last(),
-            Some(&format!("{base}/blobs/{page}?yard=mac"))
+            Some(&format!("{base}/y/mac/blobs/{page}"))
         );
     }
 
@@ -13292,8 +13292,8 @@ yardr.dev
         click_on(cx, "view save");
         assert_eq!(entry_of(&view, cx).web_view, "");
         assert!(drawn(cx, "view said"));
-        // The edge's `?yard=<name>` is the one query a view's address
-        // takes: another is said in the view's words, and nothing changed.
+        // A view's address takes no query: one is said in the view's words,
+        // and nothing changed; the edge's former form is told its path.
         view.update_in(cx, |v, window, cx| {
             v.view.update(cx, |input, cx| {
                 input.set_value("https://my.yardr.dev/?x=1", window, cx)
@@ -13302,8 +13302,17 @@ yardr.dev
         click_on(cx, "view save");
         assert_eq!(entry_of(&view, cx).web_view, "");
         let said = view.read_with(cx, |v, _| v.view_said.clone().unwrap_or_default());
+        assert!(said.contains("no query"), "{said}");
+        view.update_in(cx, |v, window, cx| {
+            v.view.update(cx, |input, cx| {
+                input.set_value("https://my.yardr.dev/?yard=mac", window, cx)
+            })
+        });
+        click_on(cx, "view save");
+        assert_eq!(entry_of(&view, cx).web_view, "");
+        let said = view.read_with(cx, |v, _| v.view_said.clone().unwrap_or_default());
         assert!(
-            said.contains("the one query it takes is ?yard=<name>"),
+            said.ends_with("The yard behind the edge is its path: https://my.yardr.dev/y/mac/"),
             "{said}"
         );
         // Kept, it is the yard's, and the file has it on its entry, with
@@ -13327,8 +13336,8 @@ yardr.dev
             view_answered(&view, cx) == Some(Reach::Up)
         });
         // The browser's own address of a yard behind the edge is kept as
-        // it is typed, its query with it, and the view is asked there.
-        let edge = format!("{base}/?yard=mac");
+        // it is typed, its path with it, and the view is asked there.
+        let edge = format!("{base}/y/mac/");
         view.update_in(cx, |v, window, cx| {
             v.view
                 .update(cx, |input, cx| input.set_value(&edge, window, cx))
