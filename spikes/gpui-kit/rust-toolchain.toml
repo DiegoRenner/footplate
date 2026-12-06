@@ -1,6 +1,0 @@
-# gpui-pre 0.3.15, which gpui-kit 0.12.0 brings, calls str::trim_prefix,
-# which stable Rust 1.99 (the yard's on 3 Dec 2026) does not have. The
-# spike alone builds on 1.100.1; footplate stays on the default toolchain.
-[toolchain]
-channel = "1.100.1"
-profile = "minimal"

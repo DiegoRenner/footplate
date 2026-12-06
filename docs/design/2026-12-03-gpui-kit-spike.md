@@ -196,3 +196,5 @@ The beads touch shared files (`src/window/ui.rs`, `chrome.rs`, `agents.rs`), so 
 17. *Build*: `build.rs`, `stagefile.rs`. After 7 and 10. The last bead also deletes `spikes/gpui-kit/` and its paragraph in `AGENTS.md`.
 
 `screen.rs` (a session's terminal, drawn as the terminal draws) and the stroked railway glyphs stay footplate's throughout.
+
+The port landed, 6 December 2026: bead 17 (footplate-kwa0) drew Build and the stage file editor with the kit and deleted `spikes/gpui-kit/`, so the paths to it above name what is gone.

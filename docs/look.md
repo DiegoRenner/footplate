@@ -509,7 +509,8 @@ with the link colour on the last. The parts that wrap are given their widths
 in pixels, since gpui does not hand a row's flexing to the text inside it.
 A script's command stands in a box on `side` with a 1px `line` edge in the
 code role, a person's members in a column 200 wide. At the floor the panel is
-a page with no edge, notch or shadow under a quiet way back in the body role.
+a page with no edge, notch or shadow under a quiet way back in the body role,
+the kit's ghost `Button`.
 
 The sheet is a card of the same ground, edge and shadow, 756 wide and 584
 high at the most, with 16 of padding and its parts 12 apart: a head with the
@@ -523,8 +524,8 @@ the pane, with no edge, radius or shadow, 12 of padding and 8 between its
 parts.
 
 What is proposed and not approved yet stands dashed in the accent, with the
-word `proposed` in a pill: 20 high at the least, a 1px `accent` edge, full
-radius, 8 of padding, the meta role in semibold in `text_accent`. A stage's disc
+word `proposed` in a pill, the kit's small outline `Tag`: 20 high at the least,
+a 1px `accent` edge, full radius, the meta role in semibold in `text_accent`. A stage's disc
 takes a 2px dashed `accent` ring on the window's ground (the gpui shader lays
 the dashes as a browser does, two widths on and one off, round the corner), its
 glyph and name in `text_accent` as the picked one's, the proposed command in
@@ -545,7 +546,11 @@ What a "+" asks stands under the track as a card on `raised` with a 1px `line`
 edge, in from the pane's sides as the panel is: `New stage after <stage>` in
 the section role, the window's field, and under it a row with what Add does, or
 why it is held, in the meta role, Cancel (the small button) and Add (the filled
-primary button, quiet where it is held). A stage that is added stands on the
+primary button, quiet where it is held). Its first step's four type tiles are
+the kit's outline `Button`s (96 by 64 at the most, the glyph over the label in
+the body role), a ready stage under them is the kit's `ListItem`, and each
+choice of where an outcome leads and who works it is the kit's small `Button`,
+outlined, and filled as the primary one where it is chosen. A stage that is added stands on the
 track with the dashed ring and the pill, and an empty disc, since no group
 works it yet; it takes no press.
 

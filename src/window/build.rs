@@ -24,9 +24,11 @@ use gpui::{
     canvas, div, prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
+    list::ListItem,
+    tag::Tag,
 };
 
 use super::line::filed_said;
@@ -2028,25 +2030,28 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let back = div()
-            .id("build back")
+        let back = Button::new("build back")
+            .ghost()
             .debug_selector(|| "build back".to_string())
+            .mx_2()
+            .mt_2()
+            .max_w_full()
             .min_w_0()
-            .truncate()
-            .overflow_hidden()
-            .px_4()
-            .pt_3()
-            .pb_1()
+            .justify_start()
             .text_size(rems(TYPE_BODY))
             .text_color(palette.faint)
-            .cursor_pointer()
-            .hover(|style| style.text_color(palette.text))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.build_pick = None;
                 this.decision.set_offset(gpui::point(px(0.), px(0.)));
                 cx.notify();
             }))
-            .child(format!("← {}", model::line_flow_heading(flow)));
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .overflow_hidden()
+                    .child(format!("← {}", model::line_flow_heading(flow))),
+            );
         div()
             .flex()
             .flex_col()
@@ -3182,31 +3187,27 @@ impl Footplate {
                 StageType::Linked => track_glyph_at(GLYPH, tint).into_any_element(),
             };
             let at = format!("build plus type {}", kind.wire());
-            div()
-                .id(SharedString::from(at.clone()))
+            Button::new(SharedString::from(at.clone()))
+                .outline()
                 .debug_selector(move || at.clone())
                 .w(px(BUILD_TILE_WIDE))
                 .min_w(px(BUILD_TILE_LEAST))
+                .h_auto()
                 .min_h(px(BUILD_TILE_HIGH))
-                .rounded_md()
-                .border_1()
-                .border_color(palette.strong)
-                .bg(palette.ground)
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(2.))
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-                .active(|style| style.bg(palette.open))
-                .child(glyph)
                 .child(
                     div()
-                        .text_size(rems(TYPE_BODY))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text)
-                        .child(kind.word()),
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(glyph)
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_BODY))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text)
+                                .child(kind.word()),
+                        ),
                 )
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.build_pick_type(kind, window, cx)),
@@ -3293,16 +3294,11 @@ impl Footplate {
                 let first = model::ready_first_line(row);
                 let picked = row.clone();
                 list = list.child(
-                    div()
-                        .id(SharedString::from(at.clone()))
+                    ListItem::new(SharedString::from(at.clone()))
                         .debug_selector(move || at.clone())
+                        .accessibility_label(ready_accessibility_label(row, first.as_deref()))
                         .px_2()
-                        .py_1()
                         .rounded_md()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(palette.hover))
-                        .flex()
-                        .flex_col()
                         .child(
                             div()
                                 .min_w_0()
@@ -3381,7 +3377,7 @@ impl Footplate {
                     lead.map_or("none", String::as_str)
                 );
                 let lead = lead.cloned();
-                choices = choices.child(choice_chip(id, word, chosen, palette).on_click(
+                choices = choices.child(choice_chip(id, word, chosen).on_click(
                     cx.listener(move |this, _, _, cx| this.build_lead(at, lead.clone(), cx)),
                 ));
             }
@@ -3419,15 +3415,11 @@ impl Footplate {
             let chosen = ready.works.as_ref() == Some(&BuildWorks::Group(group.clone()));
             let picked = group.clone();
             chips = chips.child(
-                choice_chip(
-                    format!("build works {group}"),
-                    group.clone(),
-                    chosen,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.build_works(BuildWorks::Group(picked.clone()), cx)
-                })),
+                choice_chip(format!("build works {group}"), group.clone(), chosen).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.build_works(BuildWorks::Group(picked.clone()), cx)
+                    }),
+                ),
             );
         }
         if offered.is_some() {
@@ -3437,7 +3429,6 @@ impl Footplate {
                     "build works new".to_string(),
                     "New group".to_string(),
                     chosen,
-                    palette,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.build_works(BuildWorks::New, cx))),
             );
@@ -3521,6 +3512,15 @@ impl Footplate {
                     )),
                 )),
         )
+    }
+}
+
+/// A ready row's visible words, with its line and flow so equal stage
+/// names from different lines remain distinguishable to assistive tech.
+pub(super) fn ready_accessibility_label(row: &ReadyStage, first: Option<&str>) -> String {
+    match first {
+        Some(first) => format!("{}, {}, {}: {first}", row.line, row.flow, row.stage),
+        None => format!("{}, {}, {}", row.line, row.flow, row.stage),
     }
 }
 
@@ -3658,24 +3658,25 @@ fn text_key(depot: &str, flow: &LineFlow, stage: &str, which: &str) -> String {
     format!("{depot}\0{}\0{stage}\0{which}", model::line_flow_key(flow))
 }
 
-/// The proposed mark's word: a pill of the chip family, 20 high, with the
-/// accent's edge and text. `at` names it, and a test finds it by that name.
+/// The proposed mark's word: the kit's small outline `Tag`, round, with
+/// the accent's edge and text. `at` names it, and a test finds it by that
+/// name.
 fn proposed_tag(at: String, palette: Palette) -> gpui::Div {
-    div()
-        .debug_selector(move || at.clone())
-        .flex_none()
-        .min_h(px(PILL_HIGH))
-        .px(px(8.))
-        .flex()
-        .items_center()
+    div().debug_selector(move || at.clone()).flex_none().child(
+        Tag::custom(
+            palette.ground.into(),
+            palette.text_accent.into(),
+            palette.accent.into(),
+        )
+        .outline()
         .rounded_full()
-        .border_1()
-        .border_color(palette.accent)
+        .small()
+        .min_h(px(PILL_HIGH))
         .text_size(rems(TYPE_META))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(palette.text_accent)
         .whitespace_nowrap()
-        .child("proposed")
+        .child("proposed"),
+    )
 }
 
 /// A text's title in the panel, in the section role.
@@ -3856,36 +3857,19 @@ fn no_group_words(kind: Option<StageType>) -> &'static str {
     }
 }
 
-/// One choice of a row of choices, as a chip: bordered and quiet, filled
-/// with the accent where it is chosen. `id` names it and a test finds it
+/// One choice of a row of choices, as the kit's small `Button`: outlined
+/// and quiet, filled where it is chosen. `id` names it and a test finds it
 /// by that name.
-fn choice_chip(id: String, label: String, chosen: bool, palette: Palette) -> gpui::Stateful<Div> {
+fn choice_chip(id: String, label: String, chosen: bool) -> Button {
     let at = format!("{id} {}", if chosen { "on" } else { "off" });
-    div()
-        .id(SharedString::from(id))
+    Button::new(SharedString::from(id))
+        .small()
+        .map(|el| if chosen { el.primary() } else { el.outline() })
         .debug_selector(move || at.clone())
         .max_w_full()
         .min_w_0()
-        .truncate()
-        .overflow_hidden()
-        .px_2()
-        .py(px(2.))
-        .rounded_md()
-        .border_1()
         .text_size(rems(TYPE_META))
-        .cursor_pointer()
-        .when(chosen, |el| {
-            el.border_color(palette.accent)
-                .bg(palette.accent)
-                .text_color(palette.on_accent)
-                .font_weight(FontWeight::SEMIBOLD)
-        })
-        .when(!chosen, |el| {
-            el.border_color(palette.strong)
-                .text_color(palette.text)
-                .hover(|style| style.bg(palette.hover))
-        })
-        .child(label)
+        .child(div().min_w_0().truncate().overflow_hidden().child(label))
 }
 
 #[cfg(debug_assertions)]

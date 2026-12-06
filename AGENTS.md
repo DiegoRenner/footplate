@@ -27,12 +27,7 @@ dependency before the product takes it, each its own cargo package and its own w
 so that neither the gate nor a release sees it: `spikes/voice-harness/` is the
 GPT-Live voice session of `docs/design/2026-10-31-footplate-vqze-voice.md`, run
 by a person with a key (its `RUN.md` has the command); it is deleted when
-`src/voice.rs` and `src/audio.rs` take what it proved. `spikes/gpui-kit/` is
-the window of `docs/design/2026-12-03-gpui-kit-spike.md`, an agent group's
-Edit… panel and a virtual list drawn with gpui-kit's own components on
-gpui-pre (Rust 1.100 and later, by its `rust-toolchain.toml`), laid beside
-footplate's for the decision on moving to the kit (its `RUN.md` has the
-command); it is deleted once that decision is made.
+`src/voice.rs` and `src/audio.rs` take what it proved.
 
 The window, its state and the yard:
 

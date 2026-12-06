@@ -29182,6 +29182,17 @@ yardr.dev
         });
         assert!(drawn(cx, "build write new") && drawn(cx, "build naming field"));
         assert!(drawn(cx, "build ready starter default polish"));
+        let ready_label = view.read_with(cx, |v, _| {
+            let row = &v
+                .model
+                .as_ref()
+                .unwrap()
+                .ready_stages(model::StageType::Ai)
+                .unwrap()[0];
+            let first = model::ready_first_line(row);
+            build::ready_accessibility_label(row, first.as_deref())
+        });
+        assert_eq!(ready_label, "starter, default, check: Check the bead");
         let (write, ready) = (
             bounds_of(cx, "build write new"),
             bounds_of(cx, "build ready"),
