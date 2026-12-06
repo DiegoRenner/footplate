@@ -8855,6 +8855,66 @@ yardr.dev
         assert_eq!(attached(&view, cx), []);
     }
 
+    /// A conversation with jo open, and a PDF in a folder of its own,
+    /// for the tests of what goes into the draft as a file.
+    fn opened_with_a_pdf<'a>(
+        yard: &Yard,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Footplate>,
+        &'a mut VisualTestContext,
+        tempfile::TempDir,
+        PathBuf,
+    ) {
+        a_yard_of_jo(yard);
+        yard.answer(
+            "Conversation",
+            &json!({"result": [
+                {"seq": 11, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
+                 "text": "Well?", "read": true}
+            ]})
+            .to_string(),
+        );
+        let (view, cx) = opened(yard, &["Well?"], cx);
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.pdf");
+        std::fs::write(&notes, b"%PDF-1.7 and more").unwrap();
+        (view, cx, dir, notes)
+    }
+
+    #[gpui::test]
+    fn a_finder_copy_pastes_as_its_files(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx, _dir, notes) = opened_with_a_pdf(&yard, cx);
+        // Finder puts the file's name as a string beside its path: the
+        // paste attaches the file, and no name is typed.
+        cx.write_to_clipboard(gpui::ClipboardItem {
+            entries: vec![
+                gpui::ClipboardEntry::String(gpui::ClipboardString::new("notes.pdf".into())),
+                gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+                    std::iter::once(notes).collect(),
+                )),
+            ],
+        });
+        cx.simulate_keystrokes("secondary-v");
+        wait(cx, "the pasted file", |cx| {
+            attached(&view, cx) == [(1, "notes.pdf".to_string(), None)]
+        });
+        assert_eq!(typed(&view, cx), "");
+    }
+
+    #[gpui::test]
+    fn the_attach_button_attaches_what_the_picker_chose(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx, _dir, notes) = opened_with_a_pdf(&yard, cx);
+        click_on(cx, "attach button");
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| Some(vec![notes]));
+        wait(cx, "the chosen file", |cx| {
+            attached(&view, cx) == [(1, "notes.pdf".to_string(), None)]
+        });
+    }
+
     #[gpui::test]
     fn a_dropped_zip_goes_as_its_files(cx: &mut TestAppContext) {
         let yard = Yard::start();

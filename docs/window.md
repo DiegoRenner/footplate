@@ -150,6 +150,9 @@ Where voice is not on offer (voice off in the settings, your own row, or
 no target for the open conversation) it is Send alone, faint and without a
 tap while the line is empty. A card has no voice to offer either: the button
 that answers there is the card's own, faint until there is something to send.
+Left of it stands Attach, which opens the system's file picker: the files and
+folders picked are attached to the draft as a drop of them is, and a picker
+cancelled attaches nothing.
 
 Where the window runs as the yard's operator, a crew member's conversation
 carries a terminal icon at the right of its header, and a bead a session
@@ -481,7 +484,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `enter` | sends the draft, the line and the files attached, as one mail to the one whose conversation is open (a long text as several: "A long text"), as the Send button does; on a card, the pick with the line's words; on a parked bead's card, or the details of one in Lines, the move its button names, with the line's words as its note |
 | `shift+enter` | breaks the line where the cursor is; a text wider than the box goes on in the next row, and the box grows with its rows up to a third of the window, then scrolls |
 | `up`, `down` in a text of several rows | the row above, below, in the same column; `home` and `end` are the row's |
-| `cmd+v` (`ctrl+v` on Linux) | pastes text into the line, with its line breaks; a file is attached to the draft |
+| `cmd+v` (`ctrl+v` on Linux) | pastes text into the line, with its line breaks; a picture, or a file copied in the Finder or a file manager, is attached to the draft, never its name typed |
 | a drag over a message's text, a double click on a word | selects it; one selection at a time, within one message |
 | `cmd+c` (`ctrl+c` on Linux) | copies what is selected, as it was written: of a message, with the Markdown marks that are not drawn, or of the line while you type in it |
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |

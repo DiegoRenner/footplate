@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Anchor, AnyElement, App, ClipboardEntry, Context, Div, Focusable, FontWeight, Image,
-    ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollHandle, SharedString,
-    WeakEntity, Window, anchored, deferred, div, img, list, prelude::*, px, rems, rgba, white,
+    ImageFormat, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels, Point,
+    ScrollHandle, SharedString, WeakEntity, Window, anchored, deferred, div, img, list, prelude::*,
+    px, rems, rgba, white,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -832,6 +833,17 @@ impl Footplate {
             kit_textarea(&self.line)
                 .appearance(appearance)
                 .on_paste(move |item, _, cx| {
+                    // A Finder copy carries the files' names as a string
+                    // beside their paths, and gpui's `text()` falls back to
+                    // the paths' names besides: the files win, as a drop.
+                    let paths = item.entries().iter().find_map(|entry| match entry {
+                        ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+                        ClipboardEntry::String(_) | ClipboardEntry::Image(_) => None,
+                    });
+                    if let Some(paths) = paths {
+                        let _ = weak.update(cx, |this, cx| this.dropped(&paths, cx));
+                        return true;
+                    }
                     if item.text().is_some() {
                         return false;
                     }
@@ -1059,6 +1071,37 @@ impl Footplate {
                 }
             },
         );
+    }
+
+    /// The composer's Attach, left of its one button: the system's
+    /// picker, whose files go as dropped ones do. A cancelled picker
+    /// does nothing.
+    fn attach_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        KitButton::new("attach button")
+            .debug_selector(|| "attach button".to_string())
+            .label("Attach")
+            .outline()
+            .flex_none()
+            .tooltip("attach files to the message")
+            .on_click(cx.listener(|this, _, _, cx| this.choose_attachments(cx)))
+    }
+
+    /// Asks the system for files or folders to attach, and attaches
+    /// what it answers as a drop of them.
+    fn choose_attachments(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            this.update(cx, |this, cx| this.dropped(&paths, cx)).ok();
+        })
+        .detach();
     }
 
     /// Attaches the files that were dropped on the window: to the note
@@ -2937,6 +2980,7 @@ impl Footplate {
                                             .justify_end()
                                             .children(self.voice_words(palette)),
                                     )
+                                    .child(self.attach_control(cx))
                                     .child(self.composer_control(button, with, cx)),
                             ),
                     ),
