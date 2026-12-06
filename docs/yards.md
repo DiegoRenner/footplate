@@ -164,9 +164,14 @@ mail and for anyone who has no row.
 
 **Files.** Mail can carry files, and the window shows those of a mail
 under its text: an image in a space 240 points high, scaled down to fit it,
-never up; a page or any other file as a row with Open. A file's row names
+never up; a page or any other file as a row with Open and Save. A file's row names
 it, with its size; Open takes it to the browser through the yard's web view, under
-the name the browser saves it as. Each yard has its own, set in the settings. An image is read from the yard once and
+the name the browser saves it as. Each yard has its own, set in the settings.
+Save writes it to your Downloads folder, as an image's Save does (below), with
+the bytes read from the yard then, so it needs no web view and goes on every
+way the window reaches a yard, the edge too. A file with no name goes under
+its hash and its type's extension (`pdf`, `html`, `mp4`, else `bin`); one the
+yard no longer holds is saved nowhere, and the line says so. An image is read from the yard once and
 kept in memory by its hash, for as long as the window runs. One the yard no
 longer has (`yardr store prune` removes a file no mail names) is a line that
 says so. Footplate never opens a file itself.
@@ -186,7 +191,7 @@ Windows so does a name that system keeps no file under: a device's
 written over: the file becomes `fence (2).png`, then `fence (3).png`. One line
 says where it went or why it did not. In the
 full-size view that line stands at the foot of the window. A page or any
-other file has its Open instead. The window does not read the desktop's
+other file has its row's Save instead. The window does not read the desktop's
 user-dirs file, so another folder is set with the variable. There is no dialog
 to pick one each time.
 

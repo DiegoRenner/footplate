@@ -1555,6 +1555,81 @@ impl Footplate {
         .detach();
     }
 
+    /// Saves the file `file` of a mail or a note into the Downloads folder,
+    /// under the name it was sent with, else under its hash with its type's
+    /// extension, and never over a file that stands there: a taken name is
+    /// numbered. The bytes are asked of the yard, as a mail's images are, so
+    /// the save goes on every way the window reaches a yard, the edge too,
+    /// with or without a web view; they are written off the window's
+    /// thread. What came of it is the window's notice.
+    pub(crate) fn save_file(&mut self, file: &BlobRef, cx: &mut Context<Self>) {
+        let Some(dir) = self.means.downloads.clone() else {
+            return self.notice(
+                "not saved: this machine names no Downloads folder".to_string(),
+                cx,
+            );
+        };
+        let name = save::file_name(&file.name, &file.hash, save::extension(&file.kind));
+        self.ask(
+            cx,
+            {
+                let hash = file.hash.clone();
+                move |client, _| client.blob(&hash)
+            },
+            move |this, answer, cx| {
+                let bytes = match answer {
+                    Ok(Some(bytes)) => bytes,
+                    Ok(None) => {
+                        return this.notice(
+                            "not saved: the yard no longer holds this file".to_string(),
+                            cx,
+                        );
+                    }
+                    Err(err) => return this.notice(format!("not saved: {err}"), cx),
+                };
+                cx.spawn(async move |this, cx| {
+                    let saved = cx
+                        .background_executor()
+                        .spawn({
+                            let dir = dir.clone();
+                            async move { save::write(&dir, &name, &bytes) }
+                        })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        let line = match saved {
+                            Ok(path) => format!("saved to {}", path.display()),
+                            Err(err) => format!("not saved: {err}"),
+                        };
+                        this.notice(line, cx)
+                    })
+                    .ok();
+                })
+                .detach();
+            },
+        );
+    }
+
+    /// Save on a page's or a file's row, which takes the file's bytes from
+    /// the yard and so stands whatever the web view says; none for a hash
+    /// that is no hex, which names no file of the yard's.
+    fn save_link(
+        &self,
+        what: &str,
+        file: &BlobRef,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let hash = &file.hash;
+        if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let file = file.clone();
+        Some(
+            kit_link(format!("{what} save {hash}"), "Save")
+                .text_sm()
+                .on_click(cx.listener(move |this, _, _, cx| this.save_file(&file, cx))),
+        )
+    }
+
     /// Says what a save of the picture `hash` came to: as the window's
     /// notice, and in the view that shows that picture full size, if one
     /// does.
@@ -1588,10 +1663,12 @@ impl Footplate {
                 .into_any_element();
         }
         if model::is_page(file) {
-            return self.page_row(file, note, quiet, palette).into_any_element();
+            return self
+                .page_row(file, note, quiet, palette, cx)
+                .into_any_element();
         }
         if !model::is_image(file) {
-            return self.file_row(file, quiet, palette).into_any_element();
+            return self.file_row(file, quiet, palette, cx).into_any_element();
         }
         match self.images.get(&file.hash) {
             Some(Picture::Here(image)) => {
@@ -1663,7 +1740,9 @@ impl Footplate {
 
     /// A page of a mail or of a note: a row with its size, and Open
     /// in the browser, through the yard's web view, with run beside it
-    /// for a note's, through the run base. Where the yard has no view
+    /// for a note's, through the run base, and Save, which takes the
+    /// bytes from the yard and so stands whatever the view says, but
+    /// while it is asked. Where the yard has no view
     /// the row says it is not set, with the way to set it; where the
     /// view does not answer the row says how to start it instead of
     /// opening nowhere; where it answers a login the browser cannot pass
@@ -1679,9 +1758,11 @@ impl Footplate {
         note: bool,
         quiet: bool,
         palette: Palette,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.rows_shown.set(true);
         let hash = file.hash.clone();
+        let save = self.save_link("page", file, cx);
         let row = div()
             .flex()
             .flex_wrap()
@@ -1696,7 +1777,7 @@ impl Footplate {
             .text_color(palette.faint)
             .child(format!("page, {}", model::size(file.bytes)));
         let Some(base) = self.view_base() else {
-            let row = row.child(label).when(!quiet, |row| {
+            let row = row.child(label).children(save).when(!quiet, |row| {
                 row.child(
                     div()
                         .text_color(palette.faint)
@@ -1751,11 +1832,14 @@ impl Footplate {
                     return row.child(label).into_any_element();
                 };
                 let open = self.means.open.clone();
-                let row = row.child(label).child(
-                    kit_link(format!("page open {hash}"), "Open")
-                        .text_sm()
-                        .on_click(move |_, _, cx| (open)(&url, cx)),
-                );
+                let row = row
+                    .child(label)
+                    .child(
+                        kit_link(format!("page open {hash}"), "Open")
+                            .text_sm()
+                            .on_click(move |_, _, cx| (open)(&url, cx)),
+                    )
+                    .children(save);
                 // No run for a mail's page: the sandbox origin
                 // serves no mail's bytes, and that stays.
                 if !note {
@@ -1792,6 +1876,7 @@ impl Footplate {
             }
             Some(Reach::Refused) => row
                 .child(label)
+                .children(save)
                 .when(!quiet, |row| {
                     row.child(
                         div()
@@ -1806,6 +1891,7 @@ impl Footplate {
                 .into_any_element(),
             Some(Reach::Down) => row
                 .child(label)
+                .children(save)
                 .when(!quiet, |row| {
                     row.child(
                         div()
@@ -1829,8 +1915,10 @@ impl Footplate {
     }
 
     /// A file of a mail or of a note, neither an image nor a page: a row
-    /// with its name and its size, and Open in the browser, through the
-    /// yard's web view, under the name the browser saves it as. Where the
+    /// with its name and its size, Open in the browser, through the
+    /// yard's web view, under the name the browser saves it as, and Save,
+    /// which takes the bytes from the yard and so stands in every state of
+    /// the view but the first, while it is asked. Where the
     /// yard has no view the row says it is not set, with the way to set
     /// it; where the view does not answer the row says how to start it
     /// instead of opening nowhere, and where it answers a login the browser
@@ -1842,9 +1930,11 @@ impl Footplate {
         file: &BlobRef,
         quiet: bool,
         palette: Palette,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.rows_shown.set(true);
         let hash = file.hash.clone();
+        let save = self.save_link("file", file, cx);
         let row = div()
             .flex()
             .flex_wrap()
@@ -1863,6 +1953,7 @@ impl Footplate {
         let Some(base) = self.view_base() else {
             return row
                 .child(label)
+                .children(save)
                 .when(!quiet, |row| {
                     row.child(
                         div()
@@ -1894,10 +1985,12 @@ impl Footplate {
                             .text_sm()
                             .on_click(move |_, _, cx| (open)(&url, cx)),
                     )
+                    .children(save)
                     .into_any_element()
             }
             Some(Reach::Refused) => row
                 .child(label)
+                .children(save)
                 .when(!quiet, |row| {
                     row.child(
                         div()
@@ -1912,6 +2005,7 @@ impl Footplate {
                 .into_any_element(),
             Some(Reach::Down) => row
                 .child(label)
+                .children(save)
                 .when(!quiet, |row| {
                     row.child(
                         div()

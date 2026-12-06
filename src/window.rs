@@ -8209,17 +8209,21 @@ yardr.dev
         let page = "ab".repeat(32);
         let many_page = "cd".repeat(32);
         let another_page = "ef".repeat(32);
-        let file = "gh".repeat(32);
+        let file = "12".repeat(32);
+        let invalid_file = "gh".repeat(32);
         let page_files = [
             (&[page.as_str()][..], &[][..]),
             (
                 &[many_page.as_str(), another_page.as_str()][..],
-                &[(file.as_str(), "figures.pdf")][..],
+                &[
+                    (file.as_str(), "figures.pdf"),
+                    (invalid_file.as_str(), "broken.pdf"),
+                ][..],
             ),
         ];
         let (view, cx) = note_pages_view(&yard, &page_files, cx);
         // Nothing answers at the view's address: a single row says how
-        // to start it, and the note with two rows says it once below them.
+        // to start it, and the note with several rows says it once below them.
         set_view(&view, cx, &view_down());
         wait(cx, "the view not answering", |cx| {
             view_answered(&view, cx) == Some(Reach::Down)
@@ -8233,6 +8237,12 @@ yardr.dev
         assert!(drawn(cx, &format!("page row {many_page}")));
         assert!(drawn(cx, &format!("page row {another_page}")));
         assert!(drawn(cx, &format!("file row {file}")));
+        assert!(drawn(cx, &format!("file row {invalid_file}")));
+        assert!(drawn(cx, &format!("page save {page}")));
+        assert!(drawn(cx, &format!("page save {many_page}")));
+        assert!(drawn(cx, &format!("page save {another_page}")));
+        assert!(drawn(cx, &format!("file save {file}")));
+        assert!(!drawn(cx, &format!("file save {invalid_file}")));
         assert!(drawn(cx, "note view start 1"));
         assert!(!drawn(cx, &format!("page start {many_page}")));
         assert!(!drawn(cx, &format!("page start {another_page}")));
@@ -8249,10 +8259,16 @@ yardr.dev
             view_answered(&view, cx) == Some(Reach::Refused)
         });
         assert!(drawn(cx, &format!("page refused {page}")));
+        assert!(drawn(cx, &format!("page save {page}")));
         assert!(drawn(cx, "note view refused 1"));
         assert!(!drawn(cx, &format!("page refused {many_page}")));
         assert!(!drawn(cx, &format!("page refused {another_page}")));
         assert!(!drawn(cx, &format!("file refused {file}")));
+        assert!(!drawn(cx, &format!("file refused {invalid_file}")));
+        assert!(drawn(cx, &format!("page save {many_page}")));
+        assert!(drawn(cx, &format!("page save {another_page}")));
+        assert!(drawn(cx, &format!("file save {file}")));
+        assert!(!drawn(cx, &format!("file save {invalid_file}")));
         assert!(!drawn(cx, &format!("page open {page}")));
         assert!(!drawn(cx, &format!("page open {many_page}")));
         assert!(!drawn(cx, &format!("page open {another_page}")));
@@ -8330,6 +8346,8 @@ yardr.dev
         assert!(drawn(cx, &format!("page row {page}")));
         assert!(drawn(cx, &format!("page start {page}")));
         assert!(!drawn(cx, &format!("page open {page}")));
+        // Save takes the bytes from the yard, not the view: it stands.
+        assert!(drawn(cx, &format!("page save {page}")));
         // The timer asks again at the same addresses: both answer, and
         // the row carries Open and run, without a restart.
         cx.executor().advance_clock(PROBE_AGAIN);
@@ -8341,6 +8359,7 @@ yardr.dev
         });
         assert!(drawn(cx, &format!("page row {page}")));
         assert!(drawn(cx, &format!("page open {page}")));
+        assert!(drawn(cx, &format!("page save {page}")));
         // No absence of "start it" is asserted: gpui's test keeps the
         // bounds of what an earlier frame drew.
         assert!(drawn(cx, &format!("page run {page}")));
@@ -8443,6 +8462,9 @@ yardr.dev
         assert!(drawn(cx, &format!("file refused {bare}")));
         assert!(!drawn(cx, &format!("file open {report}")));
         assert!(!drawn(cx, &format!("file open {bare}")));
+        // Save takes the bytes from the yard, not the view: it stands.
+        assert!(drawn(cx, &format!("file save {report}")));
+        assert!(drawn(cx, &format!("file save {bare}")));
         // The view answers at its address: each row carries Open, and the
         // yard is asked for none of the files' bytes.
         let base = view_up();
@@ -8454,6 +8476,8 @@ yardr.dev
         assert!(drawn(cx, &format!("file open {report}")));
         assert!(drawn(cx, &format!("file row {bare}")));
         assert!(drawn(cx, &format!("file open {bare}")));
+        assert!(drawn(cx, &format!("file save {report}")));
+        assert!(drawn(cx, &format!("file save {bare}")));
         assert_eq!(yard.blobs_asked(), Vec::<String>::new());
         assert_eq!(picture(&view, cx, &report), "");
         // Open hands the view's file to the browser under its name, one
@@ -8562,14 +8586,25 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let far = Yard::start_tcp();
         a_far_yard_of_jo(&far);
-        // The mail carries a file, which the yard is never asked for.
+        // The mail carries a file, which the yard is not asked for until
+        // it is saved, a file with no name, one the yard no longer holds,
+        // and a page.
         let report = "cd".repeat(32);
+        let bare = "ef".repeat(32);
+        let gone = "0a".repeat(32);
+        let page = "9b".repeat(32);
+        far.blob(&report, b"%PDF figures");
+        far.blob(&bare, b"%PDF bare");
+        far.blob(&page, b"<p>a page</p>");
         far.answer(
             "Conversation",
             &json!({"result": [
                 {"seq": 32, "at": "2026-10-08T09:30:00Z", "from": "yardmaster", "to": "jo",
                  "text": "From afar.", "read": false,
-                 "files": [{"hash": report, "type": "application/pdf", "bytes": 900, "name": "figures.pdf"}]}
+                 "files": [{"hash": report, "type": "application/pdf", "bytes": 900, "name": "figures.pdf"},
+                           {"hash": bare, "type": "application/pdf", "bytes": 9},
+                           {"hash": gone, "type": "video/mp4", "bytes": 12, "name": "box.mp4"},
+                           {"hash": page, "type": "text/html; charset=utf-8", "bytes": 13}]}
             ]})
             .to_string(),
         );
@@ -8614,6 +8649,73 @@ yardr.dev
             assert_eq!(v.view_base(), None);
             assert_eq!(v.view_up, ViewUp::Unknown);
         });
+        assert_eq!(far.blobs_asked(), Vec::<String>::new());
+        // Save needs no view: each row carries it, and a click takes the
+        // bytes from the yard into the Downloads folder.
+        assert!(drawn(cx, &format!("file save {report}")));
+        assert!(drawn(cx, &format!("file save {bare}")));
+        assert!(drawn(cx, &format!("page unset {page}")));
+        assert!(drawn(cx, &format!("page save {page}")));
+        // With no Downloads folder named, nothing is asked or written.
+        view.update(cx, |v, _| v.means.downloads = None);
+        click_on(cx, &format!("file save {report}"));
+        cx.run_until_parked();
+        assert_eq!(
+            notice(&view, cx),
+            "not saved: this machine names no Downloads folder"
+        );
+        assert_eq!(far.blobs_asked(), Vec::<String>::new());
+        let home = tempfile::tempdir().unwrap();
+        let downloads = home.path().join("Downloads");
+        view.update(cx, |v, _| v.means.downloads = Some(downloads.clone()));
+        // Under the name it was sent with, then numbered, never over the
+        // first.
+        click_on(cx, &format!("file save {report}"));
+        let saved = downloads.join("figures.pdf");
+        wait(cx, "the saved file", |cx| {
+            notice(&view, cx) == format!("saved to {}", saved.display())
+        });
+        assert_eq!(std::fs::read(&saved).unwrap(), b"%PDF figures");
+        click_on(cx, &format!("file save {report}"));
+        let again = downloads.join("figures (2).pdf");
+        wait(cx, "the file saved again", |cx| {
+            notice(&view, cx) == format!("saved to {}", again.display())
+        });
+        assert_eq!(std::fs::read(&again).unwrap(), b"%PDF figures");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"%PDF figures");
+        // A file with no name goes under its hash and its type's
+        // extension, and so does a page.
+        click_on(cx, &format!("file save {bare}"));
+        let hashed = downloads.join(format!("{bare}.pdf"));
+        wait(cx, "the nameless file", |cx| {
+            notice(&view, cx) == format!("saved to {}", hashed.display())
+        });
+        assert_eq!(std::fs::read(&hashed).unwrap(), b"%PDF bare");
+        click_on(cx, &format!("page save {page}"));
+        let paged = downloads.join(format!("{page}.html"));
+        wait(cx, "the page", |cx| {
+            notice(&view, cx) == format!("saved to {}", paged.display())
+        });
+        assert_eq!(std::fs::read(&paged).unwrap(), b"<p>a page</p>");
+        // A file the yard no longer holds says so, and writes nothing.
+        click_on(cx, &format!("file save {gone}"));
+        wait(cx, "the file gone", |cx| {
+            notice(&view, cx) == "not saved: the yard no longer holds this file"
+        });
+        assert!(!downloads.join("box.mp4").exists());
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 4);
+        // A write refusal is reported in the same form as a read refusal,
+        // and does not replace the file that made this folder unusable.
+        let blocker = home.path().join("not-a-folder");
+        std::fs::write(&blocker, b"keep").unwrap();
+        let previous = notice(&view, cx);
+        view.update(cx, |v, _| v.means.downloads = Some(blocker.clone()));
+        click_on(cx, &format!("file save {report}"));
+        wait(cx, "the save refused by the filesystem", |cx| {
+            let current = notice(&view, cx);
+            current != previous && current.starts_with("not saved: ")
+        });
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"keep");
     }
 
     /// Switching yards probes the shown yard's view again: no yard opens

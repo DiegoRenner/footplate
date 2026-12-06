@@ -245,7 +245,8 @@ The window, its state and the yard:
     both: a picture's full-size view with its Save, the menu a right press on
     a picture opens (gpui has none, so `picture_menu_layer` draws one), and
     the save itself (`save_picture`), which `src/save.rs` writes off the
-    window's thread. The thread's mail is gpui's `list` (`Footplate::mail`,
+    window's thread; a page's or a file's row has Save in every state of the
+    web view (`save_file`, the bytes asked of the yard by `Client::blob`). The thread's mail is gpui's `list` (`Footplate::mail`,
     a `ListState`), whose items are the line above the oldest mail and then
     the conversation's rows (a day's break, a head, a body: `MailRows`),
     made by `mail_item` for the rows in view alone: what a frame costs does
@@ -937,7 +938,7 @@ Text and drawing helpers:
 
 - `src/draft.rs`: what is written and not sent yet, per conversation; neither
   calls nor draws.
-- `src/save.rs`: a picture saved to a file, as plain functions tested with a
+- `src/save.rs`: a picture or a mail's file saved to a file, as plain functions tested with a
   temp folder: the Downloads folder (`XDG_DOWNLOAD_DIR`, else `~/Downloads`),
   the name it goes under (the file's own, held to the yard's rule for names
   that `src/draft.rs` keeps and, on Windows, to what that system keeps a file

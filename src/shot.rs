@@ -3312,12 +3312,11 @@ fn populate(yard: &Yard, state: &str) {
         }
         "page-unset" | "page-unset-many" => {
             // The plain ask above, on a yard whose web view is unset: the
-            // note carries one page in the first state, so the row says
-            // the sentence, and three pages and a file in the second, so
-            // the sentence stands once under the rows. The pages and the
-            // file are never asked for, since Open would take them to the
-            // browser; with no view there is no Open. The mail carries
-            // none.
+            // note carries a page and a file in the first state, so the
+            // sentence stands once under both rows, and three pages and a
+            // file in the second. The pages and the file are never asked
+            // for, since Open would take them to the browser; with no view
+            // there is no Open. The mail carries none.
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -3358,6 +3357,8 @@ fn populate(yard: &Yard, state: &str) {
                 false => vec![
                     json!({"hash": PAGE_HASH, "type": "text/html; charset=utf-8",
                            "bytes": 42000}),
+                    json!({"hash": FILE_HASH, "type": "application/pdf",
+                           "bytes": 900, "name": "figures.pdf"}),
                 ],
             };
             let words = match many {
@@ -7365,8 +7366,11 @@ mod tests {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
                     let bead = yard.client().bead("bead-a").unwrap();
                     assert_eq!(bead.notes.len(), 1, "{state}");
-                    assert_eq!(bead.notes[0].files.len(), 1, "{state}");
+                    assert_eq!(bead.notes[0].files.len(), 2, "{state}");
                     assert!(crate::model::is_page(&bead.notes[0].files[0]), "{state}");
+                    assert!(!crate::model::is_page(&bead.notes[0].files[1]), "{state}");
+                    assert!(!crate::model::is_image(&bead.notes[0].files[1]), "{state}");
+                    assert_eq!(bead.notes[0].files[1].name, "figures.pdf", "{state}");
                 }
                 "page-unset-many" => {
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");

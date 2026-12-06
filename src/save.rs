@@ -40,13 +40,20 @@ pub fn downloads_here() -> Option<PathBuf> {
     downloads(std::env::var_os("XDG_DOWNLOAD_DIR"), std::env::home_dir())
 }
 
-/// The extension a picture of the type `mime` goes under when its file has
-/// no name of its own.
+/// The extension a file of the type `mime` goes under when it has no name
+/// of its own: the format's for the types a mail carries most, `img` for
+/// another picture and `bin` for anything else. A type's parameters
+/// (`text/html; charset=utf-8`) name no other format.
 pub fn extension(mime: &str) -> &'static str {
+    let mime = mime.split(';').next().unwrap_or_default().trim();
     match mime {
         "image/png" => "png",
         "image/jpeg" => "jpg",
-        _ => "img",
+        "application/pdf" => "pdf",
+        "text/html" => "html",
+        "video/mp4" => "mp4",
+        _ if mime.starts_with("image/") => "img",
+        _ => "bin",
     }
 }
 
@@ -325,6 +332,12 @@ mod tests {
         // The extension is the format's.
         assert_eq!(extension("image/png"), "png");
         assert_eq!(extension("image/jpeg"), "jpg");
+        assert_eq!(extension("image/gif"), "img");
+        assert_eq!(extension("application/pdf"), "pdf");
+        assert_eq!(extension("text/html; charset=utf-8"), "html");
+        assert_eq!(extension("video/mp4"), "mp4");
+        assert_eq!(extension("application/octet-stream"), "bin");
+        assert_eq!(extension(""), "bin");
         assert_eq!(
             file_name("", &hash, extension("image/jpeg")),
             format!("{hash}.jpg")
