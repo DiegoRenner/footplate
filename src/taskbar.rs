@@ -114,8 +114,24 @@ fn exec(exe: &Path) -> Option<String> {
 /// A file that is no entry at all (a copy that did not finish) shows nothing,
 /// and is made over.
 fn shown(text: &str) -> bool {
+    let (desktop_entry, no_display, _) = flags(text);
+    desktop_entry && !no_display
+}
+
+/// Whether `text` is a desktop entry that shows in the menu of applications
+/// as a desktop that reads the system's directories judges it: `Hidden=true`
+/// deletes the entry, and masks any later one of the same id.
+fn shown_in_system(text: &str) -> bool {
+    let (desktop_entry, no_display, hidden) = flags(text);
+    desktop_entry && !no_display && !hidden
+}
+
+/// Whether `text` has a `[Desktop Entry]` group, and whether that group says
+/// `NoDisplay=true` and `Hidden=true`.
+fn flags(text: &str) -> (bool, bool, bool) {
     let mut desktop_entry = false;
     let mut in_desktop_entry = false;
+    let mut no_display = false;
     let mut hidden = false;
     for line in text.lines().map(str::trim) {
         if let Some(section) = line
@@ -124,13 +140,37 @@ fn shown(text: &str) -> bool {
         {
             in_desktop_entry = section == "Desktop Entry";
             desktop_entry |= in_desktop_entry;
-        } else if in_desktop_entry {
-            hidden |= line
-                .split_once('=')
-                .is_some_and(|(key, value)| key.trim() == "NoDisplay" && value.trim() == "true");
+        } else if in_desktop_entry && let Some((key, value)) = line.split_once('=') {
+            let on = value.trim() == "true";
+            match key.trim() {
+                "NoDisplay" => no_display |= on,
+                "Hidden" => hidden |= on,
+                _ => {}
+            }
         }
     }
-    desktop_entry && !hidden
+    (desktop_entry, no_display, hidden)
+}
+
+/// Whether `text` is the entry the program itself wrote at an earlier start,
+/// whatever binary it named then: every line but `Exec` is the template's.
+/// One that merely does not show may be the person's own `NoDisplay=true`,
+/// which is not the program's to remove.
+fn generated(text: &str, name: &str) -> bool {
+    let Some(template) = entry(name, Path::new("/footplate")) else {
+        return false;
+    };
+    let rest = |text: &str| {
+        text.lines()
+            .filter(|line| !line.starts_with("Exec="))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    text.lines()
+        .filter(|line| line.starts_with("Exec="))
+        .count()
+        == 1
+        && rest(text) == rest(&template)
 }
 
 /// Puts the desktop entry and its icon under `data_home`, and says whether
@@ -144,7 +184,9 @@ fn shown(text: &str) -> bool {
 /// start. The same goes for an entry that shows in one of `system_dirs`, a
 /// package's: the program's own in the person's directory would override it
 /// and take it out of the menu, so none is written, and the program's own from
-/// an earlier start is removed.
+/// an earlier start is removed. Of the system's directories the first with a
+/// `footplate.desktop` decides, as for a desktop, and `Hidden=true` there
+/// counts as none shown. The program removes only an entry it generated.
 pub fn install(
     data_home: &Path,
     system_dirs: &[PathBuf],
@@ -171,14 +213,19 @@ pub fn install(
             .join(format!("{name}.png"));
         icon_written |= put(&icon_file, png)?;
     }
-    let kept = fs::read_to_string(&entry_file).is_ok_and(|there| shown(&there));
-    let packaged = system_dirs.iter().any(|dir| {
-        fs::read_to_string(dir.join("applications").join(format!("{name}.desktop")))
-            .is_ok_and(|there| shown(&there))
-    });
+    let there = fs::read_to_string(&entry_file);
+    let kept = there.as_ref().is_ok_and(|there| shown(there));
+    // A desktop takes the first such file in the order of the directories,
+    // so that one alone counts, shown or not.
+    let packaged = system_dirs
+        .iter()
+        .find_map(|dir| {
+            fs::read_to_string(dir.join("applications").join(format!("{name}.desktop"))).ok()
+        })
+        .is_some_and(|first| shown_in_system(&first));
     let entry_written = if packaged {
-        // Only the program's own goes: a file that is there and does not show.
-        if !kept && entry_file.is_file() {
+        // Only the program's own goes, not a hidden one of the person's.
+        if there.is_ok_and(|there| generated(&there, name)) {
             fs::remove_file(&entry_file)?;
             return Ok(true);
         }
@@ -553,11 +600,22 @@ mod tests {
         );
         assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
 
-        // The program's own from an earlier start goes.
+        // The program's own from an earlier start goes, whichever binary it
+        // named.
         fs::create_dir_all(user(home.path()).parent().unwrap()).unwrap();
         fs::write(user(home.path()), entry("footplate", exe).unwrap()).unwrap();
         assert!(install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
         assert!(!user(home.path()).exists());
+        let old = entry("footplate", Path::new("/old/footplate")).unwrap();
+        fs::write(user(home.path()), old).unwrap();
+        assert!(install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert!(!user(home.path()).exists());
+
+        // The person's own that does not show is theirs too, and stays.
+        let mine = format!("{launcher}NoDisplay=true\n");
+        fs::write(user(home.path()), &mine).unwrap();
+        assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert_eq!(fs::read_to_string(user(home.path())).unwrap(), mine);
 
         // The person's own, which shows, stays as it is.
         fs::write(user(home.path()), launcher.to_owned() + "# mine\n").unwrap();
@@ -569,10 +627,27 @@ mod tests {
         );
 
         // A system entry that does not show is no reason: as without one.
-        fs::write(&packaged, entry("footplate", exe).unwrap()).unwrap();
-        let other = tempfile::tempdir().unwrap();
-        assert!(install(other.path(), &dirs, "footplate", exe, ICON).unwrap());
-        assert!(user(other.path()).is_file());
+        // Neither is one that says it is deleted, `Hidden=true`.
+        for hidden in [
+            entry("footplate", exe).unwrap(),
+            format!("{launcher}Hidden=true\n"),
+        ] {
+            fs::write(&packaged, hidden).unwrap();
+            let other = tempfile::tempdir().unwrap();
+            assert!(install(other.path(), &dirs, "footplate", exe, ICON).unwrap());
+            assert!(user(other.path()).is_file());
+
+            // A desktop takes the first directory's alone, so a shown one
+            // later is no reason either.
+            let later = tempfile::tempdir().unwrap();
+            let shown_later = later.path().join("applications/footplate.desktop");
+            fs::create_dir_all(shown_later.parent().unwrap()).unwrap();
+            fs::write(&shown_later, launcher).unwrap();
+            let both = [system.path().to_path_buf(), later.path().to_path_buf()];
+            let other = tempfile::tempdir().unwrap();
+            assert!(install(other.path(), &both, "footplate", exe, ICON).unwrap());
+            assert!(user(other.path()).is_file());
+        }
     }
 
     #[test]
