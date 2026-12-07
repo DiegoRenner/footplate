@@ -21,6 +21,7 @@ lib=$script_dir/linux-container.sh
 retry=$script_dir/codesign-retry.sh
 bundle=$script_dir/bundle-mac.sh
 desktop=$script_dir/../assets/linux/footplate.desktop
+policy=$script_dir/../assets/linux/dev.yardr.footplate.policy
 tmp=$(mktemp -d)
 cleanup() {
     rm -rf "$tmp"
@@ -59,6 +60,7 @@ make_checkout() {
     done
     mkdir -p "$1/assets/linux"
     cp "$desktop" "$1/assets/linux/footplate.desktop"
+    cp "$policy" "$1/assets/linux/dev.yardr.footplate.policy"
     echo icon-512 > "$1/assets/icon-512.png"
     # The bundle's 16 and 32 pixel sizes are files of their own, which stand
     # in the same way.
@@ -705,20 +707,23 @@ listed_clean() {
 }
 
 # linux_archive_holds <tar.gz>: the archive holds the binary, the three texts,
-# the launcher and the icon, and nothing else. The icon is the checkout's. The
+# the launcher, the icon and the polkit action (under a name without yardr,
+# the checkout's file byte for byte), and nothing else. The icon is the checkout's. The
 # launcher is an entry for the menu of applications (the program's own is not
 # one), found by the window's id, naming that icon; and its Exec, run as a
 # desktop runs it, with no PATH but the system's and the person's home for
 # $HOME, starts the footplate that stands in ~/.local/bin.
 linux_archive_holds() {
     members=$(tar -tzf "$1" | LC_ALL=C sort | tr '\n' ' ')
-    [ "$members" = "LICENSE NOTICE README.md footplate footplate.desktop footplate.png " ] ||
+    [ "$members" = "LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy " ] ||
         fail "$name: the archive $1 holds: $members"
     unpacked=$tmp/$name/unpacked-${1##*/}
     mkdir -p "$unpacked"
     tar -xzf "$1" -C "$unpacked"
     cmp -s "$unpacked/footplate.png" "$tmp/$name/checkout/assets/icon-512.png" ||
         fail "$name: the icon in $1 is not the checkout's"
+    cmp -s "$unpacked/footplate.policy" "$policy" ||
+        fail "$name: the policy in $1 is not the checkout's"
     entry=$unpacked/footplate.desktop
     for held in '[Desktop Entry]' Type=Application Name='yardr footplate' \
         GenericName='Chat client' Keywords='footplate;yardr;yard;chat;' Icon=footplate \

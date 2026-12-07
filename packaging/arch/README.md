@@ -15,8 +15,15 @@ In either directory:
 
 `footplate-bin` pins a release and its checksums. `./update` reads
 `https://yardr.dev/releases/footplate/latest.json`, checks it against that
-release's `checksums.txt`, verifies the minisign signature of that `checksums.txt` against the release key (it refuses without a good one, and needs `minisign` installed), rewrites `pkgver`, the checksums (the polkit action's too, which comes from the tag's repository) and `.SRCINFO`, and
+release's `checksums.txt`, verifies the minisign signature of that `checksums.txt` against the release key (it refuses without a good one, and needs `minisign` installed), rewrites `pkgver`, the checksums and `.SRCINFO`, and
 does nothing when already current. Check the result with `makepkg -si`.
+
+The polkit action is a member of the signed Linux archive (as
+`footplate.policy`) from the release after v0.11.0 on, and `footplate-bin`
+installs it from there; before that it installs none and footplate asks for the
+ask's number typed back. yardr.dev's `scripts/sync-release` checks the Linux
+archive's members against its own list, which needs `footplate.policy` before
+the next release is cut (`docs/building.md`, "Building").
 
 `footplate-git` needs no bump: `pkgver()` reads `git describe` at build time, so
 any commit gives a new version. Its `.SRCINFO` carries the version of the last

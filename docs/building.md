@@ -84,7 +84,10 @@ makes a disk image of it, then builds both Linux targets in the shot's
 Debian container (arm64 natively, amd64 emulated, which takes a while the
 first time) and packs each binary with `footplate.desktop`, its entry for the
 menu of applications (`assets/linux`), `footplate.png`, its icon
-(`assets/icon-512.png`), README.md, LICENSE and NOTICE, and takes the
+(`assets/icon-512.png`), `footplate.policy`, its polkit action
+(`assets/linux/dev.yardr.footplate.policy` under a name without yardr, which
+the release's check of members refuses; a package installs it under the
+original name), README.md, LICENSE and NOTICE, and takes the
 Windows zip from GitHub (below), with one `checksums.txt` over the seven
 archives (six without the Windows zip: `FOOTPLATE_RELEASE_WINDOWS=off`,
 below). The archives go to out-dir, else to `dist/`. The disk image is a

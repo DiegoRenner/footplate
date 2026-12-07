@@ -9,7 +9,7 @@
 
 pkgname=footplate-bin
 _pkgname=footplate
-pkgver=0.10.0
+pkgver=0.11.0
 pkgrel=1
 pkgdesc="A native window onto a yardr yard: talk with the crew, and with the crew a linked yard exposes (release binary)"
 arch=(x86_64 aarch64)
@@ -29,24 +29,28 @@ options=('!debug')
 _base="https://yardr.dev/releases/footplate/v$pkgver"
 source_x86_64=("$_base/footplate_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("$_base/footplate_${pkgver}_linux_arm64.tar.gz")
-# The polkit action is not in the archive: it comes from the tag's repository,
-# named by version so that a copy kept from an older release is not taken.
-source=("dev.yardr.footplate-$pkgver.policy::https://raw.githubusercontent.com/yardr-dev/footplate/v$pkgver/assets/linux/dev.yardr.footplate.policy")
-sha256sums=('a18ebfe9bfbffe78f6b2b0ca497423b3f19582098f79fa1a5176472e44fb7681')
-sha256sums_x86_64=('a8990b0ceb6eb15825eb27a65225b11db1084c6e313543d3a9d2e5169af77d27')
-sha256sums_aarch64=('ee9be3ec216664a4fb5c021eca24a43e0f6b746bd2765c3bd3f46a6043cf12e8')
+sha256sums_x86_64=('ca4046ea51a0032a986b1bb7043061deb9ed7091521d2130ae7099cf39d7e0c6')
+sha256sums_aarch64=('19e04d077f292a13fab3882f40f40703a2ec48b63a1d9708652be23ea3326467')
 
 package() {
     # The archive is flat: footplate, footplate.desktop, footplate.png,
-    # README.md, LICENSE, NOTICE (plus macOS's ._ shadows, left alone).
+    # footplate.policy, README.md, LICENSE, NOTICE (plus macOS's ._ shadows, left alone).
     install -Dm755 footplate "$pkgdir/usr/bin/footplate"
     # The archive's entry runs ~/.local/bin/footplate through sh; a system
     # install runs the one on PATH.
     sed 's|^Exec=.*|Exec=footplate|' footplate.desktop \
         | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/footplate.desktop"
     install -Dm644 footplate.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/footplate.png"
-    install -Dm644 "$srcdir/dev.yardr.footplate-$pkgver.policy" \
-        "$pkgdir/usr/share/polkit-1/actions/dev.yardr.footplate.policy"
+    # The polkit action is a member of the archive from the release after
+    # v0.11.0 on, so the signed checksum covers it. The archive names it
+    # footplate.policy (a member naming yardr is refused at release time);
+    # the action id inside is what polkit goes by. Older archives have none,
+    # and the package then ships without it: footplate falls back to the
+    # ask's number typed back (src/unlock.rs), which is safe.
+    if [ -f footplate.policy ]; then
+        install -Dm644 footplate.policy \
+            "$pkgdir/usr/share/polkit-1/actions/dev.yardr.footplate.policy"
+    fi
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
     install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"

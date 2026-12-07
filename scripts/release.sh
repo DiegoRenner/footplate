@@ -4,7 +4,8 @@
 # disk images (dmg) of the same apps, each holding the bundle and a link to
 # /Applications to drag it onto, the two Linux archives, one per arch, each
 # holding the binary, its desktop entry and icon (footplate.desktop,
-# footplate.png), README.md, LICENSE and NOTICE, and the Windows zip, holding
+# footplate.png), its polkit action (footplate.policy), README.md, LICENSE and
+# NOTICE, and the Windows zip, holding
 # footplate.exe, README.md, LICENSE and NOTICE, with one checksums.txt
 # (sha256) over the seven.
 # No archive holds yardr: footplate uses the one on the machine, or offers
@@ -491,12 +492,18 @@ for arch in arm64 amd64; do
         *) expect_binary "$stage/footplate" "x86-64" ;;
     esac
     cp README.md LICENSE NOTICE assets/linux/footplate.desktop "$stage/"
+    # The polkit action goes in under a name without yardr, which
+    # assert_no_yardr refuses in a member's path: polkit reads any *.policy
+    # file and goes by the action id inside, so a package installs it as
+    # dev.yardr.footplate.policy. Inside the archive it is covered by the
+    # signed checksums.txt, which a fetch from the repository was not.
+    cp assets/linux/dev.yardr.footplate.policy "$stage/footplate.policy"
     # The icon the entry names, and the file the program itself installs
     # as that icon (src/taskbar.rs), byte for byte.
     cp assets/icon-512.png "$stage/footplate.png"
     archive=$stage_out/footplate_${number}_linux_${arch}.tar.gz
     echo "release.sh: Linux $arch: packing $archive" >&2
-    (cd "$stage" && tar -czf "$archive" LICENSE NOTICE README.md footplate footplate.desktop footplate.png)
+    (cd "$stage" && tar -czf "$archive" LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy)
     assert_no_yardr "$archive" "Linux $arch archive"
     docker exec "$name" rm -f "$release_marker" >/dev/null
     docker rm -f "$name" >/dev/null

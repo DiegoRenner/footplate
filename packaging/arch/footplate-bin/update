@@ -1,10 +1,9 @@
 #!/bin/sh
 # Bumps PKGBUILD to the release https://yardr.dev/releases/footplate/latest.json
 # names: pkgver, both checksums (from latest.json, then checked against the
-# release's checksums.txt, whose minisign signature is verified first), the
-# polkit action's checksum (that file at the tag), pkgrel back to 1, and
-# .SRCINFO. Needs minisign. Prints what it
-# did. Run it in this directory; it changes nothing when already current.
+# release's checksums.txt, whose minisign signature is verified first), pkgrel
+# back to 1, and .SRCINFO. Needs minisign. Prints what it did.
+# Run it in this directory; it changes nothing when already current.
 set -eu
 cd "$(dirname "$0")"
 # The release key: the PUBKEY default of scripts/release-stage (key id
@@ -29,11 +28,6 @@ jamd=$(printf '%s' "$json" | python3 -I -c 'import json,sys; print(json.load(sys
 jarm=$(printf '%s' "$json" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["targets"]["linux_arm64"]["sha256"])')
 [ -n "$amd" ] && [ -n "$arm" ] || { echo "update: v$ver has no Linux archive in checksums.txt" >&2; exit 1; }
 [ "$amd" = "$jamd" ] && [ "$arm" = "$jarm" ] || { echo "update: latest.json and checksums.txt disagree for v$ver" >&2; exit 1; }
-# Fetched to a file, not piped: sh has no pipefail, and a failed fetch would
-# write the checksum of nothing.
-curl -fsS "https://raw.githubusercontent.com/yardr-dev/footplate/v$ver/assets/linux/dev.yardr.footplate.policy" -o "$work/policy" \
-    || { echo "update: v$ver has no assets/linux/dev.yardr.footplate.policy at its tag" >&2; exit 1; }
-policy=$(sha256sum "$work/policy" | cut -d' ' -f1)
-sed -i "s/^sha256sums=.*/sha256sums=('$policy')/; s/^pkgver=.*/pkgver=$ver/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$amd')/; s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$arm')/" PKGBUILD
+sed -i "s/^pkgver=.*/pkgver=$ver/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$amd')/; s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$arm')/" PKGBUILD
 makepkg --printsrcinfo > .SRCINFO
 echo "update: $cur -> $ver; PKGBUILD and .SRCINFO rewritten. Check, then makepkg -si; for the AUR commit both."
