@@ -785,8 +785,8 @@ options have no icon, so the program sees to it when it starts
   without the variable) that has one, as a desktop picks it (`NoDisplay` or
   `Hidden=true` there means it does not show), footplate writes none of its
   own, which would hide that one from the menu, and deletes the one an
-  earlier start wrote, if it is the entry footplate generates; one of yours
-  that differs is left. The icons are written as ever. A desktop that
+  earlier start wrote, if it is exactly the entry footplate writes; one of
+  yours that differs, even in its `Exec` alone, is left. The icons are written as ever. A desktop that
   has not read the entry by the time the window opens, on the very first
   start, shows the icon from the next.
   Under X11 the icon is also set on the window itself (`_NET_WM_ICON`), for

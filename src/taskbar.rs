@@ -152,27 +152,6 @@ fn flags(text: &str) -> (bool, bool, bool) {
     (desktop_entry, no_display, hidden)
 }
 
-/// Whether `text` is the entry the program itself wrote at an earlier start,
-/// whatever binary it named then: every line but `Exec` is the template's.
-/// One that merely does not show may be the person's own `NoDisplay=true`,
-/// which is not the program's to remove.
-fn generated(text: &str, name: &str) -> bool {
-    let Some(template) = entry(name, Path::new("/footplate")) else {
-        return false;
-    };
-    let rest = |text: &str| {
-        text.lines()
-            .filter(|line| !line.starts_with("Exec="))
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    text.lines()
-        .filter(|line| line.starts_with("Exec="))
-        .count()
-        == 1
-        && rest(text) == rest(&template)
-}
-
 /// Puts the desktop entry and its icon under `data_home`, and says whether
 /// anything was written: a file that is there as it should be is left
 /// alone, so a start changes nothing after the first. The icon goes in three
@@ -186,7 +165,9 @@ fn generated(text: &str, name: &str) -> bool {
 /// and take it out of the menu, so none is written, and the program's own from
 /// an earlier start is removed. Of the system's directories the first with a
 /// `footplate.desktop` decides, as for a desktop, and `Hidden=true` there
-/// counts as none shown. The program removes only an entry it generated.
+/// counts as none shown. The program removes only exactly the entry it writes
+/// now, byte for byte: one with another `Exec` (an older binary's place, or a
+/// person's wrapper) is ambiguous and stays.
 pub fn install(
     data_home: &Path,
     system_dirs: &[PathBuf],
@@ -225,7 +206,7 @@ pub fn install(
         .is_some_and(|first| shown_in_system(&first));
     let entry_written = if packaged {
         // Only the program's own goes, not a hidden one of the person's.
-        if there.is_ok_and(|there| generated(&there, name)) {
+        if there.is_ok_and(|there| there == entry) {
             fs::remove_file(&entry_file)?;
             return Ok(true);
         }
@@ -600,16 +581,18 @@ mod tests {
         );
         assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
 
-        // The program's own from an earlier start goes, whichever binary it
-        // named.
+        // Exactly the entry this footplate writes goes.
         fs::create_dir_all(user(home.path()).parent().unwrap()).unwrap();
         fs::write(user(home.path()), entry("footplate", exe).unwrap()).unwrap();
         assert!(install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
         assert!(!user(home.path()).exists());
+
+        // The same template naming another binary (an older place, a wrapper)
+        // may be the person's edit, and stays.
         let old = entry("footplate", Path::new("/old/footplate")).unwrap();
-        fs::write(user(home.path()), old).unwrap();
-        assert!(install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
-        assert!(!user(home.path()).exists());
+        fs::write(user(home.path()), &old).unwrap();
+        assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert_eq!(fs::read_to_string(user(home.path())).unwrap(), old);
 
         // The person's own that does not show is theirs too, and stays.
         let mine = format!("{launcher}NoDisplay=true\n");
