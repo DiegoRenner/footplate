@@ -59,7 +59,8 @@ Every step is in the file manager.
 1. Extract the archive. A right click offers Extract Here, and most file
    managers put what comes out in a folder of its own. It holds `footplate`,
    the program, `footplate.desktop`, its entry for the menu of applications,
-   and `footplate.png`, its icon, beside README.md, LICENSE and NOTICE.
+   `footplate.png`, its icon, and `footplate.policy`, its polkit action,
+   beside README.md, LICENSE and NOTICE.
 2. Show hidden files, which is ctrl+H in most file managers, and open the
    folder `.local` in your home folder.
 3. Copy `footplate` into `.local/bin`. Make the folder `bin` if it is not
@@ -82,10 +83,19 @@ start. To have it from the first, copy `footplate.png` into `512x512/apps`
 yourself, making any folder that is missing; the first start adds the other
 two. footplate leaves the `footplate.desktop` you copied as it is.
 
+`footplate.policy` puts the desktop's own unlock, your password or
+fingerprint, in front of a weighty approval (a run ask, under
+[The window](docs/window.md#the-window)). It is the one file that needs root,
+and it is optional:
+`sudo cp footplate.policy /usr/share/polkit-1/actions/dev.yardr.footplate.policy`.
+Without it a weighty approval asks for the ask's number typed back instead.
+
 To update, copy the new `footplate` over the old one. To remove it, delete
 `footplate` from `.local/bin`, `footplate.desktop` from
 `.local/share/applications` and `footplate.png` from each of the three folders
-`16x16/apps`, `32x32/apps` and `512x512/apps` of `.local/share/icons/hicolor`.
+`16x16/apps`, `32x32/apps` and `512x512/apps` of `.local/share/icons/hicolor`,
+and, as root, `/usr/share/polkit-1/actions/dev.yardr.footplate.policy` if you
+installed it.
 
 ### Windows PC
 

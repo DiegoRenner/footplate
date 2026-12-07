@@ -387,7 +387,10 @@ sends nothing. On Linux the unlock is polkit's: the desktop's own
 prompt, for the person's own password or fingerprint, each time. It is
 offered where polkit runs with an agent, as a desktop session has one, and
 footplate's action is installed, which a root copy does:
-`sudo cp assets/linux/dev.yardr.footplate.policy /usr/share/polkit-1/actions/`.
+`sudo cp assets/linux/dev.yardr.footplate.policy /usr/share/polkit-1/actions/`
+from the repository, or from a Linux release archive, which carries it as
+`footplate.policy`:
+`sudo cp footplate.policy /usr/share/polkit-1/actions/dev.yardr.footplate.policy`.
 The prompt says the action's own words, not the command: polkit takes
 none from a program that is not root's, so the card is what to read.
 Where no system unlock is offered, the card asks for the

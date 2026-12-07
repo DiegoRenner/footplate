@@ -34,7 +34,8 @@ sha256sums_aarch64=('19e04d077f292a13fab3882f40f40703a2ec48b63a1d9708652be23ea33
 
 package() {
     # The archive is flat: footplate, footplate.desktop, footplate.png,
-    # footplate.policy, README.md, LICENSE, NOTICE (plus macOS's ._ shadows, left alone).
+    # footplate.policy, README.md, LICENSE, NOTICE (plus macOS's ._ shadows,
+    # left alone).
     install -Dm755 footplate "$pkgdir/usr/bin/footplate"
     # The archive's entry runs ~/.local/bin/footplate through sh; a system
     # install runs the one on PATH.

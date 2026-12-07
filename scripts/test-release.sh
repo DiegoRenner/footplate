@@ -707,8 +707,8 @@ listed_clean() {
 }
 
 # linux_archive_holds <tar.gz>: the archive holds the binary, the three texts,
-# the launcher, the icon and the polkit action (under a name without yardr,
-# the checkout's file byte for byte), and nothing else. The icon is the checkout's. The
+# the launcher, the icon and the polkit action (under a name without yardr),
+# and nothing else. The icon and the action are the checkout's. The
 # launcher is an entry for the menu of applications (the program's own is not
 # one), found by the window's id, naming that icon; and its Exec, run as a
 # desktop runs it, with no PATH but the system's and the person's home for
