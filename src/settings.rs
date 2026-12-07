@@ -7,7 +7,7 @@
 //! that is not set). It is footplate's to write, on every change; a file
 //! that is missing or that it cannot read is today's look.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -410,6 +410,12 @@ pub struct Settings {
     /// file while none is named, as the modes are.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub timetable_seen: BTreeMap<String, u64>,
+    /// The open asks the person has opened in Decide, by yard, each as
+    /// `<bead> <ask>`: an ask not among them reads as new. The yard keeps no
+    /// such thing, so the window does, trimmed to the asks still open as it
+    /// adds one. Left out of the file while none is named, as the modes are.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub asks_seen: BTreeMap<String, BTreeSet<String>>,
     /// What the system tells of. Left out of the file while nothing was
     /// chosen, as the yards are.
     #[serde(skip_serializing_if = "Notify::is_usual")]
@@ -490,6 +496,7 @@ struct Kept {
     open: String,
     modes: BTreeMap<String, Mode>,
     timetable_seen: BTreeMap<String, u64>,
+    asks_seen: BTreeMap<String, BTreeSet<String>>,
     remote: bool,
     address: String,
     notifications: Notify,
@@ -513,6 +520,7 @@ impl Default for Kept {
             open: String::new(),
             modes: BTreeMap::new(),
             timetable_seen: BTreeMap::new(),
+            asks_seen: BTreeMap::new(),
             remote: false,
             address: String::new(),
             notifications: Notify::default(),
@@ -594,6 +602,7 @@ impl From<Kept> for Settings {
             open,
             modes: kept.modes,
             timetable_seen: kept.timetable_seen,
+            asks_seen: kept.asks_seen,
             notifications: kept.notifications,
             menu_bar: kept.menu_bar,
             tray: kept.tray,
@@ -701,6 +710,7 @@ impl Default for Settings {
             open: String::new(),
             modes: BTreeMap::new(),
             timetable_seen: BTreeMap::new(),
+            asks_seen: BTreeMap::new(),
             notifications: Notify::default(),
             menu_bar: true,
             tray: Look::Auto,
@@ -803,6 +813,22 @@ impl Settings {
     /// `seq`.
     pub fn with_timetable_seen(mut self, name: &str, seq: u64) -> Settings {
         self.timetable_seen.insert(name.to_string(), seq);
+        self
+    }
+
+    /// The asks opened in Decide in the yard called `yard`, each as
+    /// `<bead> <ask>`.
+    pub fn asks_seen_of(&self, yard: &str) -> Option<&BTreeSet<String>> {
+        self.asks_seen.get(yard)
+    }
+
+    /// With `seen` the asks opened in the yard called `name`; none unnames
+    /// the yard.
+    pub fn with_asks_seen(mut self, name: &str, seen: BTreeSet<String>) -> Settings {
+        match seen.is_empty() {
+            true => self.asks_seen.remove(name),
+            false => self.asks_seen.insert(name.to_string(), seen),
+        };
         self
     }
 
@@ -953,6 +979,13 @@ impl Settings {
                 {
                     self.timetable_seen.insert(name.clone(), seen);
                 }
+                // And the asks opened in it.
+                if let Some(from) = at
+                    && from != name
+                    && let Some(seen) = self.asks_seen.remove(from)
+                {
+                    self.asks_seen.insert(name.clone(), seen);
+                }
                 self.yards[place] = yard;
             }
             None => {
@@ -1090,6 +1123,7 @@ impl Settings {
         }
         self.modes.remove(name);
         self.timetable_seen.remove(name);
+        self.asks_seen.remove(name);
         (self, token, session)
     }
 
@@ -1817,6 +1851,40 @@ mod tests {
         // Removing a yard drops its seq.
         let (less, _, _) = set.without("shop", Some(&file));
         assert_eq!(less.timetable_seen_of("shop"), None);
+    }
+
+    #[test]
+    fn each_yard_s_asks_seen_are_kept_over_a_rename_and_gone_with_the_yard() {
+        let seen: BTreeSet<String> = ["yardr-a1 3".to_string()].into();
+        let set = Settings::default()
+            .with_yard(None, Yard::near("mac", ""), None)
+            .unwrap()
+            .with_asks_seen("mac", seen.clone());
+        assert_eq!(set.asks_seen_of("mac"), Some(&seen));
+        assert_eq!(set.asks_seen_of("shop"), None);
+        // None seen unnames the yard.
+        assert_eq!(
+            set.clone()
+                .with_asks_seen("mac", BTreeSet::new())
+                .asks_seen_of("mac"),
+            None
+        );
+        // A yard that is renamed keeps them under its new name.
+        let set = set
+            .with_yard(Some("mac"), Yard::near("shop", ""), None)
+            .unwrap();
+        assert_eq!(set.asks_seen_of("shop"), Some(&seen));
+        assert_eq!(set.asks_seen_of("mac"), None);
+        // The file keeps what is named, and leaves the map out while none is.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        set.clone().write(&file).unwrap();
+        assert_eq!(Settings::read(&file).asks_seen_of("shop"), Some(&seen));
+        Settings::default().write(&file).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("asks_seen"));
+        // Removing a yard drops them.
+        let (less, _, _) = set.without("shop", Some(&file));
+        assert_eq!(less.asks_seen_of("shop"), None);
     }
 
     fn two_far(file: &Path) -> Settings {

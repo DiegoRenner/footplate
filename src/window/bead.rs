@@ -11,11 +11,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Anchor, AnyElement, App, ClipboardEntry, Context, Div, Focusable, FontWeight, Image,
-    ImageFormat, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels, Point,
-    ScrollHandle, SharedString, WeakEntity, Window, anchored, deferred, div, img, list, prelude::*,
-    px, rems, rgba, white,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, ClipboardEntry, ClipboardItem, Context,
+    Div, Focusable, FontWeight, Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit,
+    PathPromptOptions, Pixels, Point, ScrollHandle, SharedString, WeakEntity, Window, anchored,
+    deferred, div, ease_out_quint, img, list, prelude::*, pulsating_between, px, relative, rems,
+    rgba, white,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::{
     Backspace, Enter, IndentInline, MoveDown, MovePageDown, MovePageUp, MoveUp, OutdentInline,
@@ -23,29 +25,28 @@ use gpui_kit::component::input::{
 };
 #[cfg(not(target_os = "macos"))]
 use gpui_kit::component::input::{MoveToEnd, MoveToStart};
-use gpui_kit::component::{Disableable as _, Size as KitSize, tooltip::Tooltip};
+use gpui_kit::component::{
+    Disableable as _, Selectable as _, Sizable as _, Size as KitSize, tooltip::Tooltip,
+};
 
 use super::Expanded;
 use super::ask::ask_preview_head;
 use super::expanded_text_key;
 use super::firstrun::Clock;
 use super::metrics::{
-    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_GUTTER, READING_WIDTH, drawer_fits,
+    ATTACHMENT, IMAGE_HEIGHT, IMAGE_MARGIN, LETTER_ACTIONS, LETTER_GUTTER, RADIUS_CARD,
+    RADIUS_CONTROL, READING_WIDTH, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
 use super::rail::{ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
-use super::ui::{
-    keys_hint, kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea,
-};
-use super::words::{
-    answered_words, ask_words, bead_back_name, bead_sub, remark_color, worker_words,
-};
+use super::ui::{kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea};
+use super::words::{ask_words, bead_back_name, bead_sub, remark_color, worker_words};
 use super::{ChoiceDown, ChoiceUp, Footplate, Next, PageDown, PageUp, Previous};
 #[cfg(not(target_os = "macos"))]
 use super::{JumpNewest, JumpOldest};
-use crate::api::{self, Address, BlobRef, Event, Reach, Reaction};
+use crate::api::{self, Address, BlobRef, Event, Reach};
 use crate::draft::{self, Attachment, Found};
 use crate::model::{
     self, ArrivalDetail, AskPreview, Entry, EntryContext, Kind, MailPart, MailRows, Model, News,
@@ -56,14 +57,13 @@ use crate::select;
 use crate::theme::{Palette, TYPE_LABEL, TYPE_META};
 use crate::voice::{self, Ask, Caption, Speaking, Start, State, Update};
 
-/// Whether the letter `seq` shows its time in the gutter: it reads
-/// under another's head, and the pointer stands on it. A letter with
-/// a head of its own already says its time there, so hovering it
-/// shows nothing more. It wants the pointer alone, not the bar's yard
-/// and overlays: the time is the window's own to say.
-pub(crate) fn hover_clock(head: bool, hover: Option<(u64, Piece)>, seq: u64) -> bool {
-    !head && hover.is_some_and(|(at, _)| at == seq)
-}
+/// How long the person's own mail takes to rise in as it is sent, in
+/// milliseconds: quick, a nod to the press and no more.
+const RISE_MS: u64 = 120;
+
+/// How long the yard's mail takes to settle from faint to solid where it
+/// takes a pending one's place, in milliseconds.
+const SETTLE_FADE_MS: u64 = 150;
 
 /// The items of the conversation's list that stand before its mail: the
 /// line above the oldest mail, which `talk_conversation` puts first.
@@ -125,18 +125,6 @@ const YARD_AWAY: &str = "the yard does not answer";
 /// is what the settings take instead.
 const VIEW_REFUSED: &str =
     "the web view is behind a login: save the yard's browser address in the settings";
-
-/// Where the bar of reactions stands over the row of the list that draws
-/// it, as the `top` it takes from that row's top edge: its own 36 pixels
-/// up, but no higher than the list's top (mckean's pick, ask 13938). `below`
-/// is how far under the list's top the row's top edge stands, negative
-/// where the scroll has carried it above, and `height` the row's. A row
-/// that is wholly above the list has no bar: the bar would stay at the
-/// list's top for a letter that is gone, since a wheel moves no pointer
-/// and the letter stays the pointer's until the next move.
-pub(crate) fn bar_top(below: Pixels, height: Pixels) -> Option<Pixels> {
-    (below + height > px(0.)).then(|| px(-36.).max(-below))
-}
 
 /// What the composer's one button is, at its bottom right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,6 +247,18 @@ impl Footplate {
         };
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
         let identity = self.yard_identity(&yard);
+        // The mail shows at once, faint, while it is on its way. A mail of
+        // files alone says how many go.
+        let shown = match (text.is_empty(), files.len()) {
+            (false, _) | (true, 0) => text.clone(),
+            (true, 1) => "1 file".to_string(),
+            (true, n) => format!("{n} files"),
+        };
+        let mut pending = 0;
+        self.change(cx, |m| {
+            pending = m.pending_mail(&to, &at, &shown);
+            Vec::new()
+        });
         // The voice session standing in this conversation, if one does: a
         // typed mail sent while it stands awaits its answer there. Another
         // conversation or yard has none standing in this one, and a session
@@ -307,16 +307,31 @@ impl Footplate {
                         }
                     }
                     // It went in the yard it was written in, whose model
-                    // has it wherever the window is by now.
-                    this.change_in(session, cx, |m| m.sent(&to))
+                    // has it wherever the window is by now: the yard's mail
+                    // takes the pending one's place.
+                    this.change_in(session, cx, |m| m.pending_taken(pending))
                 }
-                Err(_) if this.yard_identity(&yard) != identity => this.notice(
+                Err(_) if this.yard_identity(&yard) != identity => {
+                    this.change_in(session, cx, |m| {
+                        m.pending_refused(pending);
+                        Vec::new()
+                    });
+                    this.notice(
                     format!(
                         "not sent to {at} in {yard}: that yard entry was removed or changed, so its draft was not restored"
                     ),
                     cx,
-                ),
-                Err(unsent) => this.unsent(&yard, &to, &at, unsent, cx),
+                    )
+                }
+                Err(unsent) => {
+                    // It did not go: the pending mail goes, and its words
+                    // come back to the line.
+                    this.change_in(session, cx, |m| {
+                        m.pending_refused(pending);
+                        Vec::new()
+                    });
+                    this.unsent(&yard, &to, &at, unsent, cx)
+                }
             },
         );
     }
@@ -873,42 +888,50 @@ impl Footplate {
     }
 
     /// The composer's one button, at its bottom right, in the shape of
-    /// `button`: Send the primary button, as the card's send button is;
-    /// Voice and Stop secondaries; a disabled Send quiet, with no tap. The
-    /// words are the design system's plainest, as it has no mark for voice
-    /// or send. A tap sends as Enter does, or starts or ends the session. A
-    /// press here claims no focus of its own (the kit's `Button` lets no
-    /// press focus it): the composer's frame has it for the line, so what
-    /// is typed stays there.
+    /// `button`, an icon alone with its tooltip (a mark mckean chose for the
+    /// composer, as Claude's is drawn, on footplate-ybr5): Send the primary
+    /// button with an arrow up, as the card's send button is primary; Voice
+    /// the audio lines and Stop a square, both quiet; a disabled Send quiet,
+    /// with no tap. A tap sends as Enter does, or starts or ends the
+    /// session. A press here claims no focus of its own (the kit's `Button`
+    /// lets no press focus it): the composer's frame has it for the line, so
+    /// what is typed stays there.
     fn composer_control(
         &self,
         button: Button,
         with: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (id, words, tip) = match button {
+        let (id, icon, tip) = match button {
             Button::Voice => (
                 "voice button",
-                "Voice",
-                Some(format!("voice: talk with {with} by voice")),
+                IconName::AudioLines,
+                format!("Voice: talk with {with} by voice"),
             ),
-            Button::Send | Button::SendDisabled => ("send button", "Send", None),
+            Button::Send | Button::SendDisabled => (
+                "send button",
+                IconName::ArrowUp,
+                "Send (\u{23ce})".to_string(),
+            ),
             Button::Stop => (
                 "stop button",
-                "Stop",
-                Some("voice: tap to end the session".to_string()),
+                IconName::Square,
+                "Stop: end the voice session".to_string(),
             ),
         };
         KitButton::new(id)
-            .label(words)
+            .icon(icon)
             .debug_selector(|| id.to_string())
             .flex_none()
+            .rounded(px(RADIUS_CONTROL))
             .map(|el| match button {
                 Button::Send => el.primary(),
-                Button::SendDisabled => el.primary().disabled(true),
-                Button::Voice | Button::Stop => el.outline(),
+                // Nothing to send: neutral, as the plus beside it, and the
+                // accent only once there is.
+                Button::SendDisabled => el.ghost().disabled(true),
+                Button::Voice | Button::Stop => el.ghost(),
             })
-            .when_some(tip, |el, tip| el.tooltip(tip))
+            .tooltip(tip)
             .when(button != Button::SendDisabled, |el| {
                 el.on_click(cx.listener(move |this, _, window, cx| match button {
                     Button::Send => this.send(window, cx),
@@ -1073,16 +1096,16 @@ impl Footplate {
         );
     }
 
-    /// The composer's Attach, left of its one button: the system's
-    /// picker, whose files go as dropped ones do. A cancelled picker
-    /// does nothing.
+    /// The composer's Attach, at its bottom left: a plus alone with its
+    /// tooltip, as the composer's one button is drawn. The system's picker,
+    /// whose files go as dropped ones do. A cancelled picker does nothing.
     fn attach_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
         KitButton::new("attach button")
             .debug_selector(|| "attach button".to_string())
-            .label("Attach")
-            .outline()
+            .icon(IconName::Plus)
+            .ghost()
             .flex_none()
-            .tooltip("attach files to the message")
+            .tooltip("Attach files")
             .on_click(cx.listener(|this, _, _, cx| this.choose_attachments(cx)))
     }
 
@@ -2077,7 +2100,7 @@ impl Footplate {
     /// the view (a page or a file: an image opens from the yard, and one
     /// the yard did not take says so itself), and the view is unset, not
     /// reached or behind a login, so every such row would say it.
-    fn note_sentence_once(&self, files: &[BlobRef]) -> bool {
+    pub(crate) fn note_sentence_once(&self, files: &[BlobRef]) -> bool {
         let rows = files
             .iter()
             .filter(|file| file.not_taken.is_empty() && !model::is_image(file))
@@ -2092,7 +2115,11 @@ impl Footplate {
     /// a login: once under the note's files, naming where the address is
     /// set where that is the way out. A note with one such row says it on
     /// the row, as ever.
-    fn note_view_sentence(&self, ix: usize, palette: Palette) -> impl IntoElement + use<> {
+    pub(crate) fn note_view_sentence(
+        &self,
+        ix: usize,
+        palette: Palette,
+    ) -> impl IntoElement + use<> {
         let unset = self.view_base().is_none();
         let refused = !unset && self.view_up_now() == Some(Reach::Refused);
         let words = match (unset, refused) {
@@ -2205,25 +2232,26 @@ impl Footplate {
                     false if this.react_hover == here => None,
                     false => return,
                 };
-                // The bar went with the letter: no emoji of it is stood
-                // on. Its buttons draw no leave of their own while they
-                // are not drawn.
-                if this.react_hover.is_none() {
-                    this.emoji_hover = None;
-                }
                 cx.notify();
             });
         })
     }
 
-    /// Whether the bar of reactions floats over the mail `seq`: the
-    /// pointer stands on it, the yard takes reactions, and no overlay
-    /// stands over the mail. The bar paints after the whole window, so
-    /// without this it would float over the switcher, an image, a
-    /// screen, the About card or the cheatsheet too.
+    /// Whether the thumbs of the mail `seq` show in its row of actions: the
+    /// pointer stands on it with nothing over it, and the yard takes
+    /// reactions.
     pub(crate) fn reacting(&self, seq: u64) -> bool {
-        self.react_hover.is_some_and(|(at, _)| at == seq)
+        // A pending mail has no seq of the yard's to react to.
+        !model::is_pending(seq)
+            && self.hovering(seq)
             && self.model.as_ref().is_some_and(|m| !m.react_too_old())
+    }
+
+    /// Whether the letter `seq` has the pointer, with nothing standing over
+    /// it: an overlay, the switcher or the settings take the pointer's place.
+    /// Its row of actions shows then.
+    pub(crate) fn hovering(&self, seq: u64) -> bool {
+        self.react_hover.is_some_and(|(at, _)| at == seq)
             && self.switching.is_none()
             && self.image_open.is_none()
             && self.screen_open.is_none()
@@ -2231,17 +2259,15 @@ impl Footplate {
             && !self.show_keys
     }
 
-    /// The letter's head, with the bar of reactions at its right while the
-    /// pointer stands on the letter: the head is the letter's first line,
-    /// where it has one. `at` is the time it says: the time alone where a
-    /// separator above names the day, with the date where none does. A
-    /// reply says which mail it answers after the name. `item` is the row
-    /// of the list the head stands in.
+    /// The letter's head where more than one other writes in the row: the
+    /// sender's name over the first letter of their turn, after its date and
+    /// time where `at` gives them (the yard's log, which is read by when),
+    /// with the bar of reactions at its right while the pointer stands on
+    /// the letter. `item` is the row of the list the head stands in.
     pub(crate) fn entry_head(
         &self,
         entry: &Entry,
-        at: String,
-        item: usize,
+        at: Option<String>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2255,115 +2281,93 @@ impl Footplate {
                 .w_full()
                 .flex()
                 .gap_2()
-                // The breathing room to the body stands inside the head,
-                // so the two touch and the pointer goes from one to the
-                // other with no strip between them that is neither.
+                // A turn stands apart from the one before; the breathing
+                // room to the body stands inside the head, so the two touch
+                // and the pointer goes from one to the other with no strip
+                // between them that is neither.
+                .pt_5()
                 .pb_1()
                 .debug_selector(|| format!("head {seq}")),
             cx,
         )
-        .child(
+        .children(at.map(|at| {
+            let said = at.clone();
             div()
-                .debug_selector(|| format!("clock {seq} {at}"))
+                .debug_selector(move || format!("clock {seq} {said}"))
+                .text_sm()
                 .text_color(palette.faint)
-                .child(at),
-        )
+                .child(at)
+        }))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                // Their own name draws dim: the accent is kept for
-                // what waits on them.
-                .when(entry.mine, |el| el.text_color(palette.faint))
+                .text_sm()
+                .text_color(palette.faint)
                 .child(entry.from.clone()),
         )
-        // What a reply answers stands after the name, in the clock's
-        // faint; the head says it for every mail under it.
-        .children(answered_words(entry.answered).map(|words| {
-            div()
-                .debug_selector(|| format!("answers {seq} {words}"))
-                .text_color(palette.faint)
-                .child(words)
-        }))
-        .when(self.reacting(seq), |el| {
-            el.children(self.react_row(seq, item, &entry.reactions, palette, cx))
-        })
         .into_any_element()
     }
 
-    /// The letter's body. A letter that reads under another's head has no
-    /// head of its own, so its bar of reactions floats on its top edge,
-    /// and its time stands in the gutter while the pointer is on it. The
-    /// letter draws no ground, hovered or not: the time appearing is the
-    /// whole affordance. `item` is the row of the list the body stands in.
+    /// The letter's body. The person's own stands as a bubble at the
+    /// column's right, on a soft ground, with its files inside and, under the
+    /// last of theirs, where it stands; another's stands as plain text from
+    /// the column's left, under a quote of what it answers where that is
+    /// not the mail just above. A turn (another sender, or a new day) stands
+    /// apart from the one before. The time shows beside the letter while the
+    /// pointer is on it, and the bar of reactions floats on its top edge.
+    /// `item` is the row of the list the body stands in.
     pub(crate) fn entry_body(
         &self,
         entry: Entry,
-        item: usize,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let seq = entry.seq;
-        let hovered = !entry.head && self.reacting(seq);
-        let clocked = hover_clock(entry.head, self.react_hover, seq);
+        let mine = entry.mine;
+        let hovered = self.hovering(seq);
         let at = model::clock_time(&entry.at, &chrono::Local);
-        let body = div()
-            .id(("body", seq))
+        let open = cx.entity();
+        let on_ref: select::RefClick = Rc::new(move |target, window, cx| {
+            open.update(cx, |this, cx| this.open_reference(target, window, cx));
+        });
+        // What the letter says: its correction label, its quote of what it
+        // answers, its text, its reactions, its asks and its files.
+        let words = div()
             .relative()
-            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
-            // The breathing room to the row below stands inside the
-            // body, so a body touches the head or body under it: the
-            // scale's space-8, 24 pixels, past a blank line within a
-            // letter, so one letter reads apart from the next.
-            .pb_6();
-        Self::hover_react(seq, Piece::Body, body, cx)
-            // A correction carries its label above its text, so it reads
-            // as no new thought.
+            .gap_1()
             .when(entry.correction, |el| {
                 el.child(
                     div()
-                        .ml(rems(LETTER_GUTTER))
                         .debug_selector(|| format!("correction {seq}"))
                         .text_sm()
                         .text_color(palette.faint)
                         .child("correction"),
                 )
             })
+            .children(entry.answered_quote.clone().map(|quote| {
+                div()
+                    .debug_selector(|| format!("answers {seq}"))
+                    .pl_2()
+                    .border_l_2()
+                    .border_color(palette.line)
+                    .text_sm()
+                    .text_color(palette.faint)
+                    .truncate()
+                    .child(quote)
+            }))
             .when(!entry.text.is_empty(), |el| {
-                // The margin is outside the text's bounds, so that these
-                // are where the text is.
-                let open = cx.entity();
-                let on_ref: select::RefClick = Rc::new(move |target, window, cx| {
-                    open.update(cx, |this, cx| this.open_reference(target, window, cx));
-                });
-                el.child(
-                    div()
-                        .ml(rems(LETTER_GUTTER))
-                        .debug_selector(|| format!("text {seq}"))
-                        .child(select::text_with_refs(
-                            seq,
-                            entry.text,
-                            entry.refs,
-                            on_ref,
-                            &self.selection,
-                        )),
-                )
-            })
-            // The parties' reactions, one a line, in faint words under
-            // the text.
-            .when(!entry.reactions.is_empty(), |el| {
-                el.child(
-                    div()
-                        .ml(rems(LETTER_GUTTER))
-                        .debug_selector(|| format!("reactions {seq}"))
-                        .children(entry.reactions.iter().map(|r| {
-                            div()
-                                .text_sm()
-                                .text_color(palette.faint)
-                                .child(model::plain(&format!("{} {}", r.emoji, r.from)))
-                        })),
-                )
+                el.child(div().debug_selector(|| format!("text {seq}")).child(
+                    select::text_with_refs(
+                        seq,
+                        entry.text.clone(),
+                        entry.refs.clone(),
+                        on_ref,
+                        &self.selection,
+                    ),
+                ))
             })
             .children(
                 entry
@@ -2373,210 +2377,188 @@ impl Footplate {
             )
             .children(entry.files.iter().map(|file| {
                 div()
-                    .pl(rems(LETTER_GUTTER))
                     .pt_1()
                     .child(self.picture(file, false, false, palette, cx))
-            }))
+            }));
+        // The person's own in a bubble at the right; another's as it is.
+        let letter = match mine {
+            true => div().w_full().flex().flex_col().items_end().child(
+                div()
+                    .debug_selector(|| format!("bubble {seq}"))
+                    .max_w(relative(0.75))
+                    .px_4()
+                    .py_2()
+                    .rounded(px(RADIUS_CARD + 6.))
+                    .bg(palette.hover)
+                    .child(words),
+            ),
+            false => div().w_full().child(words),
+        };
+        let body = div()
+            .id(("body", seq))
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            // The breathing room to the row below stands inside the body,
+            // under the letter's actions, so a body touches the row under it.
+            .pb_2();
+        let actions = self.letter_actions(&entry, hovered, at, palette, cx);
+        Self::hover_react(seq, Piece::Body, body, cx)
+            .child(letter)
             .when_some(entry.standing, |el, standing| {
                 el.child(
                     div()
-                        .pl(rems(LETTER_GUTTER))
-                        .text_sm()
+                        .debug_selector(|| format!("standing {seq}"))
+                        .pt_1()
+                        .flex()
+                        .when(mine, |el| el.justify_end())
+                        .text_xs()
                         .text_color(palette.faint)
-                        .child(format!("· {standing}")),
+                        .child(standing),
                 )
             })
-            // The letter's own time in the gutter: absolute, so it takes
-            // no room and the letter keeps its place whether it stands
-            // there or not.
-            .when(clocked, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .debug_selector({
-                            let at = at.clone();
-                            move || format!("hover clock {seq} {at}")
-                        })
-                        .text_color(palette.faint)
-                        .child(at.clone()),
-                )
+            .child(actions)
+            // A mail on its way rises in, quickly, then breathes, faint,
+            // until the yard's own takes its place, which settles from faint
+            // to solid. Nothing else moves: only what the person just did.
+            .map(|el| match (entry.pending, entry.settled) {
+                (true, _) => div()
+                    .w_full()
+                    .relative()
+                    .child(
+                        el.with_animation(
+                            ("pending", seq),
+                            Animation::new(Duration::from_millis(1600))
+                                .repeat()
+                                .with_easing(pulsating_between(0.35, 0.65)),
+                            |el, opacity| el.opacity(opacity),
+                        ),
+                    )
+                    .with_animation(
+                        ("rise", seq),
+                        Animation::new(Duration::from_millis(RISE_MS))
+                            .with_easing(ease_out_quint()),
+                        |el, done| el.top(px(8. * (1. - done))).opacity(done),
+                    )
+                    .into_any_element(),
+                (false, true) => el
+                    .with_animation(
+                        ("settle", seq),
+                        Animation::new(Duration::from_millis(SETTLE_FADE_MS))
+                            .with_easing(ease_out_quint()),
+                        |el, done| el.opacity(0.5 + 0.5 * done),
+                    )
+                    .into_any_element(),
+                (false, false) => el.into_any_element(),
             })
-            .when(hovered, |el| {
-                el.children(self.react_row(seq, item, &entry.reactions, palette, cx))
-            })
-            .into_any_element()
     }
 
-    /// The reactions a tap puts on the mail, in a bar that floats at the
-    /// top right of the letter while the pointer stands on it, on its top
-    /// edge: it is absolute in the head or body that draws it, so it takes
-    /// no room and the letter keeps its place and its height. All of it
-    /// stands above the letter, over the blank the letter above leaves
-    /// and the bottom of that letter's last line: no line of this one is
-    /// under it, nor the copy control of a code block that starts it. A
-    /// letter at the list's top, or within the bar's height under it, has
-    /// no such room: the bar stops at the list's top instead, over the
-    /// letter's own first lines, and never stands over the pane's head,
-    /// where a crew member's conversation has its Screen control. `item`
-    /// is the row of the list that draws the head or body: a row that the
-    /// scroll has carried wholly above the list has no bar (`bar_top`). It
-    /// paints after the rest of the window, so no line of the letter or of
-    /// the next one paints over it and the list's scroll does not cut it:
-    /// the kit paints in tree order, and the letter's body stands after
-    /// the head that draws the bar. Its own ground and hairline keep the
-    /// text under it from showing through, the kit's popover shadow lifts
-    /// it, and it blocks the mouse, so that a tap on it is no press on
-    /// that text. The yard's fixed set, each in a square of 26 pixels with
-    /// 4 pixels around and between them, so the bar is 36 pixels high at
-    /// every text size: closer than the kit's 32-pixel control, since the
-    /// bar floats over a letter and the emoji are all it holds. The one
-    /// the pointer stands on draws 1.2 times larger in its square,
-    /// so neither its neighbours nor the bar move. The user's own current
-    /// one stands on the open ground. A tap on that one takes it away, and
-    /// a tap on another puts it instead.
-    pub(crate) fn react_row(
+    /// The row under a letter: its room always kept, so that nothing moves
+    /// as it shows. While the pointer is on the letter, left to right: Copy,
+    /// which copies the letter's words; a thumb up and a thumb down on
+    /// another's letter, the yard's 👍 and 👎, the one the person gave
+    /// standing chosen and taken back by a second tap; and the time it was
+    /// written. The person's own letter has Copy and its time alone, at its
+    /// bubble's right; one on its way has its time alone. With the pointer
+    /// elsewhere the row keeps what was said of the letter: the thumb the
+    /// person gave, and the others' reactions as quiet words.
+    fn letter_actions(
         &self,
-        seq: u64,
-        item: usize,
-        reactions: &[Reaction],
+        entry: &Entry,
+        shown: bool,
+        at: String,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        // How far under the list's top the row stands: the row's top in the
-        // window and the list's, as the list laid them out for the view as
-        // it stands at the start of this frame (`react_place`). The layout
-        // is the last frame's, so a change of it shows here a frame late;
-        // the bar shows while the pointer rests on a letter, after the
-        // scroll has settled, and the view is the current one, so the
-        // wheel's scroll shows at once. With no layout yet there is nothing
-        // to stop the bar at.
-        let top = match self.mail_open() {
-            true => match self.react_place.get() {
-                Some((at, row, view)) if at == item => bar_top(row.top() - view, row.size.height)?,
-                _ => px(-36.),
-            },
-            // The yard row's mail is a column that scrolls: the row's top
-            // in its layout, which the scroll has not moved, with the
-            // scroll offset and the column's top.
-            false => {
-                let list = &self.conversation;
-                match list.bounds_for_item(item) {
-                    Some(row) => {
-                        let below = row.top() + list.offset().y - list.bounds().top();
-                        bar_top(below, row.size.height)?
-                    }
-                    None => px(-36.),
-                }
-            }
-        };
+    ) -> impl IntoElement + use<> {
+        let seq = entry.seq;
         let me = self.model.as_ref().map(Model::me).unwrap_or_default();
-        let mine = reactions
+        let given = entry
+            .reactions
             .iter()
             .find(|r| r.from == me)
-            .map(|r| r.emoji.as_str());
-        // The bar is a piece of the letter of its own: the mouse it blocks
-        // is the letter's, so the letter's head or body no longer has the
-        // pointer where the bar stands.
-        let mut row = Self::hover_react(
-            seq,
-            Piece::Bar,
+            .map(|r| r.emoji.clone());
+        // What the others put on it, quiet, after the row's controls.
+        let theirs: Vec<String> = entry
+            .reactions
+            .iter()
+            .filter(|r| r.from != me)
+            .map(|r| model::plain(&format!("{} {}", r.emoji, r.from)))
+            .collect();
+        let others = (!theirs.is_empty()).then(|| {
             div()
-                .id(("react", seq))
-                .absolute()
-                // On the top edge of the head or body: 36 pixels up, the
-                // bar's own height, so its bottom meets that edge (mckean's
-                // pick, ask 13848). No line of the letter is under it, nor
-                // the copy control of a code block that starts it. It
-                // stands over the blank the letter above leaves under its
-                // text (`pb_6`, 24 pixels; 32 above a head) and the bottom
-                // of that letter's last line. Its gap and padding are in
-                // pixels, not rems, so it is 36 high at every text size: a
-                // shorter bar would leave a strip between it and the
-                // letter, where the pointer going up from the letter lands
-                // on the one above and the bar goes. Where the letter is
-                // too near the list's top for that, the offset is the
-                // clamped one worked out above, so that the bar stops at
-                // the list's top (mckean's pick, ask 13938).
-                .top(top)
-                .right_0()
+                .debug_selector(move || format!("reactions {seq}"))
+                .pl_1()
                 .flex()
-                .flex_row()
-                .gap(px(4.))
-                .p(px(4.))
-                .rounded_md()
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.ground)
-                // The kit's popover shadow, 6 pixels down and 20 blurred.
-                .shadow(vec![gpui::BoxShadow {
-                    color: palette.shadow.into(),
-                    offset: gpui::point(px(0.), px(6.)),
-                    blur_radius: px(20.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-                .occlude()
-                .debug_selector(|| format!("react row {seq}")),
-            cx,
-        );
-        for emoji in model::REACTIONS {
-            let tapped = format!("react {seq} {emoji}");
-            let zoomed = self
-                .emoji_hover
-                .as_ref()
-                .is_some_and(|(at, on)| *at == seq && on == emoji);
-            let entity = cx.entity();
-            let on = emoji.to_string();
-            row = row.child(
-                div()
-                    .id(SharedString::from(tapped.clone()))
-                    .debug_selector({
-                        let tapped = tapped.clone();
-                        move || tapped.clone()
-                    })
-                    .size(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_size(rems(match zoomed {
-                        true => 1.05,
-                        false => 0.875,
-                    }))
-                    .when(zoomed, |el| el.bg(palette.hover))
-                    .when(!zoomed && mine == Some(emoji), |el| el.bg(palette.open))
-                    .on_hover(move |hovered, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            let here = Some((seq, on.clone()));
-                            this.emoji_hover = match hovered {
-                                true => here,
-                                false if this.emoji_hover == here => None,
-                                false => return,
-                            };
-                            cx.notify();
-                        });
-                    })
+                .gap_2()
+                .text_xs()
+                .text_color(palette.faint)
+                .children(theirs)
+        });
+        let row = div()
+            .debug_selector(move || format!("actions {seq}"))
+            .h(px(LETTER_ACTIONS))
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(entry.mine, |el| el.justify_end());
+        let reacts = !entry.mine && self.reacting(seq);
+        let thumb =
+            |emoji: &'static str, icon: IconName, tip: &'static str, cx: &mut Context<Self>| {
+                KitButton::new(SharedString::from(format!("react {seq} {emoji}")))
+                    .debug_selector(move || format!("react {seq} {emoji}"))
+                    .icon(icon)
+                    .ghost()
+                    .xsmall()
+                    .selected(given.as_deref() == Some(emoji))
+                    .tooltip(tip)
                     .on_click(cx.listener(move |this, _, _, cx| this.react(seq, emoji, cx)))
-                    .child(emoji.to_string()),
-            );
+            };
+        if !shown {
+            // The thumb the person gave stays, chosen, with the pointer away.
+            let kept = match given.as_deref() {
+                Some("👍") => Some(thumb("👍", IconName::ThumbsUp, "Good", cx)),
+                Some("👎") => Some(thumb("👎", IconName::ThumbsDown, "Not good", cx)),
+                _ => None,
+            };
+            return row.children(kept).children(others);
         }
-        // Deferred, so the bar paints after the letter and what stands
-        // under it: its layout stays where it is, absolute at the top
-        // right of the head or body, raised to stand on its top edge.
-        Some(gpui::deferred(row).into_any_element())
+        let text = entry.text.clone();
+        row.child(
+            KitButton::new(SharedString::from(format!("copy {seq}")))
+                .debug_selector(move || format!("copy {seq}"))
+                .icon(IconName::Copy)
+                .ghost()
+                .xsmall()
+                .tooltip("Copy")
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                }),
+        )
+        .when(reacts, |el| {
+            el.child(thumb("👍", IconName::ThumbsUp, "Good", cx))
+                .child(thumb("👎", IconName::ThumbsDown, "Not good", cx))
+        })
+        .child(
+            div()
+                .debug_selector({
+                    let at = at.clone();
+                    move || format!("hover clock {seq} {at}")
+                })
+                .pl_1()
+                .whitespace_nowrap()
+                .text_xs()
+                .text_color(palette.faint)
+                .child(at),
+        )
+        .children(others)
     }
 
     /// A mail among the yard row's notices. No separator names its day
     /// there, so its head says the date with the time, as a notice does.
-    /// `item` is the row of the list the mail stands in, head and body
-    /// together.
     pub(crate) fn entry(
         &self,
         entry: Entry,
-        item: usize,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2586,9 +2568,9 @@ impl Footplate {
             .flex_col()
             .when(head, |el| {
                 let at = model::clock(&entry.at, &chrono::Local);
-                el.child(self.entry_head(&entry, at, item, palette, cx))
+                el.child(self.entry_head(&entry, Some(at), palette, cx))
             })
-            .child(self.entry_body(entry, item, palette, cx))
+            .child(self.entry_body(entry, palette, cx))
             .into_any_element()
     }
 
@@ -2704,13 +2686,15 @@ impl Footplate {
                         Some(day) => day_break(day),
                         None => div().into_any_element(),
                     },
+                    // The room a turn stands apart by.
+                    MailPart::Gap => div()
+                        .debug_selector(move || format!("gap {}", entry.seq))
+                        .h_2()
+                        .into_any_element(),
                     // A separator above names the day, over this group or an
                     // earlier one of it: the head says the time alone.
-                    MailPart::Head => {
-                        let at = model::clock_time(&entry.at, &chrono::Local);
-                        reading_row(self.entry_head(&entry, at, ix, palette, cx), true)
-                    }
-                    MailPart::Body => reading_row(self.entry_body(entry, ix, palette, cx), false),
+                    MailPart::Head => reading_row(self.entry_head(&entry, None, palette, cx), true),
+                    MailPart::Body => reading_row(self.entry_body(entry, palette, cx), false),
                 }
             }
         };
@@ -2787,10 +2771,11 @@ impl Footplate {
                                     .then(|| self.context_button(with, palette, cx)),
                             )
                             // The crew member's screen, at the header's right
-                            // edge. Who is no member of this yard's crew has no
-                            // session, and the header carries no icon.
+                            // edge, a button as Context is. Who is no member of
+                            // this yard's crew has no session, and the header
+                            // carries no such button.
                             .children(model.screen_for_crew(with).map(|session| {
-                                screen_icon(session, format!("talk screen {with}"), palette, cx)
+                                screen_icon(session, format!("talk screen {with}"), cx)
                             })),
                     ),
             )
@@ -2889,10 +2874,34 @@ impl Footplate {
             Thread::Pane => self.reconnect_strip(palette),
             Thread::Column => None,
         };
+        // While the crew member works with the person's last mail read and
+        // unanswered, a quiet line says so under the mail, breathing: it
+        // works, which may or may not be on the answer.
+        let working = model.working_on_reply().map(|name| {
+            reading_column(
+                div()
+                    .debug_selector(|| "working".to_string())
+                    .pt_1()
+                    .pb_2()
+                    .text_sm()
+                    .text_color(palette.faint)
+                    .child(format!("{name} is working"))
+                    .with_animation(
+                        "working",
+                        Animation::new(Duration::from_millis(1800))
+                            .repeat()
+                            .with_easing(pulsating_between(0.4, 1.)),
+                        |el, opacity| el.opacity(opacity),
+                    )
+                    .into_any_element(),
+            )
+            .px_3()
+        });
         pane.children(strip)
             .child(head)
             .children(self.voice_caption(palette))
             .child(mail)
+            .children(working)
             // The notice stands in the reading column with the composer
             // under it, and has the side margins the composer's frame has,
             // so that its line starts where the frame does at any width.
@@ -2927,8 +2936,9 @@ impl Footplate {
                             .debug_selector(|| "composer".to_string())
                             .my_3()
                             .px_3()
-                            .py_2()
-                            .rounded_md()
+                            .pt_3()
+                            .pb_2()
+                            .rounded(px(RADIUS_CARD + 4.))
                             .border_1()
                             .border_color(palette.line)
                             .bg(palette.side)
@@ -2955,23 +2965,16 @@ impl Footplate {
                             // The draft stays as typed while the yard is
                             // reconnecting, with the reason beside the line.
                             .when(self.reconnecting(), |el| el.child(send_held(palette)))
-                            // The bottom row: the cheatsheet's hint, where `?`
-                            // is the line's text and the keys open it with a
-                            // click instead; the session's state in quiet words
-                            // while one stands; and the one button, which is
-                            // voice, send or stop.
+                            // The bottom row: Attach at its left; the session's
+                            // state in quiet words while one stands; and the one
+                            // button at its right, which is voice, send or stop.
                             .child(
                                 div()
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_xs()
-                                            .child(keys_hint("keys hint line", cx)),
-                                    )
+                                    .child(self.attach_control(cx))
                                     .child(
                                         div()
                                             .flex_1()
@@ -2980,7 +2983,6 @@ impl Footplate {
                                             .justify_end()
                                             .children(self.voice_words(palette)),
                                     )
-                                    .child(self.attach_control(cx))
                                     .child(self.composer_control(button, with, cx)),
                             ),
                     ),

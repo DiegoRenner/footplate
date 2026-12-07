@@ -5,10 +5,10 @@
 //! or a flow strip's knot opens the stage's; the Context button of a
 //! crew member's conversation head opens the member's. Either stands
 //! beside the pane where the pane keeps its width past it, and over
-//! the pane's right where it does not. Its Line read is the Line
-//! window's, over another selection; its prompt editor (the stage file's
-//! editor over the prompt) and Served-by picker are the Line window's
-//! rows, drawn here.
+//! the pane's right where it does not. It reads the depot's line through
+//! `Line`, as Build does; its prompt editor is the stage file's editor
+//! over the prompt (`stagefile.rs`), and its Served-by picker is
+//! `line.rs`'s.
 
 use gpui::{
     ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rems,
@@ -161,8 +161,7 @@ fn unserved_words(depot: &str, flow: &str, stage: &str) -> String {
     )
 }
 
-/// A file's lines counted, as a file line says them (and as the Line
-/// window's chip does).
+/// A file's lines counted, as a file line says them.
 pub(super) fn counted_lines(lines: usize) -> String {
     match lines {
         1 => "1 line".to_string(),
@@ -1120,9 +1119,9 @@ impl Footplate {
     }
 
     /// The Stage tab: the stage file rendered as the window's Markdown,
-    /// with what can be done with it under its path — the Line window's
-    /// section, drawn here, over a head that names the depot and where the
-    /// flow is read from — and the stage file editor in place of the
+    /// with what can be done with it under its path — `stagefile.rs`'s
+    /// section, over a head that names the depot and where the flow is
+    /// read from — and the stage file editor in place of the
     /// rendered text while one stands open over the stage. A stage with no
     /// file says so and offers Add stage file, on a repository's flow too,
     /// whose first save copies the depot's flows.
@@ -1308,7 +1307,6 @@ impl Footplate {
                 Some((&route.id, &route.scope, &route.filters)),
                 &group.name,
                 &groups,
-                false,
                 palette,
                 cx,
             )));
@@ -1391,7 +1389,6 @@ impl Footplate {
                 None,
                 "",
                 &groups,
-                false,
                 palette,
                 cx,
             )));

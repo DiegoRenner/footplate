@@ -18,6 +18,7 @@ use gpui_kit::component::{
 
 use super::Expanded;
 use super::Footplate;
+use super::ask::group_head;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
     DECLINE_IS_NO_PICK, OutsideKind, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
@@ -32,8 +33,8 @@ use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
 use super::metrics::{
-    AGENTS_LIST, ASK_QUESTION_MIN, LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
-    ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
+    ASK_QUESTION_MIN, LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP,
+    ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::rail::{Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
@@ -54,6 +55,24 @@ use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION, TYPE_TITLE, yard_color,
 };
 use crate::unlock;
+
+/// The width of the activity feed's day column, in pixels: room for
+/// "Yesterday" at the meta size.
+const FEED_DAY: f32 = 76.;
+
+/// The order the activity feed stands `notes` in, as their indices: newest
+/// first by when each was written, a note whose time does not read last,
+/// and notes of one time in the order they came.
+pub(crate) fn feed_order(notes: &[model::CardNote]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    let at = |ix: usize| chrono::DateTime::parse_from_rfc3339(&notes[ix].at).ok();
+    order.sort_by_key(|ix| std::cmp::Reverse(at(*ix)));
+    order
+}
+
+/// The head over Decide's rows of the yard's own: grants, teammates and
+/// the pairing.
+const YARD_GROUP: &str = "Yard";
 
 impl Footplate {
     /// The line says whom it writes to, or what words on a card do.
@@ -2578,8 +2597,8 @@ impl Footplate {
     ) -> impl IntoElement {
         let mut body = self.list_body();
         let decided = model.decided_count();
-        // Decide's three sections: Waiting for you with a row per depot,
-        // Put aside and Answered.
+        // Decide's heads and their rows: the asks, the parked beads, and
+        // what is done.
         body = body.children(self.decide_column(model, palette, cx));
         // A yard from before the parked queue says so, faint and in no red.
         if model.waiting_too_old() {
@@ -2655,16 +2674,38 @@ impl Footplate {
                 }
             }
         }
-        if model.is_operator() {
-            body = body.child(self.grants_row(model, palette, cx));
-            body = body.child(self.teammates_row(model, palette, cx));
+        // The yard's own rows, under a head of their own that folds them:
+        // the grants and teammates for its operator, the pairing where the
+        // window may open one.
+        if model.is_operator() || model.pair_offered() {
+            let open = !self.groups_folded.contains(YARD_GROUP);
+            body = body.child(
+                group_head(YARD_GROUP, None, Some(open), palette)
+                    .id("group fold Yard")
+                    .debug_selector(|| "group fold Yard".to_string())
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(palette.text))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.groups_folded.remove(YARD_GROUP) {
+                            this.groups_folded.insert(YARD_GROUP);
+                        }
+                        cx.notify();
+                    })),
+            );
+            if open {
+                if model.is_operator() {
+                    body = body.child(self.grants_row(model, palette, cx));
+                    body = body.child(self.teammates_row(model, palette, cx));
+                }
+                if model.pair_offered() {
+                    body = body.child(self.pairing_row(model, palette, cx));
+                }
+            }
         }
-        if model.pair_offered() {
-            body = body.child(self.pairing_row(model, palette, cx));
-        }
-        // The held frame's column, 220 at the usual size: it leaves the
-        // pane the room its long cards and key hint bar want.
-        self.column_sized(AGENTS_LIST, body, palette, top, window, cx)
+        // The list's own width, as Crew's and Lines' are: the card stands
+        // centred in the pane at a width of its own, so the pane needs no
+        // room the column would take.
+        self.column(body, palette, top, window, cx)
     }
 
     /// The history's last row while asks it finds are not drawn: it says
@@ -3030,38 +3071,45 @@ impl Footplate {
         }))
     }
 
-    /// The bead's thread under its open asks: its notes newest first, each
-    /// headed by who wrote it, its time and the bead, its words beside
-    /// its image where it has one (the pick's thread: words left, the
-    /// picture right in its frame), its other files under its words as
-    /// one quiet line each, so the thread and a short card stand
-    /// together. A note's words select and copy as a card's do, under
-    /// their own keys.
-    pub(crate) fn decision_thread(
+    /// The bead's activity under an ask's card: its notes newest first by
+    /// when they were written, whatever order the yard served them in, at
+    /// most `shown` of them, as a feed. Each note stands on one timeline: its
+    /// day in a column at the left, on the first note of that day (Today,
+    /// Yesterday, 21 Nov), its dot on the line that runs on to the next
+    /// note's, who wrote it and when, then its words, its pages and files as
+    /// their own rows under them and its pictures beside them in their
+    /// frames. A note's words select and copy as a card's do, under their
+    /// own keys.
+    pub(crate) fn activity_feed(
         &self,
         detail: &DecisionDetail,
+        shown: usize,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
         let bead = detail.bead.clone();
         let bead_key = select::key(("thread", bead.as_str()));
-        let mut thread = div()
+        let mut feed = div()
             .debug_selector(|| format!("thread {bead}"))
-            .border_t_1()
-            .border_color(palette.line)
-            .pt_3()
             .flex()
-            .flex_col()
-            .gap_3();
-        // The newest first, right under the asks: the latest note is most
-        // often what the ask is about, and a long thread does not push it
-        // out of view. Each keeps its own index, so its keys do not move.
-        for (ix, note) in detail.notes.iter().enumerate().rev() {
-            let at = model::clock_time(&note.at, &chrono::Local);
-            let head = match at.is_empty() {
-                true => format!("{} · on {bead}", note.author),
-                false => format!("{} · {at} · on {bead}", note.author),
+            .flex_col();
+        let now = chrono::Local::now();
+        let today = now.date_naive();
+        let order = feed_order(&detail.notes);
+        let count = order.len().min(shown);
+        let mut last_day: Option<Option<chrono::NaiveDate>> = None;
+        // Each keeps its own index, so its keys do not move.
+        for (n, ix) in order.into_iter().take(shown).enumerate() {
+            let note = &detail.notes[ix];
+            let day = chrono::DateTime::parse_from_rfc3339(&note.at)
+                .ok()
+                .map(|at| at.with_timezone(&chrono::Local).date_naive());
+            let day_label = match last_day == Some(day) {
+                true => String::new(),
+                false => model::decided_day(day, today),
             };
+            last_day = Some(day);
+            let clock = model::clock_time(&note.at, &chrono::Local);
             let images: Vec<_> = note
                 .files
                 .iter()
@@ -3077,12 +3125,19 @@ impl Footplate {
                         &self.selection,
                     )),
             );
+            // Its pages and files as their own rows (Open, run, Save), as
+            // the bead whole draws them, with the one sentence for a view
+            // not reached under them.
+            let once = self.note_sentence_once(&note.files);
             for file in note
                 .files
                 .iter()
                 .filter(|file| !model::is_image(file) || !file.not_taken.is_empty())
             {
-                words = words.child(self.thread_file(file, palette, cx));
+                words = words.child(self.picture(file, true, once, palette, cx));
+            }
+            if once {
+                words = words.child(self.note_view_sentence(ix, palette));
             }
             let mut row = div().flex().gap_4().child(words.flex_1().min_w_0());
             if !images.is_empty() {
@@ -3097,28 +3152,82 @@ impl Footplate {
                 }
                 row = row.child(pics);
             }
-            let block = div()
+            // The day, on the first note of it, in the column at the left.
+            let day_cell = div()
+                .flex_none()
+                .w(px(FEED_DAY))
+                .pt(px(1.))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .when(!day_label.is_empty(), |el| {
+                    let label = day_label.clone();
+                    el.debug_selector(move || format!("thread day {label}"))
+                })
+                .child(day_label);
+            // The timeline: one line down the rail, broken by nothing, the
+            // note's dot on its head's line. It starts at the first dot and
+            // ends at the last.
+            let first = n == 0;
+            let last = n + 1 == count;
+            let rail = div()
+                .flex_none()
+                .w(px(ROW_LAMP))
                 .flex()
                 .flex_col()
-                .gap_1()
+                .items_center()
                 .child(
                     div()
-                        .debug_selector(|| format!("thread head {bead} {ix}"))
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(head),
+                        .h(px(LAMP_LINE_OFFSET))
+                        .w(px(1.))
+                        .when(!first, |el| el.bg(palette.line)),
                 )
-                .child(row);
-            thread = thread.child(block);
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(ROW_LAMP))
+                        .rounded_full()
+                        .bg(palette.strong),
+                )
+                .child(
+                    div()
+                        .w(px(1.))
+                        .flex_1()
+                        .when(!last, |el| el.bg(palette.line)),
+                );
+            let head = div()
+                .debug_selector(|| format!("thread head {bead} {ix}"))
+                .flex()
+                .items_baseline()
+                .gap_2()
+                .text_size(rems(TYPE_META))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(note.author.clone()),
+                )
+                .child(div().text_color(palette.faint).child(clock));
+            feed = feed.child(
+                div().flex().child(day_cell).child(rail).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pl(px(ROW_LAMP_GAP + 4.))
+                        .pb_5()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(head)
+                        .child(row),
+                ),
+            );
         }
-        thread
+        feed
     }
 
-    /// One file of a thread note: an image in its frame, where
-    /// [`Footplate::picture`] stands it at its reading height; a page or
-    /// a file as one quiet line of its name and size, its Open and run
-    /// on the bead whole behind the card's disclosure, so the thread
-    /// names it without drawing its row twice. A click opens an image
+    /// One image of a thread note, in its frame, where
+    /// [`Footplate::picture`] stands it at its reading height; a page or a
+    /// file is drawn by the thread as its own row, and here as one quiet
+    /// line of its name and size. A click opens an image
     /// full size as there, a right press saves it; while its bytes are
     /// not there the frame says so and a click opens it all the same.
     pub(crate) fn thread_file(
@@ -3302,7 +3411,6 @@ impl Footplate {
                 format!("run question {bead_id} {ask_seq}"),
                 &ask.question,
                 &ask.asker,
-                palette,
             )
             .into_any_element()
         } else {
@@ -3314,12 +3422,8 @@ impl Footplate {
             .into_any_element()
         };
         // Over the question, the line that names the bead and the ask, to
-        // select and copy, who asks, and the bead whole one disclosure away.
-        // The line is no part of the disclosure: pressing to select it opens
-        // nothing. The row wraps, so a narrow card puts the disclosure under
-        // the line and squeezes neither.
-        let mark = if ask.expanded { "▾" } else { "▸" };
-        let bead_click = bead_id.clone();
+        // select and copy, and who asks. The bead whole stands under the
+        // card (Decide's activity), not in it.
         let line = ask_line(&bead_id, ask_seq);
         let line_key = expanded_text_key(card_key, "ask", 0, &line);
         card = card.child(
@@ -3341,75 +3445,50 @@ impl Footplate {
                         .debug_selector(|| format!("asked {bead_id} {ask_seq}"))
                         .flex_grow(1.)
                         .child(ask.asker.clone()),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("expand {bead_id} {ask_seq}")))
-                        .debug_selector(|| format!("expand {bead_id} {ask_seq}"))
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.expand_for(bead_click.clone(), ask_seq, cx)
-                        }))
-                        .child(format!("{mark} details (e)")),
                 ),
         );
         // The question. The current ask's stands at the question size, the
         // card the pane is for; the rest at the title size, as the pick's
         // second question does.
-        card = card.child(
-            div()
-                .min_w(px(ASK_QUESTION_MIN))
-                .debug_selector(|| format!("question {bead_id} {ask_seq}"))
-                .text_size(rems(if current { TYPE_QUESTION } else { TYPE_TITLE }))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(question),
-        );
-        // The context lines: text as it was written, and no block in it.
-        // A run ask's each begin with who says them, and wrap
-        // under the words.
-        for (line, text) in ask.context.iter().enumerate() {
-            if asker_marked {
-                card = card.child(
-                    div()
-                        .text_size(rems(TYPE_BODY))
-                        .child(self.marked_asker_line(
-                            card_key,
-                            "context",
-                            line,
-                            format!("run context {bead_id} {ask_seq} {line}"),
-                            text,
-                            &ask.asker,
-                            palette,
-                        )),
-                );
-            } else {
-                card = card.child(
-                    div()
-                        .debug_selector(|| format!("context {bead_id} {ask_seq} {line}"))
-                        .text_size(rems(TYPE_BODY))
-                        .child(select::text(
-                            expanded_text_key(card_key, "context", line, text),
-                            text.clone(),
-                            &self.selection,
-                        )),
-                );
-            }
-        }
-        // The bead whole, opened from the row over the question, under
-        // the context it adds to.
-        if ask.expanded {
-            card = card.child(self.expanded_body(
+        // A question keeps its least width, but inside the asker's frame,
+        // whose bar and inset take some of the card's: there the frame holds
+        // it, and its words wrap within.
+        let question = div()
+            .map(|el| match asker_marked {
+                true => el.min_w_0(),
+                false => el.min_w(px(ASK_QUESTION_MIN)),
+            })
+            .debug_selector(|| format!("question {bead_id} {ask_seq}"))
+            .text_size(rems(if current { TYPE_QUESTION } else { TYPE_TITLE }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(question);
+        // A run ask's question and context are the asker's, every line of
+        // them, and stand in one frame under who says them: nothing of
+        // theirs stands where the yard's block does.
+        if asker_marked {
+            card = card.child(self.asker_frame(
                 card_key,
-                Expanded {
-                    body: &detail.body,
-                    notes: &detail.notes,
-                    about: &ask.about,
-                    doc: &detail.doc,
-                },
+                &format!("run context {bead_id} {ask_seq}"),
+                Some(question),
+                &ask.context,
+                &ask.asker,
                 palette,
-                cx,
             ));
+        } else {
+            card = card.child(question);
+        }
+        // The context lines of any other ask: text as it was written.
+        for (line, text) in ask.context.iter().enumerate().filter(|_| !asker_marked) {
+            card = card.child(
+                div()
+                    .debug_selector(|| format!("context {bead_id} {ask_seq} {line}"))
+                    .text_size(rems(TYPE_BODY))
+                    .child(select::text(
+                        expanded_text_key(card_key, "context", line, text),
+                        text.clone(),
+                        &self.selection,
+                    )),
+            );
         }
         // A mapping card's held messages, a stranger's words, between the
         // context and the options: the operator reads who wrote them
@@ -3923,42 +4002,36 @@ impl Footplate {
         }
     }
 
-    /// A run ask's question lines, each with the asker's label beside its
-    /// words. When a line wraps, its continuation stays under the words,
-    /// where no line of the yard's card begins.
+    /// A run ask's question lines, the asker's words each as written, in
+    /// the frame [`Footplate::asker_frame`] stands them in. When a line
+    /// wraps, its continuation stays inside the frame.
     pub(crate) fn marked_question(
         &self,
         card_key: u64,
         id: String,
         question: &str,
         asker: &str,
-        palette: Palette,
     ) -> impl IntoElement + use<> {
         div()
             .flex()
             .flex_col()
             .children(question.lines().enumerate().map(|(line, text)| {
-                self.marked_asker_line(
+                self.asker_words(
                     card_key,
                     "question",
                     line,
                     format!("{id} {line}"),
                     text,
                     asker,
-                    palette,
                 )
             }))
     }
 
-    /// One run asker's line with the trusted label beside its words where
-    /// they fit, and above them where they do not. The words select and
-    /// copy, drawn as they were written with no block in them; the label
-    /// stays plain, so a copy of the words does not carry it. The label is
-    /// quiet, in the faint colour at the regular weight, so that it marks
-    /// every line without reading as a second question: it stands on each
-    /// line all the same.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn marked_asker_line(
+    /// One line of a run asker's, its words as they were written, with no
+    /// block in them. The model begins every such line with who says it;
+    /// the frame says that once over them all, so the words are drawn
+    /// without it and a copy of them does not carry it.
+    pub(crate) fn asker_words(
         &self,
         card_key: u64,
         section: &str,
@@ -3966,37 +4039,64 @@ impl Footplate {
         id: String,
         line: &str,
         asker: &str,
-        palette: Palette,
     ) -> impl IntoElement + use<> {
         let prefix = format!("{asker} says: ");
         let words = line.strip_prefix(&prefix).unwrap_or(line).to_string();
-        let label = prefix;
-        let label_id = format!("asker label {id}");
         let words_id = format!("asker words {id}");
         let key = expanded_text_key(card_key, section, index, &words);
         div()
+            .min_w_0()
+            .debug_selector(move || words_id.clone())
+            .child(select::verbatim(key, words, &self.selection))
+    }
+
+    /// A run asker's words in one frame: who says them over a bar that runs
+    /// down every line of them, the question first where it is given, then
+    /// each context line. Every line of the asker's stands inside the bar,
+    /// and the yard's block, under it, stands outside: no line of theirs can
+    /// pass for the yard's. `id` names the context lines, each after it.
+    pub(crate) fn asker_frame(
+        &self,
+        card_key: u64,
+        id: &str,
+        question: Option<Div>,
+        context: &[String],
+        asker: &str,
+        palette: Palette,
+    ) -> Div {
+        let label_id = format!("asker label {id}");
+        let frame_id = format!("asker frame {id}");
+        let lines = div()
+            .debug_selector(move || frame_id.clone())
+            .border_l_2()
+            .border_color(palette.strong)
+            .pl_3()
             .flex()
-            .flex_wrap()
-            .items_start()
+            .flex_col()
+            .gap_2p5()
+            .children(question)
+            .children(context.iter().enumerate().map(|(line, text)| {
+                div().text_size(rems(TYPE_BODY)).child(self.asker_words(
+                    card_key,
+                    "context",
+                    line,
+                    format!("{id} {line}"),
+                    text,
+                    asker,
+                ))
+            }));
+        div()
+            .flex()
+            .flex_col()
             .gap_1()
             .child(
                 div()
-                    .flex_none()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(palette.faint)
                     .debug_selector(move || label_id.clone())
-                    .child(label),
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(format!("{asker} says")),
             )
-            .child(
-                div()
-                    .flex_1()
-                    // A label and a too-narrow word column split the text
-                    // into letters. Wrap the words below the label while
-                    // there is still room for a word at their side.
-                    .min_w(px(80.))
-                    .debug_selector(move || words_id.clone())
-                    .child(select::verbatim(key, words, &self.selection)),
-            )
+            .child(lines)
     }
 
     /// A press on a delivery's `Read whole` or `Read message`: its body
@@ -4439,72 +4539,77 @@ impl Footplate {
             true => run_runs(&self.yard, user),
             false => RUN_PROPOSED.to_string(),
         };
+        // The block is the yard's, drawn as a terminal's snippet on the
+        // pane's ground so that it stands apart from the card and from the
+        // asker's frame over it.
         let mut block = div()
             .debug_selector(|| format!("run {bead} {ask}"))
             .px_3()
             .py_2p5()
             .rounded_md()
             .border_1()
-            .border_color(palette.line)
-            .bg(palette.side)
+            .border_color(palette.strong)
+            .bg(palette.ground)
             .flex()
             .flex_col()
             .gap_2();
         if let Some(teammate) = teammate_of(run) {
             block = block.child(self.teammate_head(bead, ask, &teammate, palette));
         }
-        // The command whole, in mono at the code size, wrapping where
-        // the window is narrower and never cut, with Copy as a link word
-        // beside it that returns the plain command. Drawn verbatim, not
-        // fenced: a fence would draw its own copy chip, and the word is
-        // the copy control here.
-        let mut command_line = div()
+        // What approving does, in the text colour: it is what the person
+        // agrees to.
+        block = block.child(
+            div()
+                .debug_selector(|| over.clone())
+                .text_size(rems(TYPE_META))
+                .child(over.clone()),
+        );
+        // The command whole, in mono at the code size, after a quiet prompt
+        // that is no part of it, wrapping where the window is narrower and
+        // never cut, with Copy beside it returning the plain command. Drawn
+        // verbatim, not fenced: nothing on a run card draws a copy chip.
+        let mono = select::mono(cx);
+        let command_line = div()
             .flex_1()
             .min_w_0()
             .debug_selector(|| format!("run command {bead} {ask}"))
             .text_size(rems(TYPE_CODE))
+            .when_some(mono.clone(), |el, mono| el.font_family(mono))
             .child(select::verbatim(
                 expanded_text_key(card_key, "run", 0, &command),
                 command.clone(),
                 &self.selection,
             ));
-        if let Some(mono) = select::mono(cx) {
-            command_line = command_line.font_family(mono);
-        }
-        block = block
-            .child(
-                div()
-                    .debug_selector(|| over.clone())
-                    .text_xs()
-                    .text_color(palette.faint)
-                    .child(over.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .gap_3()
-                    .child(command_line)
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("run copy {bead} {ask}")))
-                            .debug_selector(|| format!("run copy {bead} {ask}"))
-                            .flex_none()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click({
-                                let command = command.clone();
-                                move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        command.clone(),
-                                    ))
-                                }
-                            })
-                            .child("Copy"),
-                    ),
-            );
+        let copy_id = format!("run copy {bead} {ask}");
+        block = block.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(TYPE_CODE))
+                        .text_color(palette.faint)
+                        .when_some(mono, |el, mono| el.font_family(mono))
+                        .child("$"),
+                )
+                .child(command_line)
+                .child(
+                    Button::new(SharedString::from(copy_id.clone()))
+                        .ghost()
+                        .xsmall()
+                        .debug_selector(move || copy_id.clone())
+                        .child("Copy")
+                        .on_click({
+                            let command = command.clone();
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
+                            }
+                        }),
+                ),
+        );
         let description = model::plain(&run.description);
         if !description.is_empty() {
             let line = description_line(&description);
@@ -4756,7 +4861,6 @@ impl Footplate {
                 format!("run decided question {bead} {ask}"),
                 &detail.question,
                 &detail.asker,
-                palette,
             )
             .into_any_element()
         } else {
@@ -4802,13 +4906,25 @@ impl Footplate {
                     )),
             );
         }
+        let question = div()
+            .debug_selector(|| format!("question {bead} {ask}"))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(question);
         body = body
-            .child(
-                div()
-                    .debug_selector(|| format!("question {bead} {ask}"))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(question),
-            )
+            .child(match asker_marked {
+                // A run asker's question in its frame, as on the open card.
+                true => self
+                    .asker_frame(
+                        card_key,
+                        &format!("run decided question frame {bead} {ask}"),
+                        Some(question),
+                        &[],
+                        &detail.asker,
+                        palette,
+                    )
+                    .into_any_element(),
+                false => question.into_any_element(),
+            })
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -4836,31 +4952,27 @@ impl Footplate {
             body = body.child(div().text_color(palette.faint).child("Reading the bead."));
         } else {
             // The context, the options to pick again, the recommendation.
-            for (line, text) in detail.context.iter().enumerate() {
-                if asker_marked {
-                    body = body.child(div().text_size(rems(TYPE_BODY)).child(
-                        self.marked_asker_line(
-                            card_key,
-                            "context",
-                            line,
-                            format!("run decided context {bead} {ask} {line}"),
-                            text,
-                            &detail.asker,
-                            palette,
-                        ),
-                    ));
-                } else {
-                    body = body.child(
-                        div()
-                            .debug_selector(|| format!("context {bead} {ask} {line}"))
-                            .text_size(rems(TYPE_BODY))
-                            .child(select::text(
-                                expanded_text_key(card_key, "context", line, text),
-                                text.clone(),
-                                &self.selection,
-                            )),
-                    );
-                }
+            if asker_marked && !detail.context.is_empty() {
+                body = body.child(self.asker_frame(
+                    card_key,
+                    &format!("run decided context {bead} {ask}"),
+                    None,
+                    &detail.context,
+                    &detail.asker,
+                    palette,
+                ));
+            }
+            for (line, text) in detail.context.iter().enumerate().filter(|_| !asker_marked) {
+                body = body.child(
+                    div()
+                        .debug_selector(|| format!("context {bead} {ask} {line}"))
+                        .text_size(rems(TYPE_BODY))
+                        .child(select::text(
+                            expanded_text_key(card_key, "context", line, text),
+                            text.clone(),
+                            &self.selection,
+                        )),
+                );
             }
             // What a stranger sent that a mapping card holds, while it is
             // put aside, or released with its pick, between the context and

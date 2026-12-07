@@ -22,6 +22,7 @@ use super::metrics::{
     LINE_COLUMN, LINE_HEAD, QUIET_NAME, ROW_MARK, TRACK_STATION, flow_strip_overflows, grown,
     panel_head_chip_fits,
 };
+use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
 use super::panel::{
     buffer_stop, column_rule, lines_too_old, panel_card, panel_stage_name, waits_head,
 };
@@ -88,6 +89,64 @@ fn stat_words(words: String, you: bool, palette: Palette) -> Vec<Div> {
     shown
 }
 
+/// What one row of Lines' column holds, in the shape every list's row has:
+/// the lamp's room at its left (a dot where it has a state), its name at
+/// the label size with a count or state word at its right, in `right`'s
+/// colour, and a quiet line under the name.
+fn lines_row(
+    lamp: Option<AnyElement>,
+    name: String,
+    right: (String, gpui::Rgba),
+    sub: Option<String>,
+    palette: Palette,
+) -> [AnyElement; 2] {
+    let (right, color) = right;
+    [
+        div()
+            .flex_none()
+            .w(px(ROW_LAMP + ROW_LAMP_GAP))
+            .h(rems(TYPE_LABEL * 1.5))
+            .flex()
+            .items_center()
+            .children(lamp)
+            .into_any_element(),
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rems(TYPE_LABEL))
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(rems(TYPE_META))
+                            .text_color(color)
+                            .child(right),
+                    ),
+            )
+            .children(sub.map(|sub| {
+                div()
+                    .truncate()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(sub)
+            }))
+            .into_any_element(),
+    ]
+}
+
 impl Footplate {
     pub(crate) fn toggle_quiet(&mut self, cx: &mut Context<Self>) {
         self.change(cx, |m| {
@@ -101,16 +160,6 @@ impl Footplate {
     pub(crate) fn set_departures(&mut self, departures: bool, cx: &mut Context<Self>) {
         self.change(cx, |m| {
             m.set_departures(departures);
-            Vec::new()
-        });
-    }
-
-    /// The depot's quiet fold sets whether its quiet flows stand
-    /// unfolded under it in the list.
-    pub(crate) fn toggle_quiet_flows(&mut self, depot: &str, cx: &mut Context<Self>) {
-        let depot = depot.to_string();
-        self.change(cx, |m| {
-            m.toggle_quiet_flows(&depot);
             Vec::new()
         });
     }
@@ -166,9 +215,10 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut body = self.list_body();
-        let arrivals = model.arrivals_row();
-        body = body.child(section_head("Timetable", arrivals.line.clone(), palette));
+        // The whole yard's two views stand first, under no head: Depots heads
+        // the rest.
         body = body.child(self.arrivals_tree_row(model, palette, cx));
+        body = body.child(self.eta_tree_row(model, palette, cx));
         let active: Vec<&FlowDepot> = model
             .depots()
             .iter()
@@ -178,9 +228,10 @@ impl Footplate {
             let rows = active.len() + usize::from(!model.unassigned().is_empty());
             body = body.child(section_head("Depots", with_beads_words(rows), palette));
         }
+        // Each depot one row; the open one with its flows under it.
         for depot in active {
             body = body.child(self.depot_tree_row(model, depot, palette, cx));
-            body = body.child(self.depot_flow_rows(model, depot, palette, cx));
+            body = body.children(self.open_depot_flows(model, depot, palette, cx));
         }
         if !model.unassigned().is_empty() {
             body = body.child(self.no_flow_tree_row(model, palette, cx));
@@ -192,31 +243,26 @@ impl Footplate {
                 div()
                     .id("quiet")
                     .debug_selector(|| "quiet".to_string())
-                    .mx_1()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
                     .cursor_pointer()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .hover(|style| style.bg(palette.hover))
+                    .text_size(rems(TYPE_META))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.faint)
+                    .hover(|style| style.text_color(palette.text))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_quiet(cx)))
-                    .child(fold_chevron(open, palette.faint))
+                    .child("Quiet depots")
                     .child(
                         div()
-                            .text_size(rems(TYPE_SECTION))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Quiet depots"),
+                            .font_weight(FontWeight::NORMAL)
+                            .child(quiet.len().to_string()),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_right()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(format!("{} · nothing moving", quiet.len())),
-                    ),
+                    .child(div().flex_1())
+                    .child(div().flex_none().child(fold_chevron(open, palette.faint))),
             );
             if open {
                 for row in quiet {
@@ -224,6 +270,7 @@ impl Footplate {
                         continue;
                     };
                     body = body.child(self.quiet_tree_row(model, depot, palette, cx));
+                    body = body.children(self.open_depot_flows(model, depot, palette, cx));
                 }
             }
         }
@@ -244,12 +291,12 @@ impl Footplate {
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id.clone())
             .mx_1()
+            .my_0p5()
             .px_2()
             .py_1p5()
             .rounded_md()
             .flex()
-            .items_center()
-            .gap_2()
+            .items_start()
             .cursor_pointer()
             .border_1()
             .border_color(rgba(0x00000000))
@@ -260,20 +307,12 @@ impl Footplate {
             .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
     }
 
-    /// Whether the depot's tree row stands open: its board, its Line
-    /// window, or a travelling bead opened from either.
+    /// Whether the depot's tree row stands open: its board, one of its
+    /// flows, or a travelling bead opened from its board.
     fn depot_open(model: &Model, depot: &str) -> bool {
         let back = Selected::Line(depot.to_string());
         model.selected() == Some(&back)
-            || matches!(model.selected(), Some(Selected::LineWindow(name)) if name == depot)
-            || matches!(model.selected(), Some(Selected::Bead(_))) && model.bead_back() == back
-    }
-
-    /// Whether the flow's tree row stands open: its list, or a
-    /// travelling bead opened from it.
-    fn flow_open(model: &Model, depot: &str, name: &str, flow_type: &str) -> bool {
-        let back = Selected::Flow(depot.to_string(), name.to_string(), flow_type.to_string());
-        model.selected() == Some(&back)
+            || matches!(model.selected(), Some(Selected::Flow(name, _, _)) if name == depot)
             || matches!(model.selected(), Some(Selected::Bead(_))) && model.bead_back() == back
     }
 
@@ -305,9 +344,10 @@ impl Footplate {
         ))
     }
 
-    /// The arrivals row of the tree: its name with the yard-wide
-    /// travelling total at its right. It stands open for a travelling
-    /// bead from the panel or the board too, which has no row of its own.
+    /// The Overview row of the list: every depot's moving flows as tracks,
+    /// with the yard-wide travelling total at its right. It stands open for
+    /// a travelling bead opened from it too, which has no row of its own.
+    /// (Its selector stays `row arrivals`, the selection it opens.)
     pub(crate) fn arrivals_tree_row(
         &self,
         model: &Model,
@@ -317,37 +357,55 @@ impl Footplate {
         let travelling = model.travelling();
         let right = match travelling {
             0 => "none".to_string(),
-            travelling => format!("{travelling} · all depots"),
+            travelling => travelling.to_string(),
         };
         self.tree_row(
             "row arrivals".to_string(),
             Selected::Arrivals,
-            model.arrivals_row().selected,
+            model.arrivals_row().selected && !model.departures(),
             palette,
             cx,
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(rems(TYPE_LABEL))
-                .font_weight(FontWeight::MEDIUM)
-                .child("Arrivals"),
+        .on_click(cx.listener(|this, _, _, cx| this.set_departures(false, cx)))
+        .children(lines_row(
+            None,
+            "Overview".to_string(),
+            (right, palette.faint),
+            Some("every depot's flows".to_string()),
+            palette,
+        ))
+    }
+
+    /// The Arrivals row of the list: the beads in transit by when each is
+    /// expected, the board the Overview's selection shows with its flag set.
+    pub(crate) fn eta_tree_row(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        self.tree_row(
+            "row arrivals board".to_string(),
+            Selected::Arrivals,
+            model.arrivals_row().selected && model.departures(),
+            palette,
+            cx,
         )
-        .child(
-            div()
-                .flex_none()
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(right),
-        )
+        .on_click(cx.listener(|this, _, _, cx| this.set_departures(true, cx)))
+        .children(lines_row(
+            None,
+            "Arrivals".to_string(),
+            (String::new(), palette.faint),
+            Some("when each bead is expected".to_string()),
+            palette,
+        ))
     }
 
     /// One depot's tree row: its lamp, its name, and at the right how
     /// many wait on the reader in rust, else its travelling total; under
     /// it its transit with its moving and quiet flows. It opens the
-    /// depot's board, and stands open for its Line window too.
+    /// depot's board, and stands open for its flows too, which the pane
+    /// opens.
     pub(crate) fn depot_tree_row(
         &self,
         model: &Model,
@@ -356,7 +414,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let on_you = model.depot_on_you(&depot.name);
-        let (right, color) = match on_you {
+        let right = match on_you {
             0 => (depot.travelling.to_string(), palette.faint),
             _ => (on_you_words(on_you), palette.text_accent),
         };
@@ -382,207 +440,16 @@ impl Footplate {
             palette,
             cx,
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .children(lamp)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(rems(TYPE_LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(depot.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(rems(TYPE_META))
-                                .text_color(color)
-                                .child(right),
-                        ),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(sub),
-                ),
-        )
-    }
-
-    /// The depot's flows nested under its tree row: each moving flow
-    /// with its lamp and its count, then the quiet fold with the quiet
-    /// flows under it where it stands open. Nothing where the depot
-    /// governs no flow.
-    pub(crate) fn depot_flow_rows(
-        &self,
-        model: &Model,
-        depot: &FlowDepot,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let moving = Model::moving_flows(depot);
-        let quiet = Model::quiet_flows(depot);
-        let mut rows = div()
-            .ml_7()
-            .mr_1()
-            .mb_1()
-            .pl_2()
-            .border_l_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col();
-        for flow in moving {
-            rows = rows.child(self.flow_tree_row(model, depot, flow, false, palette, cx));
-        }
-        if !quiet.is_empty() {
-            let open = model.quiet_flows_expanded(&depot.name);
-            let name = depot.name.clone();
-            rows = rows.child(
-                div()
-                    .id(SharedString::from(format!("quiet flows {name}")))
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("quiet flows {name}")
-                    })
-                    .h_7()
-                    .px_2()
-                    .rounded_md()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_quiet_flows(&name, cx)))
-                    .child(fold_chevron(open, palette.faint))
-                    .child(
-                        div()
-                            .size(px(8.))
-                            .rounded_full()
-                            .flex_none()
-                            .bg(palette.strong),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(match quiet.len() {
-                                1 => "1 quiet flow".to_string(),
-                                quiet => format!("{quiet} quiet flows"),
-                            }),
-                    ),
-            );
-            if open {
-                for flow in quiet {
-                    rows = rows.child(self.flow_tree_row(model, depot, flow, true, palette, cx));
-                }
-            }
-        }
-        rows
-    }
-
-    /// One flow's tree row under its depot's: its lamp, its name, and at
-    /// its right how many wait on the reader in rust where any do, else
-    /// what is worked, else its travelling total — a quiet flow's
-    /// backlog instead. It opens the flow's list.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn flow_tree_row(
-        &self,
-        model: &Model,
-        depot: &FlowDepot,
-        flow: &Flow,
-        quiet: bool,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let on_you = model.flow_on_you(&depot.name, &flow.name, &flow.flow_type);
-        let on_you_beads = model.on_you_beads();
-        let counts = line_counts(flow, &on_you_beads, model.me(), model.waiting_too_old());
-        let label = Self::flow_label(depot, flow);
-        let (right, color) = match (quiet, on_you, counts.working) {
-            (_, on_you, _) if on_you > 0 => (on_you.to_string(), palette.text_accent),
-            (_, _, working) if working > 0 => (format!("{working} working"), palette.faint),
-            (true, _, _) => match counts.backlog {
-                0 => (String::new(), palette.faint),
-                backlog => (format!("{backlog} backlog"), palette.faint),
-            },
-            (false, _, _) => (Model::flow_travelling(flow).to_string(), palette.faint),
-        };
-        let lamp = lamp_dot(
-            counts.lamp,
-            format!("flow lamp {} {label}", depot.name),
-            palette,
-        );
-        let open = Self::flow_open(model, &depot.name, &flow.name, &flow.flow_type);
-        let to = Selected::Flow(
+        .children(lines_row(
+            lamp.map(IntoElement::into_any_element),
             depot.name.clone(),
-            flow.name.clone(),
-            flow.flow_type.clone(),
-        );
-        div()
-            .id(Self::flow_element_id("flow row", depot, flow))
-            .debug_selector({
-                let (depot, label) = (depot.name.clone(), label.clone());
-                move || format!("flow row {depot} {label}")
-            })
-            .h_7()
-            .px_2()
-            .rounded_md()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .when(open, |el| el.bg(palette.open))
-            .when(!open, |el| el.hover(|style| style.bg(palette.hover)))
-            .on_click(cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)))
-            .children(lamp.or_else(|| {
-                Some(
-                    div()
-                        .size(px(8.))
-                        .rounded_full()
-                        .flex_none()
-                        .bg(palette.strong),
-                )
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(rems(TYPE_META))
-                    .child(label),
-            )
-            .when(!right.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(TYPE_META))
-                        .text_color(color)
-                        .child(right),
-                )
-            })
+            right,
+            Some(sub),
+            palette,
+        ))
     }
-
-    /// The No flow row of the tree: the beads travelling with no flow,
-    /// with their count and that they have no stages. It stands last,
-    /// and only while any travel.
+    /// The No flow row: the beads that travel with no flow, with how
+    /// many at its right.
     pub(crate) fn no_flow_tree_row(
         &self,
         model: &Model,
@@ -597,48 +464,104 @@ impl Footplate {
             palette,
             cx,
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(rems(TYPE_LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(model::NO_FLOW),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(rems(TYPE_META))
-                                .text_color(palette.faint)
-                                .child(travelling.to_string()),
-                        ),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child("beads moving with no stages"),
-                ),
-        )
+        .children(lines_row(
+            None,
+            model::NO_FLOW.to_string(),
+            (travelling.to_string(), palette.faint),
+            Some("beads moving with no stages".to_string()),
+            palette,
+        ))
     }
 
-    /// One quiet depot's tree row under the Quiet depots fold: its name
-    /// with its backlog where any waits, else that nothing is in
-    /// transit. It opens the depot's board.
+    /// The flows of the depot that stands open (its page, one of its
+    /// flows or a bead opened from them), each a row
+    /// under its own, indented: the moving ones first, then the quiet ones.
+    /// A depot not open has none under it, so the list stays one row a
+    /// depot while the open one shows its lines.
+    fn open_depot_flows(
+        &self,
+        model: &Model,
+        depot: &FlowDepot,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !Self::depot_open(model, &depot.name) {
+            return Vec::new();
+        }
+        Model::moving_flows(depot)
+            .into_iter()
+            .map(|flow| (flow, false))
+            .chain(
+                Model::quiet_flows(depot)
+                    .into_iter()
+                    .map(|flow| (flow, true)),
+            )
+            .map(|(flow, quiet)| {
+                self.flow_tree_row(model, depot, flow, quiet, palette, cx)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// One flow's row under its open depot's, in the shape of every list
+    /// row: its lamp (none on a quiet flow), its name, and at its right how
+    /// many wait on the reader in rust where any do, else what is worked,
+    /// else its travelling total, a quiet flow's backlog instead. It opens
+    /// the flow's list, and stands open while the flow or a bead opened
+    /// from it does.
+    fn flow_tree_row(
+        &self,
+        model: &Model,
+        depot: &FlowDepot,
+        flow: &Flow,
+        quiet: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let on_you = model.flow_on_you(&depot.name, &flow.name, &flow.flow_type);
+        let on_you_beads = model.on_you_beads();
+        let counts = line_counts(flow, &on_you_beads, model.me(), model.waiting_too_old());
+        let label = Self::flow_label(depot, flow);
+        let right = match (quiet, on_you, counts.working) {
+            (_, on_you, _) if on_you > 0 => (on_you.to_string(), palette.text_accent),
+            (_, _, working) if working > 0 => (format!("{working} working"), palette.faint),
+            (true, _, _) => match counts.backlog {
+                0 => ("quiet".to_string(), palette.faint),
+                backlog => (format!("{backlog} backlog"), palette.faint),
+            },
+            (false, _, _) => (Model::flow_travelling(flow).to_string(), palette.faint),
+        };
+        let lamp = (!quiet)
+            .then(|| {
+                lamp_dot(
+                    counts.lamp,
+                    format!("flow lamp {} {label}", depot.name),
+                    palette,
+                )
+            })
+            .flatten();
+        let back = Selected::Flow(
+            depot.name.clone(),
+            flow.name.clone(),
+            flow.flow_type.clone(),
+        );
+        let open = model.selected() == Some(&back)
+            || matches!(model.selected(), Some(Selected::Bead(_))) && model.bead_back() == back;
+        let selector = format!("flow row {} {label}", depot.name);
+        self.tree_row(selector, back, open, palette, cx)
+            .pl(px(SUB_ROW_INDENT))
+            .children(lines_row(
+                lamp.map(IntoElement::into_any_element),
+                label,
+                right,
+                None,
+                palette,
+            ))
+    }
+
+    /// One quiet depot's tree row under the Quiet depots head: its name
+    /// with its backlog where any waits, else that nothing is in transit.
+    /// It opens the depot's board.
     pub(crate) fn quiet_tree_row(
         &self,
         model: &Model,
@@ -657,45 +580,14 @@ impl Footplate {
             palette,
             cx,
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .size(px(8.))
-                                .rounded_full()
-                                .flex_none()
-                                .bg(palette.strong),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(rems(TYPE_LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(depot.name.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(sub),
-                ),
-        )
+        .children(lines_row(
+            None,
+            depot.name.clone(),
+            (String::new(), palette.faint),
+            Some(sub),
+            palette,
+        ))
     }
-
     /// One row of the departures board: the expected arrival in
     /// mono, the bead's title with its headcode faint after it, the
     /// platform as a plain word, the line, and the remark last in its
@@ -830,7 +722,11 @@ impl Footplate {
     }
 
     /// What the arrivals pane's tooltip says, in one line.
-    pub(crate) const ARRIVALS_TIP: &str = "arrivals: the panel of beads still travelling";
+    pub(crate) const ARRIVALS_TIP: &str =
+        "overview: every depot's flows, with the beads travelling them";
+
+    /// What the Arrivals board's tooltip says, in one line.
+    pub(crate) const ETA_TIP: &str = "arrivals: the beads in transit by when each is expected";
 
     /// The arrivals pane: the panel of tracks, or the departures
     /// board under the head's toggle. The head carries the travelling
@@ -878,9 +774,25 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let travelling = model.travelling();
-        let sub = match travelling {
-            0 => "none in transit".to_string(),
-            travelling => format!("{travelling} in transit across all flows"),
+        // The view names itself: the tracks of every depot, or the board of
+        // when each bead is expected.
+        let (title, tip, sub) = match model.departures() {
+            false => (
+                "Overview",
+                Self::ARRIVALS_TIP,
+                match travelling {
+                    0 => "none in transit".to_string(),
+                    travelling => format!("{travelling} in transit across all flows"),
+                },
+            ),
+            true => (
+                "Arrivals",
+                Self::ETA_TIP,
+                match travelling {
+                    0 => "none in transit".to_string(),
+                    travelling => format!("{travelling} in transit, by when each is expected"),
+                },
+            ),
         };
         div()
             .px_4()
@@ -890,73 +802,39 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_2()
+            // The title with the choice of how the arrivals show beside it,
+            // and the count under both: the choice reads as the view's own,
+            // not as a control of the window's.
             .child(
                 div()
                     .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .flex_col()
+                    .gap_0p5()
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap_0p5()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
                             .child(
                                 div()
                                     .id("arrivals head")
                                     .debug_selector(|| "arrivals head".to_string())
                                     .text_size(rems(TYPE_TITLE))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .tooltip(|window, cx| {
-                                        Tooltip::new(Self::ARRIVALS_TIP).build(window, cx)
-                                    })
-                                    .child("Arrivals"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(rems(TYPE_META))
-                                    .text_color(palette.faint)
-                                    .child(sub),
+                                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                                    .child(title),
                             ),
                     )
-                    .child(self.arrivals_toggle(model, cx)),
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(sub),
+                    ),
             )
             .children(self.panel_stats(model, palette, cx))
-    }
-
-    /// The head's Panel/Departures toggle: the kit's ButtonGroup,
-    /// each half opening its view.
-    pub(crate) fn arrivals_toggle(
-        &self,
-        model: &Model,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let departures = model.departures();
-        div().flex_none().child(
-            ButtonGroup::new("arrivals toggle")
-                .outline()
-                .small()
-                .children(
-                    [
-                        ("Panel", false, !departures),
-                        ("Departures", true, departures),
-                    ]
-                    .into_iter()
-                    .map(|(word, to, open)| {
-                        Button::new(SharedString::from(format!(
-                            "arrivals {}",
-                            word.to_lowercase()
-                        )))
-                        .label(word)
-                        .selected(open)
-                        .tab_stop(false)
-                        .debug_selector(move || format!("arrivals {}", word.to_lowercase()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_departures(to, cx)))
-                    }),
-                ),
-        )
     }
 
     /// The head's stats over the panel: what is worked and what waits
@@ -1158,6 +1036,7 @@ impl Footplate {
             body = body.child(self.panel_depot(
                 model,
                 depot,
+                true,
                 mono.clone(),
                 pane_width,
                 rem,
@@ -1219,14 +1098,16 @@ impl Footplate {
     /// its flows, its error where its flows could not be read, one
     /// track per moving flow in the served order, its quiet flows as
     /// one-liners, and its Elsewhere beads' line where beads stand in
-    /// no stage of its flows. The head opens the depot's board. The
-    /// rows never shrink: squeezed, their cards would spill over the
-    /// next row, so the panel scrolls instead.
+    /// no stage of its flows. The head opens the depot's page; on that page
+    /// (`headed` false) the section stands with no head, and its Elsewhere
+    /// beads stand each as a card. The rows never shrink: squeezed, their
+    /// cards would spill over the next row, so the panel scrolls instead.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn panel_depot(
         &self,
         model: &Model,
         depot: &FlowDepot,
+        headed: bool,
         mono: Option<SharedString>,
         pane_width: f32,
         rem: f32,
@@ -1242,38 +1123,47 @@ impl Footplate {
             sub.push_str(&format!(" · {flows}"));
         }
         let to = Selected::Line(depot.name.clone());
-        let mut section = div().flex().flex_col().flex_none().gap_2().child(
-            div()
-                .id(SharedString::from(format!("panel depot {}", depot.name)))
-                .debug_selector({
-                    let depot = depot.name.clone();
-                    move || format!("panel depot {depot}")
-                })
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .gap_2()
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.select(to.clone(), window, cx)),
-                )
-                .child(
+        // The depot's own page has its head already: the section there is
+        // its flows alone.
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_2()
+            .when(headed, |el| {
+                el.child(
                     div()
-                        .text_size(rems(TYPE_SECTION))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(depot.name.clone()),
+                        .id(SharedString::from(format!("panel depot {}", depot.name)))
+                        .debug_selector({
+                            let depot = depot.name.clone();
+                            move || format!("panel depot {depot}")
+                        })
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap_2()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(palette.hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select(to.clone(), window, cx)
+                        }))
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_SECTION))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(depot.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(sub),
+                        ),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(rems(TYPE_META))
-                        .text_color(palette.faint)
-                        .child(sub),
-                ),
-        );
+            });
         if !depot.error.is_empty() {
             section = section.child(
                 div()
@@ -1298,8 +1188,15 @@ impl Footplate {
         if !quiet.is_empty() {
             section = section.child(self.panel_quiet_flows(depot, quiet, palette, cx));
         }
+        // Its beads in no stage of its flows: one line that opens the depot
+        // on the Overview, and on the depot's own page each a card.
         if !depot.elsewhere.is_empty() {
-            section = section.child(self.panel_elsewhere(depot, palette, cx));
+            section = section.child(match headed {
+                true => self.panel_elsewhere(depot, palette, cx).into_any_element(),
+                false => self
+                    .elsewhere_column(depot, &chrono::Utc::now(), mono.clone(), palette, cx)
+                    .into_any_element(),
+            });
         }
         section
     }
@@ -2053,15 +1950,18 @@ impl Footplate {
         banner
     }
 
-    /// One line's flows: each flow a section with its stages in travel
-    /// order as columns — the panel's track straightened — each column
-    /// its head with the group words and one card per bead, and an
-    /// Elsewhere column under the flows for the line's beads in no
-    /// stage of them. A bead's click opens its details.
+    /// One depot's page: its head, then its flows as the Overview draws
+    /// them, for this depot alone (its moving flows as tracks with their
+    /// beads on their stations, its quiet ones a line each, its beads in no
+    /// stage of them under Elsewhere), so that a depot, quiet or moving,
+    /// reads as the one picture the Overview is. A flow's head opens its
+    /// list; a bead's chip its details.
     pub(crate) fn talk_flow(
         &self,
         model: &Model,
         line: &str,
+        pane_width: f32,
+        rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -2097,26 +1997,8 @@ impl Footplate {
                             .map(|row| row.line.clone())
                             .unwrap_or_default(),
                         flow_words(depot.flows.len())
-                    )))
-            .when(model.line_offered(), |el| {
-                let sel = Selected::LineWindow(line.to_string());
-                el.child(
-                    div().pt_2().child(
-                        Button::new(SharedString::from(format!("line window open {line}")))
-                            .outline()
-                            .label("Line window")
-                            .debug_selector({
-                                let line = line.to_string();
-                                move || format!("line window open {line}")
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select(sel.clone(), window, cx)
-                            })),
-                    ),
-                )
-            });
+                    )));
         let mono = select::mono(cx);
-        let now = chrono::Utc::now();
         let mut list = div()
             .id("flow")
             .flex_1()
@@ -2132,24 +2014,8 @@ impl Footplate {
         // one axis on a scroller of the other, so the horizontal moves
         // meant for the flows' columns would scroll the list as well.
         list.style().restrict_scroll_to_axis = Some(true);
-        if !depot.error.is_empty() {
-            list = list.child(
-                div()
-                    .debug_selector({
-                        let line = line.to_string();
-                        move || format!("flow error {line}")
-                    })
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(depot.error.clone()),
-            );
-        }
-        for flow in &depot.flows {
-            list = list.child(self.flow_section(model, flow, &now, mono.clone(), palette, cx));
-        }
-        if !depot.elsewhere.is_empty() {
-            list = list.child(self.elsewhere_column(depot, &now, mono.clone(), palette, cx));
-        }
+        list =
+            list.child(self.panel_depot(model, depot, false, mono, pane_width, rem, palette, cx));
         if depot.flows.is_empty() && depot.elsewhere.is_empty() {
             list = list.child(div().text_color(palette.faint).child("None in transit."));
         }
@@ -3015,6 +2881,47 @@ impl Footplate {
         fold.into_any_element()
     }
 
+    /// The line's Elsewhere column: its head with its count, then its
+    /// beads as cards, under the flows.
+    pub(crate) fn elsewhere_column(
+        &self,
+        depot: &FlowDepot,
+        now: &chrono::DateTime<chrono::Utc>,
+        mono: Option<SharedString>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mut column = grown(LINE_COLUMN).flex_none().flex().flex_col();
+        for bead in &depot.elsewhere {
+            column = column.child(self.bead_card(bead, None, now, mono.clone(), palette, cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .debug_selector(|| "elsewhere".to_string())
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Elsewhere"),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "elsewhere count".to_string())
+                            .text_sm()
+                            .text_color(palette.faint)
+                            .flex_none()
+                            .child(bead_words(depot.elsewhere.len())),
+                    ),
+            )
+            .child(column)
+    }
+
     /// One flow's section: the flow name with its type where typed and
     /// its source, then its stages in travel order as columns — the
     /// panel's track straightened — scrolling sideways past the pane's
@@ -3519,47 +3426,6 @@ impl Footplate {
             );
         }
         card
-    }
-
-    /// The line's Elsewhere column: its head with its count, then its
-    /// beads as cards, under the flows.
-    pub(crate) fn elsewhere_column(
-        &self,
-        depot: &FlowDepot,
-        now: &chrono::DateTime<chrono::Utc>,
-        mono: Option<SharedString>,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let mut column = grown(LINE_COLUMN).flex_none().flex().flex_col();
-        for bead in &depot.elsewhere {
-            column = column.child(self.bead_card(bead, None, now, mono.clone(), palette, cx));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .debug_selector(|| "elsewhere".to_string())
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Elsewhere"),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "elsewhere count".to_string())
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .flex_none()
-                            .child(bead_words(depot.elsewhere.len())),
-                    ),
-            )
-            .child(column)
     }
 
     /// One bead travelling with no line: the title, the expected

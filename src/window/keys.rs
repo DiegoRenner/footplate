@@ -44,6 +44,10 @@ pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 /// the keys are the window's usual.
 pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
+/// Where Decide shows its read-only history lists: only their own keys act
+/// there, not the keys of the waiting card that remains selected underneath.
+pub(crate) const DECIDE_HISTORY_CONTEXT: &str = "FootplateDecideHistory";
+
 /// Where the switcher's list is open: the arrows move in it, Enter opens
 /// the yard they are on, esc leaves it, + adds a yard, and no key is a
 /// card's.
@@ -71,6 +75,9 @@ pub(crate) enum KeysView {
     /// The Lines details of a bead the yard parks for the person: the
     /// waiting card's keys, in Lines.
     Moves,
+    /// Decide's read-only Put aside or Answered list, before a history card
+    /// is opened.
+    DecideHistory,
     Grants,
     Teammates,
     Pairing,
@@ -93,6 +100,7 @@ impl KeysView {
             KeysView::Card => "this card",
             KeysView::Waiting => "this bead to move",
             KeysView::Moves => "this bead's moves",
+            KeysView::DecideHistory => "Decide history",
             KeysView::Grants => "Grants",
             KeysView::Teammates => "Teammates",
             KeysView::Pairing => "Pair a phone",
@@ -244,6 +252,11 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("pageup · pagedown".into(), "scroll by a page".into()),
             ("?".into(), "this list".into()),
         ],
+        KeysView::DecideHistory => vec![
+            ("pageup · pagedown".into(), "scroll by a page".into()),
+            ("esc".into(), "back to waiting cards".into()),
+            ("?".into(), "this list".into()),
+        ],
         KeysView::Grants => vec![
             (
                 "tab · shift+tab".into(),
@@ -344,7 +357,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             | KeysView::Settings
             | KeysView::Agents
             | KeysView::Away
-            | KeysView::Moves => {}
+            | KeysView::Moves
+            | KeysView::DecideHistory => {}
         }
     }
     // The window's keys, which answer in every view.

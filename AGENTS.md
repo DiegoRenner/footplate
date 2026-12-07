@@ -270,9 +270,8 @@ The window, its state and the yard:
     a fold stop that a press opens, `build_open`; a press on a disc picks it,
     `build_pick`), a canvas for the line under them and the dashed curves
     (`PathBuilder::stroke(..).dash_array(..)`, as `gear_glyph` draws its
-    ring), the words over the exits, and "Other flows in <depot>" as route
-    strips (`Footplate::stage_strip`, which `route_strip` draws a bead's
-    route with). The picked stage's panel stands under the track
+    ring) and the words over the exits; it draws the one flow, and another
+    opens from its row in the list. The picked stage's panel stands under the track
     (`build_panel`, with a notch at its disc, read from `build_scroll`): the
     name, the three types as inert tiles, who works it (`model::build_works`)
     and what it reads, each text in place (`build_read`) and folded at eight
@@ -281,8 +280,8 @@ The window, its state and the yard:
     person's its members and its stage file. The stage file's Edit calls
     `edit_stage_file` and `build_sheet` then draws `stage_file_sheet` (the
     editor of `stagefile.rs`, whole) as a layer over the track and panel,
-    below the line's name, 756 by 584 at the most; the track, panel and
-    other flows stand under it (`build_layer` is that layer for each sheet
+    below the line's name, 756 by 584 at the most; the track and panel
+    stand under it (`build_layer` is that layer for each sheet
     and the cards' view below, with `sheet_head` and `sheet_from` its head
     and where its text comes from). Esc, Cancel, Save…, the review and Confirm
     save are that editor's, and a repository flow's file has the same Edit,
@@ -323,7 +322,7 @@ The window, its state and the yard:
     by `build_card` with `stagefile.rs`'s `change_box`), whose Mail the
     yardmaster (`build_mail`) mails once through `file_line_mail`, which marks
     the changes mailed once the mail has gone and closes the view; under the
-    line's name `build_filed` says so in the Line window's words (`line.rs`'s
+    line's name `build_filed` says so in the filing's words (`line.rs`'s
     `filed_said`) with Read again, which reads the line again, and Clear, and
     `build_flow_moved` says where a flow's change moved. No type change or
     yardmaster's column is drawn here: those are later beads'.
@@ -355,53 +354,38 @@ The window, its state and the yard:
     opened from the conversation head's Context button), its foot with
     Copy path and Edit on a prompt, with a note of what an edit does (a
     role file's says a bead is filed: `edit_note`), and what opens and shuts
-    it. Its
-    Line read is the Line window's, over another selection; its prompt
-    editor (`stagefile.rs`'s, over the prompt, with the line a save left)
-    and Served-by picker are the Line window's rows, drawn here, and its
-    Stage tab draws `src/window/stagefile.rs`'s section and editor over the
+    it. It
+    reads the depot's line through `Line` (`Model::open_context`), as Build
+    does; its prompt editor (`stagefile.rs`'s, over the prompt, with the
+    line a save left) and its Group tab's Served-by picker (`line.rs`'s
+    `line_served`) are drawn here, and its Stage tab draws `src/window/stagefile.rs`'s section and editor over the
     file. A crew drawer's Prime tab is not the line's: it lists
     the yard's `Prime` answer for its member (`Model::prime_read_for`),
     asked for when the drawer opens, on the socket alone (a yard at an
     address says the prime is read on the yard's machine, and is not
     asked), so it stands with the line unread or refused.
-  - `src/window/decide.rs`: Decide's pane and column, the held frame of
-    yardr-design-585f with the space as yardr-design-b95y's pick B. Every
-    card that waits on the person is a band (`Model::decide_cards`, a
-    `model::DecideCard` for each open ask, oldest first, then each parked
-    bead, oldest first, `CardKind` by what it asks; the parked beads stand
-    under a quiet head, `parked_head`, with their count, and fold past
-    `PARKED_FOLD` (five) behind a "▸ N more" row unless
-    `Footplate::decide_parked_all` or the open card is past the fold, so
-    a band is the scroller's child `band_item`), the open one (`Model::open_card`:
-    the open bead's current ask, or the open parked bead) drawn in place by
-    `open_band` (`head_left`, `head_right`, then `asks.rs`'s `decision_card`
-    and the bead's thread, or a parked bead's title, first paragraph and
-    `parked_body`'s answer row, `moves_row`: each move's key, label and
-    `WaitingMove::does`, `model::move_does`, with the note's line only once
-    `i` focused it; `waiting.rs`'s moves block where the moves fold or the
-    flow is broken), the rest by `closed_band` with its ⋯
-    (`band_dots`, `decide_menu_entries` in a kit `PopupMenu` via `kit_hang`,
-    kept in `providers_menu` by `menu_key`; `.` opens the open card's with
-    its first item highlighted, and Enter, Copy and `x` are its items while
-    it stands). The pane is the one
-    scroller (`Footplate::decision`); a card opened (`open_decide`, through
-    the window's row and ask switches, which `step_decide` and so ↑↓ use)
-    is stood at its top by `scroll_to_top_of_item`, again until its bead is
-    read (`decide_opened`, `decide_aligned`). While the open band's foot is
-    below the pane (`foot_below`, `decide_pinned`, from the handle's
-    offset-free item bounds; `recheck_pinned` after the frame) its answer
-    row (`band_answers`: `asks.rs`'s `card_answers`, or `moves_row`) is drawn
-    again pinned at the pane's foot (`pinned_foot`) with the next card's
-    line over it. The head's pills (`model::decide_kinds`, `CardKind::pill`)
-    add up to the bands; the key hint bar is `agents.rs`'s `key_bar_fitted`
-    (the Agents view's bar with narrower gaps, which drops whole keys from
-    its end where the pane is short) with `bar_keys`. The column (`decide_column`): Waiting for you
-    (`model::decide_line`) with a row per depot (`Model::decide_depots`,
-    which filters the pane, `set_decide_depot`), Put aside
-    (`Model::put_aside`) and Answered (`Model::answered_today`), the last
-    two a pane of read-only bands (`talk_decided_bands`, `DecideSection`);
-    cmd+z (`answer_back` in `asks.rs`) opens the last answered ask there.
+  - `src/window/decide.rs`: Decide's column and pane. `Model::decide_cards`
+    gives a row for each open ask, with beads ordered by their newest ask and
+    each bead's asks in yard order, then parked beads newest first;
+    `DecideCard::selected` and `open_card` keep each ask distinct while the
+    selected bead holds its current ask. The column's Waiting for you group
+    (`decide_line`) has one row per ask with its question, kind, depot and age;
+    `is_new` and `seen_with` keep the unread mark per yard in settings. Parked
+    beads have their own count and rows (`decide_parked_line`), folded past
+    `PARKED_FOLD` (five) behind `decide parked more`, which sets
+    `decide_parked_all`; opening a card past the fold shows all rows. The
+    group's head can fold it while leaving the open row visible. Put aside
+    (`Model::put_aside`) and Answered (`Model::answered_today`) are its Done
+    rows. The pane (`talk_decide`) draws only the picked card, alone from its
+    top (`open_band`); a parked card's note line appears only after `i` asks
+    for it, and its moves are `moves_row` / `waiting.rs`'s moves block. A card
+    change (`open_decide`, stepped by ↑↓ through `step_decide`) resets the
+    scroll to its top. A card taller than the pane (`foot_below`) keeps its
+    answer row pinned at the pane's foot (`decide_pinned`, `recheck_pinned`,
+    `pinned_foot`) with the next card's line above it. `decide_history_list`
+    gives the Put aside and Answered lists their read-only key context;
+    opening one of their rows selects `Selected::Decided`, whose card is drawn
+    by `asks.rs`'s `talk_decided` and may be picked again.
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
     with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
     what it sends is `src/feedback.rs`'s.
@@ -412,65 +396,27 @@ The window, its state and the yard:
     `key` (building a `KeyBinding` whose keys may say `secondary`, re-exported
     by `src/window.rs` for `src/main.rs`), and the tables the cheatsheet names
     for each view.
-  - `src/window/line.rs`: the Line window: the depot and flow pickers, with
-    the flow's top line under them (`flow_source_line`: where its stage files
-    come from), the stage track in the flow map's words, warnings for beads stranded
-    outside a flow, the stage detail with its
-    Rule line, chain, Other rules and next stages, its stage file and
-    prompts each a chip (`line_text_row`: the kind, the text's first line
-    omitted where `metrics.rs`'s `line_chip_first_fits` says the pane has no
-    room for six meta advances and otherwise ending in gpui's `truncate()`
-    ellipsis, its lines counted,
-    the accent edge while open, kept in `line_reads` by the row's key), whose
-    press opens the path and the text whole in place with, after them, an
-    Edit on a prompt the read answers carriable, group and crew alike, or
-    that is a depot's own role file (`model::prompt_editable`), and on those
-    alone, or the read's reason where it says a card cannot,
-    and a stage file's own section (`src/window/stagefile.rs`'s, in two
-    halves: the yard's warning stays under the chip, shut or open, and the
-    rest is the open view's); an editor stands where the text was and keeps
-    the chip open. The chips are shut by opening the window or changing its
-    depot (`Footplate::select`) and stand through a read made again after a
-    save. The crew prompts stand below, over the `Line` call, read when the
-    window opens or its depot changes. A prompt is edited in place, as a stage
-    file is: Edit opens `stagefile.rs`'s editor over the prompt
-    (`Footplate::edit_prompt`, an `EditAt::Prompt`, or an `EditAt::RoleFile`
-    over a depot's own role file) where the prompt's text
-    stood, and its review and gate end in one `PutPrompt` (no mail, no card:
-    `line_prompt_row` draws the editor and the line a save left,
-    `Footplate::prompt_saved`), or for a role file in a bead filed in the
-    depot with no gate (`FileBead`, `stagefile.rs`). Its writes by mail file by the same door: a Served-by picker under
-    every Rule line (the representative's and each Other rule's,
-    naming its rule, scope and filters first) mails the route card
-    of a depot's own rule or the set-aside of a yard-wide one, New
-    group… mails its `group add` card with the runner chosen first,
-    and the Stages row (Add, Move up, Move down, Remove) mails the
-    flow card on a store flow or on a pack's flow (a store flow its
-    pack brought, with the card's own lines for it under the row:
-    `model::line_pack_words`), or the depot bead's mail on a git
-    depot's repository flow, offers no control on a dir depot's
-    directory flow nor on a source `model::line_flow_door` closes
-    (one line says why), and files nothing where a bead
-    stands in a removed stage (`model::line_route_mail` and its
-    neighbours compose each); the stage's Last change line is the
-    representative rule's latest route or group change from the
-    stream (`Model::line_last_change`). No approval is drawn here:
-    every approval is Decide's. `file_line_mail` is that door for any
-    filing, and Build's Mail the yardmaster goes through it too, with the
-    changes the mail files (`build.rs`). Each filing carries the `on` line of
-    the window it was made in: `line_on` here (the depot, and the flow and
-    stage `line_shown` says the window has open, the same the pane draws),
-    `build_on` in `build.rs` and `context_on` in `context.rs`, which
-    `file_served_pick` takes first, since its picker is the drawer's too
-    and the two never stand together. `file_flow_change` takes the door
-    from `model::line_flow_door`, which Build's "+" asks too. The shot posing
-    of Build's changes is `shot_build_changes`.
+  - `src/window/line.rs`: what the drawer and Build file by mail. The
+    Served-by picker (`line_served`), which the context drawer's Group tab
+    draws under its stage's rule, naming the rule, its scope and filters
+    first: a pick only marks (`Footplate::line_served_marks`), and Send
+    mails the route card of a depot's own rule, the set-aside of a yard-wide
+    one, or a route card for a stage no rule serves (`file_served_pick`,
+    with `model::line_route_mail` and its neighbours composing each).
+    `file_line_mail` is the door for any filing, and Build's Mail the
+    yardmaster goes through it too, with the changes the mail files
+    (`build.rs`); the hand-off and the yardmaster's answer stand as
+    `LineFiled` (`line_filed_row`, `filed_said`, `line_hears`). No approval
+    is drawn here: every approval is Decide's. Each filing carries the `on`
+    line of the view it was made in: `context_on` in `context.rs` for the
+    picker, `build_on` in `build.rs` for Build's. The debug build's shot
+    posing of Build and of the drawer's stage file review is here too
+    (`shot_line_window`, `shot_line_edit`, `shot_build_changes`).
   - `src/window/metrics.rs`: the window's measures: fixed sizes in pixels,
     sizes the words set in rems, the small functions that fit a
     pane or a drawer to them (the Providers bands' least pane for one line,
     `LEDGER_LEAST` and `ledger_fits`; the Agents view's list, `AGENTS_LIST`,
-    and its pane, `pane_width_at`; whether a Line chip has room for its first
-    line, `line_chip_first_fits`; whether a panel track head has room for its
+    and its pane, `pane_width_at`; whether a panel track head has room for its
     chip beside the flow name, `panel_head_chip_fits`), what the conversation's
     list measures beyond its view (`MAIL_OVERDRAW`, `MAIL_NEAR_TOP`), and
     Build's track: the step and where it starts (`build_track`), how many stops
@@ -572,10 +518,9 @@ The window, its state and the yard:
     `window.text_style()` has gpui-pre's 1 rem while the view renders, before
     the root's element sets its own.
   - `src/window/stagefile.rs`: a stage file edited in place, which the
-    Line window's stage detail, the context drawer's Stage tab and Build's
-    sheet (`stage_file_sheet`, the same editor over a field that takes the
+    context drawer's Stage tab and Build's sheet (`stage_file_sheet`, the same editor over a field that takes the
     sheet's height) draw, and a prompt edited by the same editor, which the
-    Line window's prompt rows, the drawer's Prompt and Role tabs and Build's
+    drawer's Prompt and Role tabs and Build's
     prompt sheet (`prompt_editor`, `prompt_sheet`) draw. Which of the two an
     editor is over is `EditAt` (`StageFile(StageAt)`, or `Prompt` with its
     depot and `model::PromptOwner`, or the third below): the editor, its
@@ -621,11 +566,10 @@ The window, its state and the yard:
     where the yard says a store flow differs from the repository's a line
     saying so in the accent text (`model::line_drift_words`), and the
     controls that follow (Edit or Add stage file, Restore prior text…); the
-    section is `stage_file_source` whole, and the Line window's chip takes it
-    as `stage_file_halves`. Where
+    section is `stage_file_source` whole. Where
     the flow's stage files come from is said once, on the flow's top line
-    (`flow_source_line`, over `model::line_source`), which the Line window
-    draws under its flow picker and Build in its head: a repository flow's
+    (`flow_source_line`, over `model::line_source`), which Build draws in
+    its head: a repository flow's
     has Copy flows into yard… and its confirmation (`StageCopy`, through the
     same gate), a store flow whose read carries `shadows` (`LineShadow`, in
     `src/api.rs`) says the depot's flows are copied into the yard from that

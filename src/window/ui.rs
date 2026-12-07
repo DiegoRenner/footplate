@@ -213,15 +213,9 @@ pub(crate) fn gear_glyph(color: Rgba) -> impl IntoElement {
     })
 }
 
-/// The terminal: Octicons', a rounded square holding a ">" prompt
-/// and an underscore, on the mock's grid. The conversation header's
-/// screen control; no icon font is loaded for the one glyph.
-pub(crate) fn terminal_glyph(color: Rgba) -> impl IntoElement {
-    terminal_glyph_at(28., color)
-}
-
-/// [`terminal_glyph`] at `size` pixels: the one Build's disc draws for a
-/// stage a script serves.
+/// The terminal at `size` pixels: Octicons', a rounded square holding a
+/// ">" prompt and an underscore, on the mock's grid. The one Build's disc
+/// draws for a stage a script serves.
 pub(crate) fn terminal_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
     glyph_canvas_at(size, move |o, s, window| {
         let mut path = gpui::PathBuilder::stroke(px(2. * s));

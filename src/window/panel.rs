@@ -63,41 +63,6 @@ pub(crate) fn waits_head(waiting: usize) -> String {
     }
 }
 
-/// The track through a stage's cell: a 2-pixel rail stopping short of
-/// each stage boundary for the insulated joint, dashed where people
-/// handle the stage. It runs in the border colour through an empty
-/// stage and in the faint text colour through one a bead stands on, so
-/// a lit section reads along the track as it does on a panel.
-pub(crate) fn panel_track_line(human: bool, lit: bool, palette: Palette) -> Div {
-    let color = match lit {
-        true => palette.faint,
-        false => palette.line,
-    };
-    match human {
-        false => div().h(px(2.)).rounded_full().bg(color).mx(px(2.)).my_1(),
-        true => {
-            let mut dashes = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .mx(px(2.))
-                .my_1();
-            for _ in 0..14 {
-                dashes = dashes.child(
-                    div()
-                        .h(px(2.))
-                        .w(px(6.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(color),
-                );
-            }
-            dashes
-        }
-    }
-}
-
 /// A stage name in the panel: GPUI can break an overlong hyphenated
 /// name between its letters, so give it an invisible break after each
 /// hyphen. The hyphenated words then stay whole when the cell wraps.

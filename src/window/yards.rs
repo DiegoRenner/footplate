@@ -1871,11 +1871,11 @@ impl Footplate {
     pub(crate) fn switch_state(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let running = self.model.is_some() && (self.down.is_none() || self.answers_under_adding());
         let (state, dot, button): (String, Rgba, Option<(&str, &str)>) = match self.switch_busy {
-            Some(SwitchBusy::Starting) => ("Starting…".to_string(), palette.accent, None),
-            Some(SwitchBusy::Stopping) => ("Stopping…".to_string(), palette.accent, None),
+            Some(SwitchBusy::Starting) => ("Yard starting…".to_string(), palette.accent, None),
+            Some(SwitchBusy::Stopping) => ("Yard stopping…".to_string(), palette.accent, None),
             Some(SwitchBusy::Installing) => ("Installing yardr…".to_string(), palette.accent, None),
             _ if self.stopped_while_reconnecting() => (
-                "Stopped".to_string(),
+                "Yard stopped".to_string(),
                 palette.faint,
                 Some(("switch start", "Start")),
             ),
@@ -1890,7 +1890,7 @@ impl Footplate {
             ),
             _ if self.switch_program.is_none() && self.switch_note.is_some() => match running {
                 true => (
-                    "Running · yardr is not installed".to_string(),
+                    "Yard running · yardr is not installed".to_string(),
                     palette.warn,
                     Some(("switch try again", self.switch_install_word())),
                 ),
@@ -1901,7 +1901,7 @@ impl Footplate {
                 ),
             },
             _ if running => (
-                "Running".to_string(),
+                "Yard running".to_string(),
                 palette.ok,
                 Some(("switch stop", "Stop")),
             ),
@@ -1917,12 +1917,12 @@ impl Footplate {
                 // Processes without a socket: half started, or half
                 // stopped. Start repairs it, and is safe to repeat.
                 Some(status) if status.server_running() || status.daemon_running() => (
-                    "Starting…".to_string(),
+                    "Yard starting…".to_string(),
                     palette.accent,
                     Some(("switch start", "Start")),
                 ),
                 Some(_) => (
-                    "Stopped".to_string(),
+                    "Yard stopped".to_string(),
                     palette.faint,
                     Some(("switch start", "Start")),
                 ),
@@ -2643,7 +2643,7 @@ impl Footplate {
                     .child("No notices. The yard reports here what you subscribe to."),
             )
         } else {
-            list.children(said.into_iter().enumerate().map(|(item, (_, said))| {
+            list.children(said.into_iter().map(|(_, said)| {
                 let n = match said {
                     Said::Notice(n) => n,
                     Said::Mail(mut entry) => {
@@ -2651,7 +2651,7 @@ impl Footplate {
                         // reads under another's name here: every one carries
                         // its own.
                         entry.head = true;
-                        return self.entry(entry, item, palette, cx).into_any_element();
+                        return self.entry(entry, palette, cx).into_any_element();
                     }
                 };
                 // The notice carries the first 500 characters of a hook

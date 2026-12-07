@@ -4,8 +4,7 @@
 //! its runner's glyph, its name and who works it under it; a run of stages
 //! with one way in and one way out that the pane has no room for is one fold
 //! stop, which a press opens in place; the outcomes that go back or past the
-//! next stage are dashed curves under the track with their words, and under
-//! the track stand the depot's other flows, each a route strip. A press on a
+//! next stage are dashed curves under the track with their words. A press on a
 //! stage picks it, and its panel opens under the track: the stage's type as
 //! three tiles, read only, who works it, and the texts it reads, each read in
 //! place and folded at eight lines. The stage file's Edit opens the window's
@@ -13,7 +12,7 @@
 //! the pane below the line's name, and the save is that editor's: a review,
 //! the weighty gate, then a write to the yard. A group's prompt has the same
 //! Edit, sheet and save over the prompt (`PutPrompt`). The read is the
-//! drawer's and the Line window's (`Model::read_build_line`); the rules of
+//! drawer's `Line` read (`Model::read_build_line`); the rules of
 //! what folds and what is drawn are the model's (`build_runs`,
 //! `build_routes`, `build_works`).
 
@@ -122,10 +121,6 @@ const PILL_HIGH: f32 = 20.;
 /// below the disc's foot the stage's name does, in pixels, as drawn.
 const EXIT_ABOVE: f32 = 40.;
 const NAME_BELOW: f32 = 10.;
-
-/// How wide a route strip of another flow is held at least, in pixels: its
-/// stops stand in a row of two or three, not one under another.
-const STRIP_MIN: f32 = 240.;
 
 /// What a char of the meta role takes across at the usual text size, in
 /// pixels, as DejaVu Sans draws it: the room the words under a curve ask of
@@ -391,8 +386,8 @@ impl Footplate {
     /// every change of the depot that is not mailed yet, and asks for no
     /// more than that: each becomes its own card in Decide (or, for a
     /// repository flow, a bead in the depot), which this window approves none
-    /// of. The mail goes through the Line window's filing, with its words
-    /// and its guards, and the view closes once it has gone.
+    /// of. The mail goes through `file_line_mail`, with its words and its
+    /// guards, and the view closes once it has gone.
     fn build_mail(&mut self, depot: &str, cx: &mut Context<Self>) {
         let changes: Vec<Change> = self
             .model
@@ -704,9 +699,8 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Read again: reads the depot's line again, as the Line window's
-    /// hand-off does after a filing, which says what became of what was
-    /// mailed.
+    /// Read again: reads the depot's line again, which says what became of
+    /// what was mailed.
     fn build_read_again(&mut self, depot: &str, cx: &mut Context<Self>) {
         let depot = depot.to_string();
         self.change(cx, move |m| m.reread_line(&depot));
@@ -773,8 +767,8 @@ impl Footplate {
     }
 
     /// What stands under the line's name while mailed changes wait for their
-    /// cards: the words of the filing, as the Line window says them, the
-    /// yardmaster's answer where one has come, Read again and Clear.
+    /// cards: the words of the filing (`filed_said`), the yardmaster's
+    /// answer where one has come, Read again and Clear.
     fn build_filed(
         &self,
         model: &Model,
@@ -877,8 +871,7 @@ impl Footplate {
             })
     }
 
-    /// The flow's pane in Build: the line's name, its track and, under the
-    /// track, the depot's other flows. It says where the line is not read:
+    /// The flow's pane in Build: the line's name and its track. It says where the line is not read:
     /// on its way, refused, from a yard too old for it, or for a window that
     /// is not the operator's.
     #[allow(clippy::too_many_arguments)]
@@ -971,9 +964,9 @@ impl Footplate {
             .iter()
             .filter(|stop| matches!(stop, BuildStop::Fold(_)))
             .count();
-        // Where the flow's stage files come from: its Copy flows into yard…
-        // does not move the Line window's pick.
-        let source = self.flow_source_line(depot, flow, "build source", false, palette, cx);
+        // Where the flow's stage files come from, with its Copy flows into
+        // yard….
+        let source = self.flow_source_line(depot, flow, "build source", palette, cx);
         let name = build_name(flow, folded, source, palette);
         let filed = self.build_filed(model, depot, palette, cx);
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
@@ -1025,8 +1018,8 @@ impl Footplate {
         };
         if let Some(sheet) = sheet {
             // The editor is a layer over this pane, as Feedback is over the
-            // window: the flow's name stays above it, and its track, panel
-            // and other flows stand under it until Cancel or a save.
+            // window: the flow's name stays above it, and its track and
+            // panel stand under it until Cancel or a save.
             if floor {
                 let place = editing
                     .and_then(|at| flow.stages.iter().position(|stage| stage.stage == at.stage))
@@ -1080,10 +1073,7 @@ impl Footplate {
                     cx,
                 ));
             }
-            content = content
-                .child(div().flex_1().min_h(px(16.)))
-                .child(self.build_others(model, depot, line, flow, palette, cx))
-                .child(sheet);
+            content = content.child(sheet);
             return body
                 .child(name)
                 .children(filed)
@@ -1127,11 +1117,6 @@ impl Footplate {
                 pane,
             );
             body = body.child(self.build_panel(depot, flow, place, Some(notch), pane, palette, cx));
-        }
-        if !floor {
-            body = body
-                .child(div().flex_1().min_h(px(16.)))
-                .child(self.build_others(model, depot, line, flow, palette, cx));
         }
         body.into_any_element()
     }
@@ -1316,7 +1301,7 @@ impl Footplate {
             .child(inner);
         scroll.style().restrict_scroll_to_axis = Some(true);
         // Where the track runs on past the pane, a › at its edge says so, as
-        // the flow's strip and the Line window's track do.
+        // the flow's strip does.
         let more = track.width > pane + 1.;
         div()
             .relative()
@@ -1556,125 +1541,6 @@ impl Footplate {
                     .child(model::build_fold_words(&names)),
             )
             .into_any_element()
-    }
-
-    /// Under the track, "Other flows in <depot>": a section head with how
-    /// many, then each other flow of the line's read as a row, its name, its
-    /// stages as a route strip no bead stands on, and what it is, with a
-    /// Build that opens it where the timetable lists it too.
-    fn build_others(
-        &self,
-        model: &Model,
-        depot: &str,
-        line: &crate::api::Line,
-        open: &LineFlow,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let others: Vec<&LineFlow> = line
-            .flows
-            .iter()
-            .filter(|flow| !(flow.name == open.name && flow.flow_type == open.flow_type))
-            .collect();
-        let mut section = div()
-            .debug_selector(|| "build others".to_string())
-            .mx_4()
-            .mb_4()
-            .pt_3()
-            .border_t_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .min_h(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .debug_selector(|| "build others head".to_string())
-                            .text_size(rems(TYPE_SECTION))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("Other flows in {depot}")),
-                    )
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(match others.len() {
-                                0 => "none".to_string(),
-                                1 => "1 flow".to_string(),
-                                n => format!("{n} flows"),
-                            }),
-                    ),
-            );
-        for other in others {
-            let heading = model::line_flow_heading(other);
-            let to = Selected::Flow(
-                depot.to_string(),
-                other.name.clone(),
-                other.flow_type.clone(),
-            );
-            let openable = model.flow(depot, &other.name, &other.flow_type).is_some();
-            let names: Vec<&str> = other
-                .stages
-                .iter()
-                .map(|stage| stage.stage.as_str())
-                .collect();
-            let strip = Self::stage_strip(&names, None, &heading, palette, "build");
-            section = section.child(
-                div()
-                    .debug_selector({
-                        let heading = heading.clone();
-                        move || format!("build other {heading}")
-                    })
-                    .py_2()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x_4()
-                    .gap_y_1()
-                    .child(
-                        div()
-                            .max_w_full()
-                            .min_w_0()
-                            .truncate()
-                            .overflow_hidden()
-                            .text_size(rems(TYPE_SECTION))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(heading.clone()),
-                    )
-                    // The strip asks for room of its own, so that a pane too
-                    // narrow for the row's words beside it wraps them under
-                    // it and leaves it whole.
-                    .child(div().flex_1().min_w(px(STRIP_MIN)).child(strip))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(model::build_meta(other, 0)),
-                    )
-                    .when(openable, |el| {
-                        el.child(
-                            Button::new(SharedString::from(format!("build open {heading}")))
-                                .outline()
-                                .label("Build")
-                                .debug_selector({
-                                    let heading = heading.clone();
-                                    move || format!("build open {heading}")
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select(to.clone(), window, cx)
-                                })),
-                        )
-                    }),
-            );
-        }
-        section
     }
 }
 
@@ -2064,8 +1930,8 @@ impl Footplate {
     /// the fold, with an Edit (an Add stage file where the stage has none),
     /// which opens the sheet, on every flow whose source the window knows: a
     /// repository's too, whose first save copies the depot's flows, which the
-    /// review says. On a flow of a source it does not know the section the
-    /// Line window draws stands under it instead.
+    /// review says. On a flow of a source it does not know the stage file's
+    /// section (`stage_file_source`) stands under it instead.
     fn build_stage_read(
         &self,
         depot: &str,
@@ -3689,7 +3555,7 @@ fn read_title(title: &str) -> gpui::Div {
 }
 
 /// What stands where a prompt has no text: why it was not read, with the
-/// paths tried, as the Line window says it.
+/// paths tried.
 fn prompt_empty(prompt: &LinePrompt) -> String {
     match (prompt.error.is_empty(), prompt.tried.is_empty()) {
         (true, _) => "The prompt is empty.".to_string(),

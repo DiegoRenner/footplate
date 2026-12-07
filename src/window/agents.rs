@@ -2714,7 +2714,7 @@ impl Footplate {
             AgentsEntry::Providers => {
                 // The quiet line, over what was read or alone before any
                 // read; and a read that failed says so over what it left, in
-                // the Line window's way: plain words, no red. What the status
+                // plain words and no red. What the status
                 // says needs the person stands before the yard has answered
                 // `Providers`, which runs its agents and takes its time: the
                 // rail's dot says so already.

@@ -408,13 +408,46 @@ pub struct Entry {
     /// The parties' emoji on the mail, by who put them, as the yard
     /// answered them: shown under its text.
     pub reactions: Vec<Reaction>,
-    /// The seq of the mail it answers, 0 when it answers none: its head
-    /// says `re <seq>`.
+    /// The seq of the mail it answers, 0 when it answers none or answers
+    /// the mail just above it.
     pub answered: u64,
+    /// The first words of the mail it answers, where `answered` is not 0
+    /// and the window holds that mail.
+    pub answered_quote: Option<String>,
+    /// Whether it begins a turn: its sender is not the mail's before, or a
+    /// day begins with it.
+    pub turn: bool,
+    /// A mail of the person's own that is on its way to the yard: shown at
+    /// once, faint, until the yard's own mail takes its place. It has no
+    /// seq of the yard's, so nothing is asked of the yard about it.
+    pub pending: bool,
+    /// The yard's mail that has just taken a pending mail's place: drawn
+    /// settling from faint to solid, once.
+    pub settled: bool,
 }
 
-/// The reactions a tap puts: the yard's fixed set, in its order.
-pub const REACTIONS: [&str; 6] = ["👍", "👎", "❤️", "🎉", "👀", "✅"];
+/// How long a mail that took a pending mail's place counts as just settled,
+/// in milliseconds: room for the frame that draws it to start its fade.
+pub const SETTLE_MS: u64 = 600;
+
+/// The seq a pending mail ([`Entry::pending`]) stands under: past any seq a
+/// yard gives, so that it stands last in its conversation, and never one a
+/// call names.
+pub const PENDING_SEQ: u64 = 1 << 62;
+
+/// Whether `seq` is a pending mail's, the window's own and not the yard's.
+pub fn is_pending(seq: u64) -> bool {
+    seq >= PENDING_SEQ
+}
+
+/// A mail of the person's on its way ([`Model::pending_mail`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Pending {
+    /// The row it was written in, and the conversation it stands in.
+    row: String,
+    /// Whether the yard took it: the next read of the conversation has it.
+    taken: bool,
+}
 
 /// An open ask a mail names, as the preview under it shows it: the
 /// question's first line, who asked and how long it waits. The card
@@ -463,6 +496,11 @@ impl MailKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailPart {
     Day,
+    /// The room a turn stands apart by, where neither a day's separator nor
+    /// a head stands over it: a row of its own, so that a mail that comes to
+    /// join the turn above it loses the row, as it loses a head, and no body
+    /// changes its height under the list's measure.
+    Gap,
     Head,
     Body,
 }
@@ -475,10 +513,16 @@ struct MailAt {
     source: usize,
     index: usize,
     seq: u64,
-    /// Whether the name and the time stand above it: the first of its
-    /// sender's mails within five minutes that answer the same mail does,
-    /// and the rest read under it.
+    /// Whether its sender's name stands above it: the first of a turn's,
+    /// in a conversation where more than one other writes, and of no mail
+    /// of the person's own.
     head: bool,
+    /// Whether it begins a turn: its sender is not the mail's before, or a
+    /// day begins with it. A turn stands apart from the one before it.
+    turn: bool,
+    /// Whether a gap's row stands above it: it begins a turn with neither
+    /// a day's separator nor a head over it, and is not the first mail.
+    gap: bool,
     /// The day it begins, where a separator stands above it.
     day: Option<NaiveDate>,
 }
@@ -495,6 +539,9 @@ pub struct MailRows {
     /// How many rows stand before each mail's, and in the end how many
     /// there are.
     starts: Vec<usize>,
+    /// The last mail of the person's own, under which where it stands is
+    /// said: what became of the ones before it the answers under them say.
+    last_mine: Option<usize>,
 }
 
 impl MailRows {
@@ -527,6 +574,12 @@ impl MailRows {
             }
             part -= 1;
         }
+        if m.gap {
+            if part == 0 {
+                return Some((k, MailPart::Gap));
+            }
+            part -= 1;
+        }
         if m.head {
             if part == 0 {
                 return Some((k, MailPart::Head));
@@ -544,10 +597,12 @@ impl MailRows {
         let m = self.mails.get(k)?;
         let start = self.starts[k];
         let day = usize::from(m.day.is_some());
+        let gap = usize::from(m.gap);
         match part {
             MailPart::Day => m.day.map(|_| start),
-            MailPart::Head => m.head.then_some(start + day),
-            MailPart::Body => Some(start + day + usize::from(m.head)),
+            MailPart::Gap => m.gap.then_some(start + day),
+            MailPart::Head => m.head.then_some(start + day + gap),
+            MailPart::Body => Some(start + day + gap + usize::from(m.head)),
         }
     }
 
@@ -567,7 +622,7 @@ impl MailRows {
         if self.mails.get(k)?.seq != seq {
             return None;
         }
-        [MailPart::Day, MailPart::Head, MailPart::Body]
+        [MailPart::Day, MailPart::Gap, MailPart::Head, MailPart::Body]
             .into_iter()
             .skip_while(|candidate| *candidate != part)
             .find_map(|candidate| self.row_of(k, candidate))
@@ -629,11 +684,6 @@ pub enum Selected {
     /// One flow's list, by depot name, flow name and flow type, grouped
     /// by stage. It has a row under its depot's in the timetable list.
     Flow(String, String, String),
-    /// The Line window for one depot, by depot name: the depot's flows
-    /// read whole through `Line`, with who serves each stage, its rules
-    /// and its prompts. It has no row of the list: it opens from the
-    /// depot's line in Lines, and that row stands open for it.
-    LineWindow(String),
     /// The beads travelling with no line, newest change first. It stands
     /// only while any travel.
     NoLine,
@@ -660,7 +710,6 @@ impl Selected {
             Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine
             | Selected::Bead(_) => Mode::Timetable,
         }
@@ -767,14 +816,6 @@ pub enum CardKind {
 }
 
 impl CardKind {
-    /// The kinds in the order the head's pills stand.
-    pub const ALL: [CardKind; 4] = [
-        CardKind::Triage,
-        CardKind::Question,
-        CardKind::Run,
-        CardKind::Move,
-    ];
-
     /// The kind in an open band's head line.
     pub fn word(self) -> &'static str {
         match self {
@@ -782,17 +823,6 @@ impl CardKind {
             CardKind::Question => "question",
             CardKind::Run => "run",
             CardKind::Move => "to move",
-        }
-    }
-
-    /// The head's pill for `n` cards of the kind.
-    pub fn pill(self, n: usize) -> String {
-        match (self, n) {
-            (CardKind::Triage, n) => format!("{n} to triage"),
-            (CardKind::Question, 1) => "1 question".to_string(),
-            (CardKind::Question, n) => format!("{n} questions"),
-            (CardKind::Run, n) => format!("{n} to run"),
-            (CardKind::Move, n) => format!("{n} to move"),
         }
     }
 }
@@ -823,47 +853,33 @@ impl DecideCard {
     }
 }
 
-/// The head's pills for `cards`: each kind with its count, a kind with none
-/// left out, so that they add up to the cards shown.
-pub fn decide_kinds(cards: &[DecideCard]) -> Vec<(CardKind, usize)> {
-    CardKind::ALL
-        .into_iter()
-        .map(|kind| (kind, cards.iter().filter(|c| c.kind == kind).count()))
-        .filter(|(_, n)| *n > 0)
-        .collect()
+/// How many of `cards` are asks: they stand first, the parked beads after.
+pub fn decide_asks(cards: &[DecideCard]) -> usize {
+    cards.iter().take_while(|card| card.ask.is_some()).count()
 }
 
-/// The column's line under "Waiting for you": how many cards and what they
-/// are (`36 cards · all issues to triage`, `36 cards · 3 asks, 33 issues`).
-pub fn decide_line(cards: &[DecideCard]) -> String {
-    let asks = cards.iter().filter(|c| c.ask.is_some()).count();
+/// The count line under the column's "Waiting for you": the asks that need
+/// an answer, and how many of them are `new` where any are (`3 to answer`,
+/// `3 to answer, 1 new`), or `none`.
+pub fn decide_line(cards: &[DecideCard], new: usize) -> String {
+    match (decide_asks(cards), new) {
+        (0, _) => "none".to_string(),
+        (n, 0) => format!("{n} to answer"),
+        (n, new) => format!("{n} to answer, {new} new"),
+    }
+}
+
+/// The count line under the column's "Parked beads": how many wait at
+/// triage and how many at another stage (`33 to triage`, `8 to move`,
+/// `30 to triage, 3 to move`), or `none`.
+pub fn decide_parked_line(cards: &[DecideCard]) -> String {
     let triage = cards.iter().filter(|c| c.kind == CardKind::Triage).count();
     let moves = cards.iter().filter(|c| c.kind == CardKind::Move).count();
-    let count = match cards.len() {
-        0 => return "none".to_string(),
-        1 => "1 card".to_string(),
-        n => format!("{n} cards"),
-    };
-    let parts: Vec<(usize, &str, &str, &str)> = [
-        (asks, "ask", "asks", "all asks"),
-        (triage, "issue", "issues", "all issues to triage"),
-        (moves, "bead to move", "beads to move", "all beads to move"),
-    ]
-    .into_iter()
-    .filter(|(n, ..)| *n > 0)
-    .collect();
-    match parts.as_slice() {
-        [(_, _, _, all)] => format!("{count} · {all}"),
-        parts => {
-            let words: Vec<String> = parts
-                .iter()
-                .map(|(n, one, many, _)| match n {
-                    1 => format!("1 {one}"),
-                    n => format!("{n} {many}"),
-                })
-                .collect();
-            format!("{count} · {}", words.join(", "))
-        }
+    match (triage, moves) {
+        (0, 0) => "none".to_string(),
+        (t, 0) => format!("{t} to triage"),
+        (0, m) => format!("{m} to move"),
+        (t, m) => format!("{t} to triage, {m} to move"),
     }
 }
 
@@ -2052,17 +2068,17 @@ pub struct Model {
     /// The yard has no Flows call: as above, for the flows half of the
     /// Lines view.
     flows_too_old: bool,
-    /// The Line window's read of one depot, as `Line` answered it:
-    /// none where the window was not opened, where the yard serves no
-    /// such call to this window, and where the read failed. It is
-    /// read only when the window opens or its depot changes, never
-    /// with the state, and never again on an event.
+    /// The read of one depot's line, as `Line` answered it, for the
+    /// context drawer and Build: none where neither asked for it, where
+    /// the yard serves no such call to this window, and where the read
+    /// failed. It is read when either stands on a depot anew and after a
+    /// save or a copy, never with the state, and never on an event.
     line: Option<Line>,
     /// Why the line is empty, in the window's words; `None` where it
     /// was read, or the yard serves no such call here.
     line_notice: Option<String>,
-    /// The yard has no Line call: one from before the Line window.
-    /// The window is not offered again, and the call is not made.
+    /// The yard has no Line call: one from before it. The call is not
+    /// made again.
     line_unserved: bool,
     /// A newer Line read supersedes every answer from an earlier open.
     line_generation: u64,
@@ -2147,13 +2163,6 @@ pub struct Model {
     prime_too_old: bool,
     /// A newer Prime read supersedes every answer from an earlier open.
     prime_generation: u64,
-    /// The latest route change seen on the stream, by rule id: what the
-    /// Line window's Last change line reads for its representative rule.
-    line_route_last: HashMap<String, LineChange>,
-    /// The latest group change seen on the stream, by group name: a
-    /// representative rule's Last change where no route change of it
-    /// stands newer.
-    line_group_last: HashMap<String, LineChange>,
     /// The yard's operator, as its settings name them: who the grants
     /// view is offered to, and no one else.
     operator: String,
@@ -2250,6 +2259,17 @@ pub struct Model {
     /// conversation out as rows ([`MailKey`]) depends on the mails and on
     /// that alone.
     mail_gen: u64,
+    /// The person's mails on their way: each pending mail's seq, with the
+    /// row it was written in and whether the yard took it. It stands in that
+    /// conversation as a mail until the yard's mail takes its place, or the
+    /// yard refused it.
+    pending: HashMap<u64, Pending>,
+    /// The next pending mail's seq.
+    next_pending: u64,
+    /// The mails of the person's own that took a pending mail's place, by
+    /// seq, with when: drawn settling from faint to solid for a moment
+    /// ([`Entry::settled`]), and never again.
+    settled: HashMap<u64, std::time::Instant>,
     loaded: HashSet<String>,
     /// The conversations of which the yard has older mail than the window
     /// was given, and those an older page of which is asked for and not
@@ -2291,9 +2311,11 @@ pub struct Model {
     /// of its more row adds one. Closing or opening "Decided" and choosing
     /// another chip or filter start at the first page again.
     decided_more: usize,
-    /// The depot Decide's pane stands filtered to, by the column's depot
-    /// row: `None` shows every waiting card. Kept for the run of the window.
-    decide_depot: Option<String>,
+    /// Where Decide's open card stood among the cards when last seen there:
+    /// whether it was an ask, and its place in its group. An answer takes
+    /// the card from the queue, and the next one opened is the one that
+    /// stands in that place now.
+    decide_place: Option<(bool, usize)>,
     /// The history's chip: `None` shows every outcome.
     decided_chip: Option<Outcome>,
     /// The history's filter, as typed: matches question, asker and outcome.
@@ -2322,9 +2344,6 @@ pub struct Model {
     /// another depot in its head drops nothing. They live while the window
     /// runs, through a yard lost and found, and are kept nowhere else.
     changes: Vec<Change>,
-    /// The depots whose quiet flows stand unfolded in the timetable
-    /// list, by depot name.
-    quiet_flows_open: HashSet<String>,
     /// The flows whose empty stages stand unfolded in the flow's list,
     /// by depot, flow name and flow type.
     empty_open: HashSet<(String, String, String)>,
@@ -2395,8 +2414,7 @@ pub struct Model {
     /// queue's, and a closed bead never is.
     drawn: Option<String>,
     /// What the context drawer stands open on, while one does: the
-    /// drawer's Line read belongs to the depot it names, as the Line
-    /// window's belongs to the depot it stands on.
+    /// drawer's Line read belongs to the depot it names.
     context: Option<ContextSubject>,
     /// The option chosen with a number key or the arrows, by bead and ask.
     chosen: HashMap<(String, u64), u64>,
@@ -2575,8 +2593,7 @@ impl Model {
         let order = self.order_in(mode);
         selected
             .filter(|s| {
-                (mode == Mode::Timetable
-                    && matches!(s, Selected::Bead(_) | Selected::LineWindow(_)))
+                (mode == Mode::Timetable && matches!(s, Selected::Bead(_)))
                     || self.stands(mode, &order, s)
             })
             .or_else(|| match mode {
@@ -2589,7 +2606,7 @@ impl Model {
                     .or_else(|| order.into_iter().next()),
                 // A kept expansion makes dealt-with rows visible, but a
                 // saved row that disappeared falls back to the first card
-                // Decide's pane stands, the oldest that waits, an ask or a
+                // Decide's column stands, the newest that waits, an ask or a
                 // bead parked for a move alike, or none. The grants stand in
                 // the list, but never take a card's place: an answer must
                 // come back to a card, not jump aside.
@@ -2687,10 +2704,8 @@ impl Model {
         if m.bead_from.is_none() {
             m.bead_from = self.bead_from.clone();
         }
-        // A folded Waiting stays folded: a yard found again must not spring
-        // open the list the person tidied. Nor must the stage groups of a
-        // flow's list they folded.
-        m.decide_depot = self.decide_depot.clone();
+        // The stage groups of a flow's list the person folded stay folded: a
+        // yard found again must not spring open the list they tidied.
         m.folded_stages = self.folded_stages.clone();
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
@@ -2978,7 +2993,10 @@ impl Model {
                     .map(Party::address)
                     .filter(|a| self.folded(a).is_none()),
             )
-            .chain(self.people().cloned())
+            .chain(self.people().filter(|u| **u != self.me).cloned())
+            // The window's own, the notes to self, last: it stands at the
+            // column's foot with the yard's log, which follows it.
+            .chain(self.people().filter(|u| **u == self.me).cloned())
             .collect()
     }
 
@@ -3116,9 +3134,9 @@ impl Model {
                 out.push(Selected::Yard);
             }
             Mode::Decisions => {
-                // The waiting cards in the order Decide's pane stands them,
-                // oldest first, within the depot it is filtered to: a bead
-                // with several asks is one row, where its oldest stands.
+                // The waiting cards in the order Decide's column stands
+                // them: a bead with several asks is one row, where its
+                // first stands.
                 for card in self.decide_cards() {
                     let row = card.selected();
                     if !out.contains(&row) {
@@ -3146,6 +3164,8 @@ impl Model {
                     .iter()
                     .filter(|depot| depot.travelling > 0)
                 {
+                    // A depot's moving flows after it: the keys walk through
+                    // them as the pane shows each, under the depot's row.
                     out.push(Selected::Line(depot.name.clone()));
                     for flow in Self::moving_flows(depot) {
                         out.push(Selected::Flow(
@@ -3153,15 +3173,6 @@ impl Model {
                             flow.name.clone(),
                             flow.flow_type.clone(),
                         ));
-                    }
-                    if self.quiet_flows_open.contains(&depot.name) {
-                        for flow in Self::quiet_flows(depot) {
-                            out.push(Selected::Flow(
-                                depot.name.clone(),
-                                flow.name.clone(),
-                                flow.flow_type.clone(),
-                            ));
-                        }
                     }
                 }
                 if !self.flows.unassigned.is_empty() {
@@ -3254,6 +3265,7 @@ impl Model {
         let mut rows = self.crew_rows();
         rows.extend(self.linked_rows());
         rows.extend(self.people_rows());
+        rows.extend(self.notes_row());
         rows
     }
 
@@ -3287,18 +3299,20 @@ impl Model {
     }
 
     /// This yard's users who are no crew member, for the sidebar's third
-    /// group.
+    /// group: the window's own is not among them ([`Model::notes_row`]).
     pub fn people_rows(&self) -> Vec<Row> {
         self.people()
-            .map(|u| {
-                let line = if *u == self.me {
-                    "you, notes to self"
-                } else {
-                    "person"
-                };
-                self.conversation_row(u.clone(), line.to_string(), None)
-            })
+            .filter(|u| **u != self.me)
+            .map(|u| self.conversation_row(u.clone(), "person".to_string(), None))
             .collect()
+    }
+
+    /// The window's own row, the notes to self, where it has one: it stands
+    /// at the column's foot, apart from the people the person talks to.
+    pub fn notes_row(&self) -> Option<Row> {
+        self.people()
+            .find(|u| **u == self.me)
+            .map(|u| self.conversation_row(u.clone(), "notes to self".to_string(), None))
     }
 
     /// One conversation's row: its unread mail, whether it is open, and
@@ -3677,7 +3691,9 @@ impl Model {
     /// and an open bead detail re-reads its bead so its stage updates; the
     /// stream's `advanced` event reads the board and the flows.
     pub fn moved(&mut self, bead: &str) -> Vec<Effect> {
-        let before: Vec<String> = self.parked().map(|row| row.bead.clone()).collect();
+        // In the order Decide stands them, newest first.
+        let mut before: Vec<String> = self.parked().map(|row| row.bead.clone()).collect();
+        before.reverse();
         let parked_at = before.iter().position(|b| b == bead);
         let had_bead_moves = self.bead_moves.as_ref().is_some_and(|(b, _)| b == bead);
         if parked_at.is_none() && !had_bead_moves {
@@ -3716,12 +3732,26 @@ impl Model {
         effects
     }
 
-    /// Every card that waits on the person: each open ask first, oldest
-    /// first, then each bead parked for the person's move, oldest first,
-    /// so that no question stands behind the parked beads. A card's depot is the
+    /// Every card that waits on the person: each open ask first, the beads
+    /// newest first and each bead's asks in the order they were asked, then
+    /// each bead parked for the person's move, newest first, so that no
+    /// question stands behind the parked beads. A card's depot is the
     /// parked bead's own, or an ask's bead's by its id.
-    pub fn decide_all(&self) -> Vec<DecideCard> {
-        let asks = self.open.iter().map(|ask| DecideCard {
+    pub fn decide_cards(&self) -> Vec<DecideCard> {
+        // The beads by their newest ask, newest first; a bead's own asks
+        // oldest first, in the order they were asked, as its card reads
+        // them, so that the bead opens on its top card.
+        let mut beads: Vec<&str> = Vec::new();
+        for ask in self.open.iter().rev() {
+            if !beads.contains(&ask.bead.as_str()) {
+                beads.push(&ask.bead);
+            }
+        }
+        let open: Vec<&OpenAsk> = beads
+            .iter()
+            .flat_map(|bead| self.open.iter().filter(move |ask| ask.bead == *bead))
+            .collect();
+        let asks = open.into_iter().map(|ask| DecideCard {
             bead: ask.bead.clone(),
             ask: Some(ask.ask),
             kind: match ask.run {
@@ -3749,56 +3779,11 @@ impl Model {
             },
             since: row.since.clone(),
         });
-        // The yard serves each queue oldest first, and each keeps that order.
+        // The yard serves each queue oldest first; each stands newest first,
+        // so that what came in last is at the top of its group.
+        let mut parked: Vec<DecideCard> = parked.collect();
+        parked.reverse();
         asks.chain(parked).collect()
-    }
-
-    /// The cards Decide's pane shows: every waiting card, or the depot's
-    /// alone where its row filters the pane.
-    pub fn decide_cards(&self) -> Vec<DecideCard> {
-        let mut cards = self.decide_all();
-        if let Some(depot) = &self.decide_depot {
-            cards.retain(|card| &card.depot == depot);
-        }
-        cards
-    }
-
-    /// The column's depot rows: each depot a waiting card is of, with how
-    /// many, the most first, then by name.
-    pub fn decide_depots(&self) -> Vec<(String, usize)> {
-        let mut depots: Vec<(String, usize)> = Vec::new();
-        for card in self.decide_all() {
-            match depots.iter_mut().find(|(depot, _)| depot == &card.depot) {
-                Some((_, n)) => *n += 1,
-                None => depots.push((card.depot, 1)),
-            }
-        }
-        depots.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        depots
-    }
-
-    /// The depot the pane stands filtered to, if any.
-    pub fn decide_depot(&self) -> Option<&str> {
-        self.decide_depot.as_deref()
-    }
-
-    /// Filters the pane to `depot`, or shows every card for `None`; a
-    /// press on the filtering row again shows every card. The open card
-    /// goes where the filter leaves it out: the first card the pane shows
-    /// opens in its place.
-    pub fn set_decide_depot(&mut self, depot: Option<String>) -> Vec<Effect> {
-        self.decide_depot = match depot {
-            Some(depot) if self.decide_depot.as_ref() == Some(&depot) => None,
-            other => other,
-        };
-        let cards = self.decide_cards();
-        if self.open_card(&cards).is_some() {
-            return Vec::new();
-        }
-        match cards.first() {
-            Some(card) => self.open_decide_card(card),
-            None => Vec::new(),
-        }
     }
 
     /// Where the open card stands among `cards`: the open bead's current
@@ -4014,34 +3999,10 @@ impl Model {
         effects
     }
 
-    /// Whether the depot's quiet flows stand unfolded in the timetable
-    /// list.
-    pub fn quiet_flows_expanded(&self, depot: &str) -> bool {
-        self.quiet_flows_open.contains(depot)
-    }
-
-    pub fn toggle_quiet_flows(&mut self, depot: &str) {
-        if !self.quiet_flows_open.remove(depot) {
-            self.quiet_flows_open.insert(depot.to_string());
-        }
-    }
-
-    /// The depots whose quiet flows stand unfolded, kept where the yard
-    /// stood when it was left for another.
-    pub fn quiet_flows_open(&self) -> &HashSet<String> {
-        &self.quiet_flows_open
-    }
-
     /// The flows whose empty stages stand unfolded, kept where the yard
     /// stood when it was left for another.
     pub fn empty_open(&self) -> &HashSet<(String, String, String)> {
         &self.empty_open
-    }
-
-    /// Unfolds the quiet flows of the depots that stood unfolded when
-    /// the yard was left for another.
-    pub fn show_quiet_flows(&mut self, open: &HashSet<String>) {
-        self.quiet_flows_open = open.clone();
     }
 
     /// Unfolds the empty stages of the flows that stood unfolded when
@@ -4622,10 +4583,10 @@ impl Model {
         false
     }
 
-    /// Whether the Line window is offered: the window runs as the
-    /// yard's operator, and the yard has not said it serves no such
-    /// call to this window. A read that failed is offered still: the
-    /// pane says so, and opening it tries again.
+    /// Whether the line is read: the window runs as the yard's
+    /// operator, and the yard has not said it serves no such call to
+    /// this window. A read that failed is asked still: the drawer or
+    /// Build says so, and opening either again tries again.
     pub fn line_offered(&self) -> bool {
         self.is_operator() && !self.line_unserved
     }
@@ -4649,20 +4610,18 @@ impl Model {
         self.line_notice.as_deref()
     }
 
-    /// Whether the yard has no Line call: one from before the Line
-    /// window, which the pane says and which is offered no more.
+    /// Whether the yard has no Line call: one from before it, which the
+    /// drawer and Build say and which is asked no more.
     pub fn line_unserved(&self) -> bool {
         self.line_unserved
     }
 
-    /// Whether an answer still belongs to the Line window open now,
-    /// or to the context drawer standing on the depot: the drawer reads
-    /// the same line, over another selection.
+    /// Whether an answer still belongs to the context drawer standing on
+    /// the depot, or to Build standing on one of its flows: both read the
+    /// depot's line.
     fn line_read_is_current(&self, depot: &str, generation: u64) -> bool {
         self.line_generation == generation
-            && (self.selected.as_ref().is_some_and(
-                |selected| matches!(selected, Selected::LineWindow(open) if open == depot),
-            ) || self
+            && (self
                 .context
                 .as_ref()
                 .is_some_and(|context| context.depot() == depot)
@@ -5443,128 +5402,6 @@ impl Model {
                 self.prime_notice = Some(format!("the prime could not be read: {err}"));
             }
         }
-    }
-
-    /// Keeps the latest route or group change the stream tells of, for
-    /// the Line window's Last change line: a `route_set` by its rule's
-    /// id (its `was` and `is` groups), a `route_added` or `route_removed`
-    /// by its id and group, and a `group_set` by its group's name, which
-    /// carries its day and actor alone. Nothing else is kept.
-    fn note_line_change(&mut self, e: &Event) {
-        let nested = |side: &str, field: &str| {
-            e.data
-                .get(side)
-                .and_then(|v| v.get(field))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string()
-        };
-        match e.kind.as_str() {
-            "route_set" => {
-                let id = nested("is", "id");
-                let id = match id.is_empty() {
-                    true => nested("was", "id"),
-                    false => id,
-                };
-                if !id.is_empty() {
-                    self.line_route_last.insert(
-                        id,
-                        LineChange {
-                            seq: e.seq,
-                            kind: e.kind.clone(),
-                            at: e.at.clone(),
-                            actor: e.actor.clone(),
-                            was: nested("was", "group"),
-                            is: nested("is", "group"),
-                            group: String::new(),
-                        },
-                    );
-                }
-            }
-            "route_added" | "route_removed" => {
-                let id = e.text("id").to_string();
-                if !id.is_empty() {
-                    self.line_route_last.insert(
-                        id,
-                        LineChange {
-                            seq: e.seq,
-                            kind: e.kind.clone(),
-                            at: e.at.clone(),
-                            actor: e.actor.clone(),
-                            was: String::new(),
-                            is: e.text("group").to_string(),
-                            group: String::new(),
-                        },
-                    );
-                }
-            }
-            "group_set" => {
-                let name = e.text("name").to_string();
-                if !name.is_empty() {
-                    self.line_group_last.insert(
-                        name.clone(),
-                        LineChange {
-                            seq: e.seq,
-                            kind: e.kind.clone(),
-                            at: e.at.clone(),
-                            actor: e.actor.clone(),
-                            was: String::new(),
-                            is: String::new(),
-                            group: name,
-                        },
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// The Last change line of `stage`'s representative rule, in the
-    /// words the stage detail shows, where the stream has told of one:
-    /// the latest change of that rule alone (decide 26861), never of a
-    /// rule under Other rules. A route change names its `was` group
-    /// beside its `is` group; a group change of its serving group names
-    /// only that a `group_set` stands, with its day and actor, since
-    /// the event carries no more.
-    pub fn line_last_change(&self, stage: &LineStage) -> Option<String> {
-        let route = stage.route.as_ref()?;
-        let by_route = self.line_route_last.get(&route.id);
-        let by_group = route
-            .chain
-            .iter()
-            .filter_map(|g| self.line_group_last.get(&g.name))
-            .max_by_key(|change| change.seq);
-        let change = match (by_route, by_group) {
-            (Some(r), Some(g)) if g.seq > r.seq => g,
-            (Some(r), _) => r,
-            (None, Some(g)) => g,
-            (None, None) => return None,
-        };
-        Some(line_change_words(change))
-    }
-
-    /// The open beads standing in `stage` of the depot's flow, by id,
-    /// as the Flows board last read them: what a removal refused names.
-    /// Empty where the board lists none there.
-    pub fn line_stage_beads(
-        &self,
-        depot: &str,
-        flow_name: &str,
-        flow_type: &str,
-        stage: &str,
-    ) -> Vec<String> {
-        let Some(depot) = self.depot(depot) else {
-            return Vec::new();
-        };
-        depot
-            .flows
-            .iter()
-            .filter(|f| f.name == flow_name && f.flow_type == flow_type)
-            .flat_map(|f| &f.stages)
-            .filter(|s| s.stage == stage)
-            .flat_map(|s| &s.beads)
-            .map(|b| b.bead.clone())
-            .collect()
     }
 
     /// One line's flows as served, when the yard serves the line.
@@ -7187,7 +7024,7 @@ impl Model {
     pub fn yard_row(&self) -> Row {
         Row {
             name: YARD.to_string(),
-            line: "notifications".to_string(),
+            line: "what happened in the yard".to_string(),
             unread: self.yard_unread(),
             selected: self.selected.as_ref() == Some(&Selected::Yard),
             dot: None,
@@ -8019,6 +7856,16 @@ impl Model {
             }
         }
         at.sort_by_key(|(seq, _, _)| *seq);
+        // A sender's name heads a turn only where more than one other
+        // writes in the conversation: with one, the conversation's own head
+        // names them.
+        let others: HashSet<&str> = at
+            .iter()
+            .map(|(_, source, index)| self.convo[&names[*source]][*index].from.as_str())
+            .filter(|from| !self.own(from, sel))
+            .collect();
+        let several = others.len() > 1;
+        let mut last_mine = None;
         let zone = chrono::Local;
         let mut mails: Vec<MailAt> = Vec::with_capacity(at.len());
         let mut starts: Vec<usize> = Vec::with_capacity(at.len() + 1);
@@ -8027,27 +7874,29 @@ impl Model {
         for (seq, source, index) in at {
             let l = &self.convo[&names[source]][index];
             let on = day_of(&l.at, &zone);
-            // A mail reads under the sender's name and time above it while
-            // it comes within five minutes on the same day and answers the
-            // same mail; every other one heads its own group, and a new day
-            // breaks above it.
-            let head = match before {
-                None => true,
-                Some((b, _)) => !grouped(b, l, &zone),
-            };
             let day = match (on, before) {
                 (Some(day), None) => Some(day),
                 (Some(day), Some((_, was))) if was != Some(day) => Some(day),
                 _ => None,
             };
+            // A turn begins where the sender changes, or a day does.
+            let turn = day.is_some() || before.is_none_or(|(b, _)| b.from != l.from);
+            let mine = self.own(&l.from, sel);
+            if mine {
+                last_mine = Some(mails.len());
+            }
+            let head = turn && several && !mine;
+            let gap = turn && day.is_none() && !head && before.is_some();
             before = Some((l, on));
             starts.push(rows);
-            rows += usize::from(day.is_some()) + usize::from(head) + 1;
+            rows += usize::from(day.is_some()) + usize::from(gap) + usize::from(head) + 1;
             mails.push(MailAt {
                 source,
                 index,
                 seq,
                 head,
+                turn,
+                gap,
                 day,
             });
         }
@@ -8057,6 +7906,7 @@ impl Model {
             names,
             mails,
             starts,
+            last_mine,
         }
     }
 
@@ -8079,17 +7929,18 @@ impl Model {
         let sel = &rows.sel;
         let l = rows.letter(self, k);
         let mine = self.own(&l.from, sel);
-        // The line of where a mail stands is under the last of those that
-        // stand alike.
-        let standing = mine
-            .then(|| self.standing(l))
-            .filter(|now| match rows.mails.get(k + 1) {
-                Some(_) => {
-                    let next = rows.letter(self, k + 1);
-                    !(self.own(&next.from, sel) && self.standing(next) == *now)
-                }
-                None => true,
-            });
+        // Where a mail stands is said under the person's last alone: the
+        // answers under the ones before say what became of them.
+        let standing = (mine && rows.last_mine == Some(k)).then(|| self.standing(l));
+        // What a reply answers is said only where it is not the mail just
+        // above it, and then in that mail's first words.
+        let answered = match k.checked_sub(1).map(|j| rows.letter(self, j).seq) {
+            Some(above) if above == l.answered => 0,
+            _ => l.answered,
+        };
+        let answered_quote = (answered != 0)
+            .then(|| self.quote_of(&rows.names, answered))
+            .flatten();
         let text = plain(&l.text);
         // A correction's label says its word: its text is what follows
         // it, and the references stand in that.
@@ -8112,8 +7963,53 @@ impl Model {
             refs,
             asks,
             reactions: l.reactions.clone(),
-            answered: l.answered,
+            answered,
+            answered_quote,
+            turn: m.turn,
+            pending: is_pending(l.seq),
+            settled: self
+                .settled
+                .get(&l.seq)
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(SETTLE_MS)),
         }
+    }
+
+    /// The first words of the mail `seq` among the conversations `names`,
+    /// as a reply's head quotes it: its first line, cut at 48 characters.
+    fn quote_of(&self, names: &[String], seq: u64) -> Option<String> {
+        let l = names
+            .iter()
+            .filter_map(|name| self.convo.get(name))
+            .flat_map(|c| c.iter())
+            .find(|l| l.seq == seq)?;
+        let first = plain(&l.text)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cut: String = first.chars().take(48).collect();
+        Some(match cut.len() < first.len() {
+            true => format!("{}…", cut.trim_end()),
+            false => cut,
+        })
+    }
+
+    /// Who the person waits on in the open conversation: the crew member it
+    /// is with, while their session works and the last mail in it is the
+    /// person's own, read and not answered yet. Their session may work on
+    /// something else: the window says it works, not that it answers.
+    pub fn working_on_reply(&self) -> Option<String> {
+        let Some(Selected::Conversation(name)) = self.thread() else {
+            return None;
+        };
+        let member = self.member(&name)?;
+        if state_of(member) != "working" {
+            return None;
+        }
+        let sel = Selected::Conversation(name.clone());
+        let last = self.letters(&sel).into_iter().max_by_key(|l| l.seq)?;
+        (self.own(&last.from, &sel) && last.read && !is_pending(last.seq)).then_some(name)
     }
 
     /// The hash of every image shown, each once: the open conversation's
@@ -8169,6 +8065,9 @@ impl Model {
     /// and for one of a linked yard its delivery, since that yard does not
     /// say what was read.
     fn standing(&self, l: &Letter) -> String {
+        if is_pending(l.seq) {
+            return "sending…".to_string();
+        }
         if let Some((_, peer)) = l.to.split_once('@') {
             return match l.delivery.as_str() {
                 "queued" => format!("queued for {peer}: the daemon delivers it"),
@@ -8257,7 +8156,8 @@ impl Model {
     /// Whether the yard has the row `sel` to open.
     pub fn has_row(&self, sel: &Selected) -> bool {
         matches!(sel, Selected::Bead(_))
-            || matches!(sel, Selected::LineWindow(depot) if self.depot(depot).is_some())
+            // Any flow its depot has, quiet ones too: the pane opens them.
+            || self.flow_stands(sel)
             || self.order().contains(sel)
     }
 
@@ -8344,6 +8244,7 @@ impl Model {
     /// the one a travelling bead opened next comes back to.
     fn opened(&mut self) {
         self.see();
+        self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
         self.codes_held();
         if let Some(Selected::Conversation(sel)) = &self.selected {
@@ -8463,19 +8364,6 @@ impl Model {
                 false => Vec::new(),
                 true => Vec::new(),
             },
-            // A fresh open always reads again. Clearing the old answer
-            // lets a failure speak in the pane instead of leaving stale
-            // data there while the new read is in flight.
-            Some(Selected::LineWindow(depot)) if self.line_offered() => {
-                self.line_generation = self.line_generation.wrapping_add(1);
-                self.line = None;
-                self.line_notice = None;
-                vec![Effect::Line {
-                    depot,
-                    generation: self.line_generation,
-                }]
-            }
-            Some(Selected::LineWindow(_)) => Vec::new(),
             // A flow's pane in Build draws the depot's line, which the
             // drawer reads the same way.
             Some(Selected::Flow(_, _, _)) => self.read_build_line(),
@@ -8515,8 +8403,7 @@ impl Model {
     /// Stands the context drawer open on `stage` of `flow` in `depot`,
     /// and reads the depot's line where the one held is another depot's
     /// or none: a press on another station of the same depot reads
-    /// nothing again. Nothing is read where the line is not offered, as
-    /// where the Line window stands unopened.
+    /// nothing again. Nothing is read where the line is not offered.
     pub fn open_context(
         &mut self,
         depot: &str,
@@ -8542,10 +8429,10 @@ impl Model {
     /// none. The crew's prompts read the same whatever depot names the
     /// call — the yard resolves them against each member's directory —
     /// so the depot is the first the yard serves, there to name the
-    /// call. Nothing is read where the line is not offered, as where
-    /// the Line window stands unopened. The member's prime is read
-    /// beside it, where the drawer stands on another member than before
-    /// or none; it names no depot, so a yard with none is read for it.
+    /// call. Nothing is read where the line is not offered. The
+    /// member's prime is read beside it, where the drawer stands on
+    /// another member than before or none; it names no depot, so a yard
+    /// with none is read for it.
     pub fn open_crew_context(&mut self, depot: &str, member: &str) -> Vec<Effect> {
         let same_depot = self
             .context
@@ -8590,9 +8477,8 @@ impl Model {
 
     /// Reads the context drawer's depot for what it newly stands on.
     /// While the drawer stays open, another press of the same depot uses
-    /// its Line read. A fresh open reads again even if that depot's
-    /// older Line window left an answer cached, and a fresh depot reads
-    /// again as a fresh open of the Line window does: clearing the old
+    /// its Line read. A fresh open reads again even where an answer for
+    /// that depot is held, and so does a fresh depot: clearing the old
     /// answer lets a failure speak in the drawer instead of leaving
     /// another depot's line there.
     fn read_context_line(&mut self, depot: &str, same_depot: bool) -> Vec<Effect> {
@@ -8629,20 +8515,18 @@ impl Model {
     }
 
     /// Shuts the context drawer: a Line answer for its depot says
-    /// nothing after this, as one for a Line window left does.
+    /// nothing after this, unless Build stands on the depot.
     pub fn shut_context(&mut self) {
         self.context = None;
     }
 
-    /// Reads `depot`'s line again where the Line window, the context
-    /// drawer or a flow's pane in Build stands on it, as reopening the
-    /// window does: what a save of a stage file or a copy of a repository
+    /// Reads `depot`'s line again where the context drawer or a flow's pane
+    /// in Build stands on it: what a save of a stage file or a copy of a repository
     /// flow leaves to be read, so that the window shows what the yard holds
     /// now. Nothing where none of them stands on the depot, where no depot
     /// names the call, or where the line is not offered.
     pub fn reread_line(&mut self, depot: &str) -> Vec<Effect> {
-        let stands = matches!(&self.selected, Some(Selected::LineWindow(open)) if open == depot)
-            || self.build_stands_on(depot)
+        let stands = self.build_stands_on(depot)
             || self
                 .context
                 .as_ref()
@@ -9198,10 +9082,10 @@ impl Model {
 
     /// Stands a flow's pane on the flow the yard copied it into, where the
     /// open row is the flow `from` of `flow_type` in `depot`: the copy
-    /// renames it, and the pane follows it, as the Line window and the
-    /// drawer do, instead of being left on a name the board no longer
-    /// serves. The board says the new name when it is read again; until then
-    /// the pane says the flow is gone.
+    /// renames it, and the pane follows it, as the drawer does, instead of
+    /// being left on a name the board no longer serves. The board says the
+    /// new name when it is read again; until then the pane says the flow is
+    /// gone.
     pub fn rename_selected_flow(&mut self, depot: &str, flow_type: &str, from: &str, to: &str) {
         if let Some(Selected::Flow(at, name, at_type)) = self.selected.as_mut()
             && at == depot
@@ -9312,9 +9196,105 @@ impl Model {
                 }
             }
             Err(i) => {
+                let theirs = !is_pending(l.seq) && l.from == self.me;
+                let text = l.text.trim().to_string();
+                let seq = l.seq;
                 c.insert(i, l);
                 self.mail_gen = next_mail_gen();
+                // The person's own mail, come from the yard: the pending mail
+                // of the same words in that conversation is it, and it settles
+                // in its place.
+                if theirs && self.settle_pending(name, |held| held.text.trim() == text) {
+                    self.settled.insert(seq, std::time::Instant::now());
+                }
             }
+        }
+    }
+
+    /// Puts a mail of the person's, on its way to the yard, at the end of
+    /// the conversation of `row`, written to `to`, and answers its seq: it
+    /// shows at once, faint, until the yard's own mail takes its place
+    /// ([`Model::pending_taken`], [`Model::pending_refused`]).
+    pub fn pending_mail(&mut self, row: &str, to: &str, text: &str) -> u64 {
+        self.next_pending += 1;
+        let seq = PENDING_SEQ + self.next_pending;
+        let letter = Letter {
+            seq,
+            at: chrono::Utc::now().to_rfc3339(),
+            from: self.me.clone(),
+            to: to.to_string(),
+            text: text.to_string(),
+            read: true,
+            ..Letter::default()
+        };
+        self.pending.insert(
+            seq,
+            Pending {
+                row: row.to_string(),
+                taken: false,
+            },
+        );
+        self.convo.entry(row.to_string()).or_default().push(letter);
+        self.mail_gen = next_mail_gen();
+        seq
+    }
+
+    /// The yard took the pending mail `seq`: the conversation is read
+    /// again, and that read, or the stream's mail before it, puts the
+    /// yard's mail in its place.
+    pub fn pending_taken(&mut self, seq: u64) -> Vec<Effect> {
+        let Some(pending) = self.pending.get_mut(&seq) else {
+            return Vec::new();
+        };
+        pending.taken = true;
+        let row = pending.row.clone();
+        self.sent(&row)
+    }
+
+    /// The yard refused the pending mail `seq`, or did not answer: it goes
+    /// from the conversation (its words go back to the line, by the window).
+    pub fn pending_refused(&mut self, seq: u64) {
+        if let Some(pending) = self.pending.remove(&seq) {
+            self.drop_pending(&pending.row, seq);
+        }
+    }
+
+    /// Takes the first pending mail of a conversation `name` stands in for
+    /// that `matches` from the conversation: the yard's mail is its place.
+    fn settle_pending(&mut self, name: &str, matches: impl Fn(&Letter) -> bool) -> bool {
+        let rows: Vec<(u64, String)> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| {
+                self.sources(&Selected::Conversation(p.row.clone()))
+                    .iter()
+                    .any(|n| n == name)
+            })
+            .map(|(seq, p)| (*seq, p.row.clone()))
+            .collect();
+        let mut found: Option<(u64, String)> = None;
+        for (seq, row) in rows {
+            let held = self
+                .convo
+                .get(&row)
+                .and_then(|c| c.iter().find(|l| l.seq == seq));
+            if held.is_some_and(&matches) && found.as_ref().is_none_or(|(at, _)| seq < *at) {
+                found = Some((seq, row));
+            }
+        }
+        let Some((seq, row)) = found else {
+            return false;
+        };
+        self.pending.remove(&seq);
+        self.drop_pending(&row, seq);
+        true
+    }
+
+    /// Takes the pending mail `seq` out of the conversation of `row`.
+    fn drop_pending(&mut self, row: &str, seq: u64) {
+        if let Some(c) = self.convo.get_mut(row) {
+            c.retain(|l| l.seq != seq);
+            self.mail_gen = next_mail_gen();
         }
     }
 
@@ -9323,6 +9303,25 @@ impl Model {
         self.loaded.insert(name.to_string());
         for l in letters {
             self.add(name, l, true);
+        }
+        // A pending mail the yard took that this read did not match (its
+        // words came back otherwise: a long text in numbered parts) is in
+        // the read all the same, under the yard's words.
+        let taken: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.taken)
+            .filter(|(_, p)| {
+                self.sources(&Selected::Conversation(p.row.clone()))
+                    .iter()
+                    .any(|n| n == name)
+            })
+            .map(|(seq, _)| *seq)
+            .collect();
+        for seq in taken {
+            if let Some(pending) = self.pending.remove(&seq) {
+                self.drop_pending(&pending.row, seq);
+            }
         }
         self.see();
         let mut effects = self.ack();
@@ -9496,7 +9495,6 @@ impl Model {
         // than what changed: the notices are read again.
         let mut effects = Vec::new();
         self.events_seen = self.events_seen.max(e.seq);
-        self.note_line_change(e);
         // One of the person's beads added or closed since they last had
         // Timetable open is its news, unless Timetable is open, which
         // saw it instead.
@@ -10290,16 +10288,33 @@ impl Model {
     }
 
     /// Whether the open row `sel` is still there in `mode`: a row of the
-    /// list as it stands (`order`), or the card of a dealt with ask while
+    /// list as it stands (`order`), a flow its depot still has in the
+    /// timetable (the pane opens it, quiet or not), or the card of a dealt with ask while
     /// "Decided" is folded and the history still holds it. A fold takes rows
     /// from the list and from the keys, and no open card away: it stays
     /// until its ask has left the history.
     fn stands(&self, mode: Mode, order: &[Selected], sel: &Selected) -> bool {
         order.contains(sel)
+            || (mode == Mode::Timetable && self.flow_stands(sel))
             || matches!(sel, Selected::Decided(bead, ask)
                 if mode == Mode::Decisions
                     && !self.decided_expanded
                     && self.decided.iter().any(|a| a.bead == *bead && a.ask == *ask))
+    }
+
+    /// Whether `sel` is a flow its depot still has: the pane opens any of a
+    /// depot's flows, quiet ones too, though the list's keys walk the moving
+    /// ones alone.
+    fn flow_stands(&self, sel: &Selected) -> bool {
+        let Selected::Flow(depot, name, flow_type) = sel else {
+            return false;
+        };
+        self.flows.depots.iter().any(|d| {
+            &d.name == depot
+                && d.flows
+                    .iter()
+                    .any(|f| &f.name == name && &f.flow_type == flow_type)
+        })
     }
 
     /// When the open row is gone, falls back within its mode. In chat, a
@@ -10318,10 +10333,12 @@ impl Model {
         }
         let order = self.order_in(self.mode);
         if self.selected.as_ref().is_some_and(|s| {
-            (self.mode == Mode::Timetable
-                && matches!(s, Selected::Bead(_) | Selected::LineWindow(_)))
+            (self.mode == Mode::Timetable && matches!(s, Selected::Bead(_)))
                 || self.stands(self.mode, &order, s)
         }) {
+            // Asks before it may have come or gone: its place is where it
+            // stands now.
+            self.note_decide_place();
             return Vec::new();
         }
         self.selected = match self.mode {
@@ -10339,12 +10356,48 @@ impl Model {
                 {
                     Some(Selected::Decision(bead.clone()))
                 }
+                Some(Selected::Waiting(_) | Selected::Decision(_)) => {
+                    self.decide_next().or_else(|| self.row_in(self.mode, None))
+                }
                 _ => self.row_in(self.mode, None),
             },
             Mode::Timetable => self.row_in(self.mode, None),
         };
         self.opened();
         self.open()
+    }
+
+    /// Keeps where Decide's open card stands among the cards, while it is
+    /// one of them.
+    fn note_decide_place(&mut self) {
+        let cards = self.decide_cards();
+        let Some(at) = self.open_card(&cards) else {
+            return;
+        };
+        let asks = decide_asks(&cards);
+        self.decide_place = Some(match at < asks {
+            true => (true, at),
+            false => (false, at - asks),
+        });
+    }
+
+    /// The card opened in place of a Decide card that went, answered or
+    /// moved on: the one that stands in its place in its group now, which
+    /// is the next one, or with none left after it, the first card, so that
+    /// the asks are seen to the end before the parked beads.
+    fn decide_next(&self) -> Option<Selected> {
+        let (ask, at) = self.decide_place?;
+        let cards = self.decide_cards();
+        let asks = decide_asks(&cards);
+        let (from, to) = match ask {
+            true => (0, asks),
+            false => (asks, cards.len()),
+        };
+        let card = match from + at < to {
+            true => &cards[from + at],
+            false => cards.first()?,
+        };
+        Some(card.selected())
     }
 }
 
@@ -10645,27 +10698,6 @@ where
         Ok(t) => t.with_timezone(zone).format("%H:%M").to_string(),
         Err(_) => String::new(),
     }
-}
-
-/// Whether the mail `after` reads under `before`'s name and time: from the
-/// same sender, within five minutes of it, on the same day in the zone of
-/// the person reading, and answering the same mail, or both none. The head
-/// says which mail a reply answers, so every mail under it answers that
-/// one. A time that cannot be read stands on its own.
-fn grouped<Tz: TimeZone>(before: &Letter, after: &Letter, zone: &Tz) -> bool {
-    if before.from != after.from || before.answered != after.answered {
-        return false;
-    }
-    let (Ok(first), Ok(next)) = (
-        DateTime::parse_from_rfc3339(&before.at),
-        DateTime::parse_from_rfc3339(&after.at),
-    ) else {
-        return false;
-    };
-    if (next.timestamp() - first.timestamp()).abs() > 5 * 60 {
-        return false;
-    }
-    first.with_timezone(zone).date_naive() == next.with_timezone(zone).date_naive()
 }
 
 /// What the mail says under its `correction` label, where it amends what
@@ -11237,10 +11269,10 @@ pub fn screen_over_the_link(err: &api::Error) -> bool {
 /// the link refuses it there.
 pub const SCREEN_ON_THE_YARD: &str = "the screen is read on the yard's machine";
 
-/// Whether the yard has no Line call: one from before the Line
-/// window, which says it has no such method. That is no error: the
-/// pane says the yard is too old, in plain words, the window is not
-/// offered again, and no notice is raised.
+/// Whether the yard has no Line call: one from before it, which says it
+/// has no such method. That is no error: the drawer and Build say the
+/// yard is too old, in plain words, the call is not made again, and no
+/// notice is raised.
 pub fn line_too_old(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
 }
@@ -11383,11 +11415,10 @@ fn signed_out_who(crew: &str, group: &str) -> String {
     }
 }
 
-/// What the Line window's pane says of a yard from before the call,
-/// in place of the line it would draw: plain words, never the wire's
+/// What the context drawer and Build say of a yard from before the call,
+/// in place of the line they would draw: plain words, never the wire's
 /// method name, and never in red.
-pub const LINE_TOO_OLD: &str =
-    "this yard's yardr is older than the Line window (it needs yardr from 17 Nov 2026 or later)";
+pub const LINE_TOO_OLD: &str = "this yard's yardr is older than reading a depot's line (it needs yardr from 17 Nov 2026 or later)";
 
 /// Whether the yard has no Prime call: one from before it, which says it
 /// has no such method. That is no error: the crew drawer's Prime tab says
@@ -11472,19 +11503,6 @@ pub fn line_rule_words(id: &str, scope: &str, filters: &LineFilters) -> String {
     format!("{id} · {scope} · {}", line_filter_words(filters))
 }
 
-/// One move the flow offers, including its retry limit and where it
-/// sends a bead after that limit.
-pub fn line_outcome_words(outcome: &LineOutcome) -> String {
-    let mut words = format!("{} on {}", outcome.to, outcome.name);
-    if let Some(max) = outcome.max {
-        words.push_str(&format!(", max {max} rounds"));
-    }
-    if !outcome.then_stage.is_empty() {
-        words.push_str(&format!(" then {}", outcome.then_stage));
-    }
-    words
-}
-
 /// One flow or prompt source as the window draws it: `pack <name>`
 /// reads `line <name>`, and any other source stays as sent.
 pub fn source_words(source: &str) -> String {
@@ -11492,55 +11510,6 @@ pub fn source_words(source: &str) -> String {
         Some(name) => format!("line {name}"),
         None => source.to_string(),
     }
-}
-
-/// One flow's picker words: its name with its source beside it, a
-/// directory flow with its directory named: `default (store)`,
-/// `default (line starter)`, `default (repo@abcdef0)`, `default
-/// (repo (directory) /home/jo/notes)`, and a typed flow as
-/// `task · default (store)`.
-pub fn line_flow_words(flow: &LineFlow) -> String {
-    match flow.directory.is_empty() {
-        true => {
-            let name = line_flow_heading(flow);
-            format!("{name} ({})", source_words(&flow.source))
-        }
-        false => line_flow_dir_words(flow, &flow.directory),
-    }
-}
-
-/// One directory flow's picker words over its directory already cut to
-/// its budget: the caller shortens it, and the name, source and brackets
-/// stand whole. [`line_flow_words`] over the directory whole.
-pub fn line_flow_dir_words(flow: &LineFlow, dir: &str) -> String {
-    let name = line_flow_heading(flow);
-    format!("{name} ({} {})", source_words(&flow.source), dir)
-}
-
-/// Where one prompt was read from, as the Line window's open view says it
-/// first: its path with its source beside it where the read named one.
-pub fn line_prompt_path(prompt: &crate::api::LinePrompt) -> String {
-    match prompt.source.is_empty() {
-        true => line_path_words(&prompt.path),
-        false => format!(
-            "{} ({})",
-            line_path_words(&prompt.path),
-            source_words(&prompt.source)
-        ),
-    }
-}
-
-/// What a text's chip in the Line window says of it: its first line with
-/// anything on it, trimmed (a heading's or a list's marks stay, as written),
-/// and how many lines it has in all, counted as a file line of the context
-/// drawer counts them. A text with nothing on it has no first line.
-pub fn line_text_glance(text: &str) -> (&str, usize) {
-    let first = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("");
-    (first, text.lines().count())
 }
 
 /// A flow's picker identity: its type, name, source and directory keep
@@ -11713,8 +11682,8 @@ pub struct BuildWay {
 /// What the track draws of the outcomes of `stages` standing as `stops`:
 /// the words over the exits to the next stop, and the curves of the ways
 /// that go elsewhere. Outcomes alone are drawn; a stage's other moves are
-/// ones a person makes by hand, which the Line window lists. An outcome that
-/// stays inside a folded stop is no way of the stop.
+/// ones a person makes by hand. An outcome that stays inside a folded stop
+/// is no way of the stop.
 pub fn build_routes(stages: &[LineStage], stops: &[BuildStop]) -> (Vec<BuildExit>, Vec<BuildWay>) {
     let ways = build_ways(stages);
     let stop_of = |at: usize| stops.iter().position(|stop| stop.places().contains(&at));
@@ -11816,7 +11785,7 @@ pub fn build_meta(flow: &LineFlow, folded: usize) -> String {
 
 /// What the stage's panel says of who works it: the label over it, the
 /// serving group's name, and a line under that. A herdr group works the
-/// stage, with its harness in the Line window's words; a script's group
+/// stage, with its harness in `line_group_words`'s words; a script's group
 /// runs it, with its runner alone, since its command stands whole in the
 /// panel's body; a manual group answers it, with how many may move a bead
 /// on, whose names stand in the body; another yard's serves it. Where
@@ -11853,7 +11822,7 @@ pub fn build_works(stage: &LineStage) -> (&'static str, String, String) {
 
 /// A text's path as the panel names it, short enough to stand in a head:
 /// the last `parts` of its names joined by `/`, with the digest in a file
-/// name said as the Line window says it (`line_path_words`).
+/// name said by its first twelve (`line_path_words`).
 pub fn build_path_words(path: &str, parts: usize) -> String {
     let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
     let from = names.len().saturating_sub(parts.max(1));
@@ -11922,8 +11891,7 @@ impl ChangeKey {
     }
 }
 
-/// Where a change to a flow's stages is filed, by the flow's source, as the
-/// Line window's Stages row has it.
+/// Where a change to a flow's stages is filed, by the flow's source.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FlowDoor {
     /// A store flow, or a pack's (a store flow its pack brought): the flow
@@ -12277,9 +12245,8 @@ pub fn build_save_mail(depot: &str, changes: &[Change], line: &Line) -> String {
     }
 }
 
-/// What the window says once a Save's mail went, as the Line window says
-/// its filings: what was asked for, that the cards will stand in Decide and
-/// that this window approves nothing.
+/// What the window says once a Save's mail went: what was asked for, that
+/// the cards will stand in Decide and that this window approves nothing.
 pub fn build_filed_words(depot: &str, changes: &[Change]) -> String {
     const CARD: &str = "The card will stand in Decide; this window approves nothing.";
     let beads = changes
@@ -12366,7 +12333,7 @@ pub fn build_moved_words(change: &Change) -> Option<String> {
         ChangeKey::Route { stage, .. } => {
             let stands = now.as_deref().unwrap_or_default();
             format!(
-                "The stage {stage} is served by {stands} now, where {} was proposed. Choose its group again in the Line window.",
+                "The stage {stage} is served by {stands} now, where {} was proposed. Choose its group again on the stage's Group tab.",
                 change.proposed
             )
         }
@@ -13076,7 +13043,7 @@ pub fn line_group_words(group: &crate::api::LineGroup) -> String {
     parts.join(" · ")
 }
 
-/// The crew member the Line window's and Build's filings are mailed to: the
+/// The crew member the drawer's and Build's filings are mailed to: the
 /// conversation the window calls that, and the one that files cards on the
 /// operator's own mail.
 pub const YARDMASTER: &str = "yardmaster";
@@ -13098,8 +13065,7 @@ pub fn on_line(parts: &[&str]) -> String {
 
 /// What a context drawer stands open on: one stage of a depot's
 /// flow, from a pressed station, or one crew member, from the Context
-/// button of its conversation. Either reads the depot's line for it, as
-/// the Line window reads the depot's it stands on.
+/// button of its conversation. Either reads the depot's line for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ContextSubject {
     Stage {
@@ -13323,13 +13289,13 @@ pub struct SourceLine {
     pub back: Option<String>,
 }
 
-/// The top line of a flow, in the Line window beside the flow picker and in
-/// Build's head with the flow's name: where its stage files come from, said
-/// once for the whole flow and not under each stage. A store flow whose read
-/// carries `shadows` is a copy of a repository file and says which file, the
-/// source it was read at now and the yard's own command for going back,
-/// whether or not it differs and whichever window made the copy: the read
-/// says it, so it says it after a restart too.
+/// The top line of a flow, in Build's head with the flow's name: where its
+/// stage files come from, said once for the whole flow and not under each
+/// stage. A store flow whose read carries `shadows` is a copy of a
+/// repository file and says which file, the source it was read at now and
+/// the yard's own command for going back, whether or not it differs and
+/// whichever window made the copy: the read says it, so it says it after a
+/// restart too.
 ///
 /// `copied` is for a yard that sends no `shadows` (yardr-449y): the command
 /// for going back (`CopiedFlow.back`) of a flow this window just made by
@@ -13550,10 +13516,10 @@ pub fn line_diff_rows(diff: &[LineDiff], context: usize) -> Vec<DiffRow> {
     rows
 }
 
-/// A prompt's path as a row of the Line window says it: a digest in a
-/// file name (the 64 hex digits of a prompt the yard wrote, as
-/// `roles/<name>.<digest>.md`) is said by its first twelve, so that the
-/// row keeps its Read and Edit in view. The mail names the path whole.
+/// A prompt's path as the window says it: a digest in a file name (the 64
+/// hex digits of a prompt the yard wrote, as `roles/<name>.<digest>.md`)
+/// is said by its first twelve, so that the path stays short where it
+/// stands. The mail names the path whole.
 pub fn line_path_words(path: &str) -> String {
     path.split('.')
         .map(
@@ -13790,68 +13756,6 @@ pub enum EditNow {
     Moved,
 }
 
-/// One route or group change the stream told of, as the Line
-/// window's Last change line keeps it: its kind, day and actor, and,
-/// for a route change, the groups that stood and stand (`was` and
-/// `is` of the `route_set` event, which carries them whole).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LineChange {
-    pub seq: u64,
-    pub kind: String,
-    pub at: String,
-    pub actor: String,
-    pub was: String,
-    pub is: String,
-    pub group: String,
-}
-
-/// A change's day as the Last change line says it: `14 Nov`, from its
-/// RFC 3339 time; the date alone where the time does not parse.
-pub fn line_day(at: &str) -> String {
-    let (date, _) = at.split_once('T').unwrap_or((at, ""));
-    let mut parts = date.split('-');
-    let (Some(_year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
-        return date.to_string();
-    };
-    let month = match month {
-        "01" => "Jan",
-        "02" => "Feb",
-        "03" => "Mar",
-        "04" => "Apr",
-        "05" => "May",
-        "06" => "Jun",
-        "07" => "Jul",
-        "08" => "Aug",
-        "09" => "Sep",
-        "10" => "Oct",
-        "11" => "Nov",
-        "12" => "Dec",
-        _ => return date.to_string(),
-    };
-    let day = day.trim_start_matches('0');
-    format!("{} {month}", if day.is_empty() { "0" } else { day })
-}
-
-/// The Last change line of one change: its kind, its day and its
-/// actor, with its `was` group beside its `is` group where the event
-/// carries them, as design yardr-y1cn 3.5 words it.
-pub fn line_change_words(change: &LineChange) -> String {
-    let mut words = format!(
-        "Last change: {}, {}, by {}",
-        change.kind,
-        line_day(&change.at),
-        change.actor
-    );
-    if !change.was.is_empty() && !change.is.is_empty() {
-        words.push_str(&format!(" (was {}, now {})", change.was, change.is));
-    } else if !change.is.is_empty() {
-        words.push_str(&format!(" (group {})", change.is));
-    } else if !change.was.is_empty() {
-        words.push_str(&format!(" (was {})", change.was));
-    }
-    words
-}
-
 /// A routed group's seats as the context drawer's Group tab says
 /// them: its limit with how many live sessions hold, `1 · 0 taken`.
 /// `None` where the yard serves neither, and the tab says no seats.
@@ -14009,36 +13913,6 @@ pub fn line_flow_mail(depot: &str, flow: &str, proposed: &str) -> String {
     )
 }
 
-/// What a pack's flow says under its Stages row: the lines the flow
-/// card itself carries for a flow copied from a line, which yardr words
-/// in `flowPackWords` (`internal/store/runask_flow.go`), so that what
-/// the window says before a change is filed is what the card says once
-/// it stands in Decide.
-pub struct LinePackWords {
-    /// Where the flow was copied from, and what the card sets: the
-    /// yard's version, never the line's.
-    pub whose: String,
-    /// What `yardr pack apply` then does: writes only what the yard
-    /// lacks, leaving the yard's version as it is.
-    pub keeps: String,
-}
-
-/// The words of a flow copied from `pack` into `depot` (or the yard,
-/// where no depot is named): copied verbatim from yardr's
-/// `flowPackWords`.
-pub fn line_pack_words(pack: &str, depot: &str) -> LinePackWords {
-    let into = match depot.is_empty() {
-        true => "the yard".to_string(),
-        false => format!("depot {depot}"),
-    };
-    LinePackWords {
-        whose: format!(
-            "The flow was copied from the line {pack} into {into}: this sets the yard's version of it, and changes nothing of the line."
-        ),
-        keeps: "yardr line apply writes only what the yard lacks: the yard's version stays, and the plan reports it as differs.".to_string(),
-    }
-}
-
 /// The mail that files a depot bead for a git depot's repository
 /// flow: the flow file named, the proposed text whole, and a removed
 /// stage's open beads named with move-them-out-first, since the yard
@@ -14078,29 +13952,6 @@ pub fn line_flow_bead_mail(
 /// file in the depot's flow directory.
 pub fn line_stage_file_path(flow: &str, stage: &str) -> String {
     format!(".yardr/flows/{flow}/{stage}.md")
-}
-
-/// What a removal refused says: it files nothing, names the beads
-/// standing in the stage (by id where the board lists them, else by
-/// their count), and says to move them out first.
-pub fn line_removal_refused(stage: &str, beads: &[String], open: usize) -> String {
-    match beads.is_empty() {
-        false => format!(
-            "Remove files nothing: {} standing in {stage} ({}). Move them out first.",
-            beads.join(", "),
-            match beads.len() {
-                1 => "1 bead".to_string(),
-                n => format!("{n} beads"),
-            }
-        ),
-        true => format!(
-            "Remove files nothing: {open} {} standing in {stage}. Move them out first.",
-            match open {
-                1 => "bead",
-                _ => "beads",
-            }
-        ),
-    }
 }
 
 /// One stage's edges as a flow file writes them: `<to> on <outcome>`
@@ -14217,44 +14068,6 @@ pub fn line_stage_added(stages: &[LineStage], after: &str, name: &str) -> Vec<Li
         },
     );
     out
-}
-
-/// The stages with `stage` moved one place up or down in their
-/// order, and nothing else changed: a reorder alone.
-pub fn line_stage_moved(stages: &[LineStage], stage: &str, up: bool) -> Vec<LineStage> {
-    let mut out = stages.to_vec();
-    let Some(at) = out.iter().position(|s| s.stage == stage) else {
-        return out;
-    };
-    let to = match up {
-        true => at.saturating_sub(1),
-        false => (at + 1).min(out.len().saturating_sub(1)),
-    };
-    out.swap(at, to);
-    out
-}
-
-/// The stages with `stage` taken out, its moves with it, and every
-/// move to it taken out of the stages that stay, so the flow carried
-/// does not name it again: what a removal proposes, where its beads
-/// were moved out first.
-pub fn line_stage_removed(stages: &[LineStage], stage: &str) -> Vec<LineStage> {
-    stages
-        .iter()
-        .filter(|s| s.stage != stage)
-        .map(|s| {
-            let mut kept = s.clone();
-            kept.next.retain(|to| to != stage);
-            kept.outcomes.retain(|o| o.to != stage);
-            for outcome in &mut kept.outcomes {
-                if outcome.then_stage == stage {
-                    outcome.max = None;
-                    outcome.then_stage.clear();
-                }
-            }
-            kept
-        })
-        .collect()
 }
 
 /// Where the command change read over `over` and mailed as `proposed`
@@ -15513,10 +15326,13 @@ mod tests {
         let names: Vec<&str> = linked.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["clerk@north", "mckean@north"]);
         assert!(linked.iter().all(|r| r.dot.is_none()));
-        let people = m.people_rows();
-        let names: Vec<&str> = people.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["jo"]);
-        assert!(people.iter().all(|r| r.dot.is_none()));
+        // The window's own is no one of the people: it is the notes to
+        // self, a row of its own.
+        assert!(m.people_rows().is_empty());
+        let notes = m.notes_row().unwrap();
+        assert_eq!(notes.name, "jo");
+        assert_eq!(notes.line, "notes to self");
+        assert!(notes.dot.is_none());
         assert!(m.yard_row().dot.is_none());
     }
 
@@ -15749,7 +15565,7 @@ mod tests {
         assert_eq!(
             standing,
             [
-                Some("read".to_string()),
+                None,
                 Some("yardmaster is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)".to_string())
             ]
         );
@@ -16508,8 +16324,13 @@ mod tests {
         ));
         let seqs: Vec<u64> = m.entries().iter().map(|e| e.seq).collect();
         assert_eq!(seqs, [12, 21, 22]);
+        // 21 holds what it answers; it answers the mail just above it, so
+        // its entry says nothing of it.
+        let sel = Selected::Conversation("yardmaster".into());
+        let held = m.letters(&sel).into_iter().find(|l| l.seq == 21).unwrap();
+        assert_eq!(held.answered, 12);
         let answered: Vec<u64> = m.entries().iter().map(|e| e.answered).collect();
-        assert_eq!(answered, [0, 12, 0]);
+        assert_eq!(answered, [0, 0, 0]);
     }
 
     /// The mails `seqs` of `from` to jo, oldest first.
@@ -16947,8 +16768,13 @@ mod tests {
             "",
             json!({"reader": "yardmaster", "through": 12}),
         ));
+        // 12 is read; where the person's mails stand is said under their
+        // last alone.
+        let sel = Selected::Conversation("yardmaster".into());
+        let held = m.letters(&sel).into_iter().find(|l| l.seq == 12).unwrap();
+        assert!(held.read);
         let entries = m.entries();
-        assert_eq!(entries[0].standing.as_deref(), Some("read"));
+        assert_eq!(entries[0].standing, None);
         assert_eq!(entries[1].standing, None);
         assert_eq!(
             entries[2].standing.as_deref(),
@@ -16976,7 +16802,7 @@ mod tests {
     }
 
     #[test]
-    fn mails_of_one_sender_within_five_minutes_share_one_name_and_time() {
+    fn a_conversation_stands_in_turns_and_names_a_sender_where_several_write() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         m.conversation(
             "yardmaster",
@@ -16990,12 +16816,16 @@ mod tests {
             ],
         );
         let entries = m.entries();
-        let heads: Vec<bool> = entries.iter().map(|e| e.head).collect();
-        // The second mail joins the first's group where the two fall on
-        // the same day here; past midnight between them it heads its own.
+        // One other writes here: the conversation's head names them, and
+        // no mail has a head of its own.
+        assert!(entries.iter().all(|e| !e.head));
+        // A turn begins where the sender changes or a day does: the second
+        // mail joins the first's turn where the two fall on the same day
+        // here; past midnight between them it begins its own.
         let zone = chrono::Local;
         let same = day_of("2026-10-08T12:00:00Z", &zone) == day_of("2026-10-08T12:03:00Z", &zone);
-        assert_eq!(heads, [true, !same, true, true, true, true]);
+        let turns: Vec<bool> = entries.iter().map(|e| e.turn).collect();
+        assert_eq!(turns, [true, !same, false, true, true, false]);
         // A new day breaks above the mail, and the first mail breaks too;
         // a mail with no time stands under nothing.
         let today = chrono::Local::now().date_naive();
@@ -17009,6 +16839,20 @@ mod tests {
         assert_eq!(entries[3].day, None);
         assert_eq!(entries[4].day, Some(words("2026-10-10T12:00:00Z")));
         assert_eq!(entries[5].day, None);
+        // Where several others write, each turn of theirs is headed by the
+        // sender's name, and the person's own never is.
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation(
+            "yardmaster",
+            vec![
+                letter(12, "yardmaster", "jo", "one"),
+                letter(13, "yardmaster", "jo", "two"),
+                letter(14, "assembly", "jo", "three"),
+                letter(15, "jo", "yardmaster", "four"),
+            ],
+        );
+        let heads: Vec<bool> = m.entries().iter().map(|e| e.head).collect();
+        assert_eq!(heads, [true, false, true, false]);
     }
 
     #[test]
@@ -17050,23 +16894,24 @@ mod tests {
             let (k, part) = rows.at(row).unwrap();
             assert_eq!(rows.row_of(k, part), Some(row));
         }
-        // Above 14 stand two mails, their heads and the earlier day's
-        // break (the first row of 14 is its own day's break); above 13 one
-        // mail, its head and its break; above the oldest mail nothing
-        // stands.
-        assert_eq!(rows.row_of(2, MailPart::Day), Some(5));
-        assert_eq!(rows.row_of(1, MailPart::Head), Some(3));
+        // Above 14 stand two mails and the earlier day's break (the first
+        // row of 14 is its own day's break); above 13 one mail and its
+        // break; above the oldest mail nothing stands. One other writes, so
+        // no mail has a head.
+        assert_eq!(rows.row_of(2, MailPart::Day), Some(3));
+        assert_eq!(rows.row_of(1, MailPart::Body), Some(2));
         assert_eq!(rows.row_of(0, MailPart::Day), Some(0));
         // A mail has no part it does not have, and a part that is gone is
         // answered by the next one of the mail.
         assert_eq!(rows.row_of(1, MailPart::Day), None);
+        assert_eq!(rows.row_of(1, MailPart::Head), None);
         assert_eq!(
             rows.row_of_key((13, MailPart::Day)),
-            rows.row_of(1, MailPart::Head)
+            rows.row_of(1, MailPart::Body)
         );
         assert_eq!(rows.row_of_key((15, MailPart::Body)), None);
-        // Where the oldest mail joins the group of one that comes above
-        // it, the head and the break it had move up with that one's.
+        // Where the oldest mail joins the turn of one that comes above it,
+        // the break it had moves up with that one's.
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         m.conversation(
             "yardmaster",
@@ -17078,12 +16923,9 @@ mod tests {
         let zone = chrono::Local;
         let same = day_of("2026-10-08T12:00:00Z", &zone) == day_of("2026-10-08T12:03:00Z", &zone);
         let rows = m.mail_rows().unwrap();
-        assert_eq!(rows.rows(), if same { 4 } else { 6 });
-        assert_eq!(
-            rows.row_of(1, MailPart::Body),
-            Some(3 + usize::from(!same) * 2)
-        );
-        assert_eq!(rows.row_of(1, MailPart::Head).is_some(), !same);
+        assert_eq!(rows.rows(), if same { 3 } else { 4 });
+        assert_eq!(rows.row_of(1, MailPart::Body), Some(2 + usize::from(!same)));
+        assert_eq!(rows.row_of(1, MailPart::Day).is_some(), !same);
     }
 
     #[test]
@@ -17141,60 +16983,6 @@ mod tests {
         // The row open is part of it.
         m.select(Selected::Yard);
         assert_eq!(m.mail_key(), None);
-    }
-
-    #[test]
-    fn a_mail_joins_the_sender_s_group_within_five_minutes_on_the_day_answering_the_same_mail() {
-        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
-        let mail = |from: &str, at: &str| letter_at(1, from, "jo", at, "x");
-        // Five minutes on the day, under the name above.
-        assert!(grouped(
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &mail("ym", "2026-10-08T12:05:00Z"),
-            &zone
-        ));
-        // A second past five minutes, another sender, or another day: its
-        // own head. Three minutes over midnight are another day here.
-        for (before, after) in [
-            ("2026-10-08T12:00:00Z", "2026-10-08T12:05:01Z"),
-            ("2026-10-08T21:59:00Z", "2026-10-08T22:02:00Z"),
-        ] {
-            assert!(
-                !grouped(&mail("ym", before), &mail("ym", after), &zone),
-                "{before} {after}"
-            );
-        }
-        assert!(!grouped(
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &mail("jo", "2026-10-08T12:01:00Z"),
-            &zone
-        ));
-        // A time that cannot be read stands on its own, either side.
-        assert!(!grouped(
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &mail("ym", "soon"),
-            &zone
-        ));
-        assert!(!grouped(
-            &mail("ym", ""),
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &zone
-        ));
-        // The head says which mail a reply answers, so a mail reads under
-        // it only while it answers the same one, or both answer none: any
-        // other number, or one beside none, heads a group of its own.
-        let reply = |answered: u64, at: &str| Letter {
-            answered,
-            ..mail("ym", at)
-        };
-        let (first, next) = ("2026-10-08T12:00:00Z", "2026-10-08T12:01:00Z");
-        assert!(grouped(&reply(12, first), &reply(12, next), &zone));
-        for (before, after) in [(0, 12), (12, 0), (12, 13)] {
-            assert!(
-                !grouped(&reply(before, first), &reply(after, next), &zone),
-                "{before} {after}"
-            );
-        }
     }
 
     #[test]
@@ -18808,11 +18596,6 @@ mod tests {
         assert!(m.set_flow_view(FlowView::Board).is_empty());
         assert_eq!(m.flow_view(), FlowView::Board);
         assert!(m.set_flow_view(FlowView::List).is_empty());
-        assert!(!m.quiet_flows_expanded("yardr"));
-        m.toggle_quiet_flows("yardr");
-        assert!(m.quiet_flows_expanded("yardr"));
-        m.toggle_quiet_flows("yardr");
-        assert!(!m.quiet_flows_expanded("yardr"));
         assert!(!m.empty_stages_expanded("yardr", "default", ""));
         m.toggle_empty_stages("yardr", "default", "");
         assert!(m.empty_stages_expanded("yardr", "default", ""));
@@ -19818,7 +19601,7 @@ mod tests {
         assert_eq!((rows[4].line.as_str(), rows[4].unread), ("person", 1));
         assert_eq!(
             (rows[5].line.as_str(), rows[5].unread),
-            ("you, notes to self", 1)
+            ("notes to self", 1)
         );
 
         // Another user is read and written to as a crew member is.
@@ -19870,6 +19653,73 @@ mod tests {
                 "jo"
             ]
         );
+    }
+
+    /// A mail the person sends shows at once, pending, last in its
+    /// conversation and saying it is on its way; the yard's own mail of the
+    /// same words takes its place, the stream's or a read's. One the yard
+    /// refused goes; one the yard took whose words came back otherwise
+    /// goes with the read that follows.
+    #[test]
+    fn a_sent_mail_stands_pending_until_the_yard_s_own_takes_its_place() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.select(Selected::Conversation("yardmaster".into()));
+        let _ = m.conversation("yardmaster", vec![letter(5, "yardmaster", "jo", "Ready.")]);
+        let pending = m.pending_mail("yardmaster", "yardmaster", "Land it.");
+        assert!(is_pending(pending));
+        let texts = |m: &Model| -> Vec<(String, bool)> {
+            let rows = m.mail_rows().unwrap();
+            let ctx = m.entry_context();
+            (0..rows.mails.len())
+                .map(|k| {
+                    let e = m.entry(&rows, k, &ctx);
+                    (e.text, e.pending)
+                })
+                .collect()
+        };
+        assert_eq!(
+            texts(&m),
+            [
+                ("Ready.".to_string(), false),
+                ("Land it.".to_string(), true)
+            ]
+        );
+        let rows = m.mail_rows().unwrap();
+        let last = m.entry(&rows, 1, &m.entry_context());
+        assert_eq!(last.standing.as_deref(), Some("sending…"));
+        // The stream tells of the yard's mail: it takes the pending's place.
+        let effects = m.pending_taken(pending);
+        assert!(!effects.is_empty());
+        let _ = m.conversation(
+            "yardmaster",
+            vec![letter(6, "jo", "yardmaster", "Land it.")],
+        );
+        assert_eq!(
+            texts(&m),
+            [
+                ("Ready.".to_string(), false),
+                ("Land it.".to_string(), false)
+            ]
+        );
+        // The yard's mail that took its place has just settled; the mail
+        // that was there has not.
+        let rows = m.mail_rows().unwrap();
+        let ctx = m.entry_context();
+        assert!(m.entry(&rows, 1, &ctx).settled);
+        assert!(!m.entry(&rows, 0, &ctx).settled);
+        // A refusal takes it away.
+        let refused = m.pending_mail("yardmaster", "yardmaster", "Hold it.");
+        m.pending_refused(refused);
+        assert_eq!(texts(&m).len(), 2);
+        // Taken, and come back in other words (a long text in parts): the
+        // read after it settles it all the same.
+        let long = m.pending_mail("yardmaster", "yardmaster", "A long one.");
+        let _ = m.pending_taken(long);
+        let _ = m.conversation(
+            "yardmaster",
+            vec![letter(7, "jo", "yardmaster", "(1/2) A long")],
+        );
+        assert!(texts(&m).iter().all(|(_, pending)| !pending));
     }
 
     #[test]
@@ -20710,12 +20560,11 @@ mod tests {
     }
 
     /// Decide's pane stands every open ask first, oldest first, then every
-    /// parked bead, oldest first, each with its kind and depot; the column counts
-    /// them by depot, the head's pills by kind add up to what is shown, a
-    /// depot's row filters the pane (and a press on it again shows all),
-    /// and the arrows step the open card through them, stopping at the ends.
+    /// parked bead, oldest first, each with its kind and depot; the column's
+    /// head counts the asks, and the arrows step the open card through
+    /// them, stopping at the ends.
     #[test]
-    fn decide_stands_the_asks_then_the_parked_beads_oldest_first_by_depot_and_kind() {
+    fn decide_stands_the_asks_then_the_parked_beads_newest_first_by_depot_and_kind() {
         let mut state = yard(&[]);
         let mut triage = parked("signalbox-cw5t", "Wish: rings", "2026-11-19T09:00:00Z");
         triage.stage = "triage".into();
@@ -20757,88 +20606,92 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "yd-p1js",
                 "yardr-qbhp",
-                "footplate-s5b9",
+                "yd-p1js",
+                "yardr-26fw",
                 "signalbox-cw5t",
-                "yardr-26fw"
+                "footplate-s5b9"
             ]
         );
         let kinds: Vec<_> = cards.iter().map(|c| c.kind).collect();
         assert_eq!(
             kinds,
             [
-                CardKind::Question,
                 CardKind::Run,
+                CardKind::Question,
+                CardKind::Move,
                 CardKind::Triage,
-                CardKind::Triage,
-                CardKind::Move
+                CardKind::Triage
             ]
         );
-        assert_eq!(cards[0].depot, "the yard");
-        assert_eq!(cards[1].depot, "yardr");
+        let depots: Vec<_> = cards.iter().map(|c| c.depot.as_str()).collect();
         assert_eq!(
-            decide_kinds(&cards),
-            [
-                (CardKind::Triage, 2),
-                (CardKind::Question, 1),
-                (CardKind::Run, 1),
-                (CardKind::Move, 1)
-            ]
+            depots,
+            ["yardr", "the yard", "yardr", "signalbox", "footplate"]
         );
-        let pills: usize = decide_kinds(&cards).iter().map(|(_, n)| n).sum();
-        assert_eq!(pills, cards.len());
-        assert_eq!(
-            decide_line(&cards),
-            "5 cards · 2 asks, 2 issues, 1 bead to move"
-        );
-        assert_eq!(CardKind::Question.pill(2), "2 questions");
-        assert_eq!(CardKind::Triage.pill(19), "19 to triage");
-        assert_eq!(
-            m.decide_depots(),
-            [
-                ("yardr".to_string(), 2),
-                ("footplate".to_string(), 1),
-                ("signalbox".to_string(), 1),
-                ("the yard".to_string(), 1)
-            ]
-        );
-        // The rows of the list follow the cards: the first ask opens.
-        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
+        assert_eq!(decide_asks(&cards), 2);
+        assert_eq!(decide_line(&cards, 0), "2 to answer");
+        assert_eq!(decide_line(&cards, 1), "2 to answer, 1 new");
+        assert_eq!(decide_line(&cards[2..], 0), "none");
+        assert_eq!(decide_parked_line(&cards), "2 to triage, 1 to move");
+        assert_eq!(decide_parked_line(&cards[3..]), "2 to triage");
+        assert_eq!(decide_parked_line(&cards[2..3]), "1 to move");
+        assert_eq!(decide_parked_line(&cards[..2]), "none");
+        // The rows of the list follow the cards: the newest ask opens.
+        assert_eq!(m.current_ask(), Some(("yardr-qbhp".into(), 31081)));
 
         // The arrows step the open card and stop at the ends.
         let _ = m.step_card(1);
-        assert_eq!(m.current_ask(), Some(("yardr-qbhp".into(), 31081)));
+        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
         let _ = m.step_card(1);
-        assert_eq!(
-            m.selected(),
-            Some(&Selected::Waiting("footplate-s5b9".into()))
-        );
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
         let _ = m.step_card(-5);
         assert_eq!(m.open_card(&m.decide_cards()), Some(0));
         let _ = m.step_card(9);
         assert_eq!(m.open_card(&m.decide_cards()), Some(4));
-
-        // A depot's row filters the pane; the open card goes where the
-        // filter leaves it out, and the row pressed again shows all.
-        let _ = m.set_decide_depot(Some("yardr".into()));
-        let ids: Vec<_> = m.decide_cards().into_iter().map(|c| c.bead).collect();
-        assert_eq!(ids, ["yardr-qbhp", "yardr-26fw"]);
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
-        let _ = m.set_decide_depot(Some("footplate".into()));
-        assert_eq!(
-            m.selected(),
-            Some(&Selected::Waiting("footplate-s5b9".into()))
-        );
-        let _ = m.set_decide_depot(Some("footplate".into()));
-        assert_eq!(m.decide_depot(), None);
-        assert_eq!(m.decide_cards().len(), 5);
 
         // A bead's depot by its id.
         assert_eq!(bead_depot("yardr-qbhp"), "yardr");
         assert_eq!(bead_depot("yd-p1js"), "the yard");
         assert_eq!(bead_depot("yardr-design-585f"), "yardr-design");
         assert_eq!(bead_depot("north-a1@north"), "north");
+    }
+
+    /// An answer takes its card away, and the card that stood after it in
+    /// its group opens in its place; with none after it, the first card, so
+    /// the asks are seen to the end before the parked beads.
+    #[test]
+    fn decide_opens_the_next_card_of_the_group_after_an_answer() {
+        let mut state = yard(&[]);
+        state.parked = vec![
+            parked("yardr-26fw", "Keep what was asked", "2026-12-01T09:00:00Z"),
+            parked("yardr-27fw", "Keep it too", "2026-12-02T09:00:00Z"),
+        ];
+        let ask = |bead: &str, seq: u64, at: &str| {
+            open_ask(bead, "Work", "", seq, "Go on?", "yardmaster", at)
+        };
+        let a = ask("yardr-a1", 1, "2026-11-01T09:00:00Z");
+        let b = ask("yardr-b2", 2, "2026-11-02T09:00:00Z");
+        let c = ask("yardr-c3", 3, "2026-11-03T09:00:00Z");
+        state.asks.open = vec![a.clone(), b.clone(), c.clone()];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        // The newest stands first: c, b, a. The second answered: a opens.
+        assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
+        let _ = m.step_card(1);
+        assert_eq!(m.current_ask(), Some(("yardr-b2".into(), 2)));
+        let _ = m.open_asks(vec![a.clone(), c.clone()]);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
+        // The last ask answered with another before it: the first ask.
+        let _ = m.open_asks(vec![c.clone()]);
+        assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
+        // The last ask of all answered: the first parked bead, the newest.
+        let _ = m.open_asks(Vec::new());
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-27fw".into())));
+        // An ask that comes in before the open card keeps it open.
+        let _ = m.step_card(1);
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
+        let _ = m.open_asks(vec![b.clone()]);
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
     }
 
     /// An ask stands before every parked bead however new it is, and
@@ -20863,7 +20716,7 @@ mod tests {
         )];
         let (m, _) = Model::new(state, Mode::Decisions, None);
         let ids: Vec<_> = m.decide_cards().into_iter().map(|c| c.bead).collect();
-        assert_eq!(ids, ["yd-p1js", "signalbox-cw5t", "yardr-26fw"]);
+        assert_eq!(ids, ["yd-p1js", "yardr-26fw", "signalbox-cw5t"]);
         assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
         assert_eq!(m.open_card(&m.decide_cards()), Some(0));
     }
@@ -20995,11 +20848,11 @@ mod tests {
             heads,
             [
                 "Which first?",
-                "Release the autumn timetable",
-                "Take the new fares live"
+                "Take the new fares live",
+                "Release the autumn timetable"
             ]
         );
-        // The oldest first, the dealt with last when it stands open.
+        // The newest first, the dealt with last when it stands open.
         assert_eq!(m.selected(), Some(&Selected::Decision("yd-ask".into())));
         m.toggle_decided();
         let walk = |m: &mut Model| {
@@ -21013,8 +20866,8 @@ mod tests {
         assert_eq!(
             walk(&mut m),
             [
-                Selected::Waiting("yd-old".into()),
                 Selected::Waiting("yd-new".into()),
+                Selected::Waiting("yd-old".into()),
                 Selected::Decided("yd-done".into(), 7),
                 Selected::Decision("yd-ask".into()),
             ]
@@ -21033,9 +20886,9 @@ mod tests {
         m.waiting(queue());
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-new".into())));
         // A queue that parks the open bead no more takes the card to the
-        // first that waits.
+        // one that stood after it.
         m.waiting(queue()[..1].to_vec());
-        assert_eq!(m.selected(), Some(&Selected::Decision("yd-ask".into())));
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-old".into())));
         m.waiting(queue());
         // Opening a row reads the bead whole, once.
         assert_eq!(
@@ -21326,17 +21179,17 @@ mod tests {
             parked("yd-c", "C", "2026-11-03T09:00:00Z"),
         ];
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
-        // With no ask the first parked bead is what opens.
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-a".into())));
+        // With no ask the newest parked bead is what opens.
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
         m.select(Selected::Waiting("yd-b".into()));
         m.choose_move("yd-b", 1);
         let effects = m.moved("yd-b");
         assert_eq!(rows(&m), ["yd-a", "yd-c"]);
         assert_eq!(m.parked_count(), 2);
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-a".into())));
         assert!(effects.contains(&Effect::Waiting));
         assert!(effects.contains(&Effect::Bead {
-            bead: "yd-c".into()
+            bead: "yd-a".into()
         }));
         // Its pick went with it: the bead, back in the queue, is unpicked.
         m.waiting(vec![
@@ -21444,11 +21297,11 @@ mod tests {
         );
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-b".into())));
         m.moved("yd-b");
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
-        m.moved("yd-c");
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-a".into())));
-        // The last of them moved: no row is left to open, folded or not.
         m.moved("yd-a");
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
+        // The last of them moved: no row is left to open, folded or not.
+        m.moved("yd-c");
         assert_eq!(m.selected(), None);
     }
 
@@ -21714,7 +21567,7 @@ mod tests {
         ];
         let (mut m, _) = Model::new(state, Mode::Timetable, None);
         assert_eq!(m.parked_count(), 1);
-        assert_eq!(m.decide_all().len(), 3);
+        assert_eq!(m.decide_cards().len(), 3);
 
         // Already parked: opening its detail does not ask `BeadMoves`.
         let effects = m.select(Selected::Bead("yd-parked".into()));
@@ -21736,7 +21589,7 @@ mod tests {
         assert!(m.has_moves("yd-triage"));
         assert!(!m.is_parked("yd-triage"));
         assert_eq!(m.parked_count(), 1);
-        assert_eq!(m.decide_all().len(), 3);
+        assert_eq!(m.decide_cards().len(), 3);
         let detail = m.waiting_detail("yd-triage", &now).unwrap();
         assert_eq!(detail.moves.len(), 2);
         assert_eq!(detail.moves[0].label, "accepted: move to backlog");
@@ -22825,11 +22678,10 @@ mod tests {
         assert_eq!(on_line(&[]), "");
     }
 
-    /// The Line window is the operator's alone, read only when it
-    /// opens or its depot changes: a yard from before the call is
-    /// said too old in the pane, in plain words, is offered no more
-    /// and raises no notice; its words name who serves a stage, a
-    /// rule with every filter and each flow by its source.
+    /// The line is the operator's alone to read: a yard from before
+    /// the call is said too old, in plain words, is asked no more and
+    /// raises no notice; its words name who serves a stage, a rule
+    /// with every filter and each flow by its source.
     #[test]
     fn the_line_window_reads_on_open_and_says_an_old_yard_so() {
         let refused = |message: &str| api::Error::Refused {
@@ -22838,7 +22690,7 @@ mod tests {
         };
         assert!(line_too_old(&refused("no such method Line")));
         assert!(!line_too_old(&refused("the line is closed")));
-        assert!(LINE_TOO_OLD.contains("older than the Line window"));
+        assert!(LINE_TOO_OLD.contains("older than reading a depot's line"));
         assert!(!LINE_TOO_OLD.contains("no such method"));
         // A yard from before a prompt was saved in place says the same of
         // that call, and the editor says what to do about it.
@@ -22866,33 +22718,6 @@ mod tests {
                 }
             ),
             "r-2 · yard-wide · type task · labels eyes · priority P0-P1 · for any originator"
-        );
-        assert_eq!(
-            line_outcome_words(&LineOutcome {
-                name: "changes".into(),
-                to: "draft".into(),
-                max: Some(2),
-                then_stage: "parked".into(),
-            }),
-            "draft on changes, max 2 rounds then parked"
-        );
-        assert_eq!(
-            line_outcome_words(&LineOutcome {
-                name: "retry".into(),
-                to: "draft".into(),
-                max: Some(2),
-                ..Default::default()
-            }),
-            "draft on retry, max 2 rounds"
-        );
-        assert_eq!(
-            line_outcome_words(&LineOutcome {
-                name: "retry".into(),
-                to: "draft".into(),
-                then_stage: "parked".into(),
-                ..Default::default()
-            }),
-            "draft on retry then parked"
         );
         let stage = |runner: &str, terminal: bool| LineStage {
             stage: "new".into(),
@@ -23111,58 +22936,10 @@ mod tests {
         assert_eq!(source_words("pack starter"), "line starter");
         assert_eq!(source_words("store"), "store");
         assert_eq!(source_words("repo@abcdef0"), "repo@abcdef0");
-        assert_eq!(
-            line_flow_words(&LineFlow {
-                name: "default".into(),
-                source: "pack starter".into(),
-                ..Default::default()
-            }),
-            "default (line starter)"
-        );
-        assert_eq!(
-            line_prompt_path(&LinePrompt {
-                path: "roles/builder.md".into(),
-                source: "pack starter".into(),
-                ..Default::default()
-            }),
-            "roles/builder.md (line starter)"
-        );
-        assert_eq!(
-            line_prompt_path(&LinePrompt {
-                path: "roles/builder.md".into(),
-                source: "home".into(),
-                ..Default::default()
-            }),
-            "roles/builder.md (home)"
-        );
-        assert_eq!(
-            line_prompt_path(&LinePrompt {
-                path: "roles/builder.md".into(),
-                ..Default::default()
-            }),
-            "roles/builder.md"
-        );
         // A text's chip names its first line with anything on it, trimmed
         // and otherwise as written, and counts the lines as the drawer's
         // file lines do: a blank line first, a heading's marks, no newline
         // at the end, and nothing at all.
-        assert_eq!(line_text_glance("Start here.\n"), ("Start here.", 1));
-        assert_eq!(
-            line_text_glance("\n  \n  # Review it\n\nthen test"),
-            ("# Review it", 5)
-        );
-        assert_eq!(line_text_glance("one\ntwo\n\n"), ("one", 3));
-        assert_eq!(line_text_glance(" \n"), ("", 1));
-        assert_eq!(line_text_glance(""), ("", 0));
-        assert_eq!(
-            line_flow_words(&LineFlow {
-                name: "default".into(),
-                flow_type: "task".into(),
-                source: "store".into(),
-                ..Default::default()
-            }),
-            "task · default (store)"
-        );
         assert_ne!(
             line_flow_key(&LineFlow {
                 name: "default".into(),
@@ -23175,27 +22952,6 @@ mod tests {
                 source: "store".into(),
                 ..Default::default()
             })
-        );
-        assert_eq!(
-            line_flow_words(&LineFlow {
-                name: "default".into(),
-                source: "repo (directory)".into(),
-                directory: "/home/jo/notes".into(),
-                ..Default::default()
-            }),
-            "default (repo (directory) /home/jo/notes)"
-        );
-        assert_eq!(
-            line_flow_dir_words(
-                &LineFlow {
-                    name: "default".into(),
-                    source: "repo (directory)".into(),
-                    directory: "/home/jo/notes".into(),
-                    ..Default::default()
-                },
-                "…",
-            ),
-            "default (repo (directory) …)"
         );
 
         let line_state = || {
@@ -23216,90 +22972,29 @@ mod tests {
             };
             state
         };
-        // Not the operator's: not offered, and opening reads nothing.
+        // Not the operator's: not offered.
         let mut state = line_state();
         state.operator = "someone-else".into();
-        let (mut m, _) = Model::new(state, Mode::Timetable, None);
+        let (m, _) = Model::new(state, Mode::Timetable, None);
         assert!(!m.line_offered());
-        assert_eq!(m.select(Selected::LineWindow("yardr".into())), Vec::new());
-        // The operator's: opening and reopening read the line, and a
-        // depot change reads the new depot's line.
+        // The operator's, through the context drawer, which reads the line:
+        // an old yard is too old, raises no notice and is offered no more.
         let (mut m, _) = Model::new(line_state(), Mode::Timetable, None);
         assert!(m.line_offered());
-        let first = m.select(Selected::LineWindow("yardr".into()));
         assert_eq!(
-            first,
+            m.open_context("notes", "default", "", "new"),
             vec![Effect::Line {
-                depot: "yardr".into(),
+                depot: "notes".into(),
                 generation: 1,
             }]
         );
-        m.line_read(
-            "yardr",
-            1,
-            Line {
-                depot: "yardr".into(),
-                ..Default::default()
-            },
-        );
-        // Reopening reads again; an answer from before that open cannot
-        // replace it, even when it is for the same depot.
-        assert_eq!(
-            m.select(Selected::LineWindow("yardr".into())),
-            vec![Effect::Line {
-                depot: "yardr".into(),
-                generation: 2,
-            }]
-        );
-        assert!(m.line_read_for("yardr").is_none());
-        m.line_read(
-            "yardr",
-            1,
-            Line {
-                depot: "yardr".into(),
-                ..Default::default()
-            },
-        );
-        assert!(m.line_read_for("yardr").is_none());
-        let notes = m.select(Selected::LineWindow("notes".into()));
-        assert_eq!(
-            notes,
-            vec![Effect::Line {
-                depot: "notes".into(),
-                generation: 3,
-            }]
-        );
-        m.line_read(
-            "yardr",
-            2,
-            Line {
-                depot: "yardr".into(),
-                ..Default::default()
-            },
-        );
-        assert!(m.line_read_for("yardr").is_none());
-        m.line_failed("yardr", 2, &refused("no such method Line"));
-        assert!(!m.line_unserved());
-        assert_eq!(m.line_notice(), None);
-        m.line_read(
-            "notes",
-            3,
-            Line {
-                depot: "notes".into(),
-                ..Default::default()
-            },
-        );
-        assert!(m.line_read_for("notes").is_some());
-        // An old yard: too old in the pane, no notice, not offered.
-        m.line_failed("notes", 3, &refused("no such method Line"));
+        m.line_failed("notes", 1, &refused("no such method Line"));
         assert!(m.line_unserved());
         assert!(!m.line_offered());
         assert!(m.notice.is_empty(), "{}", m.notice);
-        assert_eq!(m.select(Selected::LineWindow("notes".into())), Vec::new());
         // Any other failure is said in the pane, and offered still.
         let (mut m, _) = Model::new(line_state(), Mode::Timetable, None);
-        let request = m.select(Selected::LineWindow("yardr".into()));
-        assert_eq!(request.len(), 1);
+        assert_eq!(m.open_context("yardr", "default", "", "new").len(), 1);
         m.line_failed("yardr", 1, &refused("the line is closed"));
         assert!(!m.line_unserved());
         assert!(m.line_offered());
@@ -23403,7 +23098,7 @@ mod tests {
         );
         assert!(m.line_read_for("yardr").is_none());
         // What a save leaves to be read is the depot's line again, where
-        // the drawer or the Line window stands on it, and no other depot's.
+        // the drawer stands on it, and no other depot's.
         assert_eq!(m.reread_line("notes"), Vec::new());
         assert_eq!(m.reread_line(""), Vec::new());
         assert_eq!(
@@ -23472,9 +23167,7 @@ mod tests {
             state
         };
         let build_model = |state: State| {
-            let (mut m, _) = Model::new(state, Mode::Timetable, None);
-            m.toggle_quiet_flows("yardr");
-            m.toggle_quiet_flows("notes");
+            let (m, _) = Model::new(state, Mode::Timetable, None);
             m
         };
         let flow =
@@ -23562,8 +23255,7 @@ mod tests {
         assert_eq!(m.selected(), Some(&Selected::Arrivals));
         // What a save of a stage file leaves to be read is the line again
         // where Build stands on the depot's flow, as it is where the drawer
-        // or the Line window does, and not under the list, the board or
-        // another depot's.
+        // does, and not under the list, the board or another depot's.
         let mut m = build_model(build_state());
         m.select(flow("yardr", "default"));
         assert_eq!(m.reread_line("yardr"), Vec::new());
@@ -24453,7 +24145,8 @@ mod tests {
                 ..Default::default()
             }];
             let (mut m, _) = Model::new(state, Mode::Timetable, None);
-            assert_ne!(m.select(Selected::LineWindow("yardr".into())), Vec::new());
+            // The drawer's read of the line, which the answer is for.
+            assert_eq!(m.open_context("yardr", "default", "", "new").len(), 1);
             m.line_read("yardr", 1, line);
             m
         };
@@ -24720,7 +24413,7 @@ mod tests {
             ..Default::default()
         });
         landed.flows[0].stages.insert(1, stage.clone());
-        m.select(Selected::LineWindow("yardr".into()));
+        assert_eq!(m.reread_line("yardr").len(), 1);
         m.line_read("yardr", 2, landed);
         assert_eq!(m.changes("yardr").count(), 0);
 
@@ -24836,7 +24529,7 @@ mod tests {
         m.filed("yardr", &sent);
         let mut landed = typed("contributors.issue", "issue", "pack contributors");
         landed.flows[0].stages.insert(1, stage);
-        m.select(Selected::LineWindow("yardr".into()));
+        assert_eq!(m.reread_line("yardr").len(), 1);
         m.line_read("yardr", 2, landed);
         assert_eq!(m.changes("yardr").count(), 0);
         // A repository's type flow is its own file, `type/<type>.flow`, and
@@ -25073,21 +24766,6 @@ mod tests {
         // copied verbatim from yardr's `flowPackWords`: the line and the
         // depot (or the yard, where no depot is named). When the card's
         // words move, these do.
-        let words = line_pack_words("starter", "yardr");
-        assert_eq!(
-            words.whose,
-            "The flow was copied from the line starter into depot yardr: this sets the yard's version of it, and changes nothing of the line."
-        );
-        assert_eq!(
-            words.keeps,
-            "yardr line apply writes only what the yard lacks: the yard's version stays, and the plan reports it as differs."
-        );
-        let bare = line_pack_words("starter", "");
-        assert_eq!(
-            bare.whose,
-            "The flow was copied from the line starter into the yard: this sets the yard's version of it, and changes nothing of the line."
-        );
-        assert_eq!(bare.keeps, words.keeps);
         // The flow as its file writes it, and as its card carries it:
         // order first in both, a limited outcome whole in both.
         let stages = vec![
@@ -25136,27 +24814,6 @@ mod tests {
             ["new", "check", "review", "merged"]
         );
         assert!(line_flow_json(&added).contains("\"check\""));
-        let moved = line_stage_moved(&stages, "review", true);
-        assert_eq!(
-            moved.iter().map(|s| s.stage.as_str()).collect::<Vec<_>>(),
-            ["review", "new", "merged"]
-        );
-        assert_eq!(
-            line_stage_moved(&stages, "new", true)
-                .iter()
-                .map(|s| s.stage.as_str())
-                .collect::<Vec<_>>(),
-            ["new", "review", "merged"]
-        );
-        assert_eq!(
-            line_stage_removed(&stages, "review")
-                .iter()
-                .map(|s| s.stage.as_str())
-                .collect::<Vec<_>>(),
-            ["new", "merged"]
-        );
-        assert!(line_stage_removed(&stages, "review")[0].next.is_empty());
-        assert!(line_stage_removed(&stages, "review")[0].outcomes.is_empty());
         // The picker offers the line's groups once, with their runners'
         // words, and a removal refused names its beads.
         let line = Line {
@@ -25200,14 +24857,6 @@ mod tests {
                 ("assembly".to_string(), "script".to_string()),
                 ("reviewers".to_string(), String::new()),
             ]
-        );
-        assert_eq!(
-            line_removal_refused("new", &["yd-a".to_string()], 1),
-            "Remove files nothing: yd-a standing in new (1 bead). Move them out first."
-        );
-        assert_eq!(
-            line_removal_refused("new", &[], 2),
-            "Remove files nothing: 2 beads standing in new. Move them out first."
         );
         // Where a stage added to a flow is filed follows the flow's source
         // alone: the flow card on a store flow and on a pack's, the depot
@@ -25481,81 +25130,6 @@ mod tests {
         assert_eq!(line_flow_file("repo"), ".yardr/flows/repo.flow");
         assert_eq!(build_change_words(1, 2), "1 line taken out, 2 lines put in");
         assert_eq!(build_change_words(0, 1), "0 lines taken out, 1 line put in");
-        assert_eq!(line_day("2026-11-14T09:30:00Z"), "14 Nov");
-        // Last change follows the representative rule alone: a change
-        // of the other rule says nothing of it, and its serving
-        // group's change stands only until its own route change.
-        let mut m = Model::default();
-        let stage = LineStage {
-            stage: "new".into(),
-            route: Some(crate::api::LineRoute {
-                id: "r-1".into(),
-                scope: "this depot's own".into(),
-                chain: vec![
-                    crate::api::LineGroup {
-                        name: "reviewers".into(),
-                        runner: "herdr".into(),
-                        ..Default::default()
-                    },
-                    crate::api::LineGroup {
-                        name: "assembly".into(),
-                        runner: "exec".into(),
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert_eq!(m.line_last_change(&stage), None);
-        m.event(&event(
-            5,
-            "route_set",
-            "jo",
-            serde_json::json!({"was": {"id": "r-2", "group": "builders"}, "is": {"id": "r-2", "group": "checkers"}}),
-        ));
-        assert_eq!(m.line_last_change(&stage), None);
-        m.event(&event(
-            6,
-            "group_set",
-            "jo",
-            serde_json::json!({"name": "assembly", "runner": "exec"}),
-        ));
-        let group_change = m.line_last_change(&stage).unwrap();
-        assert!(
-            group_change.starts_with("Last change: group_set, "),
-            "{group_change}"
-        );
-        assert!(group_change.ends_with("by jo"), "{group_change}");
-        m.event(&event(
-            7,
-            "route_set",
-            "mckean",
-            serde_json::json!({"was": {"id": "r-1", "group": "builders"}, "is": {"id": "r-1", "group": "reviewers"}}),
-        ));
-        let route_change = m.line_last_change(&stage).unwrap();
-        assert!(
-            route_change.starts_with("Last change: route_set, "),
-            "{route_change}"
-        );
-        assert!(
-            route_change.contains("(was builders, now reviewers)"),
-            "{route_change}"
-        );
-        assert!(route_change.contains("by mckean"), "{route_change}");
-        for kind in ["route_added", "route_removed"] {
-            let words = line_change_words(&LineChange {
-                kind: kind.into(),
-                at: "2026-11-14T09:30:00Z".into(),
-                actor: "jo".into(),
-                is: "reviewers".into(),
-                ..Default::default()
-            });
-            assert_eq!(
-                words,
-                format!("Last change: {kind}, 14 Nov, by jo (group reviewers)")
-            );
-        }
     }
 
     /// The Telemetry section is the operator's alone, on a yard that serves
@@ -27978,7 +27552,7 @@ mod tests {
         let mut state = yard(&[]);
         state.asks.open = evening();
         let (m, _) = Model::new(state, Mode::Decisions, None);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
 
         let (m, _) = Model::new(yard(&[]), Mode::Chat, None);
         assert_eq!(m.selected_conversation(), Some("yardmaster"));
@@ -28065,7 +27639,8 @@ mod tests {
         ];
         let (m, _) = Model::new(state, Mode::Chat, None);
         assert_eq!(m.decisions_count(), 1);
-        // Each ask is a card of its own in Decide's pane, oldest first.
+        // Each ask is a card of its own in Decide's pane, in the order the
+        // bead's asks were asked.
         let cards: Vec<(Option<u64>, String)> = m
             .decide_cards()
             .into_iter()
@@ -28847,6 +28422,8 @@ mod tests {
         let mut state = yard(&[]);
         state.asks.open = evening();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        // The oldest bead open, as the person opened it.
+        m.select(Selected::Decision("yardr-n8ta".into()));
         let beads = |effects: Vec<Effect>| {
             effects
                 .into_iter()
@@ -29608,10 +29185,11 @@ mod tests {
         let state = |operator: &str| {
             let mut state = yard(&[]);
             state.operator = operator.into();
+            // Decide stands the newest first: yd-hi 7, yd-hi 8, yd-two 9.
             state.asks.open = vec![
-                code_card("yd-hi", 7),
-                plain("yd-hi", 8),
                 code_card("yd-two", 9),
+                plain("yd-hi", 8),
+                code_card("yd-hi", 7),
             ];
             state
         };
@@ -30455,8 +30033,8 @@ mod tests {
             open,
             decided: vec![],
         });
-        // The first row from the top, the next decision.
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        // None stands after it: the first row from the top.
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         // All answered: decisions has no row to fall back to. It stays in
         // this mode instead of opening a chat conversation beside the
         // decisions list.
@@ -30527,7 +30105,7 @@ mod tests {
         m.select(Selected::Decision("yardr-n8ta".into()));
         // By click, then by key to the next: neither is a conversation.
         m.select(Selected::Decision("yardr-9f2c".into()));
-        m.step_in(Mode::Decisions, -1);
+        m.step_in(Mode::Decisions, 1);
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
         m.picked("yardr-3msx", 4, 1, "");
         assert_eq!(m.selected_conversation(), Some("yardmaster"));
@@ -30560,7 +30138,8 @@ mod tests {
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
         m.picked("yardr-n8ta", 4, 1, "");
         assert_eq!(m.mode, Mode::Decisions);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
+        // The oldest answered, none stands after it: the newest opens.
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
     }
 
     #[test]
@@ -30569,9 +30148,9 @@ mod tests {
         let mut state = yard(&[]);
         state.asks.open = evening();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
-        m.picked("yardr-n8ta", 3, 1, "");
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
+        m.picked("yardr-7h11", 6, 1, "");
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
 
         // A conversation remembered by an earlier mode is gone, but it
         // does not pull the decisions pane out of its own list.
@@ -30582,7 +30161,7 @@ mod tests {
         );
         assert_eq!(m.linked(&[]), []);
         m.picked("yardr-n8ta", 3, 1, "");
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
     }
 
     #[test]
@@ -30598,6 +30177,7 @@ mod tests {
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
         m.picked("yardr-3msx", 4, 1, "");
         assert_eq!(m.mode, Mode::Decisions);
+        // The ask after it, older, opens in its place.
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
     }
 
@@ -30902,8 +30482,8 @@ mod tests {
         );
         assert_eq!(rows[0].outcome, "approved");
         assert_eq!(rows[0].detail, "yardmaster · 10:00");
-        // The open bead is gone: the next decision is open.
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        // The open card, the newest, stays open.
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
 
         // A later pick on it from Decided replaces the earlier one.
         m.toggle_decided();
@@ -32233,11 +31813,11 @@ mod tests {
         state.asks.open = evening();
         let (mut m, effects) = Model::new(state, Mode::Decisions, None);
         let at = hold_clock(&mut m);
-        // The oldest decision opens, and its bead is read.
+        // The newest decision opens, and its bead is read.
         assert_eq!(
             effects,
             [Effect::Bead {
-                bead: "yardr-n8ta".into()
+                bead: "yardr-7h11".into()
             }]
         );
         m.bead_loaded(links_bead());
@@ -32305,26 +31885,26 @@ mod tests {
     #[test]
     fn mail_and_notices_arriving_never_move_the_open_card() {
         let mut m = evening_with_links();
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         m.event(&mail_to_jo(21, "assembly"));
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         m.event(&event(
             22,
             "created",
             "yard",
             json!({"notified": {"jo": "all"}}),
         ));
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         m.notifications(vec![notification(10, "yd-shed", "yd-shed created", false)]);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         // The queue leaving its bead does: the next row opens.
         let mut open = evening();
-        open.remove(0);
+        open.pop();
         m.asks(Asks {
             open,
             decided: vec![],
         });
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
     }
 
     fn mail_news(from: &str, text: &str, target: Selected, open: bool) -> News {
@@ -32434,9 +32014,11 @@ mod tests {
         let mut open = evening();
         let new = open.pop().unwrap();
         state.asks.open = open.clone();
-        // The window opens on the first bead's card.
+        // The window opens on the newest bead's card; the person opens
+        // the oldest.
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
+        m.select(Selected::Decision("yardr-n8ta".into()));
         assert_eq!(m.take_news(), []);
         // The queue read again as it was: nothing new.
         m.asks(Asks {

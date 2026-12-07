@@ -1592,7 +1592,8 @@ impl Route {
 
     /// The route as `PutRoute` adds it: its stage, the filters it takes and
     /// its chain, as `Routes` reads them; no id, which the yard gives, and
-    /// no depot, since a depot's own route is set in its Line window.
+    /// no depot, since a depot's own route is chosen by the context
+    /// drawer's Served-by picker.
     pub fn add_body(&self) -> Value {
         let mut route = self.chain_body();
         route["stage"] = json!(self.stage);
@@ -5205,9 +5206,10 @@ impl Client {
     /// stages in the flow's order, who serves each stage, its stage
     /// file and the prompts of its groups and of the crew, whole. The
     /// operator's to read: on the socket the operator's alone, and over
-    /// the listener a device of the operator's. Made when the Line window
-    /// opens or its depot changes, and for each other depot of the yard,
-    /// once, as a prompt's editor opens, to say where the prompt is used.
+    /// the listener a device of the operator's. Made when the context
+    /// drawer or Build stands on a depot anew, after a save or a copy, and
+    /// for each other depot of the yard, once, as a prompt's editor opens,
+    /// to say where the prompt is used.
     pub fn line(&self, depot: &str) -> Result<Line> {
         self.answer("Line", json!({ "depot": depot }))
     }

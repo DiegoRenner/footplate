@@ -82,10 +82,9 @@ and the frame stay in pixels.
   rail, and the 360 the rail's foot held Feedback and the gear in, with
   the 29 the Agents tile takes above them), and the rail is 64 wide
   with 52-wide tiles.
-- The list is 352 wide at the usual text size, capped so the pane
-  beside it keeps 290: at 960 the pane is 544, and at the floor the
-  list narrows to 270 to keep the pane. A lever label and a list title
-  in the shot's content stand whole at 352.
+- The list is 288 wide at the usual text size, in Crew, Decide and Lines
+  alike, capped so the pane beside it keeps 290: at 960 the pane is 608,
+  and at the floor the list narrows to 270 to keep the pane.
 - An open ask's card stands flat on the pane, 10px between its rows;
   each card after the first is ruled off from the one above by a 1px
   `line`, with 16px either side of it. A decided card keeps the raised,
@@ -108,7 +107,8 @@ and the frame stay in pixels.
 - A thread picture stands in a 156 by 96 frame (`THREAD_PIC_W`,
   `THREAD_PIC_H`), the control's radius, the strong border, the side
   ground, the image scaled inside it.
-- Controls stand at least 32 high; a row's padding is 8 by 6; a
+- Controls stand at least 32 high; a row's padding is 8 by 6, with 2
+  above and below it, so that neighbouring rows' fills stand apart; a
   section head stands at least 32 high.
 - The conversation's reading column stands full width up to 880,
   centred in the pane.
@@ -361,32 +361,41 @@ harness are all found it goes, and "go on" stands alone.
 
 ## Lines
 
-The timetable's list is the depot tree. The Arrivals row carries the
-yard-wide total at its right (`N · all depots`); under the Depots
-head, which counts its rows with beads (`N with beads`), each active
-depot stands with its lamp, its name, and at the right how many wait
-on the reader in rust, else its travelling total — under it its
-transit with its moving and quiet flows (`4 in transit · 2 flows
-moving, 3 quiet`). Each moving flow nests under its depot with its
-lamp and its count (rust where any waits on the reader, else what is
-worked, else its travelling total); the quiet flows fold under `N
-quiet flows`. Rust on a depot, flow or stage lamp is for the reader's
-own waits alone (an open ask or a bead parked for their move, or a
-remark naming them on an older yard); a stage waiting on another
-person's turn draws quietly in the strong dot. The No flow row stands
-last while beads travel with none, the quiet depots folded under Quiet
-depots (`N · nothing moving`). A depot's row opens the depot's board,
-a flow's its list.
+The timetable's list has every list's one shape (quiet heads with their
+counts, rows with the lamp's room at their left, one line under each name):
+first, under no head, the whole yard's two views, the Overview row with the
+yard-wide total at its right and the Arrivals row; under the Depots head,
+which counts its rows with beads (`N with beads`), each active depot is one
+row with its lamp, its name, and at the right how many wait on the reader in
+rust, else its travelling total, and under it its transit with its moving and
+quiet flows (`4 in transit · 2 flows moving, 3 quiet`). The depot that
+stands open (its page, one of its flows or a bead opened from them) has its flows under its row, indented, each in the same row
+shape: its moving flows with their lamp and, at the right, how many wait on
+the reader in rust, else what is worked, else its travelling total; then
+its quiet flows, with no lamp and their backlog, else `quiet`. Every other
+depot stands as its one row. A depot's page, quiet or moving, is its section of
+the Overview alone, under its own head: its
+moving flows as tracks, its quiet ones a line each, and its beads in no stage
+of them each a card under Elsewhere. A flow's stages as columns with a card
+for each bead are its Board's. Rust on a depot or stage lamp is for the reader's
+own waits alone (an open ask or a bead parked for their move, or a remark
+naming them on an older yard); a stage waiting on another person's turn draws
+quietly in the strong dot. The No flow row stands last while beads travel
+with none, then the Quiet depots head (`N`), folded until pressed, its
+chevron at its right. A depot's row opens the depot's page, a flow's card
+or quiet row in the pane its list.
 
-The arrivals head is `Arrivals` in the title role with `N in transit
-across all flows` under it and the Panel/Departures segmented control
-at its right, then the stats, each a pill only where any stands: what
-is worked (the kit's small outline `Tag`, the running dot after it,
-split by kind where two or more work, the working groups with their
-seats on hover), what waits to decide in rust with the accent edge and
-to move after it (each the kit's small round outline `Button`), each
-opening Decide. The departures board under the toggle
-keeps its columns: Expected, Bead, Platform, Line, Remark.
+The list's first two rows are each a view of their own: Overview, every
+depot's flows as tracks, and Arrivals, the beads in transit by when each is
+expected. The Overview's head is `Overview` in the title role with `N in
+transit across all flows` under it, then the stats, each a pill only where
+any stands: what is worked (the kit's small outline `Tag`, the running dot
+after it, split by kind where two or more work, the working groups with their
+seats on hover), what waits to decide in rust with the accent edge and to
+move after it (each the kit's small round outline `Button`), each opening
+Decide. The Arrivals' head is `Arrivals` with `N in transit, by when each is
+expected` under it, and its board keeps its columns: Expected, Bead,
+Platform, Line, Remark.
 
 The panel opens with the legend of the five nodes, then one section
 per depot with beads in transit. Each moving flow is a track: its
@@ -466,11 +475,8 @@ stack in levels of 40. The word over a stage's exit is the meta role in
 semibold. Margins are 84 at the left of the first stop's centre and 32
 past the line's end, and the step is held between 96 and 148.4; at the
 floor they are 56, 16 and a fixed 100; the floor is the pane the window's
-minimum leaves with no list or column beside it, 560 (`BUILD_PANE`). Under the
-track, a hairline, the
-section head "Other flows in <depot>" with its count, and one row for each
-other flow: its name in the section role, its stages as a route strip with
-every stop open, what it is in the meta role and a small Build.
+minimum leaves with no list or column beside it, 560 (`BUILD_PANE`). Nothing
+stands under the track but the picked stage's panel.
 
 The list's place while Build is open is the yardmaster's column, 300 wide
 (`BUILD_COLUMN`, grown with the text as the list is) with the list's own
@@ -537,7 +543,7 @@ primary button). A script's command editor stands in the read's place: the
 title in the section role, the window's field in the code role, and under it a
 row with what Propose does in the meta role, Cancel (the small button) and
 Propose (the filled primary button, quiet where it is held). Under the line's
-name, while mailed changes wait, the Line window's words in the small role, the
+name, while mailed changes wait, the words of the mail in the small role, the
 yardmaster's answer, Read again and Clear.
 
 What a "+" asks stands under the track as a card on `raised` with a 1px `line`
@@ -615,7 +621,7 @@ meta line per group (`then …`, `where …` past it). Served by… stands
 as a link word past the serving line where a group serves the stage,
 and as a button with its note where none does; the pick marks the
 group and Send mails its route card, or the depot's set-aside card for
-a yard-wide rule, as the Line window's picker does. No route reads as a warn
+a yard-wide rule. No route reads as a warn
 with the accent edge, and a stage that closes the bead as the same
 shape muted, with no pick. The foot holds Copy path as a link word
 that returns the path whole; on a prompt, Edit stands before it with
@@ -623,32 +629,8 @@ the note of what an edit does, and the stage file's editor stands under
 the prompt, over the prompt, with the line a save left after it, the
 foot going while the editor stands.
 
-A text of the Line window (a stage file, a group's prompt, a crew member's)
-stands as a chip: one control at least 28 high (`LINE_CHIP_H`), the control's
-6px radius, 8 of padding at its sides and 8 between its parts, all in the
-meta role. The kind (`Stage file`, `Prompt · builders`) is in
-the text colour at medium weight; then the text's first line with anything on
-it in `faint`, which takes the room that is left and ends in gpui's
-`truncate()` ellipsis; then the lines counted in `faint`, as a file line of the
-drawer says them (`11 lines`); and the fold's chevron at the end, down while it
-is open.
-Its edge is a 1px `line`, and the `accent` while the text stands open, as a
-chosen lever's is; under the pointer it takes `hover`. A text with no first
-line shows none, and says `0 lines`; where the pane has no room for six meta
-advances of a line that would be cut (`line_chip_first_fits`), as at the window's
-floor, the chip says its kind and its lines alone. The press opens it in
-place: under the chip the path in the code role in `faint`, the text whole in
-the Line window's small text, without the line break that ends it, the Edit
-(or the read's reason, quiet), in a row of its own so that it keeps its width,
-and the rest of the stage file's section. The yard's warning of a stage file's broken `## Ask` stands in
-`warn` right under the chip, shut or open. An editor stands where the text was
-and keeps the chip open, which takes no press while it stands, and the Edit
-gives way to it. A stage with no stage file has `Stage file · none` and Add
-stage file, and no chip.
-
-The Stage tab, and the Line window's stage file in its chip's open view, share
-one section for what can be done with the text (`stagefile.rs`). Each line
-is quiet in the meta role (the Line window's small text) except two. The
+The Stage tab has one section for what can be done with the text
+(`stagefile.rs`). Each line is quiet in the meta role except two. The
 yard's warning of a broken `## Ask` stands first, right under the file line,
 in `warn`: its words are the yard's. Where the yard says the store flow
 differs from the repository's, one line follows it, in the accent text colour
@@ -661,8 +643,8 @@ them too. While the editor stands over the stage the controls give way to it,
 and the file's rendered text with them.
 
 Where the flow's stage files come from is said once, on the flow's top line,
-and under no stage: one quiet line in the same meta role, under the flow
-picker in the Line window and under the flow's meta line in Build's head. Its
+and under no stage: one quiet line in the same meta role, under the flow's
+meta line in Build's head. Its
 parts stand in a row with 8px between them and wrap onto the next line where
 the pane is narrow. A repository's flow has Copy flows into yard… in the row
 after the words, a small button like the stage's controls, and its
@@ -703,7 +685,7 @@ builder's commit of it has landed, so the review says what the save does in the
 weight's place, in the same accent text colour and with no `WEIGHTY · code:`
 before it (`Files a bead in yardr: applies after a builder commits it and it
 lands`), and no unlock or name stands under it. What the save left stands under
-the prompt as one quiet row in the meta role (the Line window's small text), its
+the prompt as one quiet row in the meta role, its
 parts 4 apart and wrapping where the pane is narrow: `Filed`, the bead's id,
 and `in yardr: the new text applies once it lands.`. The id stands as a bead's
 does in mail, in the code role on the `code` ground with a 4px radius and 6px of

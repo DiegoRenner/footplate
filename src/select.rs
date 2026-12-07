@@ -145,7 +145,8 @@ impl Selection {
 
     /// A press on the text `key` at `at`: what was selected is dropped,
     /// wherever it was. A second press selects the word there, or the
-    /// named link's shape whole where it was on one's words.
+    /// named link's shape whole where it was on one's words; a third the
+    /// whole line there.
     fn press(
         &mut self,
         key: u64,
@@ -154,12 +155,12 @@ impl Selection {
         clicks: usize,
         cx: &mut Context<Self>,
     ) {
-        let word = clicks == 2;
-        // The word after the marks that stand there.
-        let anchor = if word {
-            at.shape.unwrap_or_else(|| word_at(&text, at.place.end))
-        } else {
-            at.place
+        let word = clicks >= 2;
+        // The word after the marks that stand there, or the line.
+        let anchor = match clicks {
+            2 => at.shape.unwrap_or_else(|| word_at(&text, at.place.end)),
+            n if n >= 3 => line_at(&text, at.place.end),
+            _ => at.place,
         };
         self.at = Some(Selected {
             key,
@@ -287,6 +288,15 @@ impl Selection {
 }
 
 /// The word of `text` that `index` is in.
+/// The line of `text` that `index` stands in, without its line break: what
+/// a third press selects.
+pub fn line_at(text: &str, index: usize) -> Range<usize> {
+    let index = index.min(text.len());
+    let start = text[..index].rfind('\n').map_or(0, |at| at + 1);
+    let end = text[index..].find('\n').map_or(text.len(), |at| index + at);
+    start..end
+}
+
 pub fn word_at(text: &str, index: usize) -> Range<usize> {
     text.split_word_bound_indices()
         .map(|(start, word)| start..start + word.len())
@@ -2225,6 +2235,17 @@ mod tests {
         assert_eq!(&text[word_at(text, 16)], "José");
         // Past the end there is none.
         assert_eq!(word_at(text, text.len()), text.len()..text.len());
+    }
+
+    #[test]
+    fn a_third_press_selects_the_line_under_it() {
+        let text = "first line\nsecond line\nthird";
+        assert_eq!(&text[line_at(text, 3)], "first line");
+        assert_eq!(&text[line_at(text, 14)], "second line");
+        assert_eq!(&text[line_at(text, text.len())], "third");
+        // At a line's break: the line it ends.
+        assert_eq!(&text[line_at(text, 10)], "first line");
+        assert_eq!(line_at("", 0), 0..0);
     }
 
     /// The one block `text` is drawn as.

@@ -371,8 +371,8 @@ pub(crate) fn next_stage(flow: &Flow) -> Option<&str> {
 pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
     match back {
         Selected::Arrivals => match departures {
-            true => "departures".to_string(),
-            false => "panel".to_string(),
+            true => "arrivals".to_string(),
+            false => "overview".to_string(),
         },
         Selected::Line(line) => line.clone(),
         Selected::Flow(_, name, _) => name.clone(),
@@ -581,13 +581,6 @@ pub(crate) fn headcode_color(
 /// waits, where it is mail that is not read.
 pub(crate) fn unread_words(unread: usize) -> String {
     plural(unread, "none unread", "unread", "unread")
-}
-
-/// What a mail's head says it answers: `re 12`, the yard's own mark for a
-/// reply, as its inbox line, chat head and talk page say it. Nothing for
-/// mail that answers none.
-pub(crate) fn answered_words(answered: u64) -> Option<String> {
-    (answered != 0).then(|| format!("re {answered}"))
 }
 
 const ASK_ONE: &str = "question, among your decisions";

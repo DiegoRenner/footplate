@@ -2,7 +2,7 @@
 //! its buttons, and the texts a run holds.
 
 use gpui::{
-    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
+    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*,
     rems,
 };
 use gpui_kit::component::{
@@ -14,35 +14,42 @@ use gpui_kit::component::{
 use super::{APPROVE_KEY, Footplate};
 use crate::api;
 use crate::model::{self, DecidedDetail, DecisionAsk};
-use crate::theme::{Palette, TYPE_META, TYPE_SECTION};
+use crate::theme::{Palette, TYPE_META};
 
-/// A section's head in the left list: its title on the left, its count
-/// on the right, quiet. "Decisions" counts the open ones, "Crew" the
-/// mail that is not read. At least the section's height, and taller where
-/// the text wants it.
+/// A section's head in the left list, in the one shape every list's group
+/// head has ([`group_head`]): its title and count quiet at the meta size.
 pub(crate) fn section_head(
     title: &'static str,
     count: String,
     palette: Palette,
 ) -> impl IntoElement {
     div()
-        .min_h(px(32.))
         .px_3()
-        .pt_2()
+        .pt_3()
         .pb_1()
         .flex()
         .items_center()
-        .justify_between()
         .gap_2()
-        .child(head_title(title, title.to_string()))
-        .child(head_count(title, count, palette))
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || format!("section {title}"))
+                .child(title),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("section {title} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(count),
+        )
 }
 
-/// A section's head that folds its rows: [`section_head`]'s title and
-/// count with ▾ or ▸ before the title, in the shape of the Decided toggle,
-/// with a hover and a pointer to say it takes a press, which the caller
-/// gives it. The margin and padding come to the plain head's offsets, so
-/// the title stands where it would without the fold.
+/// A section's head that folds its rows, in the one shape every list's
+/// group head has ([`group_head`]): its title and count quiet at the meta
+/// size, the fold's chevron at its right end, with a hover and a pointer to
+/// say it takes a press, which the caller gives it.
 pub(crate) fn fold_head(
     id: &'static str,
     title: &'static str,
@@ -53,54 +60,75 @@ pub(crate) fn fold_head(
     div()
         .id(id)
         .debug_selector(move || format!("{id} toggle"))
-        .mx_1()
-        .mt_1()
-        .px_2()
-        .py_1()
-        .rounded_md()
+        .px_3()
+        .pt_3()
+        .pb_1()
         .cursor_pointer()
         .flex()
         .items_center()
-        .justify_between()
         .gap_2()
-        .hover(|style| style.bg(palette.hover))
-        .child(head_title(
-            title,
-            format!("{} {title}", if open { "▾" } else { "▸" }),
-        ))
-        .child(head_count(title, count, palette))
-}
-
-/// The title of a section's head: `shown` is what it says, and `title` what
-/// the window's tests find it by.
-fn head_title(title: &'static str, shown: String) -> Div {
-    div()
-        .debug_selector(move || format!("section {title}"))
-        .text_size(rems(TYPE_SECTION))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(shown)
-}
-
-/// The count of a section's head, quiet at its right.
-fn head_count(title: &'static str, count: String, palette: Palette) -> Div {
-    div()
-        .debug_selector(move || format!("section {title} count"))
         .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(palette.faint)
-        .flex_none()
-        .child(count)
+        .hover(|style| style.text_color(palette.text))
+        .child(
+            div()
+                .debug_selector(move || format!("section {title}"))
+                .child(title),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("section {title} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(count),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex_none()
+                .child(super::ui::fold_chevron(open, palette.faint)),
+        )
 }
 
-/// One of chat's groups: its title in the section heads' style, with no
-/// count. Each row carries its own.
-pub(crate) fn group_head(title: &'static str) -> impl IntoElement {
-    div().px_3().pt_2().pb_1().child(
-        div()
-            .debug_selector(move || format!("group {title}"))
-            .text_size(rems(TYPE_SECTION))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(title),
-    )
+/// One of chat's groups: its title, quiet at the meta size so that it reads
+/// apart from the names under it, with how many rows it holds where `count`
+/// says so (`This yard's crew  2`), and where it folds (`open` given), the
+/// fold's chevron at its right end.
+pub(crate) fn group_head(
+    title: &'static str,
+    count: Option<usize>,
+    open: Option<bool>,
+    palette: Palette,
+) -> Div {
+    div()
+        .px_3()
+        .pt_3()
+        .pb_1()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || format!("group {title}"))
+                .child(title),
+        )
+        .children(count.map(|n| {
+            div()
+                .debug_selector(move || format!("group {title} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(n.to_string())
+        }))
+        .when_some(open, |el, open| {
+            el.child(div().flex_1()).child(
+                div()
+                    .debug_selector(move || format!("group {title} chevron {open}"))
+                    .flex_none()
+                    .child(super::ui::fold_chevron(open, palette.faint)),
+            )
+        })
 }
 
 /// What the card's button reads with an option to answer with: the
@@ -325,7 +353,7 @@ pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bo
 /// With several yards in one window, the sentence over a command is where
 /// it must be plain which of them runs it.
 pub(crate) fn run_runs(yard: &str, user: &str) -> String {
-    format!("in {yard}, when you approve, the yard runs this as {user}, and nothing else:")
+    format!("When you approve, the yard runs this as {user} on {yard}, and nothing else:")
 }
 
 /// The header of a card: the yard it is of first, then the bead and how

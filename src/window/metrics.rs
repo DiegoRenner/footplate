@@ -30,15 +30,15 @@ pub(crate) const VOICE_LABEL: f32 = 6.;
 /// both do not fit.
 pub(crate) const ASK_QUESTION_MIN: f32 = 200.;
 
-/// The list's width in pixels at the usual text size: direction 1's
-/// 352, which at the window's usual 960 wide leaves the pane 544
-/// (960 − 64 rail − 352), wide enough that no lever label and no list
-/// title in the shot's content is cut. Drawn through rems as the other
-/// text-bearing widths are, and capped in [`Footplate::column`] so the
-/// pane keeps its 290: at the floor the list narrows to 270 for that,
-/// and stands at its full 352 from 706 wide up. [`drawer_fits`] counts
-/// with the same rule.
-pub(crate) const LIST: f32 = 352.;
+/// The list's width in pixels at the usual text size: 288, narrower than
+/// direction 1's 352 (mckean's pick, footplate-ybr5: the rows hold one
+/// name and one line under it, which 288 holds), which at the window's
+/// usual 960 wide leaves the pane 608 (960 − 64 rail − 288). Drawn through
+/// rems as the other text-bearing widths are, and capped in
+/// [`Footplate::column`] so the pane keeps its 290: at the floor the list
+/// narrows to 270 for that, and stands at its full 288 from 642 wide up.
+/// [`drawer_fits`] counts with the same rule.
+pub(crate) const LIST: f32 = 288.;
 
 /// The list's cap, in pixels, which keeps the reading pane at 290 pixels
 /// at the usual text size and grows with the text.
@@ -49,9 +49,8 @@ pub(crate) fn list_cap(window: Pixels, rem: f32) -> f32 {
 /// The Agents view's list column in pixels at the usual text size: the
 /// design's (yardr-design-8c80, direction 2) 220, which holds its three
 /// entries and the stages under Routing and leaves the pane the room its
-/// bands' one line wants. Decide's column has it too, as its held frame
-/// draws it, for the room its long cards and key hint bar want; every other
-/// list is [`LIST`]. Capped as the list is ([`list_cap`]).
+/// bands' one line wants; every other list, Decide's too, is [`LIST`].
+/// Capped as the list is ([`list_cap`]).
 pub(crate) const AGENTS_LIST: f32 = 220.;
 
 /// The reading pane's width after the list takes its capped width.
@@ -175,30 +174,6 @@ pub(crate) const QUIET_NAME: f32 = 150.;
 /// with room past it, so the titles start at one place.
 pub(crate) const FLOW_ID: f32 = 44.;
 
-/// A Line window chip's height in pixels at the least: the Context button's
-/// 28, a control for a text that stands in a column of words.
-pub(crate) const LINE_CHIP_H: f32 = 28.;
-
-/// Whether a Line window chip has enough width left beside its kind, line
-/// count and fold chevron to show a useful first line: when the room is
-/// narrower than six meta advances and the first line would have to be cut,
-/// the chip omits the first line instead of showing a sliver. A short line
-/// that fits whole is always shown.
-pub(crate) fn line_chip_first_fits(
-    pane: f32,
-    rem: f32,
-    kind_len: usize,
-    count_len: usize,
-    first_len: usize,
-) -> bool {
-    let scale = rem / 16.;
-    let fixed = 2. * rem + 2. + rem + 1.5 * rem + ROW_MARK;
-    let advance = 7. * scale;
-    let room = (pane - fixed - (kind_len + count_len) as f32 * advance).max(0.);
-    let min_shown = 6. * advance;
-    room >= min_shown || first_len as f32 * advance <= room
-}
-
 /// Whether a track head has room for its source or type chip beside its flow
 /// name: the chip yields when the room it leaves the name is narrower than
 /// both the name itself and four readable chars with an ellipsis, since the
@@ -249,22 +224,6 @@ pub(crate) fn flow_strip_overflows(pane: f32, rem: f32, labels: &[usize]) -> boo
         .sum();
     let ties = (labels.len() - 1) as f32 * (20. + 0.75 * rem);
     stations + ties > pane - 2. * rem + 16. * scale
-}
-
-/// One Line window track cell's width in pixels, fixed: the stage's
-/// name, who serves it and its open count, whatever the text.
-pub(crate) const LINE_TRACK_CELL: f32 = 132.;
-
-/// Whether the Line window's stage track runs past the pane's edge: its
-/// cells' fixed widths against the body's inner width. The margin past
-/// the edge is the panel strip's, so the overflow mark stands only where
-/// the track plainly runs on, never for a few pixels.
-pub(crate) fn line_track_overflows(pane: f32, rem: f32, stages: usize) -> bool {
-    if stages == 0 {
-        return false;
-    }
-    let scale = rem / 16.;
-    stages as f32 * LINE_TRACK_CELL > pane - 2. * rem + 16. * scale
 }
 
 /// Build's measures are the kit's drawing of the line (`Build.jsx` and
@@ -658,6 +617,10 @@ pub(crate) const MAIL_NEAR_TOP: usize = 12;
 /// gutter in pixels cut the time at the larger text sizes.
 pub(crate) const LETTER_GUTTER: f32 = 3.5;
 
+/// The row of a letter's actions under it, in pixels: its room kept whether
+/// it shows or not, so that nothing moves as the pointer comes and goes.
+pub(crate) const LETTER_ACTIONS: f32 = 26.;
+
 /// A thread picture's frame, in pixels: the board's 156 by 96, with the
 /// control's radius and the strong border, the image scaled inside it.
 pub(crate) const THREAD_PIC_W: f32 = 156.;
@@ -671,7 +634,7 @@ mod tests {
     fn flow_pane_width_tracks_the_list_cap() {
         assert_eq!(list_cap(px(624.), 16.), 270.);
         assert_eq!(pane_width(px(624.), 16.), 290.);
-        assert_eq!(pane_width(px(960.), 16.), 544.);
+        assert_eq!(pane_width(px(960.), 16.), 608.);
     }
 
     /// The providers' bands stand on one line in the pane a window of 1200
@@ -758,38 +721,6 @@ mod tests {
             &default
         ));
         assert!(!flow_strip_overflows(pane_width(px(624.), 16.), 16., &[]));
-        // The Line window: the three-cell track runs past the narrow pane
-        // and fits the wide one, and one cell, or none, never marks.
-        assert!(line_track_overflows(pane_width(px(624.), 16.), 16., 3));
-        assert!(!line_track_overflows(pane_width(px(960.), 16.), 16., 3));
-        assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 1));
-        assert!(!line_track_overflows(pane_width(px(624.), 16.), 16., 0));
-        // A chip's first line, after its kind and its count: omitted where
-        // the room is narrower than six meta advances (as the prompt's chip
-        // at 624 has it), kept for a shorter kind or wider pane, and a line
-        // short enough to stand whole is never left out.
-        let first = "Run the depot's test command before handing on.";
-        let fits = |window: f32, rem: f32, kind: &str, count: &str| {
-            line_chip_first_fits(
-                pane_width(px(window), rem),
-                rem,
-                kind.chars().count(),
-                count.chars().count(),
-                first.chars().count(),
-            )
-        };
-        let (prompt, lines) = ("Prompt · builders", "2 lines");
-        assert!(!fits(624., 16., prompt, lines));
-        assert!(fits(624., 16., "Stage file", "11 lines"));
-        assert!(fits(960., 16., prompt, lines));
-        assert!(fits(1440., 16., prompt, lines));
-        assert!(line_chip_first_fits(
-            pane_width(px(624.), 16.),
-            16.,
-            19,
-            7,
-            2
-        ));
     }
 
     /// Build's line fits its stops to the pane as the drawing does: five
