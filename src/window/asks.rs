@@ -13,6 +13,7 @@ use gpui::{
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     input::{Copy as InputCopy, Cut as InputCut, InputState, RopeExt as _},
 };
 
@@ -21,13 +22,13 @@ use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
-    DECLINE_IS_NO_PICK, OutsideKind, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
+    DECLINE_IS_NO_PICK, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
     TEAMMATE_CORRECTION, Teammate, answer_label, approval, approve_button, approve_move_label,
     ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label, give_label,
     give_unlock_label, is_device_pair_run, lever_plate, lever_words, move_button, pair_door,
     read_label, recommended_line, run_keys, run_runs, run_texts, secret_goes, secret_keys,
-    send_button, show_button, teammate_email, teammate_kind, teammate_of, teammate_role,
-    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
+    send_button, several_label, show_button, teammate_email, teammate_kind, teammate_of,
+    teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -1681,7 +1682,7 @@ impl Footplate {
                         None => self.send_note(bead, ask, words, cx),
                     }
                 }
-                Some(AnswerAction::Answer { .. }) => {
+                Some(AnswerAction::Answer { .. } | AnswerAction::Picks { .. }) => {
                     self.notice("an answer carries no file: remove it, then send".into(), cx)
                 }
                 None => match draft::note_unsendable(&words, self.card_files(&bead, ask)) {
@@ -1694,16 +1695,23 @@ impl Footplate {
             };
         }
         match action {
+            // Option 0 is the words that answer an ask with no options:
+            // no pick.
             Some(AnswerAction::Answer { option, words }) => {
-                self.send_answer(bead, ask, option, words, cx);
+                let picks = (option != 0).then_some(option).into_iter().collect();
+                self.send_answer(bead, ask, picks, words, cx);
+            }
+            Some(AnswerAction::Picks { picks, words }) => {
+                self.send_answer(bead, ask, picks, words, cx);
             }
             Some(AnswerAction::Note { words }) => self.send_note(bead, ask, words, cx),
             None => {}
         }
     }
 
-    /// Picks an option with words alongside: the ask moves to "Decided" at
-    /// once, and the queue and the bead are read again for what the yard
+    /// Picks an option with words alongside, or every box ticked of an ask
+    /// that takes several (`picks`, none for words alone): the ask moves to
+    /// "Decided" at once, and the queue and the bead are read again for what the yard
     /// says. What the yard refuses is back in the line, with its words,
     /// and why is on the card. A mapping pick writes a user's identity, so
     /// it passes the weighty gate like any other weighty approval: the
@@ -1714,7 +1722,7 @@ impl Footplate {
         &mut self,
         bead: String,
         ask: u64,
-        option: u64,
+        picks: Vec<u64>,
         words: String,
         cx: &mut Context<Self>,
     ) {
@@ -1722,7 +1730,7 @@ impl Footplate {
         self.last_answered = Some((bead.clone(), ask));
         // A pick on a mapping ask writes by definition; words alone write
         // nothing and go straight.
-        let mapping = option != 0
+        let mapping = !picks.is_empty()
             && self
                 .model
                 .as_ref()
@@ -1731,12 +1739,11 @@ impl Footplate {
         // yard's, and is said there, wherever the window is by then.
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
         if !mapping {
-            return self
-                .send_answer_in(session, bead, ask, option, words, false, yard, opening, cx);
+            return self.send_answer_in(session, bead, ask, picks, words, false, yard, opening, cx);
         }
         match self.card_approval(&bead, ask) {
             Approval::Direct => {
-                self.send_answer_in(session, bead, ask, option, words, false, yard, opening, cx)
+                self.send_answer_in(session, bead, ask, picks, words, false, yard, opening, cx)
             }
             // The number field holds the ask's number or the pick sends
             // nothing: the card stays as it is, and says so.
@@ -1745,7 +1752,7 @@ impl Footplate {
                     return self.notice(typeback_mismatch(ask), cx);
                 }
                 self.clear_typeback(cx);
-                self.send_answer_in(session, bead, ask, option, words, true, yard, opening, cx);
+                self.send_answer_in(session, bead, ask, picks, words, true, yard, opening, cx);
             }
             // The Mac's unlock first: its cancel sends nothing, and the
             // words stay in the line for another try. Nowhere is no card
@@ -1758,7 +1765,7 @@ impl Footplate {
                     cx,
                     move |this, session, cx| {
                         this.send_answer_in(
-                            session, bead, ask, option, words, true, yard, opening, cx,
+                            session, bead, ask, picks, words, true, yard, opening, cx,
                         )
                     },
                     move |_, _, _| {},
@@ -1792,7 +1799,7 @@ impl Footplate {
         session: u64,
         bead: String,
         ask: u64,
-        option: u64,
+        picks: Vec<u64>,
         words: String,
         weighed: bool,
         yard: String,
@@ -1813,20 +1820,29 @@ impl Footplate {
             held.refused.remove(&(bead.clone(), ask));
             self.notice_in(session, String::new(), cx);
         }
-        let (call_bead, call_words) = (bead.clone(), words.clone());
+        let (call_bead, call_words, call_picks) = (bead.clone(), words.clone(), picks.clone());
         let identity = self.yard_identity(&yard);
+        // Keep every pick: after a lost reply, the queue must distinguish
+        // this answer from one that shares only its first pick.
+        let option = picks.first().copied().unwrap_or(0);
+        let write = Write::Answer {
+            option,
+            picks: picks.clone(),
+        };
         // The card says the answer is with the yard, and takes no second
         // write, until the yard says what came of it.
-        self.write_out_in(session, &(bead.clone(), ask), Write::Answer { option }, cx);
+        self.write_out_in(session, &(bead.clone(), ask), write.clone(), cx);
         self.ask_in(
             session,
             cx,
-            move |client, me| client.answer_ask(&call_bead, ask, option, &call_words, me, weighed),
+            move |client, me| {
+                client.answer_ask(&call_bead, ask, &call_picks, &call_words, me, weighed)
+            },
             move |this, answered, cx| match answered {
                 // The yard it was answered in has it, wherever the window
                 // is by now.
                 Ok(()) => {
-                    this.change_in(session, cx, |m| m.picked(&bead, ask, option, &words));
+                    this.change_in(session, cx, |m| m.picked(&bead, ask, &picks, &words));
                     this.schedule_return_in(session, cx);
                 }
                 Err(err) => {
@@ -1845,7 +1861,6 @@ impl Footplate {
                     let at = (bead, ask);
                     let lost = model::answer_lost(&err);
                     this.words_back((&yard, opening), at.clone(), words.clone(), cx);
-                    let write = Write::Answer { option };
                     let why = format!("not answered: {err}");
                     this.write_failed_in(session, at, write, lost, words, why, cx);
                 }
@@ -3350,11 +3365,12 @@ impl Footplate {
         let card_key = select::key((bead_id.clone(), ask_seq));
         let current = ask.current;
         // The option Enter and the button answer: the pick, else the
-        // recommendation, which stands preselected.
-        let answered = if ask.chosen == 0 {
-            ask.recommend
-        } else {
-            ask.chosen
+        // recommendation, which stands preselected. An ask that takes
+        // several answers with its boxes instead.
+        let answered = match (ask.several, ask.chosen) {
+            (true, _) => 0,
+            (false, 0) => ask.recommend,
+            (false, chosen) => chosen,
         };
         // The Ask card's frame: flat on the pane, as the pick draws it. The
         // pane rules one card off from the next; everything the card says
@@ -3519,6 +3535,17 @@ impl Footplate {
                 );
             } else {
                 let mut marked = false;
+                // An ask that takes several says so over its boxes: one
+                // or more of them, never all of them.
+                if ask.several {
+                    card = card.child(
+                        div()
+                            .debug_selector(|| format!("several {bead_id} {ask_seq}"))
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(PICK_SEVERAL),
+                    );
+                }
                 for option in &ask.options {
                     // A lever: its key plate, its label and its
                     // consequence. The chosen lever alone is outlined in
@@ -3530,12 +3557,24 @@ impl Footplate {
                     // the recommended lever's plate is in the accent, the
                     // word "recommended" stands at its row's right, and its
                     // why under its label, inside the lever.
+                    // On an ask that takes several each lever holds a box
+                    // before its plate, and every ticked one is outlined:
+                    // every recommended one at the start. The why stands
+                    // once, under the first recommended, which is
+                    // `recommend`.
                     let n = option.number;
-                    let recommended = ask.recommend != 0 && n == ask.recommend;
-                    let chosen = n == answered;
+                    let recommended = match ask.several {
+                        true => ask.recommended.contains(&n),
+                        false => ask.recommend != 0 && n == ask.recommend,
+                    };
+                    let chosen = match ask.several {
+                        true => ask.ticked.contains(&n),
+                        false => n == answered,
+                    };
                     let (label, consequence) = lever_words(&option.label, &option.consequence);
                     let bead_click = bead_id.clone();
-                    let why = (recommended && !ask.why.is_empty()).then(|| ask.why.clone());
+                    let why = (recommended && n == ask.recommend && !ask.why.is_empty())
+                        .then(|| ask.why.clone());
                     marked |= recommended;
                     card = card.child(
                         div()
@@ -3561,6 +3600,23 @@ impl Footplate {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.pick_for(bead_click.clone(), ask_seq, n, cx)
                             }))
+                            // The box takes no click of its own: a press
+                            // on it is the lever's, which ticks it.
+                            .when(ask.several, |el| {
+                                el.child(
+                                    div().flex_none().py_1().child(
+                                        Checkbox::new(SharedString::from(format!(
+                                            "tick {bead_id} {ask_seq} {n}"
+                                        )))
+                                        .checked(chosen)
+                                        .tab_stop(false)
+                                        .debug_selector({
+                                            let tick = format!("tick {bead_id} {ask_seq} {n}");
+                                            move || tick.clone()
+                                        }),
+                                    ),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_none()
@@ -3824,11 +3880,12 @@ impl Footplate {
     ) -> Div {
         let bead_id = detail.bead.clone();
         let ask_seq = ask.ask;
-        let answered = if ask.chosen == 0 {
-            ask.recommend
-        } else {
-            ask.chosen
+        let answered = match (ask.several, ask.chosen) {
+            (true, _) => 0,
+            (false, 0) => ask.recommend,
+            (false, chosen) => chosen,
         };
+        let line_empty = self.line.read(cx).value().is_empty();
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
         let sends = !matches!(approval, Approval::Nowhere);
@@ -3855,6 +3912,15 @@ impl Footplate {
         // chip beside it.
         let answer = match ask.secret.is_some() || ask.run.is_some() {
             true => None,
+            // An ask that takes several answers with the boxes ticked,
+            // named by their numbers, and takes no click with none; words
+            // typed with none ticked go as a note, as on an ask that
+            // recommends nothing.
+            false if ask.several && (!ask.ticked.is_empty() || line_empty) => Some((
+                format!("{prefix}send {bead_id} {ask_seq}"),
+                several_label(&ask.ticked),
+                !ask.ticked.is_empty(),
+            )),
             false => ask
                 .options
                 .iter()
@@ -5009,7 +5075,13 @@ impl Footplate {
                 for option in &detail.options {
                     // The circle marks the pick; a newly chosen option is
                     // the highlighted one, and the button says what it sends.
-                    let picked = option.number == detail.picked;
+                    // Every pick of an answer of several is marked, and
+                    // the boxes ticked again are outlined.
+                    let picked = detail.picks.contains(&option.number);
+                    let chosen = match detail.several {
+                        true => detail.ticked.contains(&option.number),
+                        false => option.number == detail.chosen,
+                    };
                     let marker = if picked { "●" } else { "○" };
                     let pick = format!("{} {}. {}", marker, option.number, option.label);
                     let consequence = format!("— {}", option.consequence);
@@ -5030,8 +5102,8 @@ impl Footplate {
                             .items_baseline()
                             // The chosen lever is outlined, never
                             // filled: a card's one fill is its button.
-                            .when(n == detail.chosen, |el| el.border_color(palette.accent))
-                            .when(n != detail.chosen, |el| {
+                            .when(chosen, |el| el.border_color(palette.accent))
+                            .when(!chosen, |el| {
                                 el.hover(|style| style.border_color(palette.line))
                             })
                             .on_click(cx.listener(move |this, _, _, cx| this.pick(n, cx)))
@@ -5053,19 +5125,28 @@ impl Footplate {
                                     .child(lever_text(&pick, &consequence, palette)),
                             ),
                     );
-                    // The words sent with the pick stand under it.
-                    if picked && !detail.words.is_empty() {
+                    // The words sent with the pick stand under it, under
+                    // the first of several.
+                    if picked && n == detail.picked && !detail.words.is_empty() {
                         body = body.child(div().child(detail.words.clone()));
                     }
                 }
                 if detail.recommend != 0 {
-                    body = body.child(
-                        div()
-                            .ml_6()
-                            .text_xs()
-                            .text_color(palette.faint)
-                            .child(format!("recommended: {}, {}", detail.recommend, detail.why)),
-                    );
+                    body = body.child(div().ml_6().text_xs().text_color(palette.faint).child(
+                        format!(
+                                "recommended: {}, {}",
+                                match detail.recommended.len() > 1 {
+                                    true => detail
+                                        .recommended
+                                        .iter()
+                                        .map(u64::to_string)
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                    false => detail.recommend.to_string(),
+                                },
+                                detail.why
+                            ),
+                    ));
                 }
             }
             // A mapping pick writes, so a weighty one with no gate takes
@@ -5178,6 +5259,16 @@ impl Footplate {
                 )),
                 (Some(_), _) => None,
                 (None, _) if detail.run.is_some() => None,
+                // An ask that takes several changes to the boxes ticked
+                // again, by their numbers; none ticked draws no button, as
+                // a plain card's with nothing chosen.
+                (None, _) if detail.several => (!detail.ticked.is_empty()).then(|| {
+                    (
+                        format!("send {bead} {ask}"),
+                        several_label(&detail.ticked).replacen(ANSWER_WORDS, "Change to", 1),
+                        true,
+                    )
+                }),
                 (None, _) => detail
                     .options
                     .iter()

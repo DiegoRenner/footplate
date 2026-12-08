@@ -382,7 +382,10 @@ beads), `decide-run` (the security review's run open, its real one-line
 command), `decide-many` (the last of the three asks open, above the parked
 queue), `decide-ask-long`
 (the core question with its context told four times, its foot below the
-fold: the pinned answer row and the next card's line), `teammates` (an open card of a
+fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
+decide", the first and the third recommended and ticked),
+`decide-several-decided` (that ask answered with two picks, each named),
+`teammates` (an open card of a
 teammate invite), `teammates-list` (the teammates view open on its row,
 with a paired and a waiting teammate), `weighty` (a weighty run ask's
 card beside a routine one's), `weighty-mapping` (a weighty mapping ask's

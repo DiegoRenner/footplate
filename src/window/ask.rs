@@ -139,6 +139,28 @@ pub(crate) fn answer_label(number: u64, label: &str) -> String {
     format!("Answer: {number} · {label}")
 }
 
+/// What the button of an ask that takes several reads: the numbers of the
+/// boxes ticked, in card order (`Answer: 1, 3`), as the web card's does.
+/// None ticked is `Answer` alone, which the button then takes no click
+/// with.
+pub(crate) fn several_label(ticked: &[u64]) -> String {
+    match ticked {
+        [] => ANSWER_WORDS.to_string(),
+        ticked => format!(
+            "{ANSWER_WORDS}: {}",
+            ticked
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// What stands over the options of an ask that takes several: one or more
+/// of them, never all of them.
+pub(crate) const PICK_SEVERAL: &str = "Pick one or more";
+
 /// What the card's button reads where words alone go: `Answer` where
 /// they are the answer, `Send` where they go as a note and the ask stays
 /// open. The key stands on the button's chip, not in its label.

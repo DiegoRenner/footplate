@@ -798,6 +798,9 @@ pub enum AnswerAction {
     /// A pick with the words in the one answer; option 0 answers an ask
     /// with no options with words.
     Answer { option: u64, words: String },
+    /// Two picks or more of an ask that takes several, in card order, with
+    /// the words in the one answer. One pick of such an ask is an `Answer`.
+    Picks { picks: Vec<u64>, words: String },
     /// Words with no option chosen go as a plain note; the ask stays open.
     Note { words: String },
 }
@@ -1161,11 +1164,21 @@ pub struct DecisionAsk {
     pub recommend_label: String,
     pub context: Vec<String>,
     pub options: Vec<CardOption>,
-    /// The recommended option's number; 0 when none.
+    /// The recommended option's number; 0 when none. The first of
+    /// `recommended` on an ask that takes several.
     pub recommend: u64,
     pub why: String,
     /// The option chosen with a number key or the arrows; 0 when none.
     pub chosen: u64,
+    /// Whether the ask takes one or more picks: its options are boxes.
+    pub several: bool,
+    /// Every recommended option, in card order: `recommend` alone, or
+    /// none, on an ask that recommends one or none.
+    pub recommended: Vec<u64>,
+    /// The boxes ticked on an ask that takes several, in card order: the
+    /// recommended ones until the person ticks or unticks one. Empty on
+    /// any other ask.
+    pub ticked: Vec<u64>,
     /// Whether this ask is the bead's current one: the keys act on it.
     pub current: bool,
     pub expanded: bool,
@@ -1231,6 +1244,16 @@ pub struct DecidedDetail {
     pub picked: u64,
     /// The picked option's label, empty on a words answer and elsewhere.
     pub pick: String,
+    /// Every picked option's number, in card order: `picked` alone where
+    /// one was picked, none where none was.
+    pub picks: Vec<u64>,
+    /// Whether the ask takes one or more picks: its options are boxes.
+    pub several: bool,
+    /// Every recommended option, in card order, as on the open card.
+    pub recommended: Vec<u64>,
+    /// The boxes ticked again on an ask that takes several: none until the
+    /// person ticks one, since a decided one takes only a new pick.
+    pub ticked: Vec<u64>,
     pub words: String,
     /// When a put-aside ask comes back, empty otherwise.
     pub return_at: String,
@@ -1726,8 +1749,10 @@ impl Sending {
 pub enum Write {
     /// The approval of a run ask.
     Approval,
-    /// A pick, or the words that are the answer (`option` 0).
-    Answer { option: u64 },
+    /// A pick, or the words that are the answer (`option` 0). Several picks
+    /// keep their full set so a queue reread can tell this answer from one
+    /// that shares only its first pick.
+    Answer { option: u64, picks: Vec<u64> },
     /// Words as a plain note on the ask's bead, with the attachments (by
     /// id) that went with them: the ask stays open, so the queue cannot
     /// say whether it was taken, and the bead's notes do.
@@ -2418,6 +2443,10 @@ pub struct Model {
     context: Option<ContextSubject>,
     /// The option chosen with a number key or the arrows, by bead and ask.
     chosen: HashMap<(String, u64), u64>,
+    /// The boxes ticked on an ask that takes several, by bead and ask, in
+    /// card order, where the person ticked or unticked one: an ask with
+    /// none here stands at its default ([`Model::ticks`]).
+    ticked: HashMap<(String, u64), Vec<u64>>,
     /// The asks whose card stands expanded, by bead and ask.
     expanded: HashSet<(String, u64)>,
     /// The parked beads whose folded moves stand unfolded, by bead. A move
@@ -6146,6 +6175,9 @@ impl Model {
                             .get(&(bead.to_string(), ask.ask))
                             .copied()
                             .unwrap_or(0),
+                        several: full.is_some_and(|f| f.several),
+                        recommended: full.map_or(Vec::new(), recommended),
+                        ticked: self.ticks(bead, ask.ask),
                         current: ask.ask == current,
                         expanded: self.expanded.contains(&(bead.to_string(), ask.ask)),
                         about: full.map_or(Vec::new(), |f| f.about.clone()),
@@ -6204,6 +6236,10 @@ impl Model {
             state_line: decided_state(a, zone),
             picked: a.option,
             pick: a.option_label.clone(),
+            picks: decided_picks(a),
+            several: full.is_some_and(|f| f.several),
+            recommended: full.map_or(Vec::new(), recommended),
+            ticked: self.ticks(bead, ask),
             words: plain(&a.words),
             return_at: a.return_at.clone(),
             recommend_label: full.map(recommend_label).unwrap_or_default(),
@@ -6260,28 +6296,58 @@ impl Model {
 
     /// Chooses an option with a number key. One past the last changes
     /// nothing, as does an ask the bead does not show, and one taken back.
+    /// On an ask that takes several the key ticks its box, or unticks it
+    /// ([`toggle_tick`]).
     pub fn choose(&mut self, bead: &str, ask: u64, option: u64) {
         if option == 0 || self.taken_back(bead, ask) {
             return;
         }
-        let last = match self.bead_ask(bead, ask) {
-            Some(full) => full.options.len() as u64,
+        let (last, several, alone) = match self.bead_ask(bead, ask) {
+            Some(full) => (full.options.len() as u64, full.several, you_decide(full)),
             None => return,
         };
-        if option <= last {
+        if option > last {
+            return;
+        }
+        if several {
+            let ticks = toggle_tick(&self.ticks(bead, ask), option, alone);
+            self.ticked.insert((bead.to_string(), ask), ticks);
+        } else {
             self.chosen.insert((bead.to_string(), ask), option);
         }
     }
 
-    /// Leaves the pick: nothing is chosen.
+    /// Leaves the pick: nothing is chosen, and the boxes of an ask that
+    /// takes several stand as they did at the start.
     pub fn clear_choice(&mut self, bead: &str, ask: u64) {
         self.chosen.remove(&(bead.to_string(), ask));
+        self.ticked.remove(&(bead.to_string(), ask));
+    }
+
+    /// The boxes ticked on an ask that takes several, in card order: as
+    /// the person left them, else every recommended option of an open ask
+    /// and none of a decided one, which takes only a new pick. None on any
+    /// other ask.
+    pub fn ticks(&self, bead: &str, ask: u64) -> Vec<u64> {
+        let Some(full) = self.bead_ask(bead, ask).filter(|full| full.several) else {
+            return Vec::new();
+        };
+        if let Some(ticks) = self.ticked.get(&(bead.to_string(), ask)) {
+            return ticks.clone();
+        }
+        if self.decided.iter().any(|a| a.bead == bead && a.ask == ask) {
+            return Vec::new();
+        }
+        recommended(full)
     }
 
     /// Moves the chosen option with the arrows, around the ends: down from
     /// none chooses the first, up from none the last.
+    /// An ask that takes several has boxes, which the number keys tick:
+    /// the arrows leave it as it is.
     pub fn move_choice(&mut self, bead: &str, ask: u64, by: isize) {
         let last = match self.bead_ask(bead, ask) {
+            Some(full) if full.several => return,
             Some(full) => full.options.len() as u64,
             None => return,
         };
@@ -6387,6 +6453,25 @@ impl Model {
         if full.options.is_empty() {
             return (!words.is_empty()).then_some(AnswerAction::Answer { option: 0, words });
         }
+        // An ask that takes several answers with its boxes: two or more go
+        // as picks, one as any pick does, and none leaves the words alone
+        // as a note, as on an ask with nothing recommended.
+        if full.several {
+            let ticks = self.ticks(bead, ask);
+            let dealt = self.decided.iter().any(|a| a.bead == bead && a.ask == ask);
+            return match ticks.as_slice() {
+                [] if dealt => None,
+                [] => (!words.is_empty()).then_some(AnswerAction::Note { words }),
+                [option] => Some(AnswerAction::Answer {
+                    option: *option,
+                    words,
+                }),
+                _ => Some(AnswerAction::Picks {
+                    picks: ticks,
+                    words,
+                }),
+            };
+        }
         let chosen = self
             .chosen
             .get(&(bead.to_string(), ask))
@@ -6411,17 +6496,30 @@ impl Model {
     }
 
     /// A pick is answered: the ask moves to "Decided" at once, and a later
-    /// pick on it from there replaces the earlier one for display. Answers
-    /// the calls that read the queue and the bead again, for what the yard
-    /// says.
-    pub fn picked(&mut self, bead: &str, ask: u64, option: u64, words: &str) -> Vec<Effect> {
+    /// pick on it from there replaces the earlier one for display. `picks`
+    /// is every option picked, none for a words answer. Answers the calls
+    /// that read the queue and the bead again, for what the yard says.
+    pub fn picked(&mut self, bead: &str, ask: u64, picks: &[u64], words: &str) -> Vec<Effect> {
         self.write_ended(bead, ask);
         let words = words.trim().to_string();
-        let label = self
-            .bead_ask(bead, ask)
-            .and_then(|full| full.options.get(option.saturating_sub(1) as usize))
-            .map(|o| o.label.clone())
-            .unwrap_or_default();
+        let mut picks = picks.to_vec();
+        picks.sort_unstable();
+        let labels: Vec<String> = picks
+            .iter()
+            .map(|n| {
+                self.bead_ask(bead, ask)
+                    .and_then(|full| full.options.get(n.saturating_sub(1) as usize))
+                    .map(|o| o.label.clone())
+                    .unwrap_or_default()
+            })
+            .collect();
+        let option = picks.first().copied().unwrap_or(0);
+        let label = labels.first().cloned().unwrap_or_default();
+        // The yard names every pick only where there are two or more.
+        let (picks, pick_labels) = match picks.len() {
+            0 | 1 => (Vec::new(), Vec::new()),
+            _ => (picks, labels),
+        };
         // A later pick on a dealt with replaces the earlier one.
         if let Some(dealt) = self
             .decided
@@ -6431,6 +6529,8 @@ impl Model {
             dealt.state = "answered".to_string();
             dealt.option = option;
             dealt.option_label = label;
+            dealt.picks = picks;
+            dealt.pick_labels = pick_labels;
             dealt.words = words;
             dealt.return_at.clear();
         } else if let Some(at) = self
@@ -6452,6 +6552,8 @@ impl Model {
                     state: "answered".to_string(),
                     option,
                     option_label: label,
+                    picks,
+                    pick_labels,
                     words,
                     by: String::new(),
                     return_at: String::new(),
@@ -6469,6 +6571,7 @@ impl Model {
             return Vec::new();
         }
         self.chosen.remove(&(bead.to_string(), ask));
+        self.ticked.remove(&(bead.to_string(), ask));
         let mut effects = self.reselect();
         effects.push(Effect::Asks(Width::Whole));
         effects.push(Effect::Bead {
@@ -6749,8 +6852,9 @@ impl Model {
     ///
     /// - An ask the yard has where the write put it was taken, and what
     ///   the card kept of it is taken out ([`Model::take_taken`]): decided
-    ///   `answered` for an approval, and a pick of the option sent (or a
-    ///   words answer) too; `declined` for a decline; `put aside` for Later;
+    ///   `answered` for an approval, and a pick of the option sent (or the
+    ///   exact set sent where there were several, or a words answer) too;
+    ///   `declined` for a decline; `put aside` for Later;
     ///   `answered` with the names sent for a give, which are all that the
     ///   queue holds of a value. An approval's card says what ran, which is
     ///   what an answered call would have said ([`Model::notice`]).
@@ -6947,6 +7051,8 @@ impl Model {
                 state: "put aside".to_string(),
                 option: 0,
                 option_label: String::new(),
+                picks: Vec::new(),
+                pick_labels: Vec::new(),
                 words: String::new(),
                 by: String::new(),
                 return_at: String::new(),
@@ -6998,6 +7104,8 @@ impl Model {
                 state: "declined".to_string(),
                 option: 0,
                 option_label: String::new(),
+                picks: Vec::new(),
+                pick_labels: Vec::new(),
                 words,
                 by: String::new(),
                 return_at: String::new(),
@@ -10185,6 +10293,7 @@ impl Model {
         self.chosen.retain(|(bead, ask), _| {
             keep.contains(bead) || (*ask == 0 && parked.contains(bead.as_str()))
         });
+        self.ticked.retain(|(bead, _), _| keep.contains(bead));
         self.expanded.retain(|(bead, _)| keep.contains(bead));
         self.current.retain(|bead, _| keep.contains(bead));
         // What was read of a card that is answered, or holds another count,
@@ -10883,6 +10992,7 @@ pub fn outcome_of(ask: &DecidedAsk) -> Outcome {
 fn decided_outcome(ask: &DecidedAsk) -> String {
     match ask.state.as_str() {
         "answered" if ask.option_label == YOU_DECIDE => format!("left to {}", ask.asker),
+        "answered" if ask.picks.len() > 1 => format!("approved {}", picks_words(ask)),
         "answered" if ask.option != 0 || ask.run.is_some() || ask.ran.is_some() => {
             "approved".to_string()
         }
@@ -11023,6 +11133,7 @@ where
         "answered" if ask.option_label == YOU_DECIDE => {
             format!("left to {}", ask.asker)
         }
+        "answered" if ask.picks.len() > 1 => format!("you picked {}", picks_words(ask)),
         "answered" => format!("you picked {} · {}", ask.option, plain(&ask.option_label)),
         "put aside" if ask.return_at.is_empty() => "put aside".to_string(),
         "put aside" => format!("put aside, back {}", clock(&ask.return_at, zone)),
@@ -14744,9 +14855,18 @@ fn verdict(write: &Write, open: bool, dealt: Option<&DecidedAsk>) -> Verdict {
     let answered = state == Some("answered");
     match write {
         Write::Approval if answered => Verdict::Taken,
-        // A pick took the option it sent, or any words that are the answer.
-        Write::Answer { option } if answered => match dealt {
-            Some(a) if *option == 0 || a.option == *option => Verdict::Taken,
+        // A pick took the option it sent, or the full set for an ask that
+        // takes several; any words that are the answer are taken too.
+        Write::Answer { option, picks } if answered => match dealt {
+            Some(_) if *option == 0 => Verdict::Taken,
+            Some(a) if picks.len() > 1 => {
+                if a.option == *option && a.picks == *picks {
+                    Verdict::Taken
+                } else {
+                    Verdict::NotRecorded
+                }
+            }
+            Some(a) if a.option == *option => Verdict::Taken,
             _ => Verdict::NotRecorded,
         },
         Write::Decline if state == Some("declined") => Verdict::Taken,
@@ -14849,6 +14969,70 @@ fn card_options(ask: &BeadAsk) -> Vec<CardOption> {
             consequence: plain(&o.consequence),
         })
         .collect()
+}
+
+/// Every recommended option of an ask, in card order: the yard's list
+/// where it recommends two or more, else `recommend` alone, or none.
+fn recommended(ask: &BeadAsk) -> Vec<u64> {
+    match (ask.recommended.is_empty(), ask.recommend) {
+        (false, _) => ask.recommended.clone(),
+        (true, 0) => Vec::new(),
+        (true, one) => vec![one],
+    }
+}
+
+/// The number of an ask's `you decide`, which the yard lists last; 0 where
+/// it has none.
+fn you_decide(ask: &BeadAsk) -> u64 {
+    match ask.options.last() {
+        Some(last) if last.label == YOU_DECIDE => ask.options.len() as u64,
+        _ => 0,
+    }
+}
+
+/// The boxes of an ask that takes several once `option` is ticked or
+/// unticked, in card order. `you decide` (`alone`, 0 where the ask has
+/// none) goes with no other pick, which the yard refuses: ticking it
+/// clears the others, and ticking another clears it.
+pub fn toggle_tick(ticks: &[u64], option: u64, alone: u64) -> Vec<u64> {
+    if ticks.contains(&option) {
+        return ticks.iter().copied().filter(|&n| n != option).collect();
+    }
+    if alone != 0 && option == alone {
+        return vec![option];
+    }
+    let mut next: Vec<u64> = ticks.iter().copied().filter(|&n| n != alone).collect();
+    next.push(option);
+    next.sort_unstable();
+    next
+}
+
+/// Every option a decided ask picked, in card order: the yard's `picks`
+/// where it names two or more, else `option` alone, or none.
+fn decided_picks(ask: &DecidedAsk) -> Vec<u64> {
+    match (ask.picks.is_empty(), ask.option) {
+        (false, _) => ask.picks.clone(),
+        (true, 0) => Vec::new(),
+        (true, one) => vec![one],
+    }
+}
+
+/// Every pick of an answer of two or more, by number and label: `1 · The
+/// race, 3 · The slow test`. Empty for one pick or none, which reads as it
+/// always did.
+fn picks_words(ask: &DecidedAsk) -> String {
+    if ask.picks.len() < 2 {
+        return String::new();
+    }
+    ask.picks
+        .iter()
+        .enumerate()
+        .map(|(i, n)| match ask.pick_labels.get(i) {
+            Some(label) => format!("{n} · {}", plain(label)),
+            None => n.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The recommended option's label; empty when nothing is recommended.
@@ -27461,6 +27645,8 @@ mod tests {
             state: state.into(),
             option: u64::from(!option_label.is_empty()),
             option_label: option_label.into(),
+            picks: Vec::new(),
+            pick_labels: Vec::new(),
             words: words.into(),
             by: String::new(),
             return_at: return_at.into(),
@@ -29296,7 +29482,7 @@ mod tests {
         let generation = reopen(&mut m);
         m.login_code_read("yd-hi", 7, generation, Ok("ABCD-1234".into()));
         assert_eq!(said(&m, "yd-hi", 7).as_deref(), Some("ABCD-1234"));
-        m.picked("yd-hi", 7, 1, "");
+        m.picked("yd-hi", 7, &[1], "");
         assert_eq!(m.login_code("yd-hi", 7), None);
         assert_eq!(m.codes_read(), 0);
         let mut m = Model::new(state("jo"), Mode::Decisions, None).0;
@@ -30066,7 +30252,7 @@ mod tests {
         // conversation; the next decision is.
         let mut m = evening_from("yardmaster");
         m.select(Selected::Decision("yardr-n8ta".into()));
-        let effects = m.picked("yardr-n8ta", 3, 1, "");
+        let effects = m.picked("yardr-n8ta", 3, &[1], "");
         assert_eq!(m.selected_conversation(), Some("yardmaster"));
         // The conversation is read as any that is opened, then the queue
         // and the bead as after every pick.
@@ -30107,7 +30293,7 @@ mod tests {
         m.select(Selected::Decision("yardr-9f2c".into()));
         m.step_in(Mode::Decisions, 1);
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
-        m.picked("yardr-3msx", 4, 1, "");
+        m.picked("yardr-3msx", 4, &[1], "");
         assert_eq!(m.selected_conversation(), Some("yardmaster"));
 
         // The yard row and one dealt with in between are no conversation
@@ -30134,9 +30320,9 @@ mod tests {
         state.asks.open = open;
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         m.select(Selected::Decision("yardr-n8ta".into()));
-        m.picked("yardr-n8ta", 3, 1, "");
+        m.picked("yardr-n8ta", 3, &[1], "");
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
-        m.picked("yardr-n8ta", 4, 1, "");
+        m.picked("yardr-n8ta", 4, &[1], "");
         assert_eq!(m.mode, Mode::Decisions);
         // The oldest answered, none stands after it: the newest opens.
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
@@ -30149,7 +30335,7 @@ mod tests {
         state.asks.open = evening();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
-        m.picked("yardr-7h11", 6, 1, "");
+        m.picked("yardr-7h11", 6, &[1], "");
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
 
         // A conversation remembered by an earlier mode is gone, but it
@@ -30160,7 +30346,7 @@ mod tests {
             Some(Selected::Decision("yardr-n8ta".into())),
         );
         assert_eq!(m.linked(&[]), []);
-        m.picked("yardr-n8ta", 3, 1, "");
+        m.picked("yardr-n8ta", 3, &[1], "");
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
     }
 
@@ -30175,7 +30361,7 @@ mod tests {
         state.asks.open = evening();
         let (mut m, _) = m.resumed(state, Mode::Decisions);
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
-        m.picked("yardr-3msx", 4, 1, "");
+        m.picked("yardr-3msx", 4, &[1], "");
         assert_eq!(m.mode, Mode::Decisions);
         // The ask after it, older, opens in its place.
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
@@ -30395,6 +30581,117 @@ mod tests {
         assert_eq!(card.chosen, 3);
     }
 
+    /// The links bead with its ask taking several: four findings and `you
+    /// decide`, the first and the third recommended.
+    fn several_bead() -> Bead {
+        let mut bead = links_bead();
+        bead.asks[0] = BeadAsk {
+            question: "Which of the findings get fixed in this change?".into(),
+            several: true,
+            recommended: vec![1, 3],
+            why: "both sit in the code this change touches".into(),
+            ..full_ask(
+                3,
+                vec![
+                    option("The race in the queue", "fixed here, with a test"),
+                    option("The stale comment", "left for its own change"),
+                    option("The slow test", "fixed here"),
+                    option("The flaky retry", "filed for later"),
+                    option("You decide", "leave it to yardmaster"),
+                ],
+                1,
+            )
+        };
+        bead
+    }
+
+    #[test]
+    fn an_ask_that_takes_several_ticks_its_boxes_and_answers_with_them() {
+        let mut m = evening_with_links();
+        m.bead_loaded(several_bead());
+        let card = |m: &Model| m.decision_detail("yardr-n8ta", &noon()).unwrap().asks[0].clone();
+        // Every recommended option stands ticked at the start.
+        let start = card(&m);
+        assert!(start.several);
+        assert_eq!(start.recommended, [1, 3]);
+        assert_eq!(start.ticked, [1, 3]);
+        assert_eq!(start.recommend, 1);
+        // Enter answers with every box ticked, in card order.
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, "both today"),
+            Some(AnswerAction::Picks {
+                picks: vec![1, 3],
+                words: "both today".into()
+            })
+        );
+        // A number key ticks its box, or unticks it.
+        m.choose("yardr-n8ta", 3, 2);
+        assert_eq!(card(&m).ticked, [1, 2, 3]);
+        m.choose("yardr-n8ta", 3, 1);
+        assert_eq!(card(&m).ticked, [2, 3]);
+        // The arrows leave the boxes as they are.
+        m.move_choice("yardr-n8ta", 3, 1);
+        assert_eq!(card(&m).ticked, [2, 3]);
+        assert_eq!(card(&m).chosen, 0);
+        // You decide goes alone: ticking it clears the others, and ticking
+        // another clears it.
+        m.choose("yardr-n8ta", 3, 5);
+        assert_eq!(card(&m).ticked, [5]);
+        m.choose("yardr-n8ta", 3, 4);
+        assert_eq!(card(&m).ticked, [4]);
+        // One box ticked answers as one pick does.
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Answer {
+                option: 4,
+                words: String::new()
+            })
+        );
+        // None ticked answers nothing; words go as a note.
+        m.choose("yardr-n8ta", 3, 4);
+        assert_eq!(card(&m).ticked, Vec::<u64>::new());
+        assert_eq!(m.answer_action("yardr-n8ta", 3, ""), None);
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, "which ones are cheap?"),
+            Some(AnswerAction::Note {
+                words: "which ones are cheap?".into()
+            })
+        );
+        // Leaving the pick stands the boxes as they were at the start.
+        m.clear_choice("yardr-n8ta", 3);
+        assert_eq!(card(&m).ticked, [1, 3]);
+
+        // Answered, it names every pick with its label, in card order.
+        m.picked("yardr-n8ta", 3, &[3, 1], "both today");
+        let detail = m.decided_detail("yardr-n8ta", 3, &chrono::Utc).unwrap();
+        assert_eq!(detail.picks, [1, 3]);
+        assert_eq!(
+            (detail.picked, detail.pick.as_str()),
+            (1, "The race in the queue")
+        );
+        assert_eq!(
+            detail.state_line,
+            "you picked 1 · The race in the queue, 3 · The slow test"
+        );
+        assert_eq!(
+            decided_all(&m)[0].outcome,
+            "approved 1 · The race in the queue, 3 · The slow test"
+        );
+        // A decided one takes only a new pick: no box stands ticked, and
+        // Enter alone sends nothing.
+        assert_eq!(detail.ticked, Vec::<u64>::new());
+        assert_eq!(m.answer_action("yardr-n8ta", 3, "second thoughts"), None);
+        m.choose("yardr-n8ta", 3, 2);
+        m.choose("yardr-n8ta", 3, 4);
+        assert_eq!(
+            m.answer_action("yardr-n8ta", 3, ""),
+            Some(AnswerAction::Picks {
+                picks: vec![2, 4],
+                words: String::new()
+            })
+        );
+    }
+
     #[test]
     fn enter_sends_the_pick_with_the_words_or_the_recommendation() {
         let mut m = evening_with_links();
@@ -30467,7 +30764,7 @@ mod tests {
     fn a_pick_moves_the_ask_to_decided_at_once_and_a_later_pick_replaces_it() {
         let mut m = evening_with_links();
         assert_eq!(m.decisions_count(), 4);
-        let effects = m.picked("yardr-n8ta", 3, 1, "move them tonight");
+        let effects = m.picked("yardr-n8ta", 3, &[1], "move them tonight");
         assert!(effects.contains(&Effect::Asks(Width::Whole)));
         assert!(effects.contains(&Effect::Bead {
             bead: "yardr-n8ta".into()
@@ -30488,7 +30785,7 @@ mod tests {
         // A later pick on it from Decided replaces the earlier one.
         m.toggle_decided();
         m.select(Selected::Decided("yardr-n8ta".into(), 3));
-        m.picked("yardr-n8ta", 3, 2, "after all, Friday");
+        m.picked("yardr-n8ta", 3, &[2], "after all, Friday");
         assert_eq!(m.decided_count(), 1);
         let detail = m.decided_detail("yardr-n8ta", 3, &chrono::Utc).unwrap();
         assert_eq!(detail.state, "answered");
@@ -30971,11 +31268,14 @@ mod tests {
         // lists answered was taken, and gives back the words it kept; a
         // note, which no state holds, has the bead read once more.
         let mut m = with_a_run_ask(&[]);
-        m.picked("yd-link", 2710, 2, "because");
+        m.picked("yd-link", 2710, &[2], "because");
         m.write_unanswered(
             "yd-link",
             2710,
-            Write::Answer { option: 2 },
+            Write::Answer {
+                option: 2,
+                picks: vec![2],
+            },
             "because".into(),
         );
         m.write_unanswered(
@@ -30996,7 +31296,10 @@ mod tests {
             [Taken {
                 bead: "yd-link".into(),
                 ask: 2710,
-                write: Write::Answer { option: 2 },
+                write: Write::Answer {
+                    option: 2,
+                    picks: vec![2],
+                },
                 words: "because".into(),
             }]
         );
@@ -31021,6 +31324,7 @@ mod tests {
             Open,
             Aside,
             Answered(u64, &'static [&'static str]),
+            AnsweredPicks(u64, &'static [u64]),
             Declined,
             TakenBack,
             Gone,
@@ -31045,6 +31349,11 @@ mod tests {
                 Queue::Answered(option, given) => m.decided.push(DecidedAsk {
                     option,
                     given: given.iter().map(|name| name.to_string()).collect(),
+                    ..dealt("answered")
+                }),
+                Queue::AnsweredPicks(option, picks) => m.decided.push(DecidedAsk {
+                    option,
+                    picks: picks.to_vec(),
                     ..dealt("answered")
                 }),
                 Queue::Declined => m.decided.push(dealt("declined")),
@@ -31096,7 +31405,14 @@ mod tests {
                 _ => panic!("{write:?}: {queue:?}"),
             }
         };
-        let option = |option| Write::Answer { option };
+        let option = |option| Write::Answer {
+            option,
+            picks: (option != 0).then_some(option).into_iter().collect(),
+        };
+        let several = Write::Answer {
+            option: 1,
+            picks: vec![1, 3],
+        };
         let give = Write::Give {
             names: vec!["BOOKS_TOKEN".into(), "BOOKS_URL".into()],
         };
@@ -31107,6 +31423,15 @@ mod tests {
             // aside, or answered with another.
             (option(2), Queue::Answered(2, &[]), "taken"),
             (option(0), Queue::Answered(0, &[]), "taken"),
+            // A several-pick answer is taken only where the full set was
+            // recorded. The first pick alone does not settle it.
+            (several.clone(), Queue::AnsweredPicks(1, &[1, 3]), "taken"),
+            (
+                several.clone(),
+                Queue::AnsweredPicks(1, &[1, 2]),
+                "not recorded",
+            ),
+            (several.clone(), Queue::Answered(1, &[]), "not recorded"),
             (option(2), Queue::Open, "not recorded"),
             (option(2), Queue::Aside, "not recorded"),
             (option(2), Queue::Answered(1, &[]), "not recorded"),
@@ -31736,8 +32061,30 @@ mod tests {
             )
         };
         let words = decided_ask("yd-greet", 11, "Who greets?", "answered", "", "warmly", "");
+        // Several picks, as the yard names them, each with its label.
+        let several = DecidedAsk {
+            picks: vec![1, 3],
+            pick_labels: vec!["Move them now".into(), "Tell the team".into()],
+            ..decided_ask(
+                "yd-links",
+                12,
+                "Move them now?",
+                "answered",
+                "Move them now",
+                "",
+                "",
+            )
+        };
         let mut state = yard(&[]);
-        state.asks.decided = Some(vec![answered, answered_words, aside, declined, left, words]);
+        state.asks.decided = Some(vec![
+            answered,
+            answered_words,
+            aside,
+            declined,
+            left,
+            words,
+            several,
+        ]);
         let (m, _) = Model::new(state, Mode::Chat, None);
         let line = |ask: u64| {
             m.decided_detail("yd-links", ask, &chrono::Utc)
@@ -31752,12 +32099,13 @@ mod tests {
         assert_eq!(line(9), "you declined: not mine");
         assert_eq!(line(10), "left to yardmaster");
         assert_eq!(line(11), "you answered: warmly");
+        assert_eq!(line(12), "you picked 1 · Move them now, 3 · Tell the team");
     }
 
     #[test]
     fn enter_on_a_dealt_with_sends_only_a_new_pick() {
         let mut m = evening_with_links();
-        m.picked("yardr-n8ta", 3, 1, "");
+        m.picked("yardr-n8ta", 3, &[1], "");
         // Nothing chosen: not even the recommendation, and no note.
         assert_eq!(m.answer_action("yardr-n8ta", 3, ""), None);
         assert_eq!(m.answer_action("yardr-n8ta", 3, "second thoughts"), None);

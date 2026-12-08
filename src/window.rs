@@ -2227,6 +2227,9 @@ mod tests {
                 "the test passed".to_string()
             },
             chosen,
+            several: false,
+            recommended: Vec::new(),
+            ticked: Vec::new(),
             current: true,
             expanded: false,
             about: Vec::new(),
@@ -6880,6 +6883,100 @@ yardr.dev
         assert_eq!(typed(&view, cx), "tonight?");
     }
 
+    /// One open ask that takes several: four findings and `you decide`,
+    /// the first and the third recommended, as the yard serves it.
+    fn several_ask() -> Value {
+        json!({
+            "ask": 68, "to": "jo", "asker": "yardmaster",
+            "since": "2026-10-10T10:00:00Z",
+            "question": "Which of the findings get fixed in this change?",
+            "context": ["The review found four."],
+            "options": [
+                {"label": "The race in the queue", "consequence": "fixed here, with a test"},
+                {"label": "The stale comment", "consequence": "left for its own change"},
+                {"label": "The slow test", "consequence": "fixed here"},
+                {"label": "The flaky retry", "consequence": "filed for later"},
+                {"label": "You decide", "consequence": "leave it to yardmaster"}
+            ],
+            "recommend": 1, "recommended": [1, 3], "several": true,
+            "why": "both sit in the code this change touches",
+            "state": "open"
+        })
+    }
+
+    #[gpui::test]
+    fn a_card_that_takes_several_ticks_boxes_and_answers_with_picks(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "bead-s", "bead_title": "Fix the review's findings", "topic": "",
+                 "ask": 68, "question": "Which of the findings get fixed in this change?",
+                 "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"}
+            ], "decided": []}})
+            .to_string(),
+        );
+        yard.answer(
+            "Bead",
+            &json!({"result": {"id": "bead-s", "title": "Fix the review's findings",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [several_ask()]}})
+            .to_string(),
+        );
+        yard.answer("AnswerAsk", "{}");
+        cx.update(|cx| {
+            bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+            window.focus(&view.line.focus_handle(cx), cx);
+            view
+        });
+        wait(cx, "the decision", |cx| {
+            to_decisions(&view, cx);
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-s".into())))
+            })
+        });
+        wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-s"));
+        cx.run_until_parked();
+        let ticked = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().ticks("bead-s", 68))
+        };
+        // The card says what it takes, and draws a box on every lever, the
+        // recommended ones ticked.
+        assert!(drawn(cx, "several bead-s 68"));
+        for n in 1..=5 {
+            assert!(drawn(cx, &format!("tick bead-s 68 {n}")), "box {n}");
+        }
+        assert_eq!(ticked(&view, cx), [1, 3]);
+        // A number key toggles its box; You decide goes alone.
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("2");
+        assert_eq!(ticked(&view, cx), [1, 2, 3]);
+        cx.simulate_keystrokes("5");
+        assert_eq!(ticked(&view, cx), [5]);
+        cx.simulate_keystrokes("1");
+        assert_eq!(ticked(&view, cx), [1]);
+        cx.simulate_keystrokes("3");
+        assert_eq!(ticked(&view, cx), [1, 3]);
+        // A press on a box, or on its lever, toggles it once: the box takes
+        // no click of its own.
+        click_on(cx, "tick bead-s 68 4");
+        assert_eq!(ticked(&view, cx), [1, 3, 4]);
+        click_on(cx, "pick bead-s 68 4");
+        assert_eq!(ticked(&view, cx), [1, 3]);
+        // Enter answers with every box ticked, as picks alone.
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the picks", |_| {
+            yard.asked("AnswerAsk")
+                == [json!({"bead": "bead-s", "ask": 68, "picks": [1, 3], "actor": "jo"})]
+        });
+    }
+
     /// The window on a yard whose three open asks are `asks_three`'s, ask
     /// 3's card open and its bead read, the yard taking every write of the
     /// cards.
@@ -10289,7 +10386,10 @@ yardr.dev
             model.write_unanswered(
                 "bead-a",
                 3,
-                crate::model::Write::Answer { option: 1 },
+                crate::model::Write::Answer {
+                    option: 1,
+                    picks: vec![1],
+                },
                 String::new(),
             );
         });

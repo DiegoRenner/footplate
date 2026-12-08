@@ -2226,6 +2226,15 @@ pub struct DecidedAsk {
     pub option: u64,
     #[serde(default)]
     pub option_label: String,
+    /// Every option picked, in card order, where an ask that takes several
+    /// was answered with two or more: `option` is the first. Empty for one
+    /// pick, and on a yard from before several picks.
+    #[serde(default, deserialize_with = "or_default")]
+    pub picks: Vec<u64>,
+    /// The labels of `picks`, in the same order: a decided row carries no
+    /// options. Empty with `picks`.
+    #[serde(default, deserialize_with = "or_default")]
+    pub pick_labels: Vec<String>,
     /// What went with the pick, the words answer, why declined, or why
     /// taken back. One another yard took back says where it ended.
     #[serde(default)]
@@ -2423,8 +2432,20 @@ pub struct BeadAsk {
     #[serde(default, deserialize_with = "or_default")]
     pub options: Vec<AskOption>,
     /// The recommended option's number; 0 when nothing is recommended.
+    /// On an ask that takes several, the first of `recommended`.
     #[serde(default)]
     pub recommend: u64,
+    /// Whether the ask takes one or more picks: one or more of its
+    /// options, never all of them. False on any other ask, and on a yard
+    /// from before several picks, where one pick answers it.
+    #[serde(default)]
+    pub several: bool,
+    /// Every recommended option, in card order, where two or more are;
+    /// empty for one or none, which `recommend` names.
+    #[serde(default, deserialize_with = "or_default")]
+    pub recommended: Vec<u64>,
+    /// Why the recommended option, or every recommended one of an ask that
+    /// takes several.
     #[serde(default)]
     pub why: String,
     #[serde(default, deserialize_with = "or_default")]
@@ -2432,9 +2453,14 @@ pub struct BeadAsk {
     /// `open`, `answered`, `put aside`, `declined` or `taken back`.
     #[serde(default)]
     pub state: String,
-    /// The picked option's number; 0 until one is picked.
+    /// The picked option's number; 0 until one is picked. The first of
+    /// `picks` where there are several.
     #[serde(default)]
     pub option: u64,
+    /// Every option the answer picked, in card order, where it picked two
+    /// or more; empty for one pick and for none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub picks: Vec<u64>,
     #[serde(default)]
     pub words: String,
     /// Who took it back; absent otherwise, and on one another yard took
@@ -5641,8 +5667,11 @@ impl Client {
     }
 
     /// Picks an option with words alongside, or answers an ask with no
-    /// options with words (`option` 0). Words alone on an ask with options
-    /// are refused, and go as a plain note instead. `weighed` is the
+    /// options with words (no `picks`). Words alone on an ask with options
+    /// are refused, and go as a plain note instead. One pick goes as
+    /// `option`, as it always did, so that a yard from before several picks
+    /// takes it; two or more, on an ask that takes several, go as `picks`
+    /// alone, since the yard refuses `option` beside them. `weighed` is the
     /// client's word that its person saw the card's weight and passed its
     /// gate: a mapping pick writes a user's identity and is refused
     /// without it. It goes only where it is said: a yard from before the
@@ -5651,12 +5680,17 @@ impl Client {
         &self,
         bead: &str,
         ask: u64,
-        option: u64,
+        picks: &[u64],
         words: &str,
         actor: &str,
         weighed: bool,
     ) -> Result<()> {
-        let mut args = json!({ "bead": bead, "ask": ask, "option": option, "actor": actor });
+        let mut args = json!({ "bead": bead, "ask": ask, "actor": actor });
+        match picks {
+            [] => args["option"] = json!(0),
+            [option] => args["option"] = json!(option),
+            picks => args["picks"] = json!(picks),
+        }
         if !words.is_empty() {
             args["words"] = json!(words);
         }
@@ -12159,7 +12193,13 @@ mod tests {
                 {"bead": "yd-greet", "bead_title": "The greeting", "topic": "",
                  "ask": 12, "question": "Build the cleanup?", "asker": "assembly",
                  "since": "2026-10-06T09:30:00Z", "state": "put aside",
-                 "return_at": "2026-10-10T09:30:00Z", "delivered": null}
+                 "return_at": "2026-10-10T09:30:00Z", "delivered": null},
+                {"bead": "yd-links", "bead_title": "Move the links", "topic": "topic:linear-out",
+                 "ask": 68, "question": "Which of the findings get fixed?", "asker": "yardmaster",
+                 "since": "2026-10-08T09:30:00Z", "state": "answered",
+                 "option": 1, "option_label": "The race in the queue",
+                 "several": true, "recommended": [1, 3], "picks": [1, 3],
+                 "pick_labels": ["The race in the queue", "The slow test"]}
             ]}}"#,
         );
         let asks = yard.client().user_asks("jo").unwrap();
@@ -12171,7 +12211,7 @@ mod tests {
         );
         assert_eq!(asks.open[0].topic, "topic:linear-out");
         assert_eq!(asks.open[1].topic, "");
-        assert_eq!(asks.decided.len(), 2);
+        assert_eq!(asks.decided.len(), 3);
         assert_eq!(
             (
                 asks.decided[0].state.as_str(),
@@ -12205,6 +12245,16 @@ mod tests {
         assert_eq!(identity.held, 2);
         assert_eq!(asks.decided[0].delivered, vec![141, 142]);
         assert_eq!(asks.decided[1].delivered, Vec::<u64>::new());
+        // An answer of several picks names each with its label, `option`
+        // the first; one pick, as an older yard's every answer, has none.
+        assert_eq!(asks.decided[2].picks, [1, 3]);
+        assert_eq!(
+            asks.decided[2].pick_labels,
+            ["The race in the queue", "The slow test"]
+        );
+        assert_eq!(asks.decided[2].option, 1);
+        assert_eq!(asks.decided[0].picks, Vec::<u64>::new());
+        assert_eq!(asks.decided[0].pick_labels, Vec::<String>::new());
     }
 
     /// `Waiting` asks for the user by name alone, and reads its rows as
@@ -12519,7 +12569,19 @@ mod tests {
                     {"ask": 5, "to": "jo", "asker": "yardmaster",
                      "since": "2026-10-08T09:30:00Z",
                      "question": "What tone?", "context": ["the greeting is new."],
-                     "options": [], "state": "open"}
+                     "options": [], "state": "open"},
+                    {"ask": 68, "to": "jo", "asker": "yardmaster",
+                     "since": "2026-10-08T09:30:00Z",
+                     "question": "Which of the findings get fixed in this change?",
+                     "options": [
+                        {"label": "The race in the queue", "consequence": "fixed here"},
+                        {"label": "The stale comment", "consequence": "left"},
+                        {"label": "The slow test", "consequence": "fixed here"},
+                        {"label": "You decide", "consequence": "leave it to yardmaster"}
+                     ],
+                     "recommend": 1, "why": "both sit in this change",
+                     "state": "answered", "option": 1,
+                     "several": true, "recommended": [1, 3], "picks": [1, 3]}
                 ]}}"#,
         );
         let bead = yard.client().bead("yd-links").unwrap();
@@ -12542,7 +12604,7 @@ mod tests {
         );
         // `null` where a note's images are promised is none.
         assert_eq!(bead.notes[1].files, []);
-        assert_eq!(bead.asks.len(), 2);
+        assert_eq!(bead.asks.len(), 3);
         let ask = &bead.asks[0];
         assert_eq!(ask.options.len(), 2);
         assert_eq!(ask.options[1].label, "You decide");
@@ -12572,6 +12634,17 @@ mod tests {
         assert_eq!(identity.held, 1);
         assert_eq!(ask.delivered, vec![141]);
         assert_eq!(bead.asks[1].delivered, Vec::<u64>::new());
+        // An ask that takes several: every recommended option and every
+        // pick, `recommend` and `option` the first of each. A yard's
+        // reply without them, as an older yard's, reads as one pick.
+        let several = &bead.asks[2];
+        assert!(several.several);
+        assert_eq!(several.recommended, [1, 3]);
+        assert_eq!(several.picks, [1, 3]);
+        assert_eq!((several.recommend, several.option), (1, 1));
+        assert!(!ask.several);
+        assert_eq!(ask.recommended, Vec::<u64>::new());
+        assert_eq!(ask.picks, Vec::<u64>::new());
     }
 
     #[test]
@@ -12598,20 +12671,27 @@ mod tests {
         let client = yard.client();
         // A pick with words in the one answer.
         client
-            .answer_ask("yd-links", 3, 1, "move them tonight", "jo", false)
+            .answer_ask("yd-links", 3, &[1], "move them tonight", "jo", false)
             .unwrap();
         // A pick alone sends no words.
         client
-            .answer_ask("yd-links", 3, 2, "", "jo", false)
+            .answer_ask("yd-links", 3, &[2], "", "jo", false)
             .unwrap();
         // Words answer an ask with no options.
         client
-            .answer_ask("yd-greet", 5, 0, "warmly", "jo", false)
+            .answer_ask("yd-greet", 5, &[], "warmly", "jo", false)
             .unwrap();
         // A mapping pick sends weighed, the client's word its person saw
         // the weight and passed the gate; a yard from before takes the
         // call without it as it always did.
-        client.answer_ask("yd-links", 3, 1, "", "jo", true).unwrap();
+        client
+            .answer_ask("yd-links", 3, &[1], "", "jo", true)
+            .unwrap();
+        // An ask that takes several: two picks or more go as `picks`
+        // alone, which the yard refuses beside `option`.
+        client
+            .answer_ask("yd-fixes", 68, &[1, 3], "both today", "jo", false)
+            .unwrap();
         assert_eq!(
             yard.asked("AnswerAsk"),
             vec![
@@ -12619,6 +12699,7 @@ mod tests {
                 json!({"bead": "yd-links", "ask": 3, "option": 2, "actor": "jo"}),
                 json!({"bead": "yd-greet", "ask": 5, "option": 0, "words": "warmly", "actor": "jo"}),
                 json!({"bead": "yd-links", "ask": 3, "option": 1, "actor": "jo", "weighed": true}),
+                json!({"bead": "yd-fixes", "ask": 68, "picks": [1, 3], "words": "both today", "actor": "jo"}),
             ]
         );
         client.defer_ask("yd-links", 4, "jo").unwrap();

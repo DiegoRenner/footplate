@@ -205,6 +205,8 @@ pub const STATES: &[&str] = &[
     "decide-many",
     "decide-ask-long",
     "decide-none",
+    "decide-several",
+    "decide-several-decided",
     "teammates",
     "teammates-list",
     "weighty",
@@ -4133,6 +4135,58 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
+        "decide-several" | "decide-several-decided" => {
+            // An ask that takes several: four findings and `you decide`, the
+            // first and the third recommended, open with its boxes; and the
+            // same dealt with by two picks, each named with its label.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("Waiting", r#"{"result": []}"#);
+            let decided = state == "decide-several-decided";
+            let asked = json!({
+                "bead": "bead-s", "bead_title": "Fix the review's findings", "topic": "",
+                "ask": 68, "question": "Which of the findings get fixed in this change?",
+                "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"});
+            let mut dealt = asked.clone();
+            dealt["state"] = json!("answered");
+            dealt["option"] = json!(1);
+            dealt["option_label"] = json!("The race in the queue");
+            dealt["picks"] = json!([1, 3]);
+            dealt["pick_labels"] = json!(["The race in the queue", "The slow test"]);
+            let (open, done) = match decided {
+                false => (vec![asked], vec![]),
+                true => (vec![], vec![dealt]),
+            };
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": open, "decided": done}}).to_string(),
+            );
+            yard.answer(
+                "Bead",
+                &json!({"result": {"id": "bead-s", "title": "Fix the review's findings",
+                    "body": "The review of the queue change found four things.",
+                    "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": 68, "to": "jo", "asker": "yardmaster",
+                        "since": "2026-10-10T10:00:00Z",
+                        "question": "Which of the findings get fixed in this change?",
+                        "context": ["The review found four; two sit in the code this change touches."],
+                        "options": [
+                            {"label": "The race in the queue", "consequence": "fixed here, with a test"},
+                            {"label": "The stale comment", "consequence": "left for its own change"},
+                            {"label": "The slow test", "consequence": "fixed here"},
+                            {"label": "The flaky retry", "consequence": "filed for later"},
+                            {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                        "recommend": 1, "recommended": [1, 3], "several": true,
+                        "why": "both sit in the code this change touches",
+                        "state": if decided { "answered" } else { "open" },
+                        "option": if decided { 1 } else { 0 },
+                        "picks": if decided { json!([1, 3]) } else { json!([]) }}]}})
+                .to_string(),
+            );
+        }
         "held-message" | "delivered-message" | "hook-message" => {
             // A mapping card's stranger's mail, read by the operator: held on
             // the open card before a pick, released by "Let in, once" and read
@@ -6273,7 +6327,7 @@ mod tests {
                 | "lines-siding" | "frame" | "decide" => {
                     assert_eq!(history(&loaded).len(), 12, "{state}")
                 }
-                "pair-qr" | "pair-ended" | "delivered-message" => {
+                "pair-qr" | "pair-ended" | "delivered-message" | "decide-several-decided" => {
                     assert_eq!(history(&loaded).len(), 1, "{state}")
                 }
                 _ => assert_eq!(history(&loaded).len(), 0, "{state}"),
@@ -6977,6 +7031,25 @@ mod tests {
                     assert_eq!(bead.asks.len(), 1, "{state}");
                     assert_eq!(bead.asks[0].question.lines().count(), 3, "{state}");
                     assert!(bead.asks[0].run.is_some(), "{state}");
+                }
+                "decide-several" | "decide-several-decided" => {
+                    // The ask takes several, two recommended; dealt with,
+                    // the yard names both picks with their labels.
+                    let bead = yard.client().bead("bead-s").unwrap();
+                    assert!(bead.asks[0].several, "{state}");
+                    assert_eq!(bead.asks[0].recommended, [1, 3], "{state}");
+                    if *state == "decide-several" {
+                        assert_eq!(loaded.asks.open.len(), 1, "{state}");
+                    } else {
+                        assert!(loaded.asks.open.is_empty(), "{state}");
+                        let dealt = &history(&loaded)[0];
+                        assert_eq!(dealt.picks, [1, 3], "{state}");
+                        assert_eq!(
+                            dealt.pick_labels,
+                            ["The race in the queue", "The slow test"],
+                            "{state}"
+                        );
+                    }
                 }
                 "decide-triage" | "decide-menu" | "decide-ask" | "decide-unfolded"
                 | "decide-run" | "decide-many" | "decide-ask-long" | "decide-none" => {

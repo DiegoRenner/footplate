@@ -8466,7 +8466,10 @@ fn shot_selected() -> Option<Selected> {
         }
         Ok("decide-many") => return Some(Selected::Decision("yardr-55a8".into())),
         Ok("decide-run") => return Some(Selected::Decision("yardr-qbhp".into())),
-        Ok("held-message") => return Some(Selected::Decision("bead-s".into())),
+        Ok("held-message") | Ok("decide-several") => {
+            return Some(Selected::Decision("bead-s".into()));
+        }
+        Ok("decide-several-decided") => return Some(Selected::Decided("bead-s".into(), 68)),
         Ok("pair-qr") | Ok("pair-ended") | Ok("delivered-message") => {
             return Some(Selected::Decided("bead-s".into(), 7));
         }

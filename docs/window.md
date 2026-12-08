@@ -238,6 +238,25 @@ once, and a later pick on it from there replaces the earlier one. The window
 holds the card's keys, `i` types the words in, `esc` holds the keys again.
 What is typed stays with its ask, as a draft stays with its conversation.
 
+An ask that takes several (`yardr bead ask --several`) wants one or more of
+its options, never all of them. "Pick one or more" stands over its options,
+and each lever holds a box before its number. Every recommended option
+stands ticked at the start, its plate in the accent and "recommended" at its
+right; the why stands once, under the first of them. A number key or a press
+on a lever ticks its box or unticks it; the arrows leave the boxes alone.
+"You decide" goes with no other pick: ticking it clears the others, and
+ticking another clears it. The Answer button names the boxes ticked
+(`Answer: 1, 3 ↵`), and Enter answers with them; with none ticked the button
+takes no click, and words typed go as a note, as on an ask that recommends
+nothing. Two picks or more go to the yard as `picks`, and one as the one
+option a plain ask sends, so that a yard from before several picks takes it.
+Once decided, the card marks every pick and its line names each with its
+label (`you picked 1 · The race in the queue, 3 · The slow test`), as the
+Answered row does after `approved`; a single pick reads as any other. From
+there the boxes start empty, and `Change to: 2, 4` sends the new picks. A
+notification's and a quick action's answer still sends one pick, which an
+ask that takes several takes too.
+
 While a pick, a note, a put aside or a decline is with the yard the card says so
 ("the answer is with the yard", "the note is with the yard", "putting it
 aside is with the yard", "the decline is with the yard") and takes no second
