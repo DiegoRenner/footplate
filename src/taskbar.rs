@@ -8,7 +8,10 @@
 //!   KDE go by it under X11 too. There is no installer to put it there, so
 //!   the program does, under the person's own data directory. An entry
 //!   already there that shows in the menu of applications is left alone: the
-//!   person put it there, as the Linux archive has them do.
+//!   person put it there, as the Linux archive has them do. So is the place
+//!   of one that a package put in a system data directory and that shows: the
+//!   program's own would hide it, so it is not written, and one from an
+//!   earlier start is taken away.
 //! - under X11, the window's `_NET_WM_ICON` property, which is all a panel
 //!   that reads no desktop entries has.
 //!
@@ -46,6 +49,18 @@ pub fn data_home(xdg_data_home: Option<OsString>, home: Option<OsString>) -> Opt
     xdg_data_home
         .and_then(absolute)
         .or_else(|| Some(home.and_then(absolute)?.join(".local/share")))
+}
+
+/// The system data directories, in the order they are searched:
+/// `$XDG_DATA_DIRS` split at the colons, its relative entries ignored (the
+/// XDG base directory specification), `/usr/local/share:/usr/share` where it
+/// is unset or empty.
+pub fn data_dirs(xdg_data_dirs: Option<OsString>) -> Vec<PathBuf> {
+    let set = xdg_data_dirs.filter(|dirs| !dirs.is_empty());
+    let dirs = set.unwrap_or_else(|| OsString::from("/usr/local/share:/usr/share"));
+    std::env::split_paths(&dirs)
+        .filter(|dir| dir.is_absolute())
+        .collect()
 }
 
 /// The desktop entry of the program at `exe`, or none for a path a desktop
@@ -99,8 +114,24 @@ fn exec(exe: &Path) -> Option<String> {
 /// A file that is no entry at all (a copy that did not finish) shows nothing,
 /// and is made over.
 fn shown(text: &str) -> bool {
+    let (desktop_entry, no_display, _) = flags(text);
+    desktop_entry && !no_display
+}
+
+/// Whether `text` is a desktop entry that shows in the menu of applications
+/// as a desktop that reads the system's directories judges it: `Hidden=true`
+/// deletes the entry, and masks any later one of the same id.
+fn shown_in_system(text: &str) -> bool {
+    let (desktop_entry, no_display, hidden) = flags(text);
+    desktop_entry && !no_display && !hidden
+}
+
+/// Whether `text` has a `[Desktop Entry]` group, and whether that group says
+/// `NoDisplay=true` and `Hidden=true`.
+fn flags(text: &str) -> (bool, bool, bool) {
     let mut desktop_entry = false;
     let mut in_desktop_entry = false;
+    let mut no_display = false;
     let mut hidden = false;
     for line in text.lines().map(str::trim) {
         if let Some(section) = line
@@ -109,13 +140,16 @@ fn shown(text: &str) -> bool {
         {
             in_desktop_entry = section == "Desktop Entry";
             desktop_entry |= in_desktop_entry;
-        } else if in_desktop_entry {
-            hidden |= line
-                .split_once('=')
-                .is_some_and(|(key, value)| key.trim() == "NoDisplay" && value.trim() == "true");
+        } else if in_desktop_entry && let Some((key, value)) = line.split_once('=') {
+            let on = value.trim() == "true";
+            match key.trim() {
+                "NoDisplay" => no_display |= on,
+                "Hidden" => hidden |= on,
+                _ => {}
+            }
         }
     }
-    desktop_entry && !hidden
+    (desktop_entry, no_display, hidden)
 }
 
 /// Puts the desktop entry and its icon under `data_home`, and says whether
@@ -126,8 +160,21 @@ fn shown(text: &str) -> bool {
 /// full tile down. The entry names the binary that ran last, unless
 /// the entry there shows in the menu. That one is the person's, and writing
 /// the program's own over it would take it out of the menu at the first
-/// start.
-pub fn install(data_home: &Path, name: &str, exe: &Path, icon: &[u8]) -> io::Result<bool> {
+/// start. The same goes for an entry that shows in one of `system_dirs`, a
+/// package's: the program's own in the person's directory would override it
+/// and take it out of the menu, so none is written, and the program's own from
+/// an earlier start is removed. Of the system's directories the first with a
+/// `footplate.desktop` decides, as for a desktop, and `Hidden=true` there
+/// counts as none shown. The program removes only exactly the entry it writes
+/// now, byte for byte: one with another `Exec` (an older binary's place, or a
+/// person's wrapper) is ambiguous and stays.
+pub fn install(
+    data_home: &Path,
+    system_dirs: &[PathBuf],
+    name: &str,
+    exe: &Path,
+    icon: &[u8],
+) -> io::Result<bool> {
     let entry = entry(name, exe).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -147,8 +194,26 @@ pub fn install(data_home: &Path, name: &str, exe: &Path, icon: &[u8]) -> io::Res
             .join(format!("{name}.png"));
         icon_written |= put(&icon_file, png)?;
     }
-    let kept = fs::read_to_string(&entry_file).is_ok_and(|there| shown(&there));
-    let entry_written = !kept && put(&entry_file, entry.as_bytes())?;
+    let there = fs::read_to_string(&entry_file);
+    let kept = there.as_ref().is_ok_and(|there| shown(there));
+    // A desktop takes the first such file in the order of the directories,
+    // so that one alone counts, shown or not.
+    let packaged = system_dirs
+        .iter()
+        .find_map(|dir| {
+            fs::read_to_string(dir.join("applications").join(format!("{name}.desktop"))).ok()
+        })
+        .is_some_and(|first| shown_in_system(&first));
+    let entry_written = if packaged {
+        // Only the program's own goes, not a hidden one of the person's.
+        if there.is_ok_and(|there| there == entry) {
+            fs::remove_file(&entry_file)?;
+            return Ok(true);
+        }
+        false
+    } else {
+        !kept && put(&entry_file, entry.as_bytes())?
+    };
     Ok(icon_written || entry_written)
 }
 
@@ -206,7 +271,10 @@ pub fn show(name: &'static str, icon: &'static [u8]) {
 
     let installed = data_home(env::var_os("XDG_DATA_HOME"), env::var_os("HOME"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home to put it in"))
-        .and_then(|data_home| install(&data_home, name, &env::current_exe()?, icon));
+        .and_then(|data_home| {
+            let system = data_dirs(env::var_os("XDG_DATA_DIRS"));
+            install(&data_home, &system, name, &env::current_exe()?, icon)
+        });
     if let Err(err) = installed {
         eprintln!("footplate: no desktop entry for the taskbar: {err}");
     }
@@ -421,26 +489,26 @@ mod tests {
             }
         };
 
-        assert!(install(dir.path(), "footplate", exe, ICON).unwrap());
+        assert!(install(dir.path(), &[], "footplate", exe, ICON).unwrap());
         assert_eq!(
             fs::read_to_string(&entry_file).unwrap(),
             entry("footplate", exe).unwrap()
         );
         icons_are_the_masters();
 
-        assert!(!install(dir.path(), "footplate", exe, ICON).unwrap());
+        assert!(!install(dir.path(), &[], "footplate", exe, ICON).unwrap());
 
         // A footplate that wrote the 512 alone is brought the small two at its
         // next start, and a small one that is not the small tile is put right.
         fs::remove_file(icon_file(16)).unwrap();
         fs::write(icon_file(32), b"png").unwrap();
-        assert!(install(dir.path(), "footplate", exe, ICON).unwrap());
+        assert!(install(dir.path(), &[], "footplate", exe, ICON).unwrap());
         icons_are_the_masters();
-        assert!(!install(dir.path(), "footplate", exe, ICON).unwrap());
+        assert!(!install(dir.path(), &[], "footplate", exe, ICON).unwrap());
 
         // Run from elsewhere, the entry names the binary that ran last.
         let moved = Path::new("/usr/local/bin/footplate");
-        assert!(install(dir.path(), "footplate", moved, ICON).unwrap());
+        assert!(install(dir.path(), &[], "footplate", moved, ICON).unwrap());
         assert!(
             fs::read_to_string(&entry_file)
                 .unwrap()
@@ -460,12 +528,12 @@ mod tests {
         assert!(launcher.contains("\nName=yardr footplate\n"));
         assert!(launcher.contains("\nKeywords=footplate;yardr;yard;chat;\n"));
         fs::write(&entry_file, launcher).unwrap();
-        assert!(!install(dir.path(), "footplate", exe, ICON).unwrap());
+        assert!(!install(dir.path(), &[], "footplate", exe, ICON).unwrap());
         assert_eq!(fs::read_to_string(&entry_file).unwrap(), launcher);
 
         // A copy that did not finish is no entry: the program's own comes.
         fs::write(&entry_file, "").unwrap();
-        assert!(install(dir.path(), "footplate", exe, ICON).unwrap());
+        assert!(install(dir.path(), &[], "footplate", exe, ICON).unwrap());
         assert_eq!(
             fs::read_to_string(&entry_file).unwrap(),
             entry("footplate", exe).unwrap()
@@ -473,12 +541,114 @@ mod tests {
     }
 
     #[test]
+    fn a_system_data_dir_is_the_one_named_else_the_default() {
+        let dirs = |value: Option<&str>| data_dirs(value.map(OsString::from));
+        let default = vec![
+            PathBuf::from("/usr/local/share"),
+            PathBuf::from("/usr/share"),
+        ];
+        assert_eq!(dirs(None), default);
+        assert_eq!(dirs(Some("")), default);
+        assert_eq!(
+            dirs(Some("/b:rel:/a::x/y:/c")),
+            [
+                PathBuf::from("/b"),
+                PathBuf::from("/a"),
+                PathBuf::from("/c")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_shown_entry_in_a_system_dir_keeps_the_program_from_hiding_it() {
+        let exe = Path::new("/opt/yard/footplate");
+        let system = tempfile::tempdir().unwrap();
+        let packaged = system.path().join("applications/footplate.desktop");
+        fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        let launcher = include_str!("../assets/linux/footplate.desktop");
+        fs::write(&packaged, launcher).unwrap();
+        let dirs = [system.path().to_path_buf()];
+        let user = |home: &Path| home.join("applications/footplate.desktop");
+
+        // No entry is written, and the icons still are.
+        let home = tempfile::tempdir().unwrap();
+        assert!(install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert!(!user(home.path()).exists());
+        assert!(
+            home.path()
+                .join("icons/hicolor/32x32/apps/footplate.png")
+                .is_file()
+        );
+        assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+
+        // Exactly the entry this footplate writes goes.
+        fs::create_dir_all(user(home.path()).parent().unwrap()).unwrap();
+        fs::write(user(home.path()), entry("footplate", exe).unwrap()).unwrap();
+        assert!(install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert!(!user(home.path()).exists());
+
+        // The same template naming another binary (an older place, a wrapper)
+        // may be the person's edit, and stays.
+        let old = entry("footplate", Path::new("/old/footplate")).unwrap();
+        fs::write(user(home.path()), &old).unwrap();
+        assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert_eq!(fs::read_to_string(user(home.path())).unwrap(), old);
+
+        // The person's own that does not show is theirs too, and stays.
+        let mine = format!("{launcher}NoDisplay=true\n");
+        fs::write(user(home.path()), &mine).unwrap();
+        assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert_eq!(fs::read_to_string(user(home.path())).unwrap(), mine);
+
+        // The person's own, which shows, stays as it is.
+        fs::write(user(home.path()), launcher.to_owned() + "# mine\n").unwrap();
+        assert!(!install(home.path(), &dirs, "footplate", exe, ICON).unwrap());
+        assert!(
+            fs::read_to_string(user(home.path()))
+                .unwrap()
+                .ends_with("# mine\n")
+        );
+
+        // A system entry that does not show is no reason: as without one.
+        // Neither is one that says it is deleted, `Hidden=true`.
+        for hidden in [
+            entry("footplate", exe).unwrap(),
+            format!("{launcher}Hidden=true\n"),
+        ] {
+            fs::write(&packaged, hidden).unwrap();
+            let other = tempfile::tempdir().unwrap();
+            assert!(install(other.path(), &dirs, "footplate", exe, ICON).unwrap());
+            assert!(user(other.path()).is_file());
+
+            // A desktop takes the first directory's alone, so a shown one
+            // later is no reason either.
+            let later = tempfile::tempdir().unwrap();
+            let shown_later = later.path().join("applications/footplate.desktop");
+            fs::create_dir_all(shown_later.parent().unwrap()).unwrap();
+            fs::write(&shown_later, launcher).unwrap();
+            let both = [system.path().to_path_buf(), later.path().to_path_buf()];
+            let other = tempfile::tempdir().unwrap();
+            assert!(install(other.path(), &both, "footplate", exe, ICON).unwrap());
+            assert!(user(other.path()).is_file());
+        }
+    }
+
+    #[test]
     fn install_that_cannot_write_is_an_error_and_no_panic() {
         let dir = tempfile::tempdir().unwrap();
         // A file where the directory would be.
         fs::write(dir.path().join("icons"), b"").unwrap();
-        assert!(install(dir.path(), "footplate", Path::new("/footplate"), b"png").is_err());
-        assert!(install(dir.path(), "footplate", Path::new("/a\nb"), b"png").is_err());
+        assert!(
+            install(
+                dir.path(),
+                &[],
+                "footplate",
+                Path::new("/footplate"),
+                b"png"
+            )
+            .is_err()
+        );
+        assert!(install(dir.path(), &[], "footplate", Path::new("/a\nb"), b"png").is_err());
     }
 
     #[test]
