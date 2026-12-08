@@ -33,7 +33,10 @@ The window, its state and the yard:
 
 - `src/main.rs`: opens the one window, owns the app lifecycle; draws nothing.
   It puts gpui-kit in (`theme::kit_init`), gives the application the kit's
-  icons (`gpui_kit::assets::Assets`), and opens the window through the
+  icons (`AppAssets`: `gpui_kit::assets::Assets`, which embeds only the kit's
+  default set, behind `ExtraIcons`, the few footplate draws outside it, such
+  as the composer's `AudioLines`; `every_icon_the_sources_name_loads` walks
+  `src/` for each `IconName::` and fails on one that loads nothing), and opens the window through the
   kit's `Root` (`gpui_kit::open_window`), over the `Footplate` view.
   `--version` is answered before any of it, on Windows once it has attached
   to the prompt's console (a release has none of its own); the Windows

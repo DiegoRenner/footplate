@@ -122,6 +122,34 @@ fn attach_parent_console() {
 #[cfg(not(windows))]
 fn attach_parent_console() {}
 
+// The icons footplate draws that gpui-kit's `Assets` does not embed: it
+// carries only the component icons of its `default-icons.txt`, and an
+// `IconName` outside them compiles and draws nothing. The whole catalog
+// (`AllAssets`) is 1,830 files for these few. A test walks the sources for
+// every `IconName::` and fails on one that loads nothing.
+gpui_kit::assets::icon_assets!(ExtraIcons, [AudioLines]);
+
+/// What the application loads its assets from: footplate's extra icons,
+/// then the kit's own.
+struct AppAssets;
+
+impl gpui::AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        gpui_kit::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        let mut paths = gpui_kit::assets::Assets.list(path)?;
+        paths.extend(ExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
 fn main() {
     // Before the environment is read or anything is drawn. The console is
     // attached first, since a line said before it would go nowhere.
@@ -140,8 +168,9 @@ fn main() {
     let name = session::login_name();
 
     // The kit's icons (a Select's chevron, a Button's spinner) are its own
-    // files, embedded in the binary: the application reads them from here.
-    let application = gpui_platform::application().with_assets(gpui_kit::assets::Assets);
+    // files, embedded in the binary: the application reads them from here,
+    // with the few of footplate's own that the kit's default set leaves out.
+    let application = gpui_platform::application().with_assets(AppAssets);
     // The system unhides a hidden footplate by itself on a click in the
     // dock and on cmd+tab. Started again while it is hidden, it is only
     // told so, here, and shows its window itself. The window is opened
@@ -338,6 +367,58 @@ fn dock_icon() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every `IconName::` the sources name loads bytes from the source the
+    /// application registers: one outside the kit's default set fails here,
+    /// not as an empty space in the window. Found by walking `src/`, so a new
+    /// use needs nothing listed by hand.
+    #[test]
+    fn every_icon_the_sources_name_loads() {
+        use gpui::AssetSource;
+        use gpui_kit::assets::IconName;
+
+        fn walk(dir: &std::path::Path, found: &mut std::collections::BTreeSet<String>) {
+            for entry in std::fs::read_dir(dir).expect("src reads") {
+                let path = entry.expect("an entry reads").path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("a source reads");
+                    for (at, _) in text.match_indices("IconName::") {
+                        let name: String = text[at + "IconName::".len()..]
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric())
+                            .collect();
+                        // `IconName::ALL` is the catalog, no icon.
+                        if name.starts_with(|c: char| c.is_ascii_uppercase()) && name != "ALL" {
+                            found.insert(name);
+                        }
+                    }
+                }
+            }
+        }
+        let mut names = std::collections::BTreeSet::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut names,
+        );
+        assert!(names.contains("AudioLines"), "the walk found {names:?}");
+        let missing: Vec<String> = names
+            .iter()
+            .filter(|name| {
+                let icon = IconName::ALL
+                    .iter()
+                    .find(|icon| format!("{icon:?}") == **name)
+                    .unwrap_or_else(|| panic!("{name} is no IconName"));
+                !matches!(AppAssets.load(&icon.path()), Ok(Some(bytes)) if !bytes.is_empty())
+            })
+            .cloned()
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no bytes for {missing:?}: embed them in ExtraIcons"
+        );
+    }
 
     fn args(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
