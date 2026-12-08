@@ -14,7 +14,18 @@ newest bead first and a bead's own questions in the order they were asked,
 with how many and how many are new (`3 to answer, 1 new`); each row has the
 rust lamp, its question, semibold until you have opened it (the window keeps
 which you opened, by yard, in its settings), and under it what it asks, its
-depot and how long it waits. "Parked beads" heads each bead parked for your
+depot and how long it waits. Under its rows stand two quiet groups of the
+questions that name a default, the option the yard takes as its own answer
+if nobody answers by a time (`yardr bead ask --default 2 --by 4h`): such a
+question is no wait, so neither group has a lamp or counts in any number
+that calls you. "Will take their default" heads the open ones the yard will
+take, soonest first, each row its question with the time the yard takes it
+at its right (the clock for today, `Tue 9 Dec 15:04` for another day), and
+under it the bead and `takes 2 · After Friday` (`takes 1, 3 · The race; The
+slow test` for several picks). "Taken by default" heads those the yard took
+in the last three days, newest first, each with how long ago and `took 2 ·
+After Friday`; one you have picked since is yours, and leaves it. A group
+with no row is left out. "Parked beads" heads each bead parked for your
 move, newest first (open in a stage a manual group works, you one of its
 members or the group listing none, and no question of yours open on it; a
 bead stands there or among the questions, never both), with how many wait at
@@ -32,7 +43,19 @@ a parked bead's says its bead, what it asks and its depot, with how long it
 waits. The question, its context, its options with the recommended one
 outlined and its why inside it, each option's words wrapping inside it, and
 its answer row at its foot: what Enter or cmd+enter sends, Ask about this,
-Put aside (`x`) and Decline (`d`). A parked bead's answer row is its moves,
+Put aside (`x`) and Decline (`d`). A card that names a default says, under
+its options and over its answer row, `No answer by 15:04: takes 2 · After
+Friday`, and marks each option the yard takes `default` at its row's right,
+beside `recommended`; the recommended option is still the one chosen. A card
+the yard took says `Taken by default at 15:04: 2 · After Friday` where its
+answer stood, at the time the yard took it, and offers Change (Enter): the
+options open with the standing pick chosen, not the recommended one, and the
+one button sends a pick as any answer does, which makes it yours. A pick the
+yard refuses there (the bead closed meanwhile, or the card was stale) reads
+the question and the bead again, so the card is drawn as the yard has it. On
+a closed bead there is no Change, and the card says `The bead is closed, so
+the default stands.`: the window knows a bead is closed from the bead's
+`status`, which a yard that does not send it leaves open. A parked bead's answer row is its moves,
 each with its key, its label and what it does by the stage it enters (`1
 Accept to the backlog`, `2 Drop closes it`, `to review` for another stage),
 the pick filled, or the first where none is picked; Enter makes only a pick.
@@ -54,7 +77,8 @@ drops whole keys from its end. `cmd+z` opens the last ask this window
 answered under Done, where it can be picked again: the yard reopens no
 answered ask. They are yours to move when you
 open Decide, and the parked beads call you with no number. The Decide tile's
-badge counts the open questions, and the dock's number counts those and the
+badge counts the open questions that wait (none the yard will take the
+default of), and the dock's number counts those and the
 mail you have not read. The beads to move stand in words, as `6 to move`, in
 the tile's tooltip, the switcher's row and the menu bar's. A yard from before
 the call has no parked bands: one quiet line in the column says the yard's

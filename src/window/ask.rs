@@ -189,6 +189,13 @@ pub(crate) fn lever_plate(number: u64) -> String {
 /// The word at the right end of the recommended lever's row, in the accent.
 pub(crate) const RECOMMENDED: &str = "recommended";
 
+/// The word at the right end of the row of an option the yard takes if
+/// nobody answers in time, beside `recommended`, quiet.
+pub(crate) const DEFAULT_MARK: &str = "default";
+
+/// What opens the options of a card the yard took by default, to pick again.
+pub(crate) const CHANGE_WORDS: &str = "Change";
+
 /// The head of what a mapping card holds of a stranger's deliveries: whose
 /// words these are, which no one the yard knows yet. The card's own words
 /// stand over it, and its options under.
@@ -658,6 +665,14 @@ pub(crate) fn texts_label(count: usize, shown: bool) -> String {
 pub(crate) fn decided_keys(detail: &DecidedDetail) -> String {
     if detail.state == "taken back" {
         return String::new();
+    }
+    // A card the yard took by default: Enter opens its Change, and on a
+    // closed bead there is nothing to pick.
+    if !detail.taken_line.is_empty() && detail.closed {
+        return String::new();
+    }
+    if !detail.taken_line.is_empty() && !detail.changing {
+        return "enter change".to_string();
     }
     if detail.options.is_empty() {
         return "i words · enter sends".to_string();

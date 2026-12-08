@@ -844,9 +844,22 @@ pub struct DecideCard {
     pub head: String,
     /// When it began to wait, as the yard says it.
     pub since: String,
+    /// When the yard takes the ask's default, where it names one it will
+    /// take: such an ask is no wait, and stands in a quiet group of its
+    /// own. Empty on every other card.
+    pub default_at: String,
+    /// What the yard takes then, as the card says it (`2 · After Friday`);
+    /// the numbers alone until the bead's options are read.
+    pub takes: String,
 }
 
 impl DecideCard {
+    /// Whether the card is an ask the yard will take the default of: no
+    /// wait, drawn in "Will take their default".
+    pub fn defaults(&self) -> bool {
+        !self.default_at.is_empty()
+    }
+
     /// The row of the list the card opens.
     pub fn selected(&self) -> Selected {
         match self.ask {
@@ -856,21 +869,142 @@ impl DecideCard {
     }
 }
 
-/// How many of `cards` are asks: they stand first, the parked beads after.
+/// How many of `cards` are asks: they stand first, the parked beads after,
+/// the asks that wait before those the yard will take the default of.
 pub fn decide_asks(cards: &[DecideCard]) -> usize {
     cards.iter().take_while(|card| card.ask.is_some()).count()
 }
 
+/// How many of `cards` are asks that wait on the person: the first, before
+/// the asks the yard will take the default of, which are no wait.
+pub fn decide_waits(cards: &[DecideCard]) -> usize {
+    cards
+        .iter()
+        .take_while(|card| card.ask.is_some() && !card.defaults())
+        .count()
+}
+
 /// The count line under the column's "Waits for you": the asks that need
 /// an answer, and how many of them are `new` where any are (`3 to answer`,
-/// `3 to answer, 1 new`), or `none`.
+/// `3 to answer, 1 new`), or `none`. An ask the yard will take the default
+/// of needs none.
 pub fn decide_line(cards: &[DecideCard], new: usize) -> String {
-    match (decide_asks(cards), new) {
+    match (decide_waits(cards), new) {
         (0, _) => "none".to_string(),
         (n, 0) => format!("{n} to answer"),
         (n, new) => format!("{n} to answer, {new} new"),
     }
 }
+
+/// Whether an open ask waits on the person: every ask but one the yard will
+/// take the default of, which it says while it will (`default` with its
+/// time). That ask is no wait: the yard answers it itself and the agent
+/// that asked goes on, so it counts in nothing that calls the person.
+pub fn waits_on_person(ask: &OpenAsk) -> bool {
+    ask.default.is_empty() || ask.default_at.is_empty()
+}
+
+/// A time the yard gave (RFC 3339) as a moment to order by; one that
+/// cannot be read stands last.
+fn moment(at: &str) -> i64 {
+    DateTime::parse_from_rfc3339(at).map_or(i64::MAX, |t| t.timestamp())
+}
+
+/// How many days back "Taken by default" keeps an ask the yard took: the
+/// last days, so that a person who was away finds each one.
+pub const TAKEN_DAYS: i64 = 3;
+
+/// Picks as a card says them: the numbers, then the labels of the options
+/// they name, each on one line (`2 · After Friday`, `1, 3 · The race; The
+/// slow test`). A number the options hold no label for names none, and
+/// options not read yet leave the numbers alone.
+pub fn pick_text(picks: &[u64], options: &[api::AskOption]) -> String {
+    let labels: Vec<String> = picks
+        .iter()
+        .filter_map(|n| options.get((*n as usize).checked_sub(1)?))
+        .map(|o| row_head(&o.label))
+        .collect();
+    picks_said(picks, &labels)
+}
+
+/// The numbers of `picks` with `labels` after them, as [`pick_text`] says
+/// them, for a row that carries the labels itself.
+pub fn picks_said(picks: &[u64], labels: &[String]) -> String {
+    let numbers = picks
+        .iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match labels.is_empty() {
+        true => numbers,
+        false => format!("{numbers} · {}", labels.join("; ")),
+    }
+}
+
+/// A time (RFC 3339, as the yard gives it) as the yard's clock says it, in
+/// the zone of the person reading: the clock alone for today (`15:04`), the
+/// day and the clock for another (`Tue 9 Dec 15:04`). Nothing for a time
+/// that cannot be read.
+pub fn day_clock<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let Ok(t) = DateTime::parse_from_rfc3339(at) else {
+        return String::new();
+    };
+    let t = t.with_timezone(&now.timezone());
+    match t.date_naive() == now.date_naive() {
+        true => t.format("%H:%M").to_string(),
+        false => t.format("%a %-d %b %H:%M").to_string(),
+    }
+}
+
+/// What an open card says over its answer row of the default the yard will
+/// take: `No answer by Tue 9 Dec 15:04: takes 2 · After Friday`. Empty for
+/// an ask that names none.
+pub fn default_line<Tz: TimeZone>(
+    default: &[u64],
+    at: &str,
+    options: &[api::AskOption],
+    now: &DateTime<Tz>,
+) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if default.is_empty() || at.is_empty() {
+        return String::new();
+    }
+    format!(
+        "No answer by {}: takes {}",
+        day_clock(at, now),
+        pick_text(default, options)
+    )
+}
+
+/// What a card the yard took by default says where its answer stood:
+/// `Taken by default at 15:04: 2 · After Friday`, at the time the yard took
+/// it (`answered_at`), which is later than the time the ask named where the
+/// yard was not running then. A time that cannot be read is left out.
+pub fn taken_line<Tz: TimeZone>(
+    picks: &[u64],
+    labels: &[String],
+    answered_at: &str,
+    now: &DateTime<Tz>,
+) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let at = day_clock(answered_at, now);
+    let when = match at.is_empty() {
+        true => String::new(),
+        false => format!(" at {at}"),
+    };
+    format!("Taken by default{when}: {}", picks_said(picks, labels))
+}
+
+/// What a card taken by default says on a closed bead, in place of Change:
+/// a pick there is refused, since the default stands.
+pub const DEFAULT_STANDS: &str = "The bead is closed, so the default stands.";
 
 /// The count line under the column's "Parked beads": how many wait at
 /// triage and how many at another stage (`33 to triage`, `8 to move`,
@@ -1210,6 +1344,12 @@ pub struct DecisionAsk {
     /// question, which the window reads from [`Model::login_code`] as it
     /// draws and never keeps here.
     pub shows_code: bool,
+    /// The options the yard takes if nobody answers in time, while it will:
+    /// each is marked `default` beside `recommended`. Empty on any other.
+    pub default: Vec<u64>,
+    /// What the card says of that over its answer row ([`default_line`]);
+    /// empty where it names no default.
+    pub default_line: String,
 }
 
 /// A bead's open asks, as the open row shows them: one card each.
@@ -1287,6 +1427,15 @@ pub struct DecidedDetail {
     /// The hook events a mapping pick released, which the operator reads
     /// whole ([`Model::payload`]); none until a pick does.
     pub delivered: Vec<u64>,
+    /// What a card the yard took by default says in place of its state
+    /// line ([`taken_line`]); empty on one a person answered.
+    pub taken_line: String,
+    /// Whether the bead is closed, as its read says: a card taken by
+    /// default there offers no Change, since the default stands.
+    pub closed: bool,
+    /// Whether the Change of a card taken by default stands open: its
+    /// options are drawn to pick again, the standing pick chosen.
+    pub changing: bool,
 }
 
 /// How much of the person's queue a read of it asks for. The open asks are
@@ -2455,6 +2604,10 @@ pub struct Model {
     ticked: HashMap<(String, u64), Vec<u64>>,
     /// The asks whose card stands expanded, by bead and ask.
     expanded: HashSet<(String, u64)>,
+    /// The cards taken by default whose Change stands open, by bead and
+    /// ask: their options are drawn to pick again, the standing pick
+    /// chosen.
+    changing: HashSet<(String, u64)>,
     /// The parked beads whose folded moves stand unfolded, by bead. A move
     /// made clears its bead's: the next list it is served folds again.
     moves_expanded: HashSet<String>,
@@ -2921,9 +3074,10 @@ impl Model {
     /// person dealt with is not when it is open again (an answer the yard
     /// did not take), unless it was put aside: that one has come back.
     fn ask_news(&mut self, open: &[OpenAsk], decided: &[DecidedAsk]) {
+        // An ask the yard will take the default of calls nobody: the yard
+        // tells no one of it, and the window does not either.
         let news: Vec<News> = self
-            .open
-            .iter()
+            .waits()
             .filter(|a| !open.iter().any(|o| o.bead == a.bead && o.ask == a.ask))
             .filter(|a| {
                 !decided
@@ -3172,8 +3326,22 @@ impl Model {
                 // The waiting cards in the order Decide's column stands
                 // them: a bead with several asks is one row, where its
                 // first stands.
-                for card in self.decide_cards() {
-                    let row = card.selected();
+                // What the yard took by default stands between the asks
+                // and the parked beads, in "Taken by default", whose rows
+                // open its card.
+                let cards = self.decide_cards();
+                let asks = decide_asks(&cards);
+                let taken = self
+                    .taken_by_default(&chrono::Utc::now())
+                    .into_iter()
+                    .map(|ask| Selected::Decided(ask.bead.clone(), ask.ask));
+                let rows: Vec<Selected> = cards[..asks]
+                    .iter()
+                    .map(DecideCard::selected)
+                    .chain(taken)
+                    .chain(cards[asks..].iter().map(DecideCard::selected))
+                    .collect();
+                for row in rows {
                     if !out.contains(&row) {
                         out.push(row);
                     }
@@ -3362,10 +3530,20 @@ impl Model {
         }
     }
 
-    /// How many beads have open asks: the Decisions head's count, and the
-    /// Decide tile's badge.
+    /// How many beads have open asks that wait on the person: the
+    /// Decisions head's count, the Decide tile's badge, the dock's and the
+    /// tray's. An ask the yard will take the default of is no wait.
     pub fn decisions_count(&self) -> usize {
-        self.decision_beads().len()
+        self.waits()
+            .map(|ask| ask.bead.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
+    /// The open asks that wait on the person: every one but those the yard
+    /// will take the default of ([`waits_on_person`]).
+    fn waits(&self) -> impl Iterator<Item = &OpenAsk> {
+        self.open.iter().filter(|ask| waits_on_person(ask))
     }
 
     /// The beads parked for the person's move, longest waiting first as the
@@ -3373,8 +3551,10 @@ impl Model {
     /// lists a bead in one of the two only, but the queues are read apart
     /// and one may be newer than the other: a bead stands among the
     /// decisions alone and is never counted twice.
+    /// An ask the yard will take the default of is no wait, so it hides no
+    /// parked row: the yard's `Waiting` says whether the bead stands there.
     pub fn parked(&self) -> impl Iterator<Item = &Parked> {
-        let asked: HashSet<&str> = self.open.iter().map(|ask| ask.bead.as_str()).collect();
+        let asked: HashSet<&str> = self.waits().map(|ask| ask.bead.as_str()).collect();
         self.parked
             .iter()
             .filter(move |row| !asked.contains(row.bead.as_str()))
@@ -3465,7 +3645,7 @@ impl Model {
     /// An open ask to the viewer takes precedence over either read: the
     /// queues can answer at different times while the yard settles it.
     fn moves_row(&self, bead: &str) -> Option<&Parked> {
-        if self.open.iter().any(|ask| ask.bead == bead) {
+        if self.waits().any(|ask| ask.bead == bead) {
             return None;
         }
         self.parked().find(|row| row.bead == bead).or_else(|| {
@@ -3767,25 +3947,37 @@ impl Model {
         effects
     }
 
-    /// Every card that waits on the person: each open ask first, the beads
-    /// newest first and each bead's asks in the order they were asked, then
-    /// each bead parked for the person's move, newest first, so that no
-    /// question stands behind the parked beads. A card's depot is the
-    /// parked bead's own, or an ask's bead's by its id.
+    /// Every card of Decide's column, in its order: each open ask that waits
+    /// on the person first, the beads newest first and each bead's asks in
+    /// the order they were asked; then each ask the yard will take the
+    /// default of, soonest first; then each bead parked for the person's
+    /// move, newest first, so that no question stands behind the parked
+    /// beads. A card's depot is the parked bead's own, or an ask's bead's
+    /// by its id.
     pub fn decide_cards(&self) -> Vec<DecideCard> {
         // The beads by their newest ask, newest first; a bead's own asks
         // oldest first, in the order they were asked, as its card reads
         // them, so that the bead opens on its top card.
         let mut beads: Vec<&str> = Vec::new();
-        for ask in self.open.iter().rev() {
+        for ask in self.waits().collect::<Vec<_>>().into_iter().rev() {
             if !beads.contains(&ask.bead.as_str()) {
                 beads.push(&ask.bead);
             }
         }
-        let open: Vec<&OpenAsk> = beads
+        let mut open: Vec<&OpenAsk> = beads
             .iter()
-            .flat_map(|bead| self.open.iter().filter(move |ask| ask.bead == *bead))
+            .flat_map(|bead| self.waits().filter(move |ask| ask.bead == *bead))
             .collect();
+        // The yard takes these by their time, so they stand in its order.
+        let mut quiet: Vec<&OpenAsk> = self
+            .open
+            .iter()
+            .filter(|ask| !waits_on_person(ask))
+            .collect();
+        quiet.sort_by(|a, b| {
+            (moment(&a.default_at), &a.bead, a.ask).cmp(&(moment(&b.default_at), &b.bead, b.ask))
+        });
+        open.extend(quiet);
         let asks = open.into_iter().map(|ask| DecideCard {
             bead: ask.bead.clone(),
             ask: Some(ask.ask),
@@ -3796,6 +3988,18 @@ impl Model {
             depot: bead_depot(&ask.bead),
             head: row_head(&ask.question),
             since: ask.since.clone(),
+            default_at: match waits_on_person(ask) {
+                true => String::new(),
+                false => ask.default_at.clone(),
+            },
+            takes: match waits_on_person(ask) {
+                true => String::new(),
+                false => pick_text(
+                    &ask.default,
+                    self.bead_ask(&ask.bead, ask.ask)
+                        .map_or(&[][..], |full| &full.options[..]),
+                ),
+            },
         });
         let parked = self.parked().map(|row| DecideCard {
             bead: row.bead.clone(),
@@ -3813,6 +4017,8 @@ impl Model {
                 false => row_head(&row.title),
             },
             since: row.since.clone(),
+            default_at: String::new(),
+            takes: String::new(),
         });
         // The yard serves each queue oldest first; each stands newest first,
         // so that what came in last is at the top of its group.
@@ -3895,6 +4101,25 @@ impl Model {
             .filter(|ask| outcome_of(ask) != Outcome::PutAside)
             .filter(|ask| day_of(&ask.since, &zone) == Some(today))
             .collect()
+    }
+
+    /// The asks the yard took by default in the last [`TAKEN_DAYS`], newest
+    /// first, as "Taken by default" lists them: by the time each was taken
+    /// (`answered_at`). One a person has picked since is the person's, and
+    /// is not among them.
+    pub fn taken_by_default<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> Vec<&DecidedAsk> {
+        let cutoff = now.timestamp() - TAKEN_DAYS * 24 * 60 * 60;
+        let mut taken: Vec<&DecidedAsk> = self
+            .decided
+            .iter()
+            .filter(|ask| ask.by_default)
+            .filter(|ask| {
+                DateTime::parse_from_rfc3339(&ask.answered_at)
+                    .is_ok_and(|at| at.timestamp() >= cutoff)
+            })
+            .collect();
+        taken.sort_by_key(|ask| std::cmp::Reverse(moment(&ask.answered_at)));
+        taken
     }
 
     /// How many asks were dealt with: the folded "Decided (n)".
@@ -4192,7 +4417,7 @@ impl Model {
 
         let mut waiting = Vec::new();
         let mut seen = HashSet::new();
-        let asked: HashSet<&str> = self.open.iter().map(|ask| ask.bead.as_str()).collect();
+        let asked: HashSet<&str> = self.waits().map(|ask| ask.bead.as_str()).collect();
         for row in &self.arrivals {
             include(
                 &mut waiting,
@@ -5502,9 +5727,10 @@ impl Model {
         depot.flows.iter().map(backlog_count).sum()
     }
 
-    /// The beads with an open ask on them.
+    /// The beads with an open ask on them that waits on the person: the
+    /// flows' lamps. An ask the yard will take the default of lights none.
     pub fn asked_beads(&self) -> HashSet<&str> {
-        self.open.iter().map(|ask| ask.bead.as_str()).collect()
+        self.waits().map(|ask| ask.bead.as_str()).collect()
     }
 
     /// Where each travelling bead stands, by bead: its depot with its
@@ -6194,6 +6420,21 @@ impl Model {
                         identity: ask.identity.clone(),
                         weight: ask.weight.clone(),
                         shows_code: ask.shows_code,
+                        default: match waits_on_person(ask) {
+                            true => Vec::new(),
+                            false => ask.default.clone(),
+                        },
+                        // In the person's own zone, as the column's row
+                        // says it, whatever zone `now` was given in.
+                        default_line: match waits_on_person(ask) {
+                            true => String::new(),
+                            false => default_line(
+                                &ask.default,
+                                &ask.default_at,
+                                full.map_or(&[][..], |f| &f.options[..]),
+                                &now.with_timezone(&chrono::Local),
+                            ),
+                        },
                     }
                 })
                 .collect(),
@@ -6276,7 +6517,99 @@ impl Model {
                 false => a.delivered.clone(),
                 true => full.map_or(Vec::new(), |f| f.delivered.clone()),
             },
+            taken_line: match self.taken(bead, ask) {
+                Some(at) => taken_line(
+                    &decided_picks(a),
+                    &decided_labels(a),
+                    at,
+                    &chrono::Utc::now().with_timezone(zone),
+                ),
+                None => String::new(),
+            },
+            closed: cached.is_some_and(|b| b.status == "closed"),
+            changing: self.changing.contains(&(bead.to_string(), ask)),
         })
+    }
+
+    /// When the yard took the ask by default, where the answer that stands
+    /// is the yard's: the history's row says so, or the bead's read, which
+    /// is read again with every write. A person's later pick takes it away,
+    /// and the window's own pick clears it at once ([`Model::picked`]).
+    pub fn taken(&self, bead: &str, ask: u64) -> Option<&str> {
+        let a = self
+            .decided
+            .iter()
+            .find(|a| a.bead == bead && a.ask == ask)?;
+        if a.state != "answered" {
+            return None;
+        }
+        if a.by_default {
+            return Some(&a.answered_at);
+        }
+        self.bead_ask(bead, ask)
+            .filter(|full| full.by_default && full.state == "answered")
+            .map(|full| full.answered_at.as_str())
+    }
+
+    /// Opens the Change of a card the yard took by default, the standing
+    /// pick chosen (every pick ticked, on an ask that takes several) and
+    /// not the recommended one: what Enter and the button send is that
+    /// pick until another is chosen. A card that is not taken, or whose
+    /// bead is closed, has no Change.
+    pub fn open_change(&mut self, bead: &str, ask: u64) {
+        if self.taken(bead, ask).is_none()
+            || self.beads.get(bead).is_some_and(|b| b.status == "closed")
+        {
+            return;
+        }
+        let Some(a) = self.decided.iter().find(|a| a.bead == bead && a.ask == ask) else {
+            return;
+        };
+        let picks = decided_picks(a);
+        let key = (bead.to_string(), ask);
+        match self.bead_ask(bead, ask).is_some_and(|full| full.several) {
+            true => {
+                self.ticked.insert(key.clone(), picks);
+            }
+            false => {
+                if let Some(first) = picks.first() {
+                    self.chosen.insert(key.clone(), *first);
+                }
+            }
+        }
+        self.changing.insert(key);
+    }
+
+    /// A write on the ask was refused. Where the ask names a default the
+    /// yard may have taken it, or the bead closed, since the card was
+    /// drawn: the Change folds shut and the queue and the bead are read
+    /// again, so the card is drawn as the yard has it now. Any other
+    /// refusal reads nothing: its words on the card are all there is.
+    pub fn write_refused(&mut self, bead: &str, ask: u64) -> Vec<Effect> {
+        let key = (bead.to_string(), ask);
+        let defaults = self.changing.remove(&key)
+            || self
+                .open
+                .iter()
+                .any(|a| a.bead == bead && a.ask == ask && !a.default.is_empty())
+            || self
+                .decided
+                .iter()
+                .any(|a| a.bead == bead && a.ask == ask && !a.default.is_empty())
+            || self
+                .bead_ask(bead, ask)
+                .is_some_and(|full| !full.default.is_empty());
+        if !defaults {
+            return Vec::new();
+        }
+        self.chosen.remove(&key);
+        self.ticked.remove(&key);
+        vec![
+            Effect::Asks(Width::Whole),
+            Effect::Bead {
+                bead: bead.to_string(),
+            },
+        ]
     }
 
     /// Makes `ask` the bead's current one: the keys act on it. An ask that
@@ -6540,6 +6873,10 @@ impl Model {
             dealt.pick_labels = pick_labels;
             dealt.words = words;
             dealt.return_at.clear();
+            // The person's pick: the yard's mark goes with it, and the ask
+            // leaves "Taken by default".
+            dealt.by_default = false;
+            dealt.answered_at.clear();
         } else if let Some(at) = self
             .open
             .iter()
@@ -6572,6 +6909,10 @@ impl Model {
                     weight: open.weight,
                     ran: None,
                     delivered: Vec::new(),
+                    default: open.default,
+                    default_at: open.default_at,
+                    by_default: false,
+                    answered_at: String::new(),
                 },
             );
         } else {
@@ -6579,6 +6920,15 @@ impl Model {
         }
         self.chosen.remove(&(bead.to_string(), ask));
         self.ticked.remove(&(bead.to_string(), ask));
+        self.changing.remove(&(bead.to_string(), ask));
+        if let Some(full) = self
+            .beads
+            .get_mut(bead)
+            .and_then(|b| b.asks.iter_mut().find(|a| a.ask == ask))
+        {
+            full.by_default = false;
+            full.answered_at.clear();
+        }
         let mut effects = self.reselect();
         effects.push(Effect::Asks(Width::Whole));
         effects.push(Effect::Bead {
@@ -7071,6 +7421,10 @@ impl Model {
                 weight: open.weight,
                 ran: None,
                 delivered: Vec::new(),
+                default: open.default,
+                default_at: open.default_at,
+                by_default: false,
+                answered_at: String::new(),
             },
         );
         self.chosen.remove(&(bead.to_string(), ask));
@@ -7124,6 +7478,10 @@ impl Model {
                 weight: open.weight,
                 ran: None,
                 delivered: Vec::new(),
+                default: open.default,
+                default_at: open.default_at,
+                by_default: false,
+                answered_at: String::new(),
             },
         );
         self.chosen.remove(&(bead.to_string(), ask));
@@ -10340,6 +10698,7 @@ impl Model {
         });
         self.ticked.retain(|(bead, _), _| keep.contains(bead));
         self.expanded.retain(|(bead, _)| keep.contains(bead));
+        self.changing.retain(|(bead, _)| keep.contains(bead));
         self.current.retain(|bead, _| keep.contains(bead));
         // What was read of a card that is answered, or holds another count,
         // is a stranger's words with no card to stand on.
@@ -15063,6 +15422,22 @@ fn decided_picks(ask: &DecidedAsk) -> Vec<u64> {
     }
 }
 
+/// What the yard took of a decided ask, as a row says it: `2 · After
+/// Friday`, every pick of an ask that takes several.
+pub fn taken_picks(ask: &DecidedAsk) -> String {
+    picks_said(&decided_picks(ask), &decided_labels(ask))
+}
+
+/// The labels of every pick of a decided ask, in card order, each on one
+/// line: `pick_labels` where it took two or more, else its one label.
+fn decided_labels(ask: &DecidedAsk) -> Vec<String> {
+    match (ask.pick_labels.is_empty(), ask.option_label.is_empty()) {
+        (false, _) => ask.pick_labels.iter().map(|l| row_head(l)).collect(),
+        (true, false) => vec![row_head(&ask.option_label)],
+        (true, true) => Vec::new(),
+    }
+}
+
 /// Every pick of an answer of two or more, by number and label: `1 · The
 /// race, 3 · The slow test`. Empty for one pick or none, which reads as it
 /// always did.
@@ -19642,6 +20017,7 @@ mod tests {
 
     fn arrival_bead() -> Bead {
         Bead {
+            status: String::new(),
             id: "yd-zulu".into(),
             title: "Zulu's late turn".into(),
             body: "The turn the yard waits on.".into(),
@@ -27756,6 +28132,8 @@ mod tests {
             identity: None,
             weight: Vec::new(),
             shows_code: false,
+            default: Vec::new(),
+            default_at: String::new(),
         }
     }
 
@@ -27792,6 +28170,10 @@ mod tests {
             weight: Vec::new(),
             ran: None,
             delivered: Vec::new(),
+            default: Vec::new(),
+            default_at: String::new(),
+            by_default: false,
+            answered_at: String::new(),
         }
     }
 
@@ -30554,6 +30936,7 @@ mod tests {
 
     fn links_bead() -> Bead {
         Bead {
+            status: String::new(),
             id: "yardr-n8ta".into(),
             title: "Move the links".into(),
             body: "The links file declares the new source.".into(),
@@ -30573,6 +30956,7 @@ mod tests {
 
     fn words_bead() -> Bead {
         Bead {
+            status: String::new(),
             id: "yardr-7h11".into(),
             title: "Sketch".into(),
             body: "The sketch landed yesterday.".into(),
@@ -30591,6 +30975,252 @@ mod tests {
                 ..BeadAsk::default()
             }],
         }
+    }
+
+    /// The words of an ask's default are plain functions: the picks with
+    /// their labels, the time as the yard's clock says it (the clock alone
+    /// for today), the open card's line and the taken card's.
+    #[test]
+    fn a_default_is_said_with_its_picks_and_the_yards_clock() {
+        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-12-09T10:00:00+02:00").unwrap();
+        assert_eq!(day_clock("2026-12-09T13:04:00Z", &now), "15:04");
+        assert_eq!(day_clock("2026-12-08T13:04:00Z", &now), "Tue 8 Dec 15:04");
+        assert_eq!(
+            day_clock("2026-12-10T07:30:00+02:00", &now),
+            "Thu 10 Dec 07:30"
+        );
+        assert_eq!(day_clock("soon", &now), "");
+        let options = links_options();
+        assert_eq!(pick_text(&[2], &options), "2 · After Friday");
+        assert_eq!(
+            pick_text(&[1, 3], &options),
+            "1, 3 · Move them now; You decide"
+        );
+        // Options not read yet, or a number the options lack, name none.
+        assert_eq!(pick_text(&[1, 3], &[]), "1, 3");
+        assert_eq!(pick_text(&[7], &options), "7");
+        assert_eq!(
+            default_line(&[2], "2026-12-09T13:04:00Z", &options, &now),
+            "No answer by 15:04: takes 2 · After Friday"
+        );
+        assert_eq!(
+            default_line(&[1, 3], "2026-12-11T13:04:00Z", &options, &now),
+            "No answer by Fri 11 Dec 15:04: takes 1, 3 · Move them now; You decide"
+        );
+        assert_eq!(default_line(&[], "", &options, &now), "");
+        let labels = ["After Friday".to_string()];
+        assert_eq!(
+            taken_line(&[2], &labels, "2026-12-09T07:00:00Z", &now),
+            "Taken by default at 09:00: 2 · After Friday"
+        );
+        assert_eq!(
+            taken_line(&[2], &labels, "", &now.with_timezone(&zone)),
+            "Taken by default: 2 · After Friday"
+        );
+    }
+
+    /// An ask that names a default the yard will take is no wait: it stands
+    /// in Decide after the waits, soonest first, and counts in no number
+    /// that calls the person (the head's line, the badge's count, the
+    /// flows' lamps, the banner). Its card says what the yard takes and
+    /// when, and marks those options; the recommendation stays chosen. One
+    /// the yard took stands in "Taken by default" for three days, newest
+    /// first, with Change, which opens on its pick; a person's pick takes it
+    /// out, and on a closed bead there is no Change.
+    #[test]
+    fn an_ask_that_names_a_default_is_no_wait_and_a_taken_one_offers_change() {
+        let now = chrono::Utc::now();
+        let at = |hours: i64| (now + chrono::Duration::hours(hours)).to_rfc3339();
+        let ask = |bead: &str, seq: u64, since: &str| {
+            open_ask(
+                bead,
+                bead,
+                "",
+                seq,
+                &format!("{bead}?"),
+                "yardmaster",
+                since,
+            )
+        };
+        let plain = ask("yardr-n8ta", 3, "2026-10-10T10:00:00Z");
+        let mut state = yard(&[]);
+        state.asks.open = vec![plain.clone()];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        let counted = |m: &Model| {
+            (
+                m.decisions_count(),
+                decide_line(&m.decide_cards(), 0),
+                m.asked_beads()
+                    .into_iter()
+                    .map(String::from)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let before = counted(&m);
+        assert_eq!(before.0, 1);
+        let _ = m.take_news();
+        let mut late = ask("yardr-late", 4, "2026-10-10T11:00:00Z");
+        (late.default, late.default_at) = (vec![2], at(5));
+        let mut soon = ask("yardr-soon", 5, "2026-10-10T12:00:00Z");
+        (soon.default, soon.default_at) = (vec![1, 3], at(1));
+        let _ = m.open_asks(vec![plain.clone(), late.clone(), soon.clone()]);
+        // Two arrived and nothing calls: the counts are as they were.
+        assert!(m.take_news().is_empty());
+        assert_eq!(counted(&m), before);
+        let cards = m.decide_cards();
+        let ids: Vec<_> = cards.iter().map(|c| c.bead.as_str()).collect();
+        assert_eq!(ids, ["yardr-n8ta", "yardr-soon", "yardr-late"]);
+        assert_eq!((decide_asks(&cards), decide_waits(&cards)), (3, 1));
+        assert_eq!(
+            cards.iter().map(DecideCard::defaults).collect::<Vec<_>>(),
+            [false, true, true]
+        );
+        assert_eq!(
+            (cards[1].default_at.as_str(), cards[1].takes.as_str()),
+            (at(1).as_str(), "1, 3")
+        );
+        // A plain ask that arrives beside them is news, and counts.
+        let other = ask("yardr-more", 6, "2026-10-10T13:00:00Z");
+        let _ = m.open_asks(vec![plain, late, soon, other]);
+        assert_eq!(m.take_news().len(), 1);
+        assert_eq!(m.decisions_count(), 2);
+        assert_eq!(decide_line(&m.decide_cards(), 0), "2 to answer");
+        assert!(!m.asked_beads().contains("yardr-soon"));
+        // The card, once its bead is read: the line, the marks, and the
+        // recommendation still what Enter sends.
+        let mut full = full_ask(5, links_options(), 2);
+        (full.default, full.default_at) = (vec![1, 3], at(1));
+        m.bead_loaded(Bead {
+            id: "yardr-soon".into(),
+            asks: vec![full],
+            ..Bead::default()
+        });
+        assert_eq!(
+            m.decide_cards()[2].takes,
+            "1, 3 · Move them now; You decide"
+        );
+        let card = &m.decision_detail("yardr-soon", &now).unwrap().asks[0];
+        assert_eq!(card.default, [1, 3]);
+        assert_eq!(
+            card.default_line,
+            format!(
+                "No answer by {}: takes 1, 3 · Move them now; You decide",
+                day_clock(&at(1), &now.with_timezone(&chrono::Local))
+            )
+        );
+        assert_eq!(card.chosen, 0);
+        assert_eq!(
+            m.answer_action("yardr-soon", 5, ""),
+            Some(AnswerAction::Answer {
+                option: 2,
+                words: String::new()
+            })
+        );
+        assert_eq!(
+            m.decision_detail("yardr-n8ta", &now).unwrap().asks[0].default_line,
+            ""
+        );
+
+        // Taken by default: within three days, newest first, by when the
+        // yard took it (answered_at, not default_at).
+        let taken = |bead: &str, hours: i64| {
+            let mut row = decided_ask(
+                bead,
+                9,
+                &format!("{bead}?"),
+                "answered",
+                "After Friday",
+                "",
+                "",
+            );
+            row.option = 2;
+            (row.by_default, row.answered_at) = (true, at(hours));
+            (row.default, row.default_at) = (vec![2], at(hours - 2));
+            row
+        };
+        let person = decided_ask("yardr-mine", 9, "mine?", "answered", "After Friday", "", "");
+        let _ = m.decided_asks(vec![
+            taken("yardr-older", -30),
+            person,
+            taken("yardr-gone", -80),
+            taken("yardr-done", -1),
+        ]);
+        let rows: Vec<_> = m
+            .taken_by_default(&now)
+            .iter()
+            .map(|a| a.bead.clone())
+            .collect();
+        assert_eq!(rows, ["yardr-done", "yardr-older"]);
+        assert_eq!(taken_picks(m.taken_by_default(&now)[0]), "2 · After Friday");
+        // They count in nothing either.
+        assert_eq!(m.decisions_count(), 2);
+        let mut done = full_ask(9, links_options(), 1);
+        (done.state, done.option) = ("answered".into(), 2);
+        m.bead_loaded(Bead {
+            id: "yardr-done".into(),
+            asks: vec![done],
+            ..Bead::default()
+        });
+        let card = m.decided_detail("yardr-done", 9, &chrono::Utc).unwrap();
+        assert_eq!(
+            card.taken_line,
+            format!(
+                "Taken by default at {}: 2 · After Friday",
+                day_clock(&at(-1), &now)
+            )
+        );
+        assert!(!card.changing && !card.closed);
+        // Enter sends nothing until Change is open; then the standing pick,
+        // not the recommended one.
+        assert_eq!(m.answer_action("yardr-done", 9, ""), None);
+        m.open_change("yardr-done", 9);
+        let card = m.decided_detail("yardr-done", 9, &chrono::Utc).unwrap();
+        assert!(card.changing);
+        assert_eq!(card.chosen, 2);
+        assert_eq!(
+            m.answer_action("yardr-done", 9, ""),
+            Some(AnswerAction::Answer {
+                option: 2,
+                words: String::new()
+            })
+        );
+        // A refusal reads the ask again and folds Change shut; one on a
+        // plain ask reads nothing.
+        assert_eq!(
+            m.write_refused("yardr-done", 9),
+            [
+                Effect::Asks(Width::Whole),
+                Effect::Bead {
+                    bead: "yardr-done".into()
+                }
+            ]
+        );
+        assert!(
+            !m.decided_detail("yardr-done", 9, &chrono::Utc)
+                .unwrap()
+                .changing
+        );
+        assert_eq!(m.write_refused("yardr-n8ta", 3), []);
+        // The person's pick is the person's: the ask leaves the group.
+        m.open_change("yardr-done", 9);
+        let _ = m.picked("yardr-done", 9, &[3], "");
+        assert_eq!(m.taken_by_default(&now).len(), 1);
+        let card = m.decided_detail("yardr-done", 9, &chrono::Utc).unwrap();
+        assert_eq!((card.taken_line.as_str(), card.changing), ("", false));
+        // On a closed bead the default stands: no Change opens.
+        let mut older = full_ask(9, links_options(), 1);
+        (older.state, older.option) = ("answered".into(), 2);
+        m.bead_loaded(Bead {
+            id: "yardr-older".into(),
+            asks: vec![older],
+            status: "closed".into(),
+            ..Bead::default()
+        });
+        m.open_change("yardr-older", 9);
+        let card = m.decided_detail("yardr-older", 9, &chrono::Utc).unwrap();
+        assert!(card.closed && !card.changing);
+        assert_eq!(m.answer_action("yardr-older", 9, ""), None);
     }
 
     fn evening_with_links() -> Model {

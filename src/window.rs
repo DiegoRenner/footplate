@@ -2245,6 +2245,8 @@ mod tests {
             identity: None,
             weight: Vec::new(),
             shows_code: false,
+            default: Vec::new(),
+            default_line: String::new(),
         }
     }
 
@@ -7037,6 +7039,182 @@ yardr.dev
             yard.asked("AnswerAsk")
                 == [json!({"bead": "bead-s", "ask": 68, "picks": [1, 3], "actor": "jo"})]
         });
+    }
+
+    /// One open ask of `bead`, number `ask`, with the links' three options,
+    /// the first recommended, and `fields` over it.
+    fn default_ask(ask: u64, fields: Value) -> Value {
+        let mut out = json!({
+            "ask": ask, "to": "jo", "asker": "yardmaster",
+            "since": "2026-10-10T10:00:00Z",
+            "question": "Move the links now?",
+            "options": [
+                {"label": "Move them now", "consequence": "tonight"},
+                {"label": "After Friday", "consequence": "after the release"},
+                {"label": "You decide", "consequence": "leave it to yardmaster"}
+            ],
+            "recommend": 1, "why": "the test passed", "state": "open"
+        });
+        for (name, value) in fields.as_object().unwrap() {
+            out[name] = value.clone();
+        }
+        out
+    }
+
+    /// An ask that names a default stands in "Will take their default",
+    /// apart from the waits and with no lamp, its card saying what the yard
+    /// takes and when and marking that option beside the recommended one;
+    /// one the yard took stands in "Taken by default", its card saying so
+    /// with Change, which opens the options on the standing pick and sends
+    /// it. A Change the yard refuses (the bead closed meanwhile) reads the
+    /// ask again, which draws it taken on a closed bead: no Change, and
+    /// the line that says the default stands.
+    #[gpui::test]
+    fn an_ask_that_names_a_default_is_quiet_and_a_taken_one_offers_change(cx: &mut TestAppContext) {
+        let now = chrono::Utc::now();
+        let at = |hours: i64| (now + chrono::Duration::hours(hours)).to_rfc3339();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "bead-p", "bead_title": "A plain one", "topic": "",
+                 "ask": 3, "question": "Ship it?", "asker": "yardmaster",
+                 "since": "2026-10-10T09:00:00Z"},
+                {"bead": "bead-d", "bead_title": "The links", "topic": "",
+                 "ask": 7, "question": "Move the links now?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "default": [2], "default_at": at(2)},
+                {"bead": "bead-s", "bead_title": "Several links", "topic": "",
+                 "ask": 8, "question": "Move which links now?", "asker": "yardmaster",
+                 "since": "2026-10-10T11:00:00Z",
+                 "default": [1, 3], "default_at": at(4)}
+            ], "decided": [
+                {"bead": "bead-t", "bead_title": "The old links", "topic": "",
+                 "ask": 9, "question": "Move the old links?", "asker": "yardmaster",
+                 "since": "2026-10-10T08:00:00Z", "state": "answered",
+                 "option": 2, "option_label": "After Friday",
+                 "default": [2], "default_at": at(-3),
+                 "by_default": true, "answered_at": at(-1)}
+            ]}})
+            .to_string(),
+        );
+        let bead = |id: &str, ask: Value, status: &str| {
+            json!({"result": {"id": id, "title": id, "body": "", "stage": "decide",
+                "labels": [], "notes": [], "asks": [ask], "status": status}})
+            .to_string()
+        };
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-p",
+            &bead("bead-p", default_ask(3, json!({})), "open"),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-d",
+            &bead(
+                "bead-d",
+                default_ask(7, json!({"default": [2], "default_at": at(2)})),
+                "open",
+            ),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-s",
+            &bead(
+                "bead-s",
+                default_ask(
+                    8,
+                    json!({"default": [1, 3], "default_at": at(4),
+                          "several": true, "recommended": [1]}),
+                ),
+                "open",
+            ),
+        );
+        let taken = default_ask(
+            9,
+            json!({"state": "answered", "option": 2, "default": [2], "default_at": at(-3),
+                   "by_default": true, "answered_at": at(-1)}),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-t",
+            &bead("bead-t", taken.clone(), "open"),
+        );
+        cx.update(|cx| {
+            bind_keys(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let view = Footplate::new(yard.client(), "jo".into(), window, cx);
+            window.focus(&view.line.focus_handle(cx), cx);
+            view
+        });
+        wait(cx, "the decisions", |cx| {
+            to_decisions(&view, cx);
+            drawn(cx, "decide taken bead-t 9")
+        });
+        // The plain ask alone waits: the head's line and the badge count
+        // it, and the quiet rows have no lamp.
+        assert!(drawn(cx, "decide row lamp bead-p 3"));
+        assert!(drawn(cx, "decide defaulting"));
+        assert!(drawn(cx, "decide row bead-d 7"));
+        assert!(!drawn(cx, "decide row lamp bead-d 7"));
+        assert!(drawn(cx, "decide taken"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().decisions_count()),
+            1
+        );
+        // The open card: its line and mark beside the recommended one;
+        // an ask that takes several marks each of its defaults.
+        click_on(cx, "decide row bead-d 7");
+        wait(cx, "the defaulting card", |cx| {
+            drawn(cx, "default line bead-d 7")
+        });
+        assert!(drawn(cx, "default bead-d 7 2"));
+        assert!(!drawn(cx, "default bead-d 7 1"));
+        assert!(drawn(cx, "recommended bead-d 7 1"));
+        assert_eq!(chosen_of(&view, cx, "bead-d", 7), 0);
+        click_on(cx, "decide row bead-s 8");
+        wait(cx, "the several default card", |cx| {
+            drawn(cx, "default line bead-s 8")
+        });
+        assert!(drawn(cx, "default bead-s 8 1"));
+        assert!(drawn(cx, "default bead-s 8 3"));
+        assert!(!drawn(cx, "default bead-s 8 2"));
+        // The taken card: its line and Change, the options folded.
+        click_on(cx, "decide taken bead-t 9");
+        wait(cx, "the taken card", |cx| drawn(cx, "taken line bead-t 9"));
+        assert!(drawn(cx, "change bead-t 9"));
+        assert!(!drawn(cx, "pick bead-t 9 1"));
+        assert!(!drawn(cx, "send bead-t 9"));
+        click_on(cx, "change bead-t 9");
+        wait(cx, "the options", |cx| drawn(cx, "pick bead-t 9 2"));
+        assert!(!drawn(cx, "change bead-t 9"));
+        // The yard closed the bead meanwhile: it refuses the pick, and the
+        // card read again says the default stands.
+        yard.answer_once_status(
+            "AnswerAsk",
+            200,
+            r#"{"error": {"code": "error", "message": "bead bead-t is closed: the default stands"}}"#,
+        );
+        yard.answer_for("Bead", "bead", "bead-t", &bead("bead-t", taken, "closed"));
+        click_on(cx, "send bead-t 9");
+        wait(cx, "the pick", |_| !yard.asked("AnswerAsk").is_empty());
+        assert_eq!(
+            yard.asked("AnswerAsk"),
+            [json!({"bead": "bead-t", "ask": 9, "option": 2, "actor": "jo"})]
+        );
+        wait(cx, "the default standing", |cx| {
+            drawn(cx, "default stands bead-t 9")
+        });
+        assert!(drawn(cx, "taken line bead-t 9"));
+        assert!(!drawn(cx, "change bead-t 9"));
+        assert!(!drawn(cx, "pick bead-t 9 2"));
+        assert!(drawn(cx, "refused bead-t 9"));
     }
 
     /// The window on a yard whose three open asks are `asks_three`'s, ask

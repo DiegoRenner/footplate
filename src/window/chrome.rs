@@ -1818,6 +1818,12 @@ impl Footplate {
                             set_input_value(self.handle, &self.filter, "docs".to_string(), cx);
                         }
                     }
+                    // The Change shot stands with the taken card's Change
+                    // open, as its button leaves it. A debug build's alone.
+                    #[cfg(debug_assertions)]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-default-change") {
+                        model.open_change("signalbox-cw5t", 9);
+                    }
                     // The pair-qr shot stands on the decided pairing card
                     // with the transient posed as the approval answered
                     // it, so the screen draws its QR, code and minutes
@@ -8471,6 +8477,10 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Decision("bead-s".into()));
         }
         Ok("decide-several-decided") => return Some(Selected::Decided("bead-s".into(), 68)),
+        Ok("decide-default") => return Some(Selected::Decision("footplate-q2rd".into())),
+        Ok("decide-default-taken") | Ok("decide-default-change") => {
+            return Some(Selected::Decided("signalbox-cw5t".into(), 9));
+        }
         Ok("decide-files") | Ok("decide-files-texts") => {
             return Some(Selected::Decision("bead-f".into()));
         }

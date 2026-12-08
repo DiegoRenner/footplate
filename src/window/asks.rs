@@ -21,15 +21,15 @@ use super::Expanded;
 use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
-    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
-    DECLINE_IS_NO_PICK, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
-    TEAMMATE_CORRECTION, Teammate, answer_label, approval, approve_button, approve_move_label,
-    ask_file_name, ask_line, card_head, decided_keys, description_line, fenced, fold_head,
-    fold_label, give_label, give_unlock_label, is_device_pair_run, lever_plate, lever_words,
-    move_button, pair_door, read_label, recommended_line, run_keys, run_runs, run_texts,
-    secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
-    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
-    typeback_mismatch, words_send,
+    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
+    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, OutsideKind, PICK_SEVERAL, RECOMMENDED,
+    RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label, approval,
+    approve_button, approve_move_label, ask_file_name, ask_line, card_head, decided_keys,
+    description_line, fenced, fold_head, fold_label, give_label, give_unlock_label,
+    is_device_pair_run, lever_plate, lever_words, move_button, pair_door, read_label,
+    recommended_line, run_keys, run_runs, run_texts, secret_goes, secret_keys, send_button,
+    several_label, show_button, teammate_email, teammate_kind, teammate_of, teammate_role,
+    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -1632,6 +1632,15 @@ impl Footplate {
         );
     }
 
+    /// Opens the Change of a card the yard took by default: its options to
+    /// pick again, the standing pick chosen ([`Model::open_change`]).
+    pub(crate) fn open_change(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+        self.change(cx, |m| {
+            m.open_change(&bead, ask);
+            Vec::new()
+        });
+    }
+
     /// Enter on a card: the pick with the line's words in the one answer,
     /// or the words alone. Enter with nothing chosen and a recommendation
     /// picks the recommended option.
@@ -1652,6 +1661,16 @@ impl Footplate {
         // says what it waits for.
         if self.write_sending(&bead, ask).is_some() {
             return;
+        }
+        // On a card the yard took by default Enter opens Change, as its
+        // button does; what it sends after is the pick chosen there.
+        if self
+            .model
+            .as_ref()
+            .and_then(|m| m.decided_detail(&bead, ask, &chrono::Utc))
+            .is_some_and(|d| !d.taken_line.is_empty() && !d.changing)
+        {
+            return self.open_change(bead, ask, cx);
         }
         // A secret ask has its own field and its own call, and no words.
         if self.giving().is_some() {
@@ -1862,6 +1881,13 @@ impl Footplate {
                     // took them.
                     let at = (bead, ask);
                     let lost = model::answer_lost(&err);
+                    // A pick on an ask that names a default may be stale:
+                    // the yard took it, or the bead closed, since the card
+                    // was drawn. Its card is read again and drawn as the
+                    // yard has it.
+                    if !lost {
+                        this.change_in(session, cx, |m| m.write_refused(&at.0, at.1));
+                    }
                     this.words_back((&yard, opening), at.clone(), words.clone(), cx);
                     let why = format!("not answered: {err}");
                     this.write_failed_in(session, at, write, lost, words, why, cx);
@@ -3768,6 +3794,10 @@ impl Footplate {
                         true => ask.recommended.contains(&n),
                         false => ask.recommend != 0 && n == ask.recommend,
                     };
+                    // The option the yard takes if nobody answers in time:
+                    // marked at the row's right, beside `recommended`, and
+                    // never chosen for the person.
+                    let defaulted = ask.default.contains(&n);
                     let chosen = match ask.several {
                         true => ask.ticked.contains(&n),
                         false => n == answered,
@@ -3895,6 +3925,20 @@ impl Footplate {
                                                         .text_color(palette.text_accent)
                                                         .child(RECOMMENDED),
                                                 )
+                                            })
+                                            .when(defaulted, |el| {
+                                                el.child(
+                                                    div()
+                                                        .debug_selector(|| {
+                                                            format!(
+                                                                "default {bead_id} {ask_seq} {n}"
+                                                            )
+                                                        })
+                                                        .flex_none()
+                                                        .text_size(rems(TYPE_META))
+                                                        .text_color(palette.faint)
+                                                        .child(DEFAULT_MARK),
+                                                )
                                             }),
                                     )
                                     .children(why.map(|why| {
@@ -3956,6 +4000,22 @@ impl Footplate {
                     );
                 }
             }
+        }
+        // What the yard takes if nobody answers, and when: under the
+        // options, over the answer row, quiet, since the person answers and
+        // the yard only stands in.
+        if !ask.default_line.is_empty() {
+            card = card.child(
+                div()
+                    .debug_selector(|| format!("default line {bead_id} {ask_seq}"))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(select::text(
+                        expanded_text_key(card_key, "default", 0, &ask.default_line),
+                        ask.default_line.clone(),
+                        &self.selection,
+                    )),
+            );
         }
         if current {
             // A run ask takes words only with a decline: its card has the
@@ -5234,11 +5294,17 @@ impl Footplate {
                     .into_any_element(),
                 false => question.into_any_element(),
             })
-            .child(
-                div()
+            .child(match detail.taken_line.is_empty() {
+                true => div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(detail.state_line.clone()),
-            );
+                // The yard's answer, said as the yard's and when it was
+                // taken, in place of a person's.
+                false => div()
+                    .debug_selector(|| format!("taken line {bead} {ask}"))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(detail.taken_line.clone()),
+            });
         // Under an approved run ask's command, what it printed. One
         // the yard has not carried out yet printed nothing: its state
         // line says it is being carried out, and the pending words are
@@ -5314,7 +5380,36 @@ impl Footplate {
             // the state line, and nothing is wanted. Nor does one taken
             // back: there is nothing to pick.
             let taken_back = detail.state == "taken back";
-            if !detail.options.is_empty() && !taken_back {
+            // A card the yard took by default keeps its options folded
+            // behind Change, which opens them with the standing pick chosen;
+            // on a closed bead the default stands, and there is no Change.
+            let taken = !detail.taken_line.is_empty();
+            let held_taken = taken && (detail.closed || !detail.changing);
+            if taken && detail.closed {
+                body = body.child(
+                    div()
+                        .debug_selector(|| format!("default stands {bead} {ask}"))
+                        .text_color(palette.faint)
+                        .child(model::DEFAULT_STANDS),
+                );
+            } else if held_taken {
+                let (change_bead, enabled) = (
+                    bead.to_string(),
+                    !self.reconnecting() && self.write_sending(bead, ask).is_none(),
+                );
+                body = body.child(div().flex().child(move_button(
+                    format!("change {bead} {ask}"),
+                    CHANGE_WORDS.to_string(),
+                    "\u{23ce}".to_string(),
+                    false,
+                    enabled.then(|| {
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_change(change_bead.clone(), ask, cx)
+                        })
+                    }),
+                )));
+            }
+            if !detail.options.is_empty() && !taken_back && !held_taken {
                 for option in &detail.options {
                     // The circle marks the pick; a newly chosen option is
                     // the highlighted one, and the button says what it sends.
@@ -5454,7 +5549,7 @@ impl Footplate {
             // draws no field.
             let secret_field = detail.secret.is_some() && sends;
             let words = detail.secret.is_none() && detail.run.is_none();
-            let fielded = !taken_back && sends && (words || giving.is_some());
+            let fielded = !taken_back && !held_taken && sends && (words || giving.is_some());
             body = body.when(fielded, |body| {
                 if secret_field {
                     // A secret's field stands beside its toggle, as on an open
@@ -5491,7 +5586,7 @@ impl Footplate {
                 );
             }
             let send = match (&detail.secret, giving) {
-                _ if taken_back => None,
+                _ if taken_back || held_taken => None,
                 (Some(_), Some(secret)) if sends => Some((
                     format!("give {bead} {ask}"),
                     match approval {

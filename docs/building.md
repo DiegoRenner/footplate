@@ -385,6 +385,11 @@ queue), `decide-ask-long`
 fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
 decide", the first and the third recommended and ticked),
 `decide-several-decided` (that ask answered with two picks, each named),
+`decide-default` (a question the yard will take the default of open, its
+line and its `default` mark, with a plain question beside it, another of
+several picks under "Will take their default" and one under "Taken by
+default"), `decide-default-taken` (the one the yard took open, its line and
+Change), `decide-default-change` (that card with Change open on its pick),
 `decide-files` (an ask with a before and an after over three options with
 a picture each, as tiles; `SHOT_SIZE=624x800` stacks them),
 `decide-files-texts` (two drafts of a text side by side),

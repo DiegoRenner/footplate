@@ -389,6 +389,17 @@ The window, its state and the yard:
     gives the Put aside and Answered lists their read-only key context;
     opening one of their rows selects `Selected::Decided`, whose card is drawn
     by `asks.rs`'s `talk_decided` and may be picked again.
+    An open ask that names a default (`model::waits_on_person` false) is no
+    wait: `decide_cards` stands it after the waits, soonest first
+    (`DecideCard::defaults`, `decide_waits`), under "Will take their
+    default" (`defaulting_row`), and `Model::taken_by_default` (the last
+    `TAKEN_DAYS`) is "Taken by default" (`taken_row`), whose rows open
+    `Selected::Decided`; neither has a lamp or counts in `decisions_count`,
+    `asked_beads` or the news. A card the yard took (`Model::taken`) says
+    `model::taken_line` and offers Change (`Model::open_change`, the
+    standing pick chosen), or on a bead whose `status` is `closed`
+    `model::DEFAULT_STANDS`; a refused pick on an ask with a default reads
+    it again (`Model::write_refused`).
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
     with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
     what it sends is `src/feedback.rs`'s.

@@ -2198,6 +2198,16 @@ pub struct OpenAsk {
     /// where no code is asked for.
     #[serde(default)]
     pub shows_code: bool,
+    /// The options the yard takes if nobody answers by `default_at`, in
+    /// card order, while it will take them: such an ask is no wait, and
+    /// counts in nothing that calls the person. Empty on an ask that names
+    /// none, on one whose default the yard dropped, and on a yard from
+    /// before defaults were said.
+    #[serde(default, deserialize_with = "or_default")]
+    pub default: Vec<u64>,
+    /// When the yard takes `default` (RFC 3339); present with it.
+    #[serde(default)]
+    pub default_at: String,
 }
 
 /// One that is open no more: answered, put aside or declined by the user,
@@ -2273,6 +2283,25 @@ pub struct DecidedAsk {
     /// pick does, and on a yard from before the field.
     #[serde(default, deserialize_with = "or_default")]
     pub delivered: Vec<u64>,
+    /// The options the yard was to take if nobody answered by
+    /// `default_at`, in card order: the ask's own, whether the yard took
+    /// them or a person answered first. On an ask still open or put aside
+    /// only while the yard will take them. Empty on an ask that names none,
+    /// and on a yard from before defaults were said.
+    #[serde(default, deserialize_with = "or_default")]
+    pub default: Vec<u64>,
+    /// When the yard was to take `default` (RFC 3339); present with it.
+    #[serde(default)]
+    pub default_at: String,
+    /// Whether the answer that stands is the yard's, taken by default and
+    /// no person's: a person's later pick takes it away.
+    #[serde(default)]
+    pub by_default: bool,
+    /// When the yard took it (RFC 3339): the answer's own time, later than
+    /// `default_at` where the daemon was not running then. Present with
+    /// `by_default`.
+    #[serde(default)]
+    pub answered_at: String,
 }
 
 /// The person's decisions: the open asks, oldest first, with what they
@@ -2505,6 +2534,25 @@ pub struct BeadAsk {
     /// own: none until a pick does.
     #[serde(default, deserialize_with = "or_default")]
     pub delivered: Vec<u64>,
+    /// The options the yard was to take if nobody answered by
+    /// `default_at`, in card order: the ask's own, whether the yard took
+    /// them or a person answered first. On an ask still open or put aside
+    /// only while the yard will take them. Empty on an ask that names none,
+    /// and on a yard from before defaults were said.
+    #[serde(default, deserialize_with = "or_default")]
+    pub default: Vec<u64>,
+    /// When the yard was to take `default` (RFC 3339); present with it.
+    #[serde(default)]
+    pub default_at: String,
+    /// Whether the answer that stands is the yard's, taken by default and
+    /// no person's: a person's later pick takes it away.
+    #[serde(default)]
+    pub by_default: bool,
+    /// When the yard took it (RFC 3339): the answer's own time, later than
+    /// `default_at` where the daemon was not running then. Present with
+    /// `by_default`.
+    #[serde(default)]
+    pub answered_at: String,
 }
 
 /// One of the bead's notes as a client shows them: every note but the
@@ -2543,6 +2591,10 @@ pub struct Bead {
     pub notes: Vec<BeadNote>,
     #[serde(default, deserialize_with = "or_default")]
     pub asks: Vec<BeadAsk>,
+    /// `open` or `closed`. A yard that does not say reads as open: a pick
+    /// the yard then refuses on a closed bead is said in its words.
+    #[serde(default)]
+    pub status: String,
 }
 
 /// One event of the stream. `data` depends on the kind, and a client passes
@@ -12191,13 +12243,16 @@ mod tests {
                  "weight": [{"class": "outside", "line": "lets the yard change something outside it: crew member yardmaster may call send of google-mail (an update)"}]},
                 {"bead": "yd-greet", "bead_title": "The greeting", "topic": "",
                  "ask": 5, "question": "What tone?", "asker": "yardmaster",
-                 "since": "2026-10-09T09:30:00Z"}
+                 "since": "2026-10-09T09:30:00Z",
+                 "default": [2], "default_at": "2026-10-09T13:30:00Z"}
             ], "decided": [
                 {"bead": "yd-links", "bead_title": "Move the links", "topic": "topic:linear-out",
                  "ask": 6, "question": "Send them to build?", "asker": "yardmaster",
                  "since": "2026-10-07T09:30:00Z", "state": "answered",
                  "option": 1, "option_label": "Send them", "words": "tonight",
                  "delivered": [141, 142],
+                 "default": [1], "default_at": "2026-10-07T13:30:00Z",
+                 "by_default": true, "answered_at": "2026-10-07T13:40:00Z",
                  "weight": [{"class": "trust", "line": "widens who the yard listens to: user kim"}]},
                 {"bead": "yd-greet", "bead_title": "The greeting", "topic": "",
                  "ask": 12, "question": "Build the cleanup?", "asker": "assembly",
@@ -12264,6 +12319,48 @@ mod tests {
         assert_eq!(asks.decided[2].option, 1);
         assert_eq!(asks.decided[0].picks, Vec::<u64>::new());
         assert_eq!(asks.decided[0].pick_labels, Vec::<String>::new());
+        // An ask's default: what the yard takes and when, and whether it
+        // took it and when; a row without them, as an older yard's every
+        // row, names none.
+        assert_eq!(
+            (
+                asks.open[1].default.as_slice(),
+                asks.open[1].default_at.as_str()
+            ),
+            (&[2][..], "2026-10-09T13:30:00Z")
+        );
+        assert_eq!(
+            (
+                asks.open[0].default.as_slice(),
+                asks.open[0].default_at.as_str()
+            ),
+            (&[][..], "")
+        );
+        let taken = &asks.decided[0];
+        assert_eq!(
+            (
+                taken.default.as_slice(),
+                taken.default_at.as_str(),
+                taken.by_default,
+                taken.answered_at.as_str()
+            ),
+            (
+                &[1][..],
+                "2026-10-07T13:30:00Z",
+                true,
+                "2026-10-07T13:40:00Z"
+            )
+        );
+        let plain = &asks.decided[1];
+        assert_eq!(
+            (
+                plain.default.len(),
+                plain.default_at.as_str(),
+                plain.by_default,
+                plain.answered_at.as_str()
+            ),
+            (0, "", false, "")
+        );
     }
 
     /// `Waiting` asks for the user by name alone, and reads its rows as
@@ -12573,6 +12670,8 @@ mod tests {
                      "recommend": 1, "why": "the test passed",
                      "about": [{"id": "yd-train", "title": "Release train", "stage": "new"}],
                      "state": "answered", "option": 1, "delivered": [141],
+                     "default": [1], "default_at": "2026-10-08T10:30:00Z",
+                     "by_default": true, "answered_at": "2026-10-08T10:31:00Z",
                      "identity": {"source": "talk", "sender": "U999", "channel": "general", "held": 1},
                      "weight": [{"class": "as-user", "line": "lets calls or words count as a person's: as ada"}]},
                     {"ask": 5, "to": "jo", "asker": "yardmaster",
@@ -12692,6 +12791,34 @@ mod tests {
         assert!(several.options[1..].iter().all(|o| o.file.is_none()));
         assert_eq!(ask.files, []);
         assert!(ask.options.iter().all(|o| o.file.is_none()));
+        // The yard's default, taken: when it took it. An ask, and a bead,
+        // that say nothing of it, as an older yard's, name none and read
+        // as open.
+        assert_eq!(
+            (
+                ask.default.as_slice(),
+                ask.default_at.as_str(),
+                ask.by_default,
+                ask.answered_at.as_str()
+            ),
+            (
+                &[1][..],
+                "2026-10-08T10:30:00Z",
+                true,
+                "2026-10-08T10:31:00Z"
+            )
+        );
+        let plain = &bead.asks[1];
+        assert_eq!(
+            (
+                plain.default.len(),
+                plain.default_at.as_str(),
+                plain.by_default,
+                plain.answered_at.as_str()
+            ),
+            (0, "", false, "")
+        );
+        assert_eq!(bead.status, "");
     }
 
     #[test]

@@ -207,6 +207,9 @@ pub const STATES: &[&str] = &[
     "decide-none",
     "decide-several",
     "decide-several-decided",
+    "decide-default",
+    "decide-default-taken",
+    "decide-default-change",
     "decide-files",
     "decide-files-texts",
     "teammates",
@@ -4244,6 +4247,120 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
+        "decide-default" | "decide-default-taken" | "decide-default-change" => {
+            // Asks that name a default: a plain ask that waits, two the yard
+            // will take the default of (one of several picks), and one it
+            // took an hour and a half ago. `decide-default` opens the first
+            // the yard takes, `decide-default-taken` the one it took, and
+            // `decide-default-change` that one with its Change open.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("Waiting", r#"{"result": []}"#);
+            let now = chrono::Utc::now();
+            let at = |minutes: i64| (now + chrono::Duration::minutes(minutes)).to_rfc3339();
+            let links = json!([
+                {"label": "Move them now", "consequence": "all 64 links point at the new source tonight"},
+                {"label": "After Friday", "consequence": "keep the old source until the release is out"},
+                {"label": "You decide", "consequence": "leave it to yardmaster"}]);
+            let findings = json!([
+                {"label": "The race in the queue", "consequence": "fixed here, with a test"},
+                {"label": "The stale comment", "consequence": "left for its own change"},
+                {"label": "The slow test", "consequence": "fixed here"},
+                {"label": "You decide", "consequence": "leave it to yardmaster"}]);
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [
+                    {"bead": "yardr-n8ta", "bead_title": "Move the links", "topic": "",
+                     "ask": 3, "question": "Move this yard's 64 links to the declared source now?",
+                     "asker": "yardmaster", "since": at(-50)},
+                    {"bead": "footplate-q2rd", "bead_title": "Release train", "topic": "",
+                     "ask": 12, "question": "Hold the release train until the links move?",
+                     "asker": "yardmaster", "since": at(-40),
+                     "default": [2], "default_at": at(150)},
+                    {"bead": "yardr-qbhp", "bead_title": "Fix the review's findings", "topic": "",
+                     "ask": 31, "question": "Which of the findings get fixed in this change?",
+                     "asker": "assembly", "since": at(-30),
+                     "default": [1, 3], "default_at": at(60 * 26)}
+                ], "decided": [
+                    {"bead": "signalbox-cw5t", "bead_title": "Rings on the board", "topic": "",
+                     "ask": 9, "question": "Which ring colour for a late train?",
+                     "asker": "yardmaster", "since": at(-300), "state": "answered",
+                     "option": 2, "option_label": "Amber",
+                     "default": [2], "default_at": at(-95),
+                     "by_default": true, "answered_at": at(-90)}
+                ]}})
+                .to_string(),
+            );
+            let bead = |id: &str, title: &str, ask: Value| {
+                json!({"result": {"id": id, "title": title,
+                    "body": "The links file declares the new source.", "stage": "decide",
+                    "labels": [], "notes": [], "asks": [ask], "status": "open"}})
+                .to_string()
+            };
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-n8ta",
+                &bead(
+                    "yardr-n8ta",
+                    "Move the links",
+                    json!({
+                "ask": 3, "to": "jo", "asker": "yardmaster", "since": at(-50),
+                "question": "Move this yard's 64 links to the declared source now?",
+                "context": ["The move was tested on a copy and passed."],
+                "options": links, "recommend": 1, "why": "the test passed", "state": "open"}),
+                ),
+            );
+            yard.answer_for("Bead", "bead", "footplate-q2rd", &bead("footplate-q2rd", "Release train", json!({
+                "ask": 12, "to": "jo", "asker": "yardmaster", "since": at(-40),
+                "question": "Hold the release train until the links move?",
+                "context": ["The train leaves at six; the links move tonight."],
+                "options": [
+                    {"label": "Hold it", "consequence": "the train waits for the links"},
+                    {"label": "Let it go", "consequence": "the train leaves at six with the old links"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                "recommend": 1, "why": "the links are the release's point",
+                "state": "open", "default": [2], "default_at": at(150)})));
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "yardr-qbhp",
+                &bead(
+                    "yardr-qbhp",
+                    "Fix the review's findings",
+                    json!({
+                "ask": 31, "to": "jo", "asker": "assembly", "since": at(-30),
+                "question": "Which of the findings get fixed in this change?",
+                "options": findings, "recommend": 1, "recommended": [1, 3], "several": true,
+                "why": "both sit in the code this change touches",
+                "state": "open", "default": [1, 3], "default_at": at(60 * 26)}),
+                ),
+            );
+            yard.answer_for(
+                "Bead",
+                "bead",
+                "signalbox-cw5t",
+                &bead(
+                    "signalbox-cw5t",
+                    "Rings on the board",
+                    json!({
+                "ask": 9, "to": "jo", "asker": "yardmaster", "since": at(-300),
+                "question": "Which ring colour for a late train?",
+                "context": ["The board shows a ring round a late train."],
+                "options": [
+                    {"label": "Red", "consequence": "as loud as a fault"},
+                    {"label": "Amber", "consequence": "late, and not broken"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                "recommend": 1, "why": "a late train is the first thing to see",
+                "state": "answered", "option": 2,
+                "default": [2], "default_at": at(-95),
+                "by_default": true, "answered_at": at(-90)}),
+                ),
+            );
+        }
         "decide-files" | "decide-files-texts" => {
             // An ask that carries files: in `decide-files` a before and an
             // after over three options with a picture each, as tiles; in
@@ -6456,7 +6573,13 @@ mod tests {
                 | "lines-siding" | "frame" | "decide" => {
                     assert_eq!(history(&loaded).len(), 12, "{state}")
                 }
-                "pair-qr" | "pair-ended" | "delivered-message" | "decide-several-decided" => {
+                "pair-qr"
+                | "pair-ended"
+                | "delivered-message"
+                | "decide-several-decided"
+                | "decide-default"
+                | "decide-default-taken"
+                | "decide-default-change" => {
                     assert_eq!(history(&loaded).len(), 1, "{state}")
                 }
                 _ => assert_eq!(history(&loaded).len(), 0, "{state}"),
@@ -7186,6 +7309,15 @@ mod tests {
                         "decide-files" => assert_eq!(layout, model::OptionLayout::Tiles),
                         _ => assert_eq!(layout, model::OptionLayout::Texts),
                     }
+                }
+                "decide-default" | "decide-default-taken" | "decide-default-change" => {
+                    // One wait, two the yard will take, one it took.
+                    assert_eq!(loaded.asks.open.len(), 3, "{state}");
+                    let quiet = loaded.asks.open.iter().filter(|a| !a.default.is_empty());
+                    assert_eq!(quiet.count(), 2, "{state}");
+                    assert!(history(&loaded)[0].by_default, "{state}");
+                    let bead = yard.client().bead("signalbox-cw5t").unwrap();
+                    assert!(bead.asks[0].by_default, "{state}");
                 }
                 "decide-several" | "decide-several-decided" => {
                     // The ask takes several, two recommended; dealt with,
