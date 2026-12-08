@@ -1,19 +1,19 @@
-//! The parked beads' views: a bead's row in the decisions' Waiting section,
-//! the card that offers the moves the yard serves it, and what the moves
-//! do: pick one, write its note, make it.
+//! The parked beads' moves block, which the Lines details draw (and
+//! Decide's band of a parked bead, `decide.rs`, where its moves fold or its
+//! flow is broken; otherwise that band draws its own answer row), and what
+//! the moves do: pick one, write its note, make it.
 
-use gpui::{
-    ClickEvent, Context, Div, Focusable, FontWeight, SharedString, Stateful, Window, div,
-    prelude::*, px, rems, rgba,
+use gpui::{ClickEvent, Context, Div, Focusable, Window, div, prelude::*, rems};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    kbd::Kbd,
 };
 
 use super::Footplate;
-use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, ROW_TITLE_CHARS, WAITING_SUB};
-use super::ui::{field, keys_hint, shorten};
-use crate::api::{Address, Reach};
-use crate::model::{self, Effect, Model, Selected, WaitingDetail, WaitingMove, WaitingRow};
-use crate::select;
-use crate::theme::{Palette, TYPE_CODE, TYPE_LABEL, yard_color};
+use super::ask::card_kit_button;
+use super::ui::keys_hint;
+use crate::model::{self, Effect, Selected, WaitingDetail, WaitingMove};
+use crate::theme::{Palette, TYPE_META};
 
 /// What the card says under its moves while the yard is reconnecting, which
 /// stand faint: nothing is queued, and the move is made by hand once the
@@ -39,8 +39,8 @@ pub(crate) const NO_MOVE_UNTIL_FIXED: &str = "no move is offered until the flow 
 pub(crate) const STAGE_HELP: &str =
     "this stage is moved by its people: yardr review on the yard's machine offers them its moves";
 
-/// The keys of a parked bead's card, as they stand under it. Several moves
-/// are picked by number; a lone move stands picked.
+/// The keys under a bead's move block. Several moves are picked by number;
+/// a lone move stands picked.
 pub(crate) fn waiting_keys(moves: usize) -> String {
     match moves {
         0 => String::new(),
@@ -75,11 +75,6 @@ pub(crate) fn not_makeable(label: &str, kind: &str) -> String {
     format!("{label} cannot be made from here: footplate knows no move of kind {kind}")
 }
 
-/// The row's meta line, shortened before a flex item clips it at its edge.
-fn waiting_sub(text: &str) -> String {
-    shorten(text, WAITING_SUB)
-}
-
 /// What Enter says when the move it would make wants words.
 pub(crate) fn note_wanted(label: &str) -> String {
     format!("{label} {NEEDS_NOTE}: say what should change in the line (i)")
@@ -87,12 +82,11 @@ pub(crate) fn note_wanted(label: &str) -> String {
 
 impl Footplate {
     /// The bead whose moves are in view: a parked bead's card, or the Lines
-    /// details of a bead the yard parks for the person once the bead is
-    /// read, whose block is the card's own. The settings stand where the
-    /// card does, and the Feedback form over it, and the keys are not for
-    /// moves that are not in view.
+    /// details of a bead whose moves `BeadMoves` serves. The settings and
+    /// the Agents view stand where the card does, the Feedback form
+    /// stands over it, and the keys are not for moves that are not in view.
     pub(crate) fn waiting_card(&self) -> Option<String> {
-        if self.settings_open || self.feedback.is_some() {
+        if self.sheet_open() || self.feedback.is_some() {
             return None;
         }
         let model = self.model.as_ref()?;
@@ -101,15 +95,15 @@ impl Footplate {
             // The details draw "Reading the bead." and no block until the
             // bead is read; a drawer beside another row shuts as a bead
             // opens full width, so none is open here.
-            Selected::Bead(bead) if model.is_parked(bead) && model.has_bead(bead) => {
+            Selected::Bead(bead) if model.has_moves(bead) && model.has_bead(bead) => {
                 Some(bead.clone())
             }
             _ => None,
         }
     }
 
-    /// How many moves the open parked bead's card offers: the line for the
-    /// note stands where there are any.
+    /// How many moves the open parked card or bead detail offers: the line
+    /// for the note stands where there are any.
     pub(crate) fn waiting_moves(&self) -> usize {
         let Some(bead) = self.waiting_card() else {
             return 0;
@@ -118,225 +112,6 @@ impl Footplate {
             .as_ref()
             .and_then(|m| m.waiting_detail(&bead, &chrono::Utc::now()))
             .map_or(0, |detail| detail.moves.len())
-    }
-
-    /// One bead's row of the Waiting section, in the decisions row's shape:
-    /// the title, under the decisions' titles past their lamp's room (a
-    /// parked bead waits on a move, and no lamp of a question), then its
-    /// stage, its group and how long it waits, with the bead's short id at
-    /// the right.
-    pub(crate) fn waiting_row(
-        &self,
-        row: WaitingRow,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let sel = Selected::Waiting(row.bead.clone());
-        let indent = px(ROW_LAMP + ROW_LAMP_GAP);
-        let mut short = div()
-            .flex_none()
-            .text_size(rems(TYPE_CODE))
-            .text_color(palette.faint)
-            .debug_selector(|| format!("waiting id {}", row.bead))
-            .child(row.short);
-        if let Some(mono) = select::mono(cx) {
-            short = short.font_family(mono);
-        }
-        div()
-            .id(SharedString::from(format!("waiting {}", row.bead)))
-            .debug_selector(|| format!("waiting row {}", row.bead))
-            .mx_1()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
-            .flex()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(row.selected, |el| el.bg(palette.open))
-            .when(!row.selected, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
-            .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .pl(indent)
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .debug_selector(|| format!("waiting head {}", row.bead))
-                            .child(shorten(&row.head, ROW_TITLE_CHARS)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(palette.faint)
-                                    .truncate()
-                                    .debug_selector(|| format!("waiting sub {}", row.bead))
-                                    .child(waiting_sub(&row.sub)),
-                            )
-                            .child(short),
-                    ),
-            )
-    }
-
-    /// A parked bead's card: the yard, then the bead's title and the one
-    /// line that names it, with the route and Open where the web view
-    /// answers, as the Lines bead detail draws them; the bead whole under
-    /// it; and the moves the yard offers, each in its words, with a line
-    /// for the note that goes with the move.
-    pub(crate) fn talk_waiting(
-        &self,
-        model: &Model,
-        bead: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let now = chrono::Utc::now();
-        let Some(detail) = model.waiting_detail(bead, &now) else {
-            return pane
-                .items_center()
-                .justify_center()
-                .text_color(palette.faint)
-                .child("It waits for no move of yours now.");
-        };
-        // The probe answered at this address, so it parses: the same
-        // reading, not another. With no view for the yard there is no Open.
-        let url = match (self.view_base(), self.view_up_now()) {
-            (Some(base), Some(Reach::Up)) => Address::parse_view(&base)
-                .expect("the web view answered at this address")
-                .bead_url(&detail.bead),
-            _ => None,
-        };
-        let route = model.route_for(&detail.bead);
-        let head = div()
-            .p_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .debug_selector(|| format!("in {} {}", self.yard, detail.bead))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .debug_selector(|| {
-                                        format!("in {} {} dot", self.yard, detail.bead)
-                                    })
-                                    .flex_none()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(yard_color(&self.yard, palette.dark)),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(palette.faint)
-                                    .child(self.yard.clone()),
-                            ),
-                    )
-                    .children(url.map(|url| {
-                        let open = self.means.open.clone();
-                        let bead = detail.bead.clone();
-                        div()
-                            .id(SharedString::from(format!("waiting open {bead}")))
-                            .debug_selector({
-                                let bead = bead.clone();
-                                move || format!("waiting open {bead}")
-                            })
-                            .text_sm()
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                            .child("Open")
-                    })),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector(|| format!("waiting title {}", detail.bead))
-                    .child(detail.title.clone()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector(|| format!("waiting line {}", detail.bead))
-                    .child(detail.line.clone()),
-            )
-            .children(
-                route
-                    .as_ref()
-                    .map(|route| self.route_strip(route, &detail.bead, palette, "waiting")),
-            );
-        let list = div()
-            .id("waiting card")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.decision)
-            .p_4();
-        // The waiting card's frame: the bead whole with its moves, as an
-        // open card holds its disclosure's bead.
-        let card = div()
-            .debug_selector(|| format!("waiting card {bead}"))
-            .flex()
-            .flex_col()
-            .gap_2p5()
-            .p_4()
-            .rounded_lg()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.raised);
-        let card = match model.arrival_detail(bead) {
-            Some(whole) => card.child(self.bead_body(
-                select::key(("waiting", &whole.bead)),
-                &whole,
-                palette,
-                cx,
-            )),
-            None => card.child(div().text_color(palette.faint).child("Reading the bead.")),
-        };
-        let list = list.child(card.child(self.moves_block(&detail, palette, cx)));
-        pane.children(self.reconnect_strip(palette))
-            .child(head)
-            .child(list)
-            .when(!model.notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.warn)
-                        .child(format!("! {}", model.notice)),
-                )
-            })
     }
 
     /// The moves under the bead, on its card and at the end of its Lines
@@ -384,7 +159,7 @@ impl Footplate {
         if detail.moves.is_empty() {
             return block;
         }
-        let words = self.line.read(cx).text().to_string();
+        let words = self.line.read(cx).value().to_string();
         let has_words = !words.trim().is_empty();
         // While the yard is reconnecting the moves are held as a
         // conversation's Send is: faint, with the reason under them.
@@ -414,13 +189,12 @@ impl Footplate {
                         this.make_move(bead.clone(), number, cx)
                     })
                 });
-                buttons = buttons.child(move_button(&bead, how, waits, click, palette));
+                buttons = buttons.child(move_button(&bead, how, waits, click));
             }
         }
         block = block.child(buttons);
-        let focus = self.line.focus_handle(cx);
         block = block.child(
-            field(focus, self.line.clone(), palette)
+            self.composer_box(cx)
                 .debug_selector(|| format!("waiting note {bead}")),
         );
         // Why the yard did not take the last move, whole, or that it did
@@ -465,7 +239,7 @@ impl Footplate {
                     false => waiting_keys(detail.moves.len()),
                 }))
                 .child(div().child("·"))
-                .child(keys_hint("keys hint waiting", palette, cx)),
+                .child(keys_hint("keys hint waiting", cx)),
         )
     }
 
@@ -484,10 +258,10 @@ impl Footplate {
             .child(STAGE_HELP)
     }
 
-    /// Enter on a parked bead's card, and a click on a move: the move
-    /// the pick names, or the only one offered. A move that wants words and
-    /// finds the line empty is not made, and says so; so does Enter when
-    /// several are offered and none is picked.
+    /// Enter in a parked bead's card or a Lines detail, and a click on a
+    /// move: the move the pick names, or the only one offered. A move that
+    /// wants words and finds the line empty is not made, and says so; so
+    /// does Enter when several are offered and none is picked.
     pub(crate) fn make_picked_move(&mut self, bead: String, cx: &mut Context<Self>) {
         // Folded moves stand unfolded first: expanding is local, so it
         // goes even while the yard is not answering.
@@ -525,7 +299,7 @@ impl Footplate {
         if !how.makeable() {
             return self.notice(not_makeable(&how.label, &how.kind), cx);
         }
-        let words = self.line.read(cx).text().trim().to_string();
+        let words = self.line.read(cx).value().trim().to_string();
         if how.note_required && words.is_empty() {
             return self.notice(note_wanted(&how.label), cx);
         }
@@ -555,8 +329,11 @@ impl Footplate {
                     Err(err) => {
                         let refused = (bead.clone(), 0);
                         this.refused_in(session, refused, model::not_moved(&err), cx);
-                        this.change_in(session, cx, |_| {
-                            vec![Effect::Waiting, Effect::Bead { bead }]
+                        this.change_in(session, cx, |m| {
+                            let mut effects =
+                                vec![Effect::Waiting, Effect::Bead { bead: bead.clone() }];
+                            effects.extend(m.reread_bead_moves(&bead));
+                            effects
                         });
                     }
                 }
@@ -595,7 +372,7 @@ impl Footplate {
             self.ask_words.remove(&at);
             let open = self.model.as_ref().and_then(|m| m.selected());
             if open == Some(&Selected::Bead(bead.to_string())) {
-                self.line.update(cx, |line, cx| line.set_text("", cx));
+                self.set_line(String::new(), cx);
             }
             return;
         }
@@ -609,9 +386,9 @@ impl Footplate {
         }
     }
 
-    /// Esc on a parked bead's card, with the window holding the keys: the
-    /// pick first, then the words, as an ask's card has it. Esc in the line
-    /// leaves the line alone, and what is typed stays.
+    /// Esc in a parked bead's card or a Lines detail, with the window
+    /// holding the keys: the pick first, then the words, as an ask's card
+    /// has it. Esc in the line leaves the line alone, and what is typed stays.
     pub(crate) fn leave_waiting(
         &mut self,
         bead: String,
@@ -619,7 +396,7 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) {
         if self.line.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         let mut cleared = false;
@@ -627,8 +404,8 @@ impl Footplate {
             cleared = m.clear_move(&bead);
             Vec::new()
         });
-        if !cleared && !self.line.read(cx).text().is_empty() {
-            self.line.update(cx, |line, cx| line.set_text("", cx));
+        if !cleared && !self.line.read(cx).value().is_empty() {
+            self.set_line_in_window(String::new(), Some(window), cx);
             self.ask_words.remove(&(bead, 0));
         }
     }
@@ -644,57 +421,37 @@ fn move_button(
     how: &WaitingMove,
     waits: bool,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>,
-    palette: Palette,
-) -> Stateful<Div> {
+) -> Button {
     let id = format!("waiting move {bead} {}", how.number);
     let enabled = click.is_some();
-    let label = match how.chosen {
-        true => format!("{} ↵", how.label),
-        false => how.label.clone(),
-    };
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .px_3()
-        .py_1()
-        .rounded_md()
-        // The label keeps the button's width and the words that wait for a
-        // note drop under it where both do not fit: the yard's label is
-        // never squeezed to make room for them.
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_x_2()
-        .border_1()
-        .when(how.chosen && enabled, |el| {
-            el.bg(palette.button)
-                .border_color(palette.button)
-                .text_color(palette.on_button)
-                .hover(|style| style.bg(palette.button_hover))
-                .active(|style| style.bg(palette.button_pressed))
+    card_kit_button(id, enabled)
+        .map(|el| {
+            if how.chosen {
+                el.primary()
+            } else {
+                el.outline()
+            }
         })
-        .when(!how.chosen && enabled, |el| {
-            el.bg(palette.raised)
-                .border_color(palette.strong)
-                .text_color(palette.text)
-                .hover(|style| style.bg(palette.hover))
-                .active(|style| style.bg(palette.open))
-        })
-        .when(!enabled, |el| {
-            el.border_color(palette.line).text_color(palette.disabled)
-        })
-        .when(enabled, |el| el.cursor_pointer())
+        .accessibility_label(how.label.clone())
         .when_some(click, |el, click| el.on_click(click))
-        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
-        .children(waits.then(|| {
+        .child(
             div()
-                .flex_none()
-                .text_sm()
-                .text_color(palette.faint)
-                .child(NEEDS_NOTE)
-        }))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().min_w_0().truncate().child(how.label.clone()))
+                .when(how.chosen, |el| el.child(Kbd::label("↵"))),
+        )
+        .when(waits, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .text_size(rems(TYPE_META))
+                    .child(NEEDS_NOTE),
+            )
+        })
 }
 
 /// A folded list's one control: the yard's "Move to ..." words with how
@@ -705,37 +462,17 @@ fn folded_moves_button(
     count: usize,
     click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     palette: Palette,
-) -> Stateful<Div> {
+) -> Button {
     let id = format!("waiting moves {bead}");
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_x_2()
-        .border_1()
-        .bg(palette.raised)
-        .border_color(palette.strong)
-        .text_color(palette.text)
-        .hover(|style| style.bg(palette.hover))
-        .active(|style| style.bg(palette.open))
-        .cursor_pointer()
+    card_kit_button(id, true)
+        .outline()
+        .accessibility_label(format!("{MOVE_TO} {}", folded_count(count)))
         .on_click(click)
-        .child(
-            div()
-                .min_w_0()
-                .font_weight(FontWeight::MEDIUM)
-                .child(MOVE_TO),
-        )
+        .child(div().flex_1().min_w_0().text_left().child(MOVE_TO))
         .child(
             div()
                 .flex_none()
-                .text_sm()
+                .text_size(rems(TYPE_META))
                 .text_color(palette.faint)
                 .child(folded_count(count)),
         )
@@ -748,12 +485,6 @@ mod tests {
     /// The words under a card and what Enter says when it makes no move.
     #[test]
     fn the_card_s_keys_and_refusals_are_said_in_plain_words() {
-        let fitting = "production-approval · people · 3d";
-        assert_eq!(waiting_sub(fitting), fitting);
-        let long = format!("{fitting} · {}", "group".repeat(8));
-        let shortened = waiting_sub(&long);
-        assert_eq!(shortened.chars().count(), WAITING_SUB + 1);
-        assert!(shortened.ends_with('…'));
         assert_eq!(waiting_keys(0), "");
         assert_eq!(waiting_keys(1), "i note · enter makes the move");
         assert_eq!(waiting_keys(3), "1-3 pick a move · i note · enter makes it");

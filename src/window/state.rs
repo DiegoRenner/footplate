@@ -14,7 +14,7 @@ use gpui::{Pixels, Task};
 use super::count_words;
 use crate::api::{self, Client};
 use crate::fetch::Seen;
-use crate::model::{MailKey, MailPart, MailRows, Mode, Model, Outcome, Selected};
+use crate::model::{FlowView, MailKey, MailPart, MailRows, Mode, Model, Outcome, Selected};
 use crate::session;
 use crate::settings;
 use crate::setup;
@@ -111,16 +111,14 @@ pub(crate) struct MailSeen {
     pub(crate) rows: Rc<MailRows>,
 }
 
-/// A piece of a letter the pointer can stand on: its head, its body, or
-/// the bar of reactions floating over it. The head and the body stand
-/// touching, with no strip between them that is neither, so the letter
-/// is one hover target; each still tells the window of the pointer on
-/// its own: see [`Footplate::hover_react`].
+/// A piece of a letter the pointer can stand on: its head or its body.
+/// The two stand touching, with no strip between them that is neither, so
+/// the letter is one hover target; each still tells the window of the
+/// pointer on its own: see [`Footplate::hover_react`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Piece {
     Head,
     Body,
-    Bar,
 }
 
 /// Where a yard stood when it was left for another: each mode's open row
@@ -140,19 +138,16 @@ pub(crate) struct Place {
     pub(crate) expanded: HashSet<(String, u64)>,
     pub(crate) texts: HashSet<(String, u64)>,
     pub(crate) decided_expanded: bool,
-    /// Whether the Waiting section stood folded.
-    pub(crate) waiting_folded: bool,
     pub(crate) quiet_expanded: bool,
     /// Which arrivals view stood: the departures board where true, the
     /// panel where false, as the head's toggle sets it.
     pub(crate) departures: bool,
-    /// Which flow view stood: the board where true, the list where
-    /// false, as the head's toggle sets it.
-    pub(crate) flow_board: bool,
-    /// The depots whose quiet flows stood unfolded in the list.
-    pub(crate) quiet_flows: HashSet<String>,
+    /// Which flow view stood, as the head's segmented sets it.
+    pub(crate) flow_view: FlowView,
     /// The flows whose empty stages stood unfolded in their list.
     pub(crate) empty_open: HashSet<(String, String, String)>,
+    /// The stage groups that stood folded to their heads in a flow's list.
+    pub(crate) folded_stages: HashSet<(String, String, String, String)>,
     /// The history's chip and the folded rows standing open, as the
     /// folded history itself is kept.
     pub(crate) decided_chip: Option<Outcome>,
@@ -491,6 +486,10 @@ pub(crate) struct Held {
     pub(crate) refused: HashMap<(String, u64), String>,
     pub(crate) ask_generation: u64,
     pub(crate) returns_read: Option<chrono::DateTime<chrono::Utc>>,
+    /// Whether a mail to the yardmaster is still on its way for this yard.
+    /// It stays with the yard across a switch so a second filing cannot
+    /// send the same change while the first call is unresolved.
+    pub(crate) line_filing: bool,
 }
 
 /// A pairing approval's sitting: the transient the approval answered,

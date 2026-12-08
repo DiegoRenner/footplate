@@ -4,7 +4,9 @@
 # runs in it against a throwaway home, and grim writes the PNG. gpui draws
 # through Vulkan, and the container has no GPU, so footplate is pointed at
 # Mesa's software driver (lavapipe) alone: the picture proves that is enough.
-# Run it on the Mac, from anywhere: `scripts/shot-linux.sh [<state>] [output.png]`.
+# Run it on the Mac, from anywhere: `scripts/shot-linux.sh [<state>] [output.png]`,
+# or `scripts/shot-linux.sh <state> <state>... <dir>` for several states in
+# one container, one build and one sway, each picture `<dir>/<state>.png`.
 # A state opens the window against a fake yard serving it (src/shot.rs),
 # in the debug build alone, or with no yard where the state says none:
 # `yardmaster` (the conversation with the
@@ -26,7 +28,7 @@
 # (that card with a selection posed over its context), `lines` (that
 # card with one of jo's beads changed, so Lines carries its badge), `page` (an
 # open card whose note carries a page, an image and a file), `page-unset` (that
-# card on a yard with no web view set: one page, the sentence on its row),
+# card on a yard with no web view set: a page and a file, both with Save),
 # `page-unset-many` (that card with several pages: the sentence once under
 # them), `mail` (a mail with
 # a page and an image), `image` (that mail's image open full size over
@@ -36,8 +38,14 @@
 # behind one, with no Open), `mail-edge` (that mail, its page alone, on a far
 # yard whose web view is the browser's address at the edge: the row carries
 # Open), `run` (an
-# open card of a run ask), `teammates` (an open card of a teammate
-# invite), `teammates-list` (the teammates view open on its row),
+# open card of a run ask), `run-texts` (that card with the files it carries
+# open under its tap),
+# `teammates` (an open card of a teammate invite), `teammates-list` (the teammates view open on its row),
+# `held-message` (a mapping card that holds a stranger's mail, which the
+# operator reads on the card above its options before a pick),
+# `delivered-message` (that card dealt with by "Let in, once", the mail
+# it released read whole under it) and `hook-message` (the yard row with
+# a hook delivery's notice read whole),
 # `stopped` (a stopped yard), `far`
 # (a yard at an address, away), `settings` (the settings on each of
 # their sections: `settings` is this window, and `settings-appearance`,
@@ -58,7 +66,12 @@
 # saying Voice, and Send with a line typed), `settings-yards-rename` (the yards
 # with the far yard's rename form open in its card), `reconnecting` (a
 # running yard whose server
-# is then stopped, with a draft in the composer, its Send held), `refusal` (the
+# is then stopped, with a draft in the composer, its Send held),
+# `draft-over-edge` (the yardmaster's conversation with a screenshot of about
+# 3 MB on its draft, posed as a send leaves it that the edge would not carry
+# whole, to a yard from before the parts: the attachment pale in the warning's
+# frame, the reason in plain words under it and in the notice over the
+# composer, and the line holding what was typed), `refusal` (the
 # first screen's way to a yard at an address, with a pairing's http
 # address refused under its fields), `undelivered` (the conversation
 # with one of a linked yard whose mail was refused over the hour),
@@ -71,7 +84,10 @@
 # with yardr, herdr and claude in that directory),
 # `setup-other` (the step that lists what the machine has, posed with a
 # claude on PATH that is not Claude Code, what it printed, and the claude
-# fetched to `~/.local/bin` standing behind it),
+# fetched to `~/.local/bin` standing behind it), `setup-linux` (that step on
+# a Linux box: herdr with its one-click install, git and a harness by hand),
+# `setup-copy` (that step where yardr pins no file for herdr: its line of how
+# to install it by hand, with "copy" beside it, pressed),
 # `hosted` (the first screen with the hosted way's fields open and
 # filled), `signedout` (the away screen of a hosted yard that is
 # signed out), `away` (the away screen of a yard at an address that
@@ -94,9 +110,7 @@
 # `secret-harness` (the card of a harness key's ask, with no reach: its
 # go-line is the harness's words, as a file's is not),
 # `secret-harness-empty` (that card with nothing typed: its field says
-# what it takes, naming the harness the key is of), `setup-host` (an open
-# card of a setup ask whose account stands, posed
-# with a host typed above it),
+# what it takes, naming the harness the key is of),
 # `switcher` (the switcher's list open over four yards, one away),
 # `switcher-shut` (that list, shut a second after it drew as a click
 # outside it shuts it: the script drives no pointer, so the state asks the
@@ -113,8 +127,7 @@
 # under the page's last rows, where the more row is), `waiting` (the
 # Decide list with three beads parked for jo's move under the open ask,
 # one of them open on its card with the moves the yard offers),
-# `waiting-folded` (that list with the "Beads to move" section folded
-# to its head and count, the card still open), `waiting-end` (that card
+# `waiting-end` (that card
 # at its end, where the moves and the line for their note are),
 # `waiting-many` (one bead served ten plain moves, open on its card
 # at its end, folded behind the one control),
@@ -128,19 +141,46 @@
 # from before the call, which say who moves the stage in one line), `lines-panel`
 # (the arrivals panel over that yard, its stats counting the open ask
 # with the three parked beads after it), `lines-departures` (that yard's board
-# with its banner, counting the same), `lines-arrivals` (the arrivals pane
-# over the rich yard: the depot tree with its nested flows, the head's
-# stats, each moving flow a track of stations with its beads' chips,
-# the quiet flows as one line each), `lines-flow` (yardr's default flow
+# with its banner, counting the same), `lines-siding` (that yard's default
+# flow open from its tree: its list grouped by stage, the siding's head saying
+# its one waiting bead against its fold, `1 · people · 1 of 4 to fold`),
+# `lines-arrivals` (the arrivals pane over the rich yard: the depot tree
+# with its nested flows, the head's stats, each moving flow a track of
+# stations with its beads' chips, the quiet flows as one line each),
+# `lines-flow` (yardr's default flow
 # open from that tree: its list grouped by stage, the empty stages
-# folded), `lines-board` (footplate's board over its pull-request flow:
+# folded), `lines-folded` (that list with the backlog's group folded to
+# its head), `lines-board` (footplate's board over its pull-request flow:
 # one bead past triage, two terminals, two landings under merged
 # alone), `lines-context` (that pane with a stage's context drawer open
 # on footplate's default flow at new, over the pane), `lines-served` (that
 # pane with the drawer's Group tab open on yardr's default flow at new, its
-# serving picker open with a group marked), `crew-context` (the
+# serving picker open with a group marked), `build-rest` (yardr's default
+# flow open from that tree in Build: its line of five stages as a track of
+# discs, the way back from review to new, and the depot's other flows under
+# it as route strips), `build-twelve` (that pane with a line of twelve
+# stages, whose runs the pane has no room for folded into two stops, and a
+# way on from approved to decide), `build-agent` (that five-stage line with
+# review picked: its panel under the track, its stage file folded at eight
+# lines and its prompt beside it), `build-agent-edit` (that stage file open
+# in the editor, in its sheet), `build-command` (merged picked, a script's:
+# its command whole), `build-command-edit` (that command's Edit pressed, with
+# `scripts/land` typed in its field in the panel), `build-command-proposed`
+# (that command proposed: the disc and the read marked, the head with its
+# Undo and Save), `build-person` (approved picked, a person's: its
+# members and its stage file with its `## Ask`), `build-hover` (that
+# five-stage line with the "+" after review held in the pointer's fill),
+# `build-added` (a stage added there, dashed and proposed), `build-prompt-edit`
+# (review's group prompt in its sheet, a line typed in it),
+# `build-prompt-review` (that sheet with Save… pressed: its review),
+# `build-command-card` (the script's command proposed and Save pressed) and
+# `build-flow-card` (the stage added and Save pressed), `build-typed` (the
+# design flow, a flow of a bead type, in Build, with the "+" after each
+# stage), `build-typed-added` (a stage added there, dashed and proposed),
+# `crew-context` (the
 # yardmaster's conversation with the member's context drawer open on its
-# Role tab, over the pane), `keys`
+# Role tab, over the pane), `crew-prime` (that drawer on its Prime tab,
+# listing the yard's Prime answer), `keys`
 # (the cheatsheet open over an open card), `about` (the About card open over the yardmaster's
 # conversation, naming footplate's version and the kept yardr's),
 # `about-missing` (that card with no yardr on the machine), `feedback` (the
@@ -174,7 +214,9 @@
 # fresh directory of its own; its path is printed at the end either way.
 # Every run provisions a fresh container and builds footplate in it; the
 # container is removed when the shot ends, so a shot leaves nothing behind
-# but the picture. Cargo's home lives in a volume every shot shares, and
+# but the picture. The container is capped at 4 CPUs (and CARGO_BUILD_JOBS=4)
+# so other builds can run beside a shot; SHOT_CPUS overrides that cap.
+# Cargo's home lives in a volume every shot shares, and
 # each checkout keeps its own build tree in another, so a checkout's first
 # shot builds for minutes and its later ones only rebuild what changed. One
 # shared build tree would shoot another checkout's binary: cargo takes a
@@ -182,17 +224,32 @@
 set -e
 
 caller=$PWD
-# The states src/shot.rs serves, kept as that file's own list has them: a
-# state added there is added here, and refused here until it is.
-states="yardmaster crew thread column column-hover column-copy column-top older-unread plain plain-select lines run frame decide teammates teammates-list weighty weighty-mapping weighty-trojan stopped far settings settings-appearance settings-yards settings-yards-rename settings-agents settings-notifications settings-connection settings-connection-edge settings-voice settings-voice-list settings-voice-microphone settings-telemetry settings-telemetry-off voice voice-ready voice-draft reconnecting page page-unset page-unset-many mail image image-menu mail-refused mail-edge refusal undelivered answered setup setup-terminal setup-other hosted signedout away arrivals departures arrival flow line-window line-edit line-sent line-picker line-refused line-pack old-lines grants pairing pair-ask pair-qr pair-ended secret secret-shown secret-refused secret-harness secret-harness-empty setup-host switcher switcher-shut switcher-member member-pair refs decisions decisions-filtered decisions-more waiting waiting-folded waiting-end waiting-many waiting-many-open old-waiting lines-waiting lines-waiting-end lines-help lines-panel lines-departures lines-arrivals lines-flow lines-board lines-context lines-served crew-context keys about about-missing feedback reactions reactions-hover reactions-zoom reply notice drawer delivery screen screen-hosted screen-refused screen-wide"
-is_state() {
-    case " $states " in
-        *" $1 "*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
+# The states src/shot.rs serves, read from its own list: scripts/shot-states.sh
+# sets `states` and is_state, so a state added there is served here at once.
+shot_rs=$(dirname "$0")/../src/shot.rs
+. "$(dirname "$0")/shot-states.sh"
 state=""
-if [ $# -ge 2 ]; then
+# Several states and a directory: every argument but the last is a state,
+# shot in the order given into the one container. `shots` lists them, and
+# stays empty for the one-state forms below, which are as they ever were.
+shots=""
+shot_dir=""
+if [ $# -ge 3 ]; then
+    while [ $# -gt 1 ]; do
+        if ! is_state "$1"; then
+            echo "shot-linux.sh: no such state: $1 ($states)" >&2
+            exit 2
+        fi
+        shots="$shots $1"
+        shift
+    done
+    shot_dir=$1
+    shift
+    case "$shot_dir" in
+        /*) ;;
+        *) shot_dir=$caller/$shot_dir ;;
+    esac
+elif [ $# -ge 2 ]; then
     if is_state "$1"; then
         state=$1
         shift
@@ -208,11 +265,13 @@ fi
 # this Mac shares /tmp, and under one fixed name there two shots at once
 # would overwrite each other, and a note could carry another bead's picture.
 # The path is printed at the end, as with an argument.
-out=${1:-$(mktemp -d)/footplate-shot.png}
-case "$out" in
-    /*) ;;
-    *) out=$caller/$out ;;
-esac
+if [ -z "$shots" ]; then
+    out=${1:-$(mktemp -d)/footplate-shot.png}
+    case "$out" in
+        /*) ;;
+        *) out=$caller/$out ;;
+    esac
+fi
 cd "$(dirname "$0")/.."
 root=$PWD
 . ./scripts/linux-container.sh
@@ -252,15 +311,18 @@ esac
 # Away, signedout, screen-hosted, the page-unset and the edge shots write
 # their own settings (src/shot.rs), which carry no text size, so one asked
 # of them would be dropped without a word: it is refused here, before any
-# container is touched.
-case "$state" in
-    away|signedout|screen-hosted|page-unset|page-unset-many|mail-edge|settings-connection-edge)
-        if [ -n "$text" ]; then
-            echo "shot-linux.sh: SHOT_TEXT is not read for the $state state, which writes its own settings: shoot it at the usual text size" >&2
-            exit 2
-        fi
-        ;;
-esac
+# container is touched. A run of several states asks it of each, so one
+# refused state fails the run before any build.
+for refused in $state $shots; do
+    case "$refused" in
+        away|signedout|screen-hosted|page-unset|page-unset-many|mail-edge|settings-connection-edge)
+            if [ -n "$text" ]; then
+                echo "shot-linux.sh: SHOT_TEXT is not read for the $refused state, which writes its own settings: shoot it at the usual text size" >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
 if ! command -v docker >/dev/null 2>&1; then
     echo "shot-linux.sh: docker is not on PATH" >&2
     exit 1
@@ -314,6 +376,7 @@ trap 'exit 1' HUP INT TERM
 # fonts, so the window's words are drawn as words and not as boxes: one
 # for text, and one for emoji, which mail and reactions carry.
 platform=""
+cpus=${SHOT_CPUS:-4}
 cargo_home=/cargo
 extra_bins="sway grim seatd vulkaninfo dbus-run-session"
 extra_pkgs="sway grim seatd mesa-vulkan-drivers libvulkan1 vulkan-tools dbus fonts-dejavu-core fonts-noto-color-emoji"
@@ -372,16 +435,24 @@ if ! docker exec "$name" sh -c '{ [ -f /tmp/shots/sway.pid ] && kill -0 "$(cat /
     sleep 5
 fi
 
-# The pidfile holds dbus-run-session's PID. Stop its Footplate child first.
-docker exec "$name" sh /src/scripts/shot-linux-stop.sh /tmp/shots/footplate.pid >&2
+# shoot_state <state> <out>: one footplate launched in the running sway with
+# that state, shot until its frame settles, and the picture copied to <out>.
+# Everything above is once a run; this is once a state, so a run of several
+# states pays for one container, one build and one sway.
+shoot_state() {
+    state=$1
+    out=$2
+    # The pidfile holds dbus-run-session's PID. Stop its Footplate child first:
+    # the last state's window, where this run shot one.
+    docker exec "$name" sh /src/scripts/shot-linux-stop.sh /tmp/shots/footplate.pid >&2
 
-# The window opens against a throwaway home, as docs/yards.md's "Trying the
-# setup without touching your yard" has it: nothing of this yard's socket or
-# pairing is in reach. VK_ICD_FILENAMES leaves lavapipe as the only Vulkan
-# driver, so the picture is drawn in software and says so. A state opens it
-# against a fake yard serving that state instead, which the debug build
-# alone reads; empty, the first screen is shot.
-docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
+    # The window opens against a throwaway home, as docs/yards.md's "Trying the
+    # setup without touching your yard" has it: nothing of this yard's socket or
+    # pairing is in reach. VK_ICD_FILENAMES leaves lavapipe as the only Vulkan
+    # driver, so the picture is drawn in software and says so. A state opens it
+    # against a fake yard serving that state instead, which the debug build
+    # alone reads; empty, the first screen is shot.
+    docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" "$name" sh -c 'export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1
     export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
     scratch=$(mktemp -d /tmp/shots/scratch.XXXXXX)
     # config/footplate is made here, since the settings file written below
@@ -421,46 +492,59 @@ docker exec -e "SHOT_LOOK=$look" -e "SHOT_TEXT=$text" "$name" sh -c 'export XDG_
     chown -R shot:shot "$scratch"
     su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
 
-# The window is waited for, not slept for: sway's tree names it by app_id.
-# Three seconds past that, the first paint is up, and grim shoots until
-# the frame settles.
-i=0
-while [ "$i" -lt 45 ]; do
-    if docker exec "$name" sh -c 'SWAYSOCK=$(ls /run/user/1000/sway-ipc.*.sock | head -n 1); su shot -c "XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$SWAYSOCK swaymsg -t get_tree"' 2>/dev/null | grep -q '"app_id"'; then
-        break
+    # The window is waited for, not slept for: sway's tree names it by app_id.
+    # Three seconds past that, the first paint is up, and grim shoots until
+    # the frame settles.
+    i=0
+    while [ "$i" -lt 45 ]; do
+        if docker exec "$name" sh -c 'SWAYSOCK=$(ls /run/user/1000/sway-ipc.*.sock | head -n 1); su shot -c "XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$SWAYSOCK swaymsg -t get_tree"' 2>/dev/null | grep -q '"app_id"'; then
+            break
+        fi
+        i=$((i + 1))
+        sleep 2
+    done
+    if [ "$i" -ge 45 ]; then
+        echo "shot-linux.sh: no window in 90 seconds; footplate's log:" >&2
+        docker exec "$name" sh -c 'cat "$(cat /tmp/shots/last-scratch)/footplate.log"' >&2
+        exit 1
     fi
-    i=$((i + 1))
-    sleep 2
-done
-if [ "$i" -ge 45 ]; then
-    echo "shot-linux.sh: no window in 90 seconds; footplate's log:" >&2
-    docker exec "$name" sh -c 'cat "$(cat /tmp/shots/last-scratch)/footplate.log"' >&2
-    exit 1
-fi
-sleep 3
-# The first paint is not the settled frame: under load the card's bead
-# read answers after grim's first shot, so shoot until two frames in a row
-# agree (grim's bytes are deterministic for identical pixels: two shots of
-# a settled window cmp equal). A round compares two frames; at most ten
-# rounds, then the last frame is kept with a warning, since a loaded
-# machine must still get a picture.
-docker exec "$name" sh -c 'su shot -c "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 grim /tmp/shots/footplate.png"' >&2
-docker exec "$name" sh -c 'cp /tmp/shots/footplate.png /tmp/shots/prev.png' >&2
-i=0
-settled=0
-while [ "$i" -lt 10 ]; do
-    sleep 1
+    sleep 3
+    # The first paint is not the settled frame: under load the card's bead
+    # read answers after grim's first shot, so shoot until two frames in a row
+    # agree (grim's bytes are deterministic for identical pixels: two shots of
+    # a settled window cmp equal). A round compares two frames; at most ten
+    # rounds, then the last frame is kept with a warning, since a loaded
+    # machine must still get a picture.
     docker exec "$name" sh -c 'su shot -c "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 grim /tmp/shots/footplate.png"' >&2
-    i=$((i + 1))
-    if docker exec "$name" cmp -s /tmp/shots/prev.png /tmp/shots/footplate.png; then
-        settled=1
-        break
-    fi
     docker exec "$name" sh -c 'cp /tmp/shots/footplate.png /tmp/shots/prev.png' >&2
-done
-if [ "$settled" -eq 0 ]; then
-    echo "shot-linux.sh: frame never settled after 10 tries; look at the picture" >&2
-fi
-docker cp "$name:/tmp/shots/footplate.png" "$out"
+    i=0
+    settled=0
+    while [ "$i" -lt 10 ]; do
+        sleep 1
+        docker exec "$name" sh -c 'su shot -c "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 grim /tmp/shots/footplate.png"' >&2
+        i=$((i + 1))
+        if docker exec "$name" cmp -s /tmp/shots/prev.png /tmp/shots/footplate.png; then
+            settled=1
+            break
+        fi
+        docker exec "$name" sh -c 'cp /tmp/shots/footplate.png /tmp/shots/prev.png' >&2
+    done
+    if [ "$settled" -eq 0 ]; then
+        echo "shot-linux.sh: frame never settled after 10 tries; look at the picture" >&2
+    fi
+    docker cp "$name:/tmp/shots/footplate.png" "$out"
+}
 
-echo "$out"
+if [ -z "$shots" ]; then
+    shoot_state "$state" "$out"
+    echo "$out"
+else
+    mkdir -p "$shot_dir"
+    for shot in $shots; do
+        shoot_state "$shot" "$shot_dir/$shot.png"
+    done
+    # Each picture's path on its own line, once all are shot.
+    for shot in $shots; do
+        echo "$shot_dir/$shot.png"
+    done
+fi

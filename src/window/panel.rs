@@ -3,6 +3,8 @@
 
 use gpui::{AnyElement, Div, div, prelude::*, px};
 
+use gpui_kit::component::separator::Separator;
+
 use super::READING_WIDTH;
 use crate::model;
 use crate::theme::Palette;
@@ -21,9 +23,9 @@ pub(crate) fn reading_column(row: AnyElement) -> Div {
         .child(div().max_w(px(READING_WIDTH)).mx_auto().child(row))
 }
 
-/// The day's separator: its name centred between two hairlines, in the
-/// reading column.
-pub(crate) fn day_break(day: String, palette: Palette) -> AnyElement {
+/// The day's separator: the kit's `Separator`, its name centred over
+/// the hairline, in the reading column.
+pub(crate) fn day_break(day: String) -> AnyElement {
     reading_column(
         div()
             .debug_selector({
@@ -31,12 +33,7 @@ pub(crate) fn day_break(day: String, palette: Palette) -> AnyElement {
                 move || format!("day {day}")
             })
             .mt_2()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().h(px(1.)).flex_1().bg(palette.line))
-            .child(div().text_sm().text_color(palette.faint).child(day))
-            .child(div().h(px(1.)).flex_1().bg(palette.line))
+            .child(Separator::horizontal().label(day))
             .into_any_element(),
     )
     // What the rows' gap carried under a row with no body.
@@ -63,41 +60,6 @@ pub(crate) fn waits_head(waiting: usize) -> String {
     match waiting {
         1 => "1 waits on you".to_string(),
         waiting => format!("{waiting} wait on you"),
-    }
-}
-
-/// The track through a stage's cell: a 2-pixel rail stopping short of
-/// each stage boundary for the insulated joint, dashed where people
-/// handle the stage. It runs in the border colour through an empty
-/// stage and in the faint text colour through one a bead stands on, so
-/// a lit section reads along the track as it does on a panel.
-pub(crate) fn panel_track_line(human: bool, lit: bool, palette: Palette) -> Div {
-    let color = match lit {
-        true => palette.faint,
-        false => palette.line,
-    };
-    match human {
-        false => div().h(px(2.)).rounded_full().bg(color).mx(px(2.)).my_1(),
-        true => {
-            let mut dashes = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .mx(px(2.))
-                .my_1();
-            for _ in 0..14 {
-                dashes = dashes.child(
-                    div()
-                        .h(px(2.))
-                        .w(px(6.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(color),
-                );
-            }
-            dashes
-        }
     }
 }
 
@@ -155,15 +117,21 @@ pub(crate) fn buffer_stop(selector: String, palette: Palette) -> Div {
         .bg(palette.faint)
 }
 
-/// The rule under a stage column's head: the track, 1 pixel in the
-/// border colour, in the lamp's colour where one burns, dashed where
-/// people handle the stage.
-pub(crate) fn column_rule(lamp: &str, human: bool, palette: Palette) -> Div {
-    let color = match lamp {
+/// The colour of a stage column's rule: red for fault, rust for the
+/// reader's own turn (`you`), and the quiet border colour otherwise.
+pub(crate) fn column_rule_color(lamp: &str, palette: Palette) -> gpui::Rgba {
+    match lamp {
         "fault" => palette.warn,
-        "turn" => palette.accent,
+        "you" => palette.accent,
         _ => palette.line,
-    };
+    }
+}
+
+/// The rule under a stage column's head: the track, 1 pixel in the
+/// border colour, in the lamp's colour where fault or `you` burns,
+/// dashed where people handle the stage.
+pub(crate) fn column_rule(lamp: &str, human: bool, palette: Palette) -> Div {
+    let color = column_rule_color(lamp, palette);
     match human {
         false => div().h_px().flex_none().bg(color),
         true => {

@@ -1,17 +1,16 @@
 //! The rail's bits and what leaves the window: the images a mail
-//! names, the tooltips under the pointer, the web view's probes, and
-//! the calls that post a draft or a note.
+//! names, the web view's probes, and the calls that post a draft or
+//! a note.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, FocusHandle, Image, ImageFormat, Pixels, Point, Window, div, prelude::*};
+use gpui::{FocusHandle, Image, ImageFormat, Pixels, Point};
 
 use super::state::YardIdentity;
 use crate::api::{self, BlobFile, BlobRef, Client, Reach};
 use crate::draft::{self, Attachment};
 use crate::model::{self, Target};
-use crate::theme::Palette;
 
 /// An image a mail or a note names, by its hash.
 pub(crate) enum Picture {
@@ -63,45 +62,6 @@ pub(crate) struct PictureMenu {
     pub(crate) hash: String,
     pub(crate) name: String,
     pub(crate) at: Point<Pixels>,
-}
-
-/// An image's tooltip: what a click does with it.
-pub(crate) struct OpenTip;
-
-impl Render for OpenTip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .text_sm()
-            .text_color(palette.text)
-            .child("Open")
-    }
-}
-
-/// Text under the pointer: a rail icon's name and what answers it, a
-/// word of the timetable, or several lines of working groups.
-pub(crate) struct RailTip(pub(crate) String);
-
-impl Render for RailTip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .text_sm()
-            .text_color(palette.text)
-            .child(self.0.clone())
-    }
 }
 
 /// What a probe of the web view or the sandbox origin was asked of: the
@@ -193,21 +153,35 @@ pub(crate) struct UnsentNote {
     pub(crate) lost: bool,
 }
 
+/// Why a file did not reach the yard, in the words the draft marks it with:
+/// the yard's own, or, for a whole file that the edge would not carry (a
+/// yard from before `PutBlobPart`), footplate's, which name the file's size.
+fn put_refused(err: &api::Error, bytes: usize) -> String {
+    if err.too_large() {
+        model::over_edge(bytes)
+    } else {
+        err.to_string()
+    }
+}
+
 /// Sends a draft as one mail from `me`: `PutBlob` for each file in the
 /// order attached, then `Mail` with the text and the hashes they answered,
 /// each with its base name, `MailPeer` to one of a linked yard. The cap
 /// and the count are asked for first, so that a file over the cap is
 /// refused in footplate's words and none travels, and more than the letter
 /// carries is refused whole. Whether the link carries a file is the yard's
-/// to say: it refuses the mail when not, in its words. Answers the files
-/// as the yard has them, or the attachment that kept the mail, if it was
-/// one, and why.
+/// to say: it refuses the mail when not, in its words. `on` is the line of
+/// what the window showed as the mail was written (`Footplate::rail_on`),
+/// which `Mail` carries and `MailPeer` does not; empty where no window
+/// wrote it, as a spoken request. Answers the files as the yard has them,
+/// or the attachment that kept the mail, if it was one, and why.
 pub(crate) fn post(
     client: &Client,
     me: &str,
     target: &Target,
     text: &str,
     files: &[Attachment],
+    on: &str,
 ) -> Result<Vec<BlobRef>, (Option<u64>, String)> {
     let said = |err: api::Error| (None, err.to_string());
     let mut blobs = Vec::with_capacity(files.len());
@@ -226,7 +200,7 @@ pub(crate) fn post(
         for file in files {
             let blob = client
                 .put_blob(&file.bytes)
-                .map_err(|err| (Some(file.id), err.to_string()))?;
+                .map_err(|err| (Some(file.id), put_refused(&err, file.bytes.len())))?;
             blobs.push(blob);
         }
     }
@@ -239,7 +213,7 @@ pub(crate) fn post(
         })
         .collect();
     match target {
-        Target::Crew(name) => client.mail(name, text, me, &carried).map_err(said)?,
+        Target::Crew(name) => client.mail(name, text, me, &carried, on).map_err(said)?,
         Target::Peer { name, peer } => {
             client
                 .mail_peer(name, peer, text, me, &carried)
@@ -287,7 +261,7 @@ pub(crate) fn post_note(
         for file in files {
             let blob = client
                 .put_blob(&file.bytes)
-                .map_err(|err| (Some(file.id), err.to_string(), false))?;
+                .map_err(|err| (Some(file.id), put_refused(&err, file.bytes.len()), false))?;
             carried.push(BlobFile {
                 hash: blob.hash,
                 name: file.name.clone(),

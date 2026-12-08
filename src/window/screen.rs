@@ -6,11 +6,13 @@ use gpui::{
     Context, Div, FocusHandle, FontStyle, FontWeight, MouseButton, Rgba, SharedString, Stateful,
     StyledText, TextRun, TextStyle, UnderlineStyle, Window, div, prelude::*, px, rgb, rgba,
 };
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::tooltip::Tooltip;
 
 use super::Footplate;
 use super::metrics::IMAGE_MARGIN;
-use super::rail::RailTip;
-use super::ui::terminal_glyph;
 use crate::ansi::{self, Color, Span};
 use crate::model;
 use crate::select;
@@ -73,7 +75,7 @@ pub(crate) fn screen_control(
         .text_xs()
         .text_color(palette.link)
         .cursor_pointer()
-        .tooltip(|_, cx| cx.new(|_| RailTip(SCREEN_TIP.to_string())).into())
+        .tooltip(|window, cx| Tooltip::new(SCREEN_TIP).build(window, cx))
         // The press takes no focus: the window holds the keys once the
         // screen shows, and the focus goes back where the click found
         // it when it shuts.
@@ -86,33 +88,22 @@ pub(crate) fn screen_control(
 }
 
 /// The control that opens `session`'s screen from the conversation
-/// header: the terminal glyph at the header's right edge, quiet until
-/// the pointer is over it. The hover, the press that takes no focus
-/// and the click are the text control's.
-pub(crate) fn screen_icon(
-    session: String,
-    id: String,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(id.clone()))
+/// header: a small outline button, the terminal's mark and "Screen", as the
+/// Context button beside it is drawn. The kit's button takes no focus, so
+/// the window holds the keys once the screen shows, and the focus goes back
+/// where the click found it when it shuts.
+pub(crate) fn screen_icon(session: String, id: String, cx: &mut Context<Footplate>) -> Button {
+    Button::new(SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
-        .flex_none()
-        .p_1()
-        .rounded_md()
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover))
-        .tooltip(|_, cx| cx.new(|_| RailTip(SCREEN_TIP.to_string())).into())
-        // The press takes no focus, as the text control's: the window
-        // holds the keys once the screen shows, and the focus goes back
-        // where the click found it when it shuts.
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .outline()
+        .small()
+        .icon(IconName::SquareTerminal)
+        .label("Screen")
+        .tooltip(SCREEN_TIP)
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             this.open_screen(session.clone(), window, cx);
         }))
-        .child(terminal_glyph(palette.faint))
 }
 
 /// The triple draws as an Rgba.
@@ -206,7 +197,7 @@ impl Footplate {
         // outlives the card, and how far the last one was read sideways
         // is not for this one. A refresh leaves the reader where they are.
         self.screen_scroll.set_offset(gpui::Point::default());
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.read_screen(cx);
         cx.notify();
     }
@@ -282,8 +273,8 @@ impl Footplate {
     pub(crate) fn shut_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.screen_open.take() {
             match open.back {
-                Some(back) => window.focus(&back),
-                None => window.focus(&self.focus.clone()),
+                Some(back) => window.focus(&back, cx),
+                None => window.focus(&self.focus.clone(), cx),
             }
         }
         cx.notify();

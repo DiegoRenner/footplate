@@ -1,22 +1,41 @@
 [package]
 name = "footplate"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 description = "A native window onto a yardr yard: talk with the crew, and with the crew a linked yard exposes"
 publish = false
 
 [dependencies]
-# gpui as released on crates.io, not a git revision of Zed: 0.2.2 is the
-# newest release there (8 Oct 2026). Pinned exactly, since gpui changes its
-# API between patch releases. runtime_shaders has the Metal shaders compiled
-# when the window opens and not by the build, which then needs no Metal
-# toolchain of Xcode (a download of its own since Xcode 26); it changes
-# nothing on Linux.
-gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+# gpui-pre is a weekly snapshot of Zed's gpui published on crates.io (0.3.15
+# is of zed@a36d485), named gpui here so that every `gpui::` path stands.
+# Pinned exactly because gpui-kit 0.12.0, which footplate moves to, pins it,
+# and gpui changes its API between snapshots. It needs Rust 1.100 or later
+# (rust-toolchain.toml).
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+# The platform is a crate of its own in gpui-pre: `application()` starts the
+# app on this system's (main.rs). runtime_shaders, its feature now and no
+# longer gpui's, has the Metal shaders compiled when the window opens and not
+# by the build, which then needs no Metal toolchain of Xcode (a download of
+# its own since Xcode 26); it changes nothing on Linux or Windows. font-kit
+# is the Mac's text system: without it gpui-pre draws no text at all there
+# (a no-op text system, and one line in the log), as gpui-kit's own
+# features know.
+gpui-pre-platform = { version = "=0.3.15", features = ["runtime_shaders", "font-kit"] }
+# The kit of components footplate moves its controls to
+# (docs/design/2026-12-03-gpui-kit-spike.md). Pinned exactly: each release
+# is built on one gpui-pre snapshot, the one above. Its features, weighed:
+# gpui-pre, the engine footplate is on (the other, gpui-fast, would be a
+# third gpui); component, the components with their theme and the window
+# state their popovers, dialogs and menus float from; assets, the icons
+# those components draw (a Select's chevron, a menu's check); x11, Linux's
+# X backend, which its default turns on beside the Wayland one its own
+# platform line always has. Left out: web-threads, which makes the web
+# target's platform multithreaded and does nothing for a desktop build.
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# An image goes to the yard in base64, in the JSON of the call. In gpui's
-# tree already.
+# An image goes to the yard in base64, in the JSON of the call. footplate's
+# own: gpui-pre brings base64 0.23, not this.
 base64 = "0.22"
 # The stream's thread hands its events to gpui's foreground through this.
 async-channel = "2"
@@ -25,18 +44,21 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # Where a character ends, for the line that is typed in.
 unicode-segmentation = "1"
 # A yard that is not on this machine is reached over TLS, trusted by the
-# system's roots; socket2 sets the keepalive std has no call for. All three
-# are in gpui's tree already, rustls with ring as it is built there.
+# system's roots; socket2 sets the keepalive std has no call for, its
+# retries behind the feature `all` (api.rs). rustls and rustls-native-certs
+# are footplate's own on every system, socket2 on the Mac and Windows: gpui-pre
+# brings it on Linux alone.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
-socket2 = "0.6"
-# What yardr's doctor names is fetched and checked here (fetch.rs). sha2 and
-# flate2 are in gpui's tree already: the file's checksum, and its gzip. The
-# tar inside is read by fetch.rs itself, which takes one name and nothing else.
+socket2 = { version = "0.6", features = ["all"] }
+# What yardr's doctor names is fetched and checked here (fetch.rs): sha2 the
+# file's checksum, flate2 its gzip. flate2 is in gpui's tree already; sha2 is
+# on Linux alone, and footplate's own on the Mac and Windows. The tar inside
+# is read by fetch.rs itself, which takes one name and nothing else.
 sha2 = "0.10"
 # The voice socket's upgrade checks Sec-WebSocket-Accept, the SHA-1 of the
 # client's key and a fixed string (voice.rs): no security in it, and the one
-# use. Already in the tree as uuid's dependency, so no new package.
+# use. In gpui's tree on Linux and Windows; footplate's own on the Mac.
 sha1_smol = "1"
 flate2 = "1"
 # A session's screen arrives with the terminal's ANSI styling, which is
@@ -95,8 +117,8 @@ pakery-crypto = { version = "=0.6.2", default-features = false, features = ["std
 pakery-core = { version = "=0.6.2", default-features = false, features = ["std"] }
 # pakery draws its ephemeral scalar from the rand_core 0.10 trait, which the
 # system's randomness meets through getrandom 0.4's SysRng (feature sys_rng).
-# Both are in gpui's tree already; the 0.3 above stays snow's and the call
-# ids'.
+# getrandom 0.4 is in gpui's tree already; rand_core 0.10 is footplate's own.
+# The 0.3 above stays snow's and the call ids'.
 rand_core = "0.10"
 getrandom04 = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
 
@@ -116,11 +138,15 @@ cpal = "=0.18.2"
 # on it (dock.rs), which gpui has no call for either, the item in the
 # menu bar with its menu (tray.rs), and the move of the window by the top
 # of its content (titlebar.rs), which gpui has no macOS call for: more
-# features of the same crates, and no crate more.
+# features of the same crates, and no crate more. objc2-core-foundation is
+# the status item's length (NSVariableStatusItemLength, statusItemWithLength,
+# tray.rs), and NSArray with NSEnumerator the walk over the application's
+# windows (main.rs): gpui-pre-macos and gpui-pre-apple both turn them on,
+# and footplate names them itself so it does not rely on that.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSCell", "NSControl", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSData", "NSError", "NSGeometry", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSCell", "NSControl", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSBundle", "NSData", "NSError", "NSGeometry", "NSString"] }
 # A notification of the system's (notify.rs) goes through the user
 # notifications framework, whose answers come to blocks. block2 is in
 # gpui's tree already; the framework's bindings are the one crate footplate
@@ -144,14 +170,8 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 # gpui's tree already.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
-# Used by footplate for getuid alone (unlock.rs): this holds libc back for
-# gpui's tree. gpui 0.2.2
-# unpacks archives with zed-async-tar, whose xattr 0.2 wants libc::ENOATTR,
-# and libc 0.2.190 no longer has it on Linux: the Linux build fails there
-# ("cannot find value `ENOATTR` in crate `libc`"), and the gate, on a Mac,
-# does not see it. Drop this when a libc has it again or gpui's tree no
-# longer asks.
-libc = ">=0.2.170, <0.2.190"
+# Used by footplate for getuid (unlock.rs). In gpui's tree already.
+libc = ">=0.2.170"
 # The item in a desktop's tray (tray.rs) is a StatusNotifierItem, spoken
 # over D-Bus by ksni, in Rust alone: no library of the system's is built
 # against. It speaks through zbus, which is in gpui's tree already, and
@@ -168,19 +188,20 @@ async-io = "2"
 
 # A login shell that hangs is stopped with its process group (fetch.rs).
 [target.'cfg(unix)'.dependencies]
-libc = ">=0.2.170, <0.2.190"
+libc = ">=0.2.170"
 
 # Stopping an event stream (api.rs) cancels the read that waits on it, since
 # shutting the socket down does not wake that read on Windows: CancelIoEx. A
 # release has no console of its own, and `--version` attaches to its prompt's
-# to print there (main.rs): AttachConsole. Two calls of the crate that is in
-# gpui's tree already, with the three features they need: no crate more.
+# to print there (main.rs): AttachConsole. Two calls of windows-sys 0.61,
+# with the three features they need: in gpui-kit's tree already (gpui-pre
+# itself uses windows 0.62, not this).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_IO"] }
 
 [dev-dependencies]
 # The window's own test opens it on gpui's test platform, without a screen.
-gpui = { version = "=0.2.2", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
 tempfile = "3"
 # A test replays a run of the PAKE from the device scalar it fixes, which
 # pakery lets only a test-utils build do, as the library's own RFC vectors
@@ -190,8 +211,7 @@ pakery-spake2 = { version = "=0.6.2", default-features = false, features = ["std
 # socket2's "all" calls do. Nothing of it is in the built footplate.
 socket2 = { version = "0.6", features = ["all"] }
 
-# The root guards use geteuid in tests on macOS too; the libc dependency
-# above is Linux-only, where it also pins gpui's build tree. Windows has
-# no geteuid, and the tests that need one are unix-only.
+# The root guards use geteuid in tests on macOS too; Windows has no
+# geteuid, and the tests that need one are unix-only.
 [target.'cfg(unix)'.dev-dependencies]
-libc = ">=0.2.170, <0.2.190"
+libc = ">=0.2.170"

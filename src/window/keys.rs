@@ -1,5 +1,21 @@
-//! The window's keys: the contexts its bindings answer in, and the tables
-//! the cheatsheet names for each view.
+//! The window's keys: the contexts its bindings answer in, the binding
+//! helper that resolves `secondary`, and the tables the cheatsheet names for
+//! each view.
+
+use std::rc::Rc;
+
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
+
+/// A binding whose keys may say `secondary`, which gpui resolves to this
+/// system's (cmd on macOS, ctrl elsewhere) only in `KeyBinding::load`, from
+/// the app's platform: `KeyBinding::new` refuses it.
+pub(crate) fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &App) -> KeyBinding {
+    let context = context.map(|context| {
+        Rc::new(KeyBindingContextPredicate::parse(context).expect("a context footplate names"))
+    });
+    KeyBinding::load(keys, Box::new(action), context, false, None, cx)
+        .expect("keys footplate names")
+}
 
 pub(crate) const CONTEXT: &str = "Footplate";
 
@@ -10,12 +26,27 @@ pub(crate) const CONTEXT: &str = "Footplate";
 /// those keys are the line's text.
 pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 
-/// Where the account of a setup ask is typed in, or the number of a
-/// weighty card with no gate: its approval's key approves from the field
-/// too, with what the field holds. Only that key is bound here: a
-/// decline's words must not approve, and no other card's field approves
-/// anything.
-pub(crate) const SETUP_SECRET_CONTEXT: &str = "FootplateSetupSecret";
+/// Where the number of a weighty card with no gate is typed back: its
+/// approval's key approves from the field too, with what the field holds.
+/// Only that key is bound here: a decline's words must not approve, and
+/// no other card's field approves anything.
+pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
+
+/// Where the Agents view stands: no field takes text there, so space, `.`
+/// and Copy are the Agent groups and Providers pages' (space pulls the band
+/// walked to, `.` opens its menu, Copy copies a group's command), Enter and ⌘Z an agent group's or a route's (its Edit,
+/// or the Save of the one open, a route's Delete in its popover, and the
+/// undo of the last change), `n` Routing's New route…, and `g`, ⌘R and ⌘⌫ a
+/// Providers band's (its groups, its limits asked again, its sign-in's
+/// Remove…; ⌘⌫ on Routing a route's Delete route…), with the keys every
+/// sheet has besides. The Edit panel's fields (a group's Effort, a route's
+/// conditions and New route…'s filters) take text: with the focus in one
+/// the keys are the window's usual.
+pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
+
+/// Where Decide shows its read-only history lists: only their own keys act
+/// there, not the keys of the waiting card that remains selected underneath.
+pub(crate) const DECIDE_HISTORY_CONTEXT: &str = "FootplateDecideHistory";
 
 /// Where the switcher's list is open: the arrows move in it, Enter opens
 /// the yard they are on, esc leaves it, + adds a yard, and no key is a
@@ -34,17 +65,27 @@ pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
 pub(crate) enum KeysView {
     Switcher,
     Settings,
+    /// The Agents view, a list column of three entries with the chosen
+    /// one's content beside it: read-only, so its keys are the one that
+    /// goes to the next entry and the one that goes back.
+    Agents,
     Conversation,
     Card,
     Waiting,
     /// The Lines details of a bead the yard parks for the person: the
     /// waiting card's keys, in Lines.
     Moves,
+    /// Decide's read-only Put aside or Answered list, before a history card
+    /// is opened.
+    DecideHistory,
     Grants,
     Teammates,
     Pairing,
     Yard,
     Timetable,
+    /// Build, which draws no list: no row is stepped, and the yardmaster's
+    /// line beside the pane is a conversation's.
+    Build,
     Away,
 }
 
@@ -54,15 +95,18 @@ impl KeysView {
         match self {
             KeysView::Switcher => "the switcher",
             KeysView::Settings => "the settings",
+            KeysView::Agents => "Agents",
             KeysView::Conversation => "this conversation",
             KeysView::Card => "this card",
             KeysView::Waiting => "this bead to move",
             KeysView::Moves => "this bead's moves",
+            KeysView::DecideHistory => "Decide history",
             KeysView::Grants => "Grants",
             KeysView::Teammates => "Teammates",
             KeysView::Pairing => "Pair a phone",
             KeysView::Yard => "the yard row",
             KeysView::Timetable => "Lines",
+            KeysView::Build => "Build",
             KeysView::Away => "this screen",
         }
     }
@@ -82,6 +126,39 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("?".into(), "this list".into()),
         ],
         KeysView::Settings => vec![("esc".into(), "back to what was open".into())],
+        KeysView::Agents => vec![
+            (
+                "tab · shift+tab".into(),
+                "the next, the previous band, then entry".into(),
+            ),
+            ("↑↓".into(), "the route before, after, on Routing".into()),
+            ("space".into(), "pulls the band's switch".into()),
+            (
+                "enter".into(),
+                "edits an agent group or a route's links, or saves the edit".into(),
+            ),
+            (
+                format!("{SECONDARY}+z"),
+                "puts back what the last edit, add or delete did".into(),
+            ),
+            ("n".into(), "a new route, on Routing".into()),
+            (".".into(), "opens the band's menu".into()),
+            ("r".into(), "the band's routes".into()),
+            ("g".into(), "a provider's groups, a route's group".into()),
+            (
+                format!("{SECONDARY}+r"),
+                "asks the providers' limits again".into(),
+            ),
+            (
+                format!("{SECONDARY}+backspace"),
+                "removes a provider's sign-in, or deletes a route, after asking".into(),
+            ),
+            (
+                format!("{SECONDARY}+c"),
+                "copies the band's command, on Agent groups and Routing".into(),
+            ),
+            ("esc".into(), "back to what was open".into()),
+        ],
         KeysView::Conversation => vec![
             ("enter".into(), "sends the draft as one mail".into()),
             ("shift+enter".into(), "breaks the line".into()),
@@ -115,7 +192,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ),
             (
                 format!("{SECONDARY}+enter"),
-                "on a run or setup ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered"
+                "on a run ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered"
                     .into(),
             ),
             (
@@ -175,6 +252,11 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("pageup · pagedown".into(), "scroll by a page".into()),
             ("?".into(), "this list".into()),
         ],
+        KeysView::DecideHistory => vec![
+            ("pageup · pagedown".into(), "scroll by a page".into()),
+            ("esc".into(), "back to waiting cards".into()),
+            ("?".into(), "this list".into()),
+        ],
         KeysView::Grants => vec![
             (
                 "tab · shift+tab".into(),
@@ -222,6 +304,18 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("pageup · pagedown".into(), "scroll by a page".into()),
             ("?".into(), "this list".into()),
         ],
+        KeysView::Build => vec![
+            (
+                "enter".into(),
+                "in the yardmaster's line, sends the draft as one mail".into(),
+            ),
+            ("shift+enter".into(), "breaks the line".into()),
+            (
+                "pageup · pagedown".into(),
+                "scroll by a page, the yardmaster's conversation with its line focused".into(),
+            ),
+            ("?".into(), "this list".into()),
+        ],
         KeysView::Away => vec![
             (
                 "enter".into(),
@@ -242,7 +336,8 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             | KeysView::Teammates
             | KeysView::Pairing
             | KeysView::Yard
-            | KeysView::Timetable => {
+            | KeysView::Timetable
+            | KeysView::Build => {
                 rows.insert(0, ("esc".into(), "shuts the bead drawer".into()));
             }
             KeysView::Card => {
@@ -258,7 +353,12 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             }
             // A bead open full width shuts the drawer, so none stands
             // beside its details.
-            KeysView::Switcher | KeysView::Settings | KeysView::Away | KeysView::Moves => {}
+            KeysView::Switcher
+            | KeysView::Settings
+            | KeysView::Agents
+            | KeysView::Away
+            | KeysView::Moves
+            | KeysView::DecideHistory => {}
         }
     }
     // The window's keys, which answer in every view.

@@ -189,6 +189,7 @@ cat >"$bin/docker" <<'EOF'
 #!/bin/sh
 case "$1" in
     inspect) exit 1 ;;
+    run) echo "docker $*" >>"$CALLS" ;;
     cp)
         name=${2%%:*}
         echo "linux-${name##*-}" >"$3"
@@ -841,6 +842,12 @@ for arch in arm64 amd64; do
     linux_archive_holds "$out/footplate_0.3.0_linux_$arch.tar.gz"
 done
 archives_in_out
+# Release builds in the Linux container stay uncapped: docker run ran for
+# both arches and carried neither --cpus nor CARGO_BUILD_JOBS.
+[ "$(grep -c '^docker run ' "$calls")" = 2 ] ||
+    fail "adhoc: docker run was called: $(grep '^docker ' "$calls" 2>&1)"
+lack "--cpus"
+lack "CARGO_BUILD_JOBS"
 # The Windows zip is the run's for this commit, asked for before the builds and
 # again after them, and downloaded from the run that succeeded; a run that is
 # over is not waited for.
@@ -848,7 +855,7 @@ commit=$(git -C "$tmp/adhoc/checkout" rev-parse HEAD)
 want_line "^gh run list --repo yardr-dev/footplate --workflow windows.yml --commit $commit --limit 1 --json databaseId,status,conclusion\$"
 [ "$(grep -c '^gh run list ' "$calls")" = 2 ] || fail "adhoc: gh run list was asked: $(grep '^gh ' "$calls")"
 want_line "^gh run download 4242 --repo yardr-dev/footplate --name footplate-windows-amd64 --dir /"
-lack "sleep"
+lack_line '^sleep '
 windows_archive_holds "$out/footplate_0.3.0_windows_amd64.zip"
 
 # With both, each app is signed with the identity, hardened and timestamped,
@@ -1001,7 +1008,7 @@ case "$text" in
 esac
 want_line "^gh workflow run windows\\.yml --ref $branch --repo yardr-dev/footplate\$"
 [ "$(grep -c '^gh run list ' "$calls")" = 3 ] || fail "windows-dispatched: gh run list was asked: $(grep '^gh ' "$calls")"
-lack "sleep"
+lack_line '^sleep '
 archives_in_out
 windows_archive_holds "$out/footplate_0.3.0_windows_amd64.zip"
 DETACH_HEAD=1

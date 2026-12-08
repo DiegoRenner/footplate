@@ -23,21 +23,54 @@ pub fn approve_reason(command: &str, yard: &str) -> String {
     }
 }
 
-/// What the system shows with its prompt for a setup ask's approval: the
-/// pack, and in which yard.
-pub fn setup_reason(pack: &str, yard: &str) -> String {
-    match pack.is_empty() {
-        true => format!("approve the setup in {yard}"),
-        false => format!("approve the setup of pack {pack} in {yard}"),
-    }
-}
-
 /// What the system shows with its prompt for a secret ask's giving: the
 /// names, and in which yard.
 pub fn give_reason(names: &[String], yard: &str) -> String {
     match names.is_empty() {
         true => format!("give the secret in {yard}"),
         false => format!("give {} in {yard}", names.join(", ")),
+    }
+}
+
+/// What the system shows with its prompt for a change to a stage file:
+/// the stage, and in which yard. A save and a restore of the prior text
+/// are both the change.
+pub fn stage_file_reason(stage: &str, yard: &str) -> String {
+    match stage.is_empty() {
+        true => format!("change a stage file in {yard}"),
+        false => format!("change the stage file of {stage} in {yard}"),
+    }
+}
+
+/// What the system shows with its prompt for a change to a prompt: whose it
+/// is (`kind` is `group` or `crew`, as the window says them), and in which
+/// yard.
+pub fn prompt_reason(kind: &str, name: &str, yard: &str) -> String {
+    match name.is_empty() {
+        true => format!("change a prompt in {yard}"),
+        false => format!("change the prompt of {kind} {name} in {yard}"),
+    }
+}
+
+/// What the system shows with its prompt for copying a depot's repository
+/// flows into the yard: the depot, and in which yard.
+pub fn copy_flows_reason(depot: &str, yard: &str) -> String {
+    match depot.is_empty() {
+        true => format!("copy repository flows into {yard}"),
+        false => format!("copy the repository flows of {depot} into {yard}"),
+    }
+}
+
+/// What the system shows with its prompt for a save of a repository flow's
+/// stage file, which copies the depot's repository flows into the yard first:
+/// one unlock for both changes, so it names both, the copy and the stage, and
+/// in which yard.
+pub fn copy_and_save_reason(stage: &str, depot: &str, yard: &str) -> String {
+    match (stage.is_empty(), depot.is_empty()) {
+        (false, false) => format!(
+            "copy the repository flows of {depot} and change the stage file of {stage} in {yard}"
+        ),
+        _ => format!("copy repository flows and change a stage file in {yard}"),
     }
 }
 
@@ -342,10 +375,6 @@ mod tests {
             "approve yardr peer allow airy --mail-limit 300 in plantime"
         );
         assert_eq!(
-            setup_reason("courier", "plantime"),
-            "approve the setup of pack courier in plantime"
-        );
-        assert_eq!(
             give_reason(&["BOOKS_TOKEN".to_string()], "plantime"),
             "give BOOKS_TOKEN in plantime"
         );
@@ -361,11 +390,49 @@ mod tests {
         );
         // Never empty: the call throws on an empty reason.
         assert_eq!(approve_reason("", "plantime"), "approve in plantime");
-        assert_eq!(
-            setup_reason("", "plantime"),
-            "approve the setup in plantime"
-        );
         assert_eq!(give_reason(&[], "plantime"), "give the secret in plantime");
+        // A stage file's change, a prompt's and a repository flow's copy are
+        // named the same way, and are never empty either.
+        assert_eq!(
+            stage_file_reason("review", "plantime"),
+            "change the stage file of review in plantime"
+        );
+        assert_eq!(
+            stage_file_reason("", "plantime"),
+            "change a stage file in plantime"
+        );
+        assert_eq!(
+            prompt_reason("group", "builders", "plantime"),
+            "change the prompt of group builders in plantime"
+        );
+        assert_eq!(
+            prompt_reason("crew", "yardmaster", "plantime"),
+            "change the prompt of crew yardmaster in plantime"
+        );
+        assert_eq!(
+            prompt_reason("group", "", "plantime"),
+            "change a prompt in plantime"
+        );
+        assert_eq!(
+            copy_flows_reason("yardr", "plantime"),
+            "copy the repository flows of yardr into plantime"
+        );
+        assert_eq!(
+            copy_flows_reason("", "plantime"),
+            "copy repository flows into plantime"
+        );
+        // One unlock for a save that copies first names both changes, and
+        // is never empty either.
+        assert_eq!(
+            copy_and_save_reason("review", "yardr", "plantime"),
+            "copy the repository flows of yardr and change the stage file of review in plantime"
+        );
+        for (stage, depot) in [("", "yardr"), ("review", ""), ("", "")] {
+            assert_eq!(
+                copy_and_save_reason(stage, depot, "plantime"),
+                "copy repository flows and change a stage file in plantime"
+            );
+        }
     }
 
     #[test]

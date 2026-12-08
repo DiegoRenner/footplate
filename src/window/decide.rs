@@ -1,0 +1,1579 @@
+//! Decide's pane and column. The column lists every card that waits on the
+//! person as a row: the asks under Waits for you, oldest first, then the
+//! parked beads, oldest first, under Parked beads, a section a press on its
+//! head folds and opens; then Put aside and Answered. The pane shows
+//! the one card picked, alone and from its top, whole with its answer row at
+//! its foot (`Footplate::decision` is its scroller); while that foot is below
+//! the pane's, the answer row is drawn again pinned there, with the next
+//! card's line over it.
+
+use gpui::{
+    AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, SharedString, Window, div,
+    prelude::*, px, rems,
+};
+
+use super::Expanded;
+use super::Footplate;
+use super::agents::{MenuEntry, Tone, band_shell, key_bar_fitted};
+use super::ask::answer_move_button;
+use super::chrome::row_shell;
+use super::metrics::{ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT};
+use super::providers::{PANE_HEAD, pill};
+use super::ui::{fold_chevron, keys_hint};
+use super::waiting::{MOVE_HELD, MOVE_UNDERWAY, NEEDS_NOTE};
+use super::words::lamp_dot;
+use crate::api::DecidedAsk;
+use crate::model::{
+    self, CardKind, DecideCard, DecisionDetail, Model, Selected, WaitingDetail, decide_asks,
+    decide_line, decide_parked_line,
+};
+use crate::select;
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_QUESTION};
+use std::collections::BTreeSet;
+
+/// A read-only band's height in Put aside and Answered.
+const BAND_CLOSED: f32 = 44.;
+/// The gap between two of those bands.
+const BAND_GAP: f32 = 6.;
+/// The open card's widest: past it, lines grow too long to read.
+const DECIDE_CARD_MAX: f32 = 1120.;
+/// The notes Activity shows under a card before "Show all".
+const ACTIVITY_SHOWN: usize = 3;
+/// Parked beads in the column before the remaining rows fold behind a link.
+const PARKED_FOLD: usize = 5;
+/// The pane's sides, the bands' inset from its edges.
+const PANE_SIDE: f32 = 24.;
+/// The pane's scroll thumb's width.
+const THUMB: f32 = 4.;
+
+/// Which of the column's sections the pane shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DecideSection {
+    /// Every card that waits on the person, or a depot's.
+    #[default]
+    Waiting,
+    /// The asks put aside, until they come back.
+    Aside,
+    /// Today's answers.
+    Answered,
+}
+
+/// A card's name among the bands: its bead, and its ask where it is one.
+pub(crate) fn card_key(card: &DecideCard) -> String {
+    match card.ask {
+        Some(ask) => format!("{} {ask}", card.bead),
+        None => card.bead.clone(),
+    }
+}
+
+/// The key a card's ⋯ menu is kept open by in `providers_menu`.
+pub(crate) fn menu_key(card: &DecideCard) -> String {
+    format!("decide {}", card_key(card))
+}
+
+/// The entries of a Decide card's ⋯ menu (for the kit's `PopupMenu`):
+/// Show the bead, Copy its id, and, under a separator on an ask, Put aside.
+pub(crate) fn decide_menu_entries(card: &DecideCard) -> Vec<MenuEntry> {
+    let prefix = format!("decide band {} menu", card_key(card));
+    let mut entries = vec![
+        MenuEntry {
+            selector: format!("{prefix} show"),
+            label: "Show the bead".to_string(),
+            separated: false,
+            danger: false,
+            disabled: false,
+            act: {
+                let card = card.clone();
+                Box::new(move |this, _, cx| this.decide_menu_act(&card, "show", cx))
+            },
+        },
+        MenuEntry {
+            selector: format!("{prefix} copy"),
+            label: "Copy its id".to_string(),
+            separated: false,
+            danger: false,
+            disabled: false,
+            act: {
+                let card = card.clone();
+                Box::new(move |this, _, cx| this.decide_menu_act(&card, "copy", cx))
+            },
+        },
+    ];
+    if card.ask.is_some() {
+        let card = card.clone();
+        entries.push(MenuEntry {
+            selector: format!("{prefix} aside"),
+            label: "Put aside".to_string(),
+            separated: true,
+            danger: false,
+            disabled: false,
+            act: Box::new(move |this, _, cx| this.decide_menu_act(&card, "aside", cx)),
+        });
+    }
+    entries
+}
+
+/// The key that is ⌘ on macOS and Ctrl elsewhere, as a chip spells it.
+fn secondary() -> &'static str {
+    match cfg!(target_os = "macos") {
+        true => "\u{2318}",
+        false => "Ctrl+",
+    }
+}
+
+/// The open band's head line, left: the bead, what the card asks, its
+/// depot (`yd-p1js · question · the yard`).
+pub(crate) fn head_left(card: &DecideCard) -> String {
+    format!("{} · {} · {}", card.bead, card.kind.word(), card.depot)
+}
+
+/// A column row's quiet line: what the card asks, its depot, and how long
+/// it waits where the yard said when it began (`question · yardr · 3d`).
+pub(crate) fn row_meta(card: &DecideCard, waits: &str) -> String {
+    match waits.is_empty() {
+        true => format!("{} · {}", card.kind.word(), card.depot),
+        false => format!("{} · {} · {waits}", card.kind.word(), card.depot),
+    }
+}
+
+/// Whether `card` reads as new: an ask the person has not opened, by the
+/// asks `seen` in this yard. A parked bead is never new.
+pub(crate) fn is_new(card: &DecideCard, seen: Option<&BTreeSet<String>>) -> bool {
+    card.ask.is_some() && !seen.is_some_and(|seen| seen.contains(&card_key(card)))
+}
+
+/// The asks seen once `opened` is: those of `seen` still among `cards`, and
+/// it, so that what is kept never outgrows the queue.
+pub(crate) fn seen_with(
+    seen: Option<&BTreeSet<String>>,
+    cards: &[DecideCard],
+    opened: &DecideCard,
+) -> BTreeSet<String> {
+    let mut kept: BTreeSet<String> = cards
+        .iter()
+        .filter(|card| card.ask.is_some())
+        .map(card_key)
+        .filter(|key| seen.is_some_and(|seen| seen.contains(key)))
+        .collect();
+    kept.insert(card_key(opened));
+    kept
+}
+
+/// A parked band's head line, right: how long it waits (`waiting 14d`), or
+/// nothing where the yard did not say.
+pub(crate) fn head_right(waits: &str) -> String {
+    match waits.is_empty() {
+        true => String::new(),
+        false => format!("waiting {waits}"),
+    }
+}
+
+/// A bead body's lead, as About shows it folded: its first heading with the
+/// paragraph under it, or its first paragraph where it opens with none; and
+/// whether more follows.
+pub(crate) fn body_lead(body: &str) -> (String, bool) {
+    let paragraphs: Vec<&str> = body
+        .trim()
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut lead: Vec<&str> = Vec::new();
+    for paragraph in &paragraphs {
+        lead.push(paragraph);
+        if !paragraph.starts_with('#') {
+            break;
+        }
+    }
+    (lead.join("\n\n"), lead.len() < paragraphs.len())
+}
+
+/// A section's head under the card: its name in the label size, quiet.
+fn section_head(text: String, palette: Palette) -> Div {
+    div()
+        .text_size(rems(TYPE_LABEL))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.faint)
+        .child(text)
+}
+
+/// A quiet press that folds or opens a section.
+fn quiet_toggle(
+    id: &'static str,
+    text: String,
+    palette: Palette,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .pt_1()
+        .cursor_pointer()
+        .text_size(rems(TYPE_META))
+        .text_color(palette.faint)
+        .hover(|style| style.text_color(palette.text))
+        .on_click(on_click)
+        .child(text)
+}
+
+/// The head over the asks, which a press folds.
+const WAITING: &str = "Waits for you";
+/// The head over what was put aside and answered.
+const DONE: &str = "Done";
+
+/// A head of Decide's column, in the shape every list's group head has
+/// ([`super::ask::group_head`]): its title and count quiet at the meta size,
+/// the fold's chevron at its right end. `id` is its element id and debug
+/// selector, its count's selector after it.
+fn decide_head(
+    id: &'static str,
+    title: &'static str,
+    count: String,
+    open: bool,
+    palette: Palette,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .px_3()
+        .pt_3()
+        .pb_1()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.faint)
+        .hover(|style| style.text_color(palette.text))
+        .child(title)
+        .child(
+            div()
+                .debug_selector(move || format!("{id} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(count),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .debug_selector(move || format!("{id} chevron {open}"))
+                .flex_none()
+                .child(fold_chevron(open, palette.faint)),
+        )
+}
+
+/// A row of Decide's column that opens a section in the pane, in the
+/// shape of the card rows over it: its name, and what it holds under it,
+/// quiet, in the lamp's room left empty.
+fn section_row(
+    id: &'static str,
+    name: &'static str,
+    line: String,
+    chosen: bool,
+    palette: Palette,
+) -> gpui::Stateful<Div> {
+    row_shell(id.to_string(), chosen, palette)
+        .items_start()
+        .pl(px(SUB_ROW_INDENT))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_size(rems(TYPE_META)).child(name))
+                .child(
+                    div()
+                        .debug_selector(move || format!("{id} count"))
+                        .truncate()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(line),
+                ),
+        )
+}
+
+/// The key hint bar's keys for the open card (b95y's S3): the picks, as
+/// many as the card has options (up to nine) in one cap, and what Enter or ⌘Enter
+/// sends, then put aside and decline on an ask, then the keys of the pane.
+pub(crate) fn bar_keys(kind: CardKind, options: usize, ask: bool) -> Vec<(String, String)> {
+    let mut keys: Vec<(String, String)> = Vec::new();
+    // One cap for the picks, as the frames write them: `1`, `1 2`, `1–4`.
+    let picks = match options.min(9) {
+        0 => String::new(),
+        1 => "1".to_string(),
+        2 => "1 2".to_string(),
+        n => format!("1\u{2013}{n}"),
+    };
+    match kind {
+        CardKind::Run => keys.push((format!("{}\u{23ce}", secondary()), "approve".into())),
+        CardKind::Triage | CardKind::Move => {
+            if !picks.is_empty() {
+                keys.push((picks, "answer".into()));
+            }
+        }
+        CardKind::Question => {
+            if !picks.is_empty() {
+                keys.push((picks, "pick".into()));
+            }
+            keys.push(("\u{23ce}".into(), "answer".into()));
+        }
+    }
+    if ask {
+        keys.push(("x".into(), "put aside".into()));
+        keys.push(("d".into(), "decline".into()));
+    }
+    keys.push(("\u{2191}\u{2193}".into(), "card".into()));
+    keys.push(("pgup pgdn".into(), "scroll".into()));
+    keys.push((".".into(), "menu".into()));
+    keys.push(("e".into(), "whole bead".into()));
+    keys.push((format!("{}Z", secondary()), "take the answer back".into()));
+    keys
+}
+
+/// Whether the open band's foot is below the pane's (b95y's B2): from the
+/// band's layout bounds, which the scroll handle keeps free of the offset,
+/// the offset now, and the pane's bounds. A band wholly below the pane is
+/// not pinned: none of it shows.
+pub(crate) fn foot_below(top: f32, bottom: f32, offset: f32, pane_bottom: f32) -> bool {
+    top + offset < pane_bottom && bottom + offset > pane_bottom + 1.
+}
+
+impl Footplate {
+    /// Whether the pane is a read-only history list rather than the picked
+    /// waiting card or a decided card opened from that list.
+    pub(crate) fn decide_history_list(&self) -> bool {
+        self.mode() == model::Mode::Decisions
+            && self.decide_section != DecideSection::Waiting
+            && !matches!(
+                self.model.as_ref().and_then(Model::selected),
+                Some(Selected::Decided(_, _))
+            )
+    }
+
+    /// The column's rows in Decide, in the one shape every list has: quiet
+    /// heads with their counts, each folding the rows under it, and rows
+    /// under them. Waits for you heads the asks, Parked beads the beads
+    /// parked for the person's move, and Done its two rows, Put aside and
+    /// Answered today. A press on Waits for you from Done's rows goes back
+    /// to the waiting cards; on it there, it folds.
+    pub(crate) fn decide_column(
+        &self,
+        model: &Model,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let cards = model.decide_cards();
+        let open = model.open_card(&cards);
+        let seen = self.settings.asks_seen_of(&self.yard);
+        let new = |card: &DecideCard| is_new(card, seen);
+        let now = chrono::Local::now();
+        let aside = model.put_aside().len();
+        let answered = model.answered_today(&now).len();
+        let section = self.decide_section;
+        let waiting = section == DecideSection::Waiting;
+        let asks = decide_asks(&cards);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        // Waits for you: the asks.
+        let asks_open = !self.groups_folded.contains(WAITING);
+        rows.push(
+            decide_head(
+                "decide waiting",
+                WAITING,
+                decide_line(&cards, cards.iter().filter(|c| new(c)).count()),
+                asks_open,
+                palette,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                match this.decide_section == DecideSection::Waiting {
+                    true => {
+                        if !this.groups_folded.remove(WAITING) {
+                            this.groups_folded.insert(WAITING);
+                        }
+                        cx.notify();
+                    }
+                    false => {
+                        this.groups_folded.remove(WAITING);
+                        this.show_decide(DecideSection::Waiting, cx);
+                    }
+                }
+            }))
+            .into_any_element(),
+        );
+        for (at, card) in cards.iter().enumerate().take(asks) {
+            if asks_open || open == Some(at) {
+                let chosen = waiting && open == Some(at);
+                rows.push(self.card_row(card, chosen, new(card), &now, palette, cx));
+            }
+        }
+        // Parked beads. The first five rows stand by default; the open card
+        // past them unfolds the rest, and the head can fold the whole group.
+        let open_past_fold = open.is_some_and(|at| at >= asks + PARKED_FOLD);
+        let folded = self.decide_parked_folded && !open_past_fold;
+        let show_all = self.decide_parked_all || open_past_fold;
+        let drawn = if show_all {
+            cards.len()
+        } else {
+            cards.len().min(asks + PARKED_FOLD)
+        };
+        rows.push(
+            decide_head(
+                "decide parked",
+                "Parked beads",
+                decide_parked_line(&cards[asks..]),
+                !folded,
+                palette,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.decide_parked_folded = !this.decide_parked_folded;
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+        for (at, card) in cards.iter().enumerate().skip(asks) {
+            if (!folded && at < drawn) || open == Some(at) {
+                let chosen = waiting && open == Some(at);
+                rows.push(self.card_row(card, chosen, false, &now, palette, cx));
+            }
+        }
+        if !folded && drawn < cards.len() {
+            let more = cards.len() - drawn;
+            rows.push(
+                div()
+                    .id("decide parked more")
+                    .debug_selector(|| "decide parked more".to_string())
+                    .pl(px(SUB_ROW_INDENT))
+                    .pt_1()
+                    .cursor_pointer()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .hover(|style| style.text_color(palette.text))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.decide_parked_all = true;
+                        cx.notify();
+                    }))
+                    .child(format!("▸ {more} more"))
+                    .into_any_element(),
+            );
+        }
+        // Done: what was put aside, and today's answers.
+        let done_open = !self.groups_folded.contains(DONE);
+        rows.push(
+            decide_head("decide done", DONE, String::new(), done_open, palette)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.groups_folded.remove(DONE) {
+                        this.groups_folded.insert(DONE);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        if done_open || section != DecideSection::Waiting {
+            rows.push(
+                section_row(
+                    "decide aside",
+                    "Put aside",
+                    match aside {
+                        0 => "none".to_string(),
+                        n => format!("{n} put aside"),
+                    },
+                    section == DecideSection::Aside,
+                    palette,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Aside, cx)))
+                .into_any_element(),
+            );
+            rows.push(
+                section_row(
+                    "decide answered",
+                    "Answered today",
+                    match answered {
+                        0 => "none".to_string(),
+                        1 => "1 answer".to_string(),
+                        n => format!("{n} answers"),
+                    },
+                    section == DecideSection::Answered,
+                    palette,
+                )
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Answered, cx)),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// Shows a section of the column in the pane: the open waiting card (the
+    /// first opens where none is), or the asks put aside, or today's answers.
+    pub(crate) fn show_decide(&mut self, section: DecideSection, cx: &mut Context<Self>) {
+        self.decide_section = section;
+        self.providers_menu = None;
+        self.decide_opened.set(None);
+        self.decide_parked_all = false;
+        if section == DecideSection::Waiting {
+            self.change(cx, |m| match m.open_card(&m.decide_cards()) {
+                Some(_) => Vec::new(),
+                None => m.step_card(0),
+            });
+            return;
+        }
+        cx.notify();
+    }
+
+    /// Decide's pane: only the picked card below its head, from the top on a
+    /// change of card. A tall card keeps its answer row pinned at the pane's
+    /// foot with the next card's line above it; an empty queue says so.
+    pub(crate) fn talk_decide(
+        &self,
+        model: &Model,
+        window: &Window,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if self.decide_section != DecideSection::Waiting {
+            return self.talk_decided_bands(model, palette, cx);
+        }
+        let cards = model.decide_cards();
+        let open = model.open_card(&cards);
+        // An ask shown here is seen: kept in the settings once this frame is
+        // built, where it was not yet.
+        if let Some(at) = open
+            && is_new(&cards[at], self.settings.asks_seen_of(&self.yard))
+        {
+            let seen = seen_with(self.settings.asks_seen_of(&self.yard), &cards, &cards[at]);
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                if let Some(view) = view.upgrade() {
+                    view.update(cx, |this, cx| {
+                        let yard = this.yard.clone();
+                        this.set(this.settings.clone().with_asks_seen(&yard, seen), cx);
+                    });
+                }
+            });
+        }
+        // Opening a card stands the pane at its top.
+        let opened = open.map(|at| card_key(&cards[at]));
+        if opened != self.decide_opened.take() {
+            self.decision.scroll_to_top_of_item(0);
+        }
+        self.decide_opened.set(opened);
+        let head = div()
+            .h(px(PANE_HEAD))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_6()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(
+                div()
+                    .debug_selector(|| "decide head".to_string())
+                    .flex_none()
+                    .text_size(rems(TYPE_LABEL + 0.0625))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Decide"),
+            );
+        let mut bands = div()
+            .id("decision")
+            .debug_selector(|| "decide bands".to_string())
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.decision)
+            .px(px(PANE_SIDE))
+            .py_4()
+            .flex()
+            .flex_col()
+            // The card and what stands under it, centred in the pane.
+            .items_center();
+        let now = chrono::Utc::now();
+        // A parked bead's note line is drawn once `i` has asked for it, or
+        // while it holds words. Where it is not drawn the line keeps no keys
+        // (the window gives it them as it starts), so that what is typed
+        // never goes into a line no one sees: a number picks a move.
+        let parked = open
+            .map(|at| &cards[at])
+            .filter(|card| card.ask.is_none())
+            .map(|card| card.bead.clone());
+        let noting = parked.is_none()
+            || self.decide_note == parked
+            || !self.line.read(cx).value().is_empty();
+        if !noting && self.line.focus_handle(cx).is_focused(window) {
+            let view = cx.entity().downgrade();
+            window.on_next_frame(move |window, cx| {
+                if let Some(view) = view.upgrade() {
+                    let focus = view.read(cx).focus.clone();
+                    window.focus(&focus, cx);
+                }
+            });
+        }
+        if let Some(at) = open {
+            bands = bands
+                .child(self.open_band(model, &cards[at], noting, palette, cx))
+                .children(self.band_activity(model, &cards[at], palette, cx));
+        }
+        if cards.is_empty() {
+            bands = bands.child(
+                div()
+                    .pt_8()
+                    .flex()
+                    .justify_center()
+                    .text_color(palette.faint)
+                    .child("Nothing to decide."),
+            );
+        }
+        // The pinned foot, while the open band's foot is below the fold: the
+        // next card's line over the answer row, at the band's width.
+        let pinned = self.decide_pinned(model);
+        self.recheck_pinned(pinned, window, cx);
+        let foot = match (pinned, open) {
+            (true, Some(at)) => self.pinned_foot(model, &cards, at, palette, cx),
+            _ => None,
+        };
+        // The thumb, only where the bands overrun the pane.
+        let max = f32::from(self.decision.max_offset().y);
+        let pane = self.decision.bounds();
+        let thumb = (max > 0.5).then(|| {
+            let view = f32::from(pane.size.height);
+            let total = view + max;
+            let length = (view * view / total).max(24.);
+            let at = -f32::from(self.decision.offset().y) / max * (view - length);
+            div()
+                .debug_selector(|| "decide thumb".to_string())
+                .absolute()
+                .right(px(3.))
+                .top(px(at.clamp(0., view - length)))
+                .w(px(THUMB))
+                .h(px(length))
+                .rounded(px(THUMB / 2.))
+                .bg(palette.strong)
+        });
+        let keys = match open.map(|at| &cards[at]) {
+            Some(card) => {
+                let options = match card.ask {
+                    Some(ask) => model
+                        .decision_detail(&card.bead, &now)
+                        .and_then(|d| d.asks.into_iter().find(|a| a.ask == ask))
+                        .map_or(0, |a| a.options.len()),
+                    None => model
+                        .waiting_detail(&card.bead, &now)
+                        .map_or(0, |d| d.moves.len()),
+                };
+                bar_keys(card.kind, options, card.ask.is_some())
+            }
+            None => vec![("\u{2191}\u{2193}".into(), "card".into())],
+        };
+        let keys: Vec<(&str, &str)> = keys.iter().map(|(k, w)| (k.as_str(), w.as_str())).collect();
+        div()
+            .debug_selector(|| "decide pane".to_string())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .children(self.reconnect_strip(palette))
+            .child(head)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(bands)
+                    .children(foot)
+                    .children(thumb),
+            )
+            .when(!model.notice.is_empty(), |el| {
+                el.child(
+                    div()
+                        .px_6()
+                        .py_1()
+                        .text_sm()
+                        .text_color(palette.warn)
+                        .child(format!("! {}", model.notice)),
+                )
+            })
+            .child(
+                key_bar_fitted("decide", &keys, palette)
+                    .child(keys_hint("keys hint card", cx).flex_none()),
+            )
+    }
+
+    /// Whether the open band's answer row stands pinned at the pane's foot:
+    /// from the bounds the last frame laid out (one frame late is fine).
+    pub(crate) fn decide_pinned(&self, model: &Model) -> bool {
+        if model.open_card(&model.decide_cards()).is_none() {
+            return false;
+        }
+        let Some(band) = self.decision.bounds_for_item(0) else {
+            return false;
+        };
+        foot_below(
+            f32::from(band.top()),
+            f32::from(band.bottom()),
+            f32::from(self.decision.offset().y),
+            f32::from(self.decision.bounds().bottom()),
+        )
+    }
+
+    /// After the frame, asks again whether the answer row is pinned, with the
+    /// bounds that frame laid out, and draws again where it changed: a band
+    /// just opened or grown is measured only once it is drawn.
+    fn recheck_pinned(&self, drawn: bool, window: &Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        window.on_next_frame(move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |this, cx| {
+                    let now = this.model.as_ref().is_some_and(|m| this.decide_pinned(m));
+                    if now != drawn {
+                        cx.notify();
+                    }
+                });
+            }
+        });
+    }
+
+    /// The pinned foot: the next card's line (none on the last card), then
+    /// the open card's answer row, in the band's fill between its side
+    /// edges, with a shadow over it.
+    fn pinned_foot(
+        &self,
+        model: &Model,
+        cards: &[DecideCard],
+        at: usize,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let answers = self.band_answers(model, &cards[at], "pinned ", palette, cx)?;
+        let mono = select::mono(cx);
+        let next = cards.get(at + 1).map(|next| {
+            let id = next.bead.clone();
+            div()
+                .id("decide next")
+                .debug_selector(|| "decide next".to_string())
+                .flex()
+                .items_center()
+                .gap_3()
+                .pb_2p5()
+                .mb_2p5()
+                .border_b_1()
+                .border_color(palette.line)
+                .cursor_pointer()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .hover(|style| style.text_color(palette.text))
+                .on_click(cx.listener(|this, _, _, cx| this.step_decide(1, cx)))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(TYPE_CODE))
+                        .when_some(mono, |el, mono| el.font_family(mono))
+                        .child(id),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .overflow_hidden()
+                        .child(next.head.clone()),
+                )
+        });
+        // A strip across the pane's foot centres it under the card.
+        let pinned = div()
+            .debug_selector(|| "decide pinned".to_string())
+            .occlude()
+            .w_full()
+            .max_w(px(DECIDE_CARD_MAX))
+            .bg(palette.hover)
+            .border_1()
+            .border_b_0()
+            .border_color(palette.strong)
+            .px_4()
+            .pt_3()
+            .pb_3p5()
+            .shadow(vec![gpui::BoxShadow {
+                color: palette.shadow.into(),
+                offset: gpui::point(px(0.), px(-10.)),
+                blur_radius: px(18.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .children(next)
+            .child(answers);
+        Some(
+            div()
+                .absolute()
+                .bottom_0()
+                .left(px(PANE_SIDE))
+                .right(px(PANE_SIDE))
+                .flex()
+                .justify_center()
+                .child(pinned),
+        )
+    }
+
+    /// Opens the card `by` after the open one, as ↑↓ and the next card's
+    /// line do: its band's top meets the pane's top.
+    pub(crate) fn step_decide(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let cards = model.decide_cards();
+        if cards.is_empty() {
+            return;
+        }
+        let at = match model.open_card(&cards) {
+            Some(at) => at.saturating_add_signed(by).min(cards.len() - 1),
+            None => 0,
+        };
+        let card = cards[at].clone();
+        self.open_decide(card, cx);
+    }
+
+    /// Opens a card's band: its bead's row, then its ask, each through the
+    /// window's own switch, so that what is typed stays with the row or the
+    /// ask it was typed for.
+    pub(crate) fn open_decide(&mut self, card: DecideCard, cx: &mut Context<Self>) {
+        self.providers_menu = None;
+        self.declining = None;
+        self.decide_note = None;
+        // A parked card opened, by the keys or the next card's line, shows
+        // its row: its section opens.
+        if card.ask.is_none() {
+            self.decide_parked_folded = false;
+        }
+        let row = card.selected();
+        if self.model.as_ref().and_then(|m| m.selected()) != Some(&row) {
+            self.change(cx, |m| m.select(row));
+        }
+        if let Some(ask) = card.ask {
+            self.select_ask(card.bead.clone(), ask, cx);
+        }
+    }
+
+    /// Whether ↑↓ step Decide's cards: its pane shows the waiting cards.
+    pub(crate) fn decide_steps(&self) -> bool {
+        !self.sheet_open()
+            && self.decide_section == DecideSection::Waiting
+            && matches!(
+                self.model.as_ref().and_then(|m| m.selected()),
+                Some(Selected::Decision(_) | Selected::Waiting(_))
+            )
+            && self.mode() == model::Mode::Decisions
+    }
+
+    /// A waiting card's row in the column: its question or title, and under
+    /// it what it asks, its depot and how long it waits. A press opens it.
+    fn card_row<Tz: chrono::TimeZone>(
+        &self,
+        card: &DecideCard,
+        chosen: bool,
+        new: bool,
+        now: &chrono::DateTime<Tz>,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement
+    where
+        Tz::Offset: std::fmt::Display,
+    {
+        let key = card_key(card);
+        let open = card.clone();
+        // An ask waits on the person: the rust lamp, in the room every row
+        // keeps for one, so that the heads stand in one line.
+        let lamp = card
+            .ask
+            .and_then(|_| lamp_dot("you", format!("decide row lamp {key}"), palette));
+        let head_key = key.clone();
+        row_shell(format!("decide row {key}"), chosen, palette)
+            .items_start()
+            .pl(px(SUB_ROW_INDENT - ROW_LAMP - ROW_LAMP_GAP))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.decide_section = DecideSection::Waiting;
+                this.open_decide(open.clone(), cx);
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(ROW_LAMP + ROW_LAMP_GAP))
+                    .h(rems(TYPE_META * 1.5))
+                    .flex()
+                    .items_center()
+                    .children(lamp),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .debug_selector(move || match new {
+                                true => format!("decide row head {head_key} new"),
+                                false => format!("decide row head {head_key}"),
+                            })
+                            .truncate()
+                            .overflow_hidden()
+                            .text_size(rems(TYPE_META))
+                            .when(new, |el| el.font_weight(FontWeight::SEMIBOLD))
+                            .child(card.head.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .overflow_hidden()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(row_meta(card, &model::waits(&card.since, now))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Does what a card's menu item says, and shuts the menu.
+    pub(crate) fn decide_menu_act(
+        &mut self,
+        card: &DecideCard,
+        word: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.providers_menu = None;
+        match word {
+            "copy" => {
+                cx.write_to_clipboard(ClipboardItem::new_string(card.bead.clone()));
+                cx.notify();
+            }
+            "aside" => {
+                if let Some(ask) = card.ask
+                    && self.write_sending(&card.bead, ask).is_none()
+                {
+                    self.send_later(card.bead.clone(), ask, cx);
+                }
+            }
+            _ => {
+                self.open_decide(card.clone(), cx);
+                if let Some(ask) = card.ask {
+                    let expanded = self.model.as_ref().is_some_and(|m| {
+                        m.decision_detail(&card.bead, &chrono::Utc::now())
+                            .is_some_and(|d| d.asks.iter().any(|a| a.ask == ask && a.expanded))
+                    });
+                    if !expanded {
+                        self.expand_for(card.bead.clone(), ask, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The open card's menu, by `.`, where Decide shows the waiting cards.
+    pub(crate) fn open_decide_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.decide_steps() {
+            return;
+        }
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let cards = model.decide_cards();
+        if let Some(at) = model.open_card(&cards) {
+            self.providers_menu = Some(menu_key(&cards[at]));
+            self.menu_select_first = true;
+            cx.notify();
+        }
+    }
+
+    /// The card whose menu stands open in Decide, if one does: the keys
+    /// its items name act on it.
+    pub(crate) fn decide_menu_card(&self) -> Option<DecideCard> {
+        let open = self.providers_menu.as_deref()?;
+        if !self.decide_steps() {
+            return None;
+        }
+        self.model
+            .as_ref()?
+            .decide_cards()
+            .into_iter()
+            .find(|card| menu_key(card) == open)
+    }
+
+    /// The open band: the card whole as Decide draws it, its answer row at
+    /// its foot, under a head line on a parked bead (an ask's card names its
+    /// bead and asker itself). `noting` draws a parked bead's note line.
+    fn open_band(
+        &self,
+        model: &Model,
+        card: &DecideCard,
+        noting: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = card_key(card);
+        let now = chrono::Utc::now();
+        let mono = select::mono(cx);
+        let waits = model::waits(&card.since, &now);
+        let head = div()
+            .debug_selector({
+                let key = key.clone();
+                move || format!("decide open head {key}")
+            })
+            .flex()
+            .justify_between()
+            .gap_4()
+            .text_size(rems(TYPE_META))
+            .text_color(palette.faint)
+            .when_some(mono, |el, mono| el.font_family(mono))
+            .child(div().min_w_0().truncate().child(head_left(card)))
+            .child(div().flex_none().child(head_right(&waits)));
+        let mut band = band_shell(format!("decide band {key}"), Tone::Plain, palette)
+            .debug_selector({
+                let key = key.clone();
+                move || format!("decide open {key}")
+            })
+            .w_full()
+            .max_w(px(DECIDE_CARD_MAX))
+            .bg(palette.hover)
+            .border_color(palette.strong)
+            .px_4()
+            .pt_3p5()
+            .pb_4()
+            .gap_2()
+            .when(card.ask.is_none(), |band| band.child(head));
+        match card.ask {
+            Some(ask) => match model.decision_detail(&card.bead, &now) {
+                Some(detail) if model.has_bead(&card.bead) => {
+                    match detail.asks.iter().find(|a| a.ask == ask) {
+                        Some(found) => {
+                            band = band.child(self.decision_card(&detail, found, palette, cx));
+                        }
+                        None => band = band.child(reading(palette)),
+                    }
+                }
+                _ => {
+                    band = band
+                        .child(
+                            div()
+                                .text_size(rems(TYPE_QUESTION))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(card.head.clone()),
+                        )
+                        .child(reading(palette))
+                }
+            },
+            None => match model.waiting_detail(&card.bead, &now) {
+                Some(detail) => {
+                    band = band.child(self.parked_body(model, &detail, noting, palette, cx))
+                }
+                None => band = band.child(reading(palette)),
+            },
+        }
+        band.into_any_element()
+    }
+
+    /// Under an ask's band, the bead in two sections: About, what the work
+    /// is (its body, folded to its lead until the ask is expanded, by its
+    /// press or `e`, then its design doc and the beads it is about), and
+    /// Activity, what happened to it (its notes as a feed, the latest
+    /// `ACTIVITY_SHOWN` until "Show all").
+    fn band_activity(
+        &self,
+        model: &Model,
+        card: &DecideCard,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let ask = card.ask?;
+        if !model.has_bead(&card.bead) {
+            return None;
+        }
+        let detail = model.decision_detail(&card.bead, &chrono::Utc::now())?;
+        let found = detail.asks.iter().find(|a| a.ask == ask)?;
+        let extra = !detail.doc.is_empty() || !found.about.is_empty();
+        if detail.body.is_empty() && !extra && detail.notes.is_empty() {
+            return None;
+        }
+        let whole = found.expanded;
+        let text_key = select::key((card.bead.clone(), ask));
+        let mut out = div()
+            .debug_selector(|| "decide activity".to_string())
+            .w_full()
+            .max_w(px(DECIDE_CARD_MAX))
+            .pt_6()
+            .px_4()
+            .flex()
+            .flex_col()
+            .gap_6();
+        // About: what the work is.
+        if !detail.body.is_empty() || extra {
+            let (lead, more) = body_lead(&detail.body);
+            let shown = match whole {
+                true => detail.body.clone(),
+                false => lead,
+            };
+            let title = match detail.title.is_empty() {
+                true => format!("About {}", detail.bead),
+                false => format!("About {} · {}", detail.bead, detail.title),
+            };
+            let mut about = div()
+                .debug_selector(|| "decide about".to_string())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(section_head(title, palette));
+            if !shown.is_empty() {
+                about = about.child(
+                    div()
+                        .debug_selector(|| "decide about body".to_string())
+                        .text_size(rems(TYPE_BODY))
+                        .child(select::text(
+                            super::expanded_text_key(text_key, "body", 0, &shown),
+                            shown,
+                            &self.selection,
+                        )),
+                );
+            }
+            if whole && extra {
+                about = about.child(self.expanded_body(
+                    text_key,
+                    Expanded {
+                        body: "",
+                        notes: &[],
+                        about: &found.about,
+                        doc: &detail.doc,
+                    },
+                    palette,
+                    cx,
+                ));
+            }
+            if more || extra {
+                let bead = card.bead.clone();
+                about = about.child(quiet_toggle(
+                    "decide about all",
+                    match whole {
+                        true => "\u{25be} Fold the bead (e)".to_string(),
+                        false => "\u{25b8} Read the whole bead (e)".to_string(),
+                    },
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.expand_for(bead.clone(), ask, cx)),
+                ));
+            }
+            out = out.child(about);
+        }
+        // Activity: what happened to it.
+        if !detail.notes.is_empty() {
+            let key = card_key(card);
+            let all = self.decide_activity_all.as_deref() == Some(key.as_str());
+            let n = detail.notes.len();
+            let shown = match all {
+                true => n,
+                false => n.min(ACTIVITY_SHOWN),
+            };
+            let mut activity = div()
+                .debug_selector(|| "decide activity feed".to_string())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(section_head(format!("Activity · {n}"), palette))
+                .child(self.activity_feed(&detail, shown, palette, cx));
+            if n > ACTIVITY_SHOWN {
+                activity = activity.child(quiet_toggle(
+                    "decide activity all",
+                    match all {
+                        true => format!("\u{25be} Show the latest {ACTIVITY_SHOWN}"),
+                        false => format!("\u{25b8} Show all {n}"),
+                    },
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.decide_activity_all =
+                            match this.decide_activity_all.as_deref() == Some(key.as_str()) {
+                                true => None,
+                                false => Some(key.clone()),
+                            };
+                        cx.notify();
+                    }),
+                ));
+            }
+            out = out.child(activity);
+        }
+        Some(out)
+    }
+
+    /// A parked bead's body in its band: its title, the first paragraph of
+    /// the bead's body once it is read, and its moves as the answer row at
+    /// the band's foot. The line for a move's note stands under the row only
+    /// once `i` has focused it, or while it holds words; why the last move
+    /// was refused, or that it waits, under that. A flow that does not
+    /// resolve, or moves that stand folded, keep the moves block the Lines
+    /// details draw, which says so.
+    fn parked_body(
+        &self,
+        model: &Model,
+        detail: &WaitingDetail,
+        noting: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let bead = detail.bead.clone();
+        let about = model
+            .arrival_detail(&bead)
+            .map(|whole| first_paragraph(&whole.body))
+            .filter(|text| !text.is_empty());
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector({
+                        let bead = bead.clone();
+                        move || format!("waiting title {bead}")
+                    })
+                    .text_size(rems(TYPE_QUESTION))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(detail.title.clone()),
+            )
+            .children(
+                about.map(|text| div().text_size(rems(TYPE_BODY)).max_w(px(720.)).child(text)),
+            );
+        if detail.folded || !detail.flow_error.is_empty() || detail.moves.is_empty() {
+            return body.child(self.moves_block(detail, palette, cx));
+        }
+        let quiet = |selector: String, words: &str| {
+            div()
+                .debug_selector(move || selector.clone())
+                .text_xs()
+                .text_color(palette.faint)
+                .child(words.to_string())
+        };
+        body.when(!detail.template_error.is_empty(), |el| {
+            el.child(
+                div()
+                    .debug_selector({
+                        let bead = bead.clone();
+                        move || format!("waiting template error {bead}")
+                    })
+                    .text_sm()
+                    .text_color(palette.warn)
+                    .child(format!("! {}", detail.template_error)),
+            )
+        })
+        .child(div().pt_1().child(self.moves_row(detail, "", palette, cx)))
+        .when(noting, |el| {
+            el.child(self.composer_box(cx).debug_selector({
+                let bead = bead.clone();
+                move || format!("waiting note {bead}")
+            }))
+        })
+        .children(self.refused.get(&(bead.clone(), 0)).map(|why| {
+            div()
+                .debug_selector({
+                    let bead = bead.clone();
+                    move || format!("waiting refused {bead}")
+                })
+                .text_sm()
+                .text_color(palette.warn)
+                .child(format!("! {why}"))
+        }))
+        .when(self.reconnecting(), |el| {
+            el.child(quiet(format!("waiting held {bead}"), MOVE_HELD))
+        })
+        .when(
+            !self.reconnecting() && self.moving.contains(&(self.session, bead.clone())),
+            |el| el.child(quiet(format!("waiting underway {bead}"), MOVE_UNDERWAY)),
+        )
+    }
+
+    /// A parked bead's moves as one answer row, at the band's foot and in
+    /// the pinned copy, as the held frame draws a triage card's: each its
+    /// number on a chip, its label and the small words of what it does
+    /// (`to the backlog`, `closes it`). The pick is filled, or the first
+    /// where none is picked, as the frame fills it; Enter still makes only
+    /// a pick. A move that waits for a note says so in its small words and
+    /// takes no press until the line holds some.
+    fn moves_row(
+        &self,
+        detail: &WaitingDetail,
+        prefix: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let has_words = !self.line.read(cx).value().trim().is_empty();
+        let held = self.reconnecting();
+        let underway = self.moving.contains(&(self.session, detail.bead.clone()));
+        let picked = detail.moves.iter().any(|how| how.chosen);
+        let mut row = div().flex().flex_wrap().items_center().gap_2();
+        for (at, how) in detail.moves.iter().enumerate() {
+            let waits = how.note_required && !has_words;
+            let click = (!waits && !held && !underway).then(|| {
+                let bead = detail.bead.clone();
+                let number = how.number;
+                cx.listener(move |this, _: &gpui::ClickEvent, _: &mut Window, cx| {
+                    this.make_move(bead.clone(), number, cx)
+                })
+            });
+            row = row.child(answer_move_button(
+                format!("{prefix}decide move {} {}", detail.bead, how.number),
+                how.number.to_string(),
+                how.label.clone(),
+                match waits {
+                    true => NEEDS_NOTE.to_string(),
+                    false => how.does.clone(),
+                },
+                how.chosen || (!picked && at == 0),
+                palette,
+                click,
+            ));
+        }
+        row
+    }
+
+    /// The open card's answer row, for the band's foot or the pinned copy
+    /// (`prefix` names its controls apart): an ask's, or a parked bead's
+    /// moves. None where the card has none to draw.
+    fn band_answers(
+        &self,
+        model: &Model,
+        card: &DecideCard,
+        prefix: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let now = chrono::Utc::now();
+        match card.ask {
+            Some(ask) => {
+                let detail: DecisionDetail = model.decision_detail(&card.bead, &now)?;
+                let found = detail.asks.iter().find(|a| a.ask == ask)?.clone();
+                Some(self.card_answers(&detail, &found, prefix, palette, cx))
+            }
+            None => {
+                let detail = model.waiting_detail(&card.bead, &now)?;
+                (!detail.moves.is_empty() && !detail.folded && detail.flow_error.is_empty())
+                    .then(|| self.moves_row(&detail, prefix, palette, cx))
+            }
+        }
+    }
+
+    /// The pane of Put aside or Answered: a band for each, its bead, its
+    /// question and what became of it; a press opens it read-only, as the
+    /// history's row does.
+    fn talk_decided_bands(&self, model: &Model, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let now = chrono::Local::now();
+        let (title, asks): (&str, Vec<&DecidedAsk>) = match self.decide_section {
+            DecideSection::Aside => ("Put aside", model.put_aside()),
+            _ => ("Answered", model.answered_today(&now)),
+        };
+        let mono = select::mono(cx);
+        let mut bands = div()
+            .id("decided bands")
+            .debug_selector(|| "decide bands".to_string())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.decision)
+            .px(px(PANE_SIDE))
+            .py_4()
+            .flex()
+            .flex_col()
+            .gap(px(BAND_GAP));
+        if asks.is_empty() {
+            bands = bands.child(
+                div()
+                    .pt_8()
+                    .flex()
+                    .justify_center()
+                    .text_color(palette.faint)
+                    .child(match self.decide_section {
+                        DecideSection::Aside => "None put aside.",
+                        _ => "None answered today.",
+                    }),
+            );
+        }
+        for ask in &asks {
+            let key = format!("{} {}", ask.bead, ask.ask);
+            let open = Selected::Decided(ask.bead.clone(), ask.ask);
+            let outcome = model::outcome_of(ask).word().to_string();
+            bands = bands.child(
+                band_shell(format!("decide done {key}"), Tone::Quiet, palette)
+                    .id(SharedString::from(format!("decide done {key}")))
+                    .h(px(BAND_CLOSED))
+                    .flex_row()
+                    .items_center()
+                    .px_3()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(palette.hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let open = open.clone();
+                        this.change(cx, |m| {
+                            if !m.decided_expanded() {
+                                let _ = m.toggle_decided();
+                            }
+                            m.select(open)
+                        });
+                        let _ = window;
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(118.))
+                            .truncate()
+                            .text_size(rems(TYPE_CODE))
+                            .text_color(palette.faint)
+                            .when_some(mono.clone(), |el, mono| el.font_family(mono))
+                            .child(ask.bead.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .pr_4()
+                            .truncate()
+                            .overflow_hidden()
+                            .text_size(rems(TYPE_LABEL))
+                            .text_color(palette.faint)
+                            .child(model::row_head(&ask.question)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .child(outcome),
+                    ),
+            );
+        }
+        div()
+            .debug_selector(|| "decide pane".to_string())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .children(self.reconnect_strip(palette))
+            .child(
+                div()
+                    .h(px(PANE_HEAD))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_6()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .child(
+                        div()
+                            .debug_selector(|| "decide head".to_string())
+                            .text_size(rems(TYPE_LABEL + 0.0625))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(div().flex_1())
+                    .child(pill(
+                        "decide pill done",
+                        asks.len().to_string(),
+                        false,
+                        false,
+                        palette,
+                    )),
+            )
+            .child(bands)
+    }
+}
+
+/// The quiet line of a card whose bead is not read yet.
+fn reading(palette: Palette) -> Div {
+    div().text_color(palette.faint).child("Reading the bead.")
+}
+
+/// A bead body's first paragraph, as the triage band shows it under the
+/// title: up to the first empty line, its lines joined.
+pub(crate) fn first_paragraph(body: &str) -> String {
+    body.trim()
+        .split("\n\n")
+        .next()
+        .unwrap_or("")
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words of the open band and the bar are plain functions.
+    #[test]
+    fn the_band_and_bar_say_what_the_card_is_and_what_its_keys_do() {
+        let card = DecideCard {
+            bead: "yd-p1js".into(),
+            ask: Some(31590),
+            kind: CardKind::Question,
+            depot: "the yard".into(),
+            head: "Cut it?".into(),
+            since: String::new(),
+        };
+        assert_eq!(head_left(&card), "yd-p1js · question · the yard");
+        assert_eq!(head_right("14d"), "waiting 14d");
+        assert_eq!(head_right(""), "");
+        assert_eq!(card_key(&card), "yd-p1js 31590");
+        assert_eq!(menu_key(&card), "decide yd-p1js 31590");
+        let words = |keys: Vec<(String, String)>| -> Vec<String> {
+            keys.into_iter().map(|(k, w)| format!("{k} {w}")).collect()
+        };
+        let ask = words(bar_keys(CardKind::Question, 4, true));
+        assert_eq!(ask[0], "1\u{2013}4 pick");
+        assert_eq!(ask[1], "\u{23ce} answer");
+        assert!(ask.contains(&"pgup pgdn scroll".to_string()));
+        assert!(ask.contains(&"x put aside".to_string()));
+        // The answer row's button says what the bar and the column say.
+        assert_eq!(super::super::asks::PUT_ASIDE, "Put aside");
+        let run = words(bar_keys(CardKind::Run, 0, true));
+        assert!(run[0].ends_with("\u{23ce} approve"));
+        let triage = words(bar_keys(CardKind::Triage, 2, false));
+        assert_eq!(triage[0], "1 2 answer");
+        assert_eq!(words(bar_keys(CardKind::Move, 1, false))[0], "1 answer");
+        assert!(!triage.contains(&"x put aside".to_string()));
+        assert_eq!(
+            words(bar_keys(CardKind::Question, 12, true))[0],
+            "1\u{2013}9 pick"
+        );
+        // The foot is pinned while it is below the pane and some of the band
+        // shows; not where the band is wholly below.
+        assert!(foot_below(100., 900., 0., 700.));
+        assert!(!foot_below(100., 600., 0., 700.));
+        assert!(!foot_below(100., 900., -250., 700.));
+        assert!(!foot_below(800., 900., 0., 700.));
+        // The feed stands the newest first by when each note was written,
+        // whatever order the yard served them in; notes of one time as they
+        // came, and one whose time does not read last.
+        let note = |at: &str| model::CardNote {
+            author: "jo".into(),
+            at: at.into(),
+            text: String::new(),
+            files: Vec::new(),
+        };
+        let notes = [
+            note("2026-12-07T09:00:00Z"),
+            note(""),
+            note("2026-11-23T21:35:00Z"),
+            note("2026-12-07T09:00:00Z"),
+            note("2026-12-01T09:35:00Z"),
+        ];
+        assert_eq!(super::super::asks::feed_order(&notes), [0, 3, 4, 2, 1]);
+        // A body folds to its first heading and the paragraph under it, or
+        // its first paragraph where it opens with none.
+        assert_eq!(
+            body_lead("## Goal\n\nKnow the share.\n\n## How\n\n- read"),
+            ("## Goal\n\nKnow the share.".to_string(), true)
+        );
+        assert_eq!(
+            body_lead("Just this.\n\nAnd more."),
+            ("Just this.".to_string(), true)
+        );
+        assert_eq!(body_lead("Only this."), ("Only this.".to_string(), false));
+        assert_eq!(body_lead(""), (String::new(), false));
+        assert_eq!(
+            first_paragraph("Add OpenAI GPT-Live\nto Settings.\n\nMore."),
+            "Add OpenAI GPT-Live to Settings."
+        );
+    }
+}

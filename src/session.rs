@@ -400,10 +400,6 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
     // so after all is no error either: the grants are read on its machine.
     let settings = client.settings().unwrap_or_default();
     let operator = settings.operator.clone();
-    // The operator's words to their agents, which the crew drawer's Prime
-    // tab lists: carried where the answer has them, empty elsewhere, as a
-    // yard with no operator and one from before the keys answer neither.
-    let (operator_style, operator_note) = (settings.operator_style, settings.operator_note);
     let is_operator = !operator.is_empty() && operator == user.name;
     // Who the Telemetry section is offered to: the yard's operator, and
     // no one else, on a yard that serves the calls to such a window. The
@@ -497,8 +493,6 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         flows_notice,
         flows_too_old,
         operator,
-        operator_style,
-        operator_note,
         grants,
         grants_notice,
         grants_too_old,
@@ -1066,22 +1060,16 @@ mod tests {
     fn load_reads_the_grants_for_the_operator_alone() {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        // The operator's: the grants are read, and the operator's words
-        // with them where the settings carry them.
+        // The operator's: the grants are read.
         yard.answer(
             "SourceGrants",
             r#"{"result": [{"source": "crm", "crew": "yardmaster",
                  "calls": ["read"], "at": "2026-10-08T09:30:00Z", "by": "jo"}]}"#,
         );
-        yard.answer(
-            "Settings",
-            r#"{"result": {"operator": "jo", "operator_style": "show", "operator_note": "I read diffs, not prose"}}"#,
-        );
+        yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
         let state = load(&yard.client(), "jo").unwrap();
         assert_eq!(state.me, "jo");
         assert_eq!(state.operator, "jo");
-        assert_eq!(state.operator_style, "show");
-        assert_eq!(state.operator_note, "I read diffs, not prose");
         assert_eq!(state.grants.len(), 1);
         assert_eq!(state.grants[0].source, "crm");
         assert_eq!(state.grants_notice, None);
@@ -1849,6 +1837,155 @@ mod tests {
                 .unwrap_or_else(|_| panic!("{way}: stopping the follower ends its blocked read"));
             follower.join().unwrap();
         }
+    }
+
+    /// A follower of jo's yard through the edge, paired sealed, once its
+    /// state is told and its stream opened after 20: the edge (which
+    /// must outlive the follower), the device's token, what it tells
+    /// from then on, and its thread.
+    fn following_sealed(
+        yard: &Yard,
+    ) -> (
+        crate::fake::Router,
+        String,
+        mpsc::Receiver<Update>,
+        FollowControl,
+        thread::JoinHandle<()>,
+    ) {
+        use crate::fake::{Router, SESSION};
+
+        a_yard_of_jo(yard);
+        let yard_key = crate::e2e::parse_channel_public(&yard.channel_public()).unwrap();
+        yard.pair("K7QM-2XPD");
+        let edge = Router::start(yard, SESSION);
+        let address = api::Address::parse(edge.address()).unwrap();
+        let device = crate::e2e::ChannelKey::generate().unwrap();
+        let paired = api::pair_hosted_sealed(
+            &address,
+            "K7QM-2XPD",
+            SESSION,
+            "",
+            &device.private,
+            &yard_key,
+        )
+        .unwrap();
+        let client = edge.client_sealed(&paired.token, SESSION, device.private, yard_key);
+        let (tx, rx) = mpsc::channel();
+        let control = FollowControl::default();
+        let follower_control = control.clone();
+        let follower = thread::spawn(move || {
+            follow_with_control(
+                &client,
+                "jo",
+                Duration::from_millis(20),
+                WATCH,
+                follower_control,
+                false,
+                |update| tx.send(update).is_ok(),
+            )
+        });
+        let wait = Duration::from_secs(10);
+        loop {
+            match rx.recv_timeout(wait).unwrap() {
+                Update::Up(state) => {
+                    assert_eq!(state.me, "jo");
+                    break;
+                }
+                Update::Down(..) => continue,
+                other => panic!("the sealed yard lets the device in: {other:?}"),
+            }
+        }
+        streams_opened(yard, 1);
+        assert_eq!(yard.streams_asked(), vec![20]);
+        (edge, paired.token, rx, control, follower)
+    }
+
+    /// A sealed yard that forgets the device's channel session (its
+    /// server restarted) is followed on with nothing told: the stream it
+    /// cut is opened again after the last seq read, on a new handshake,
+    /// and the state is not read again. A device the yard removed is told
+    /// out, once, and the follower ends.
+    #[test]
+    fn a_sealed_yard_that_forgot_the_session_is_followed_on_and_a_removed_device_is_out() {
+        let yard = Yard::start_tcp();
+        let (_edge, token, rx, _control, follower) = following_sealed(&yard);
+        let wait = Duration::from_secs(10);
+        assert_eq!(yard.handshakes(), 1);
+        yard.emit(r#"{"seq": 21, "kind": "mail", "actor": "yardmaster", "data": {"to": "jo", "text": "new"}}"#);
+        let Update::Event(event) = rx.recv_timeout(wait).unwrap() else {
+            panic!("the sealed stream carries the event")
+        };
+        assert_eq!(event.seq, 21);
+
+        // The yard restarts: every session is gone, the device is not.
+        yard.answer("Head", r#"{"result": 21}"#);
+        yard.forget_sessions();
+        streams_opened(&yard, 2);
+        assert_eq!(yard.streams_asked(), vec![20, 21]);
+        assert_eq!(yard.handshakes(), 2, "one new handshake, and no more");
+        yard.emit(r#"{"seq": 22, "kind": "mail", "actor": "yardmaster", "data": {"to": "jo", "text": "newer"}}"#);
+        let Update::Event(event) = rx.recv_timeout(wait).unwrap() else {
+            panic!("the event down the stream opened on the new session")
+        };
+        assert_eq!(event.seq, 22);
+        assert!(rx.try_recv().is_err(), "nothing told but the events");
+        assert_eq!(yard.asked("UserInbox").len(), 1);
+
+        // The device is removed: its session goes with it, and the new
+        // handshake is refused. Out, once, and the thread ends.
+        yard.remove_device(&token);
+        let why = loop {
+            match rx.recv_timeout(wait).unwrap() {
+                Update::Out(why) => break why,
+                Update::Event(_) => continue,
+                other => panic!("a removed device is out: {other:?}"),
+            }
+        };
+        assert!(why.starts_with("This device is no longer let in"), "{why}");
+        follower.join().unwrap();
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// A sealed yard that refuses the call bare again on the session it
+    /// has just let in is not handshaken with again at once, nor told out:
+    /// the follower says it cannot read it, and tries again later with
+    /// its backoff, until the yard holds its sessions again.
+    #[test]
+    fn a_sealed_yard_that_refuses_a_fresh_session_is_tried_again_later() {
+        let yard = Yard::start_tcp();
+        let (_edge, _token, rx, control, follower) = following_sealed(&yard);
+        let wait = Duration::from_secs(10);
+        yard.forget_every_session(true);
+        let mut downs = Vec::new();
+        while downs.len() < 3 {
+            match rx.recv_timeout(wait).unwrap() {
+                Update::Down(_, short) => {
+                    assert_eq!(short, "gateway refused");
+                    downs.push(yard.handshakes());
+                }
+                Update::Out(why) | Update::SignedOut(why) => {
+                    panic!("a forgetful yard has not let the device go: {why}")
+                }
+                Update::Up(_) | Update::Event(_) => continue,
+                Update::Removed => panic!("no member yard here"),
+            }
+        }
+        // One handshake a try, between two tries: no spin.
+        assert_eq!(downs[2] - downs[1], 1, "{downs:?}");
+        assert_eq!(downs[1] - downs[0], 1, "{downs:?}");
+        yard.forget_every_session(false);
+        loop {
+            match rx.recv_timeout(wait).unwrap() {
+                Update::Up(state) => {
+                    assert_eq!(state.me, "jo");
+                    break;
+                }
+                Update::Down(..) => continue,
+                other => panic!("the yard lets the device in again: {other:?}"),
+            }
+        }
+        control.stop();
+        follower.join().unwrap();
     }
 
     /// A follower of `yard` for jo, trying again after 20 milliseconds and

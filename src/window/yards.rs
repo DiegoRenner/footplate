@@ -5,21 +5,26 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Rgba, SharedString, Window, div,
-    img, prelude::*, px, rems,
+    AnyElement, Context, Div, Focusable, FontWeight, Rgba, SharedString, Window, div, img,
+    prelude::*, px, rems,
+};
+use gpui_kit::component::{
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup, ButtonVariants as _},
+    tooltip::Tooltip,
 };
 
 use super::Footplate;
-use super::ask::{PAIRING_GIVES, card_button};
+use super::agents::{MenuAct, MenuEntry, kit_hang, menu_frame_through};
+use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::keys::SECONDARY;
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
 use super::number_key;
-use super::rail::RailTip;
 use super::state::{
     Adding, AgentsBusy, Away, Counts, LoginDid, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
 };
-use super::ui::{keys_hint, quiet_button, segment, segmented, small_button};
+use super::ui::{input as kit_input, keys_hint, kit_link, set_input_value};
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
@@ -94,12 +99,12 @@ impl Footplate {
             let focus = match conversation {
                 // A yard that is away draws no line to type in, but one
                 // that is reconnecting keeps its own.
-                Some(_) if !self.settings_open && (self.down.is_none() || self.reconnecting()) => {
+                Some(_) if !self.sheet_open() && (self.down.is_none() || self.reconnecting()) => {
                     self.line.focus_handle(cx)
                 }
                 _ => self.focus.clone(),
             };
-            return window.focus(&focus);
+            return window.focus(&focus, cx);
         }
         if self.env.yard.is_some() {
             return;
@@ -107,7 +112,7 @@ impl Footplate {
         let yards = &self.settings.yards;
         let open = yards.iter().position(|yard| yard.name == self.yard);
         self.switching = Some(open.unwrap_or(0));
-        window.focus(&self.focus.clone());
+        window.focus(&self.focus.clone(), cx);
     }
     /// A press outside the switcher's list shuts it by the path esc takes,
     /// so the focus lands where esc lands it, and is no press on what
@@ -151,7 +156,7 @@ impl Footplate {
         if self.pairing || self.env.yard.is_some() || self.settings.yard(name).is_none() {
             return;
         }
-        window.focus(&self.line.focus_handle(cx));
+        window.focus(&self.line.focus_handle(cx), cx);
         if name == self.yard && self.client.is_some() {
             return;
         }
@@ -556,8 +561,7 @@ impl Footplate {
                         // Unset, or newer than this footplate: the setup's
                         // default, the most guidance.
                         this.agents_style = setup::style_at(&operator.style).unwrap_or(0);
-                        this.agents_about
-                            .update(cx, |line, cx| line.set_text(&operator.note, cx));
+                        set_input_value(this.handle, &this.agents_about, operator.note, cx);
                         this.agents_read = true;
                     }
                     Err(why) => this.agents_said = Some(why),
@@ -579,7 +583,7 @@ impl Footplate {
             return;
         };
         let style = setup::STYLES[self.agents_style].0.to_string();
-        let note = self.agents_about.read(cx).text().trim().to_string();
+        let note = self.agents_about.read(cx).value().trim().to_string();
         self.agents_busy = Some(AgentsBusy::Saving);
         self.agents_said = None;
         cx.notify();
@@ -618,11 +622,26 @@ impl Footplate {
     /// is gone, and the yard's own are read anew once the settings show.
     pub(crate) fn agents_reset(&mut self, cx: &mut Context<Self>) {
         self.agents_style = 0;
-        self.agents_about
-            .update(cx, |line, cx| line.set_text("", cx));
+        set_input_value(self.handle, &self.agents_about, String::new(), cx);
         self.agents_busy = None;
         self.agents_read = false;
         self.agents_said = None;
+        // A pull belongs to the yard that was open when it was sent. Its
+        // answer can arrive after another yard is shown, where its group
+        // name might be the same.
+        self.agents_pulled = None;
+        // So do a group's Edit and the undo of its last save.
+        self.agents_editing = None;
+        self.agents_saved = None;
+        self.agents_undo_failed = None;
+        // And a route's panel, popover and undo.
+        self.agents_route_editing = None;
+        self.agents_route_confirm = None;
+        self.agents_route_saved = None;
+        self.agents_route_failed = None;
+        // The Providers switch is scoped to that yard too; its late answer
+        // is ignored with the old session, so do not carry its pulled state.
+        self.providers_pulled = None;
     }
 
     /// The open yard is another: what Telemetry said of the last is gone
@@ -653,8 +672,9 @@ impl Footplate {
         self.shut_menu();
         self.adding = Some(Adding::Again(name.unwrap_or_else(|| self.yard.clone())));
         self.yard_said = None;
-        self.code.update(cx, |line, cx| line.set_text("", cx));
-        window.focus(&self.code.focus_handle(cx));
+        self.code
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        window.focus(&self.code.focus_handle(cx), cx);
         cx.notify();
     }
     /// Opens the member yard's pairing form for a QR the operator opened on
@@ -699,9 +719,10 @@ impl Footplate {
             .map(|yard| yard.account.clone())
             .unwrap_or_default();
         self.email
-            .update(cx, |line, cx| line.set_text(&account, cx));
-        self.password.update(cx, |line, cx| line.set_text("", cx));
-        window.focus(&self.email.focus_handle(cx));
+            .update(cx, |input, cx| input.set_value(&account, window, cx));
+        self.password
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        window.focus(&self.email.focus_handle(cx), cx);
         cx.notify();
     }
     /// Sends the code that is typed to the yard it is for, and opens that
@@ -724,7 +745,8 @@ impl Footplate {
         };
         cx.notify();
         let kept = self.kept.clone();
-        let (address, code) = (self.address.read(cx).text(), self.code.read(cx).text());
+        let (address, code) = (self.address.read(cx).value(), self.code.read(cx).value());
+        let (address, code) = (address.as_str(), code.as_str());
         // Which of the account's yards a pairing of a hosted yard is for,
         // where what was typed for its code holds the edge QR code's
         // third segment. A pairing that fails names nothing.
@@ -810,7 +832,7 @@ impl Footplate {
             (None, Adding::Far) => {
                 let (address, code) = yard::typed(address, code);
                 // Called by its address's host where no name is typed.
-                let name = match self.yard_name.read(cx).text().trim() {
+                let name = match self.yard_name.read(cx).value().trim() {
                     "" => settings::host_of(&address),
                     name => name.to_string(),
                 };
@@ -998,7 +1020,7 @@ impl Footplate {
                 match answer {
                     Ok(said) => {
                         // The code is used up.
-                        this.code.update(cx, |line, cx| line.set_text("", cx));
+                        set_input_value(this.handle, &this.code, String::new(), cx);
                         this.yard_said = Some(said);
                         this.shut_adding(cx);
                         // Pairing took place in the captured yard, but
@@ -1081,7 +1103,7 @@ impl Footplate {
     /// added is paired next with the full QR from the yard's own screen.
     /// The password is sent and then stands nowhere: not in
     /// a field, a file or a setting.
-    pub(crate) fn sign_in(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pairing || self.signing_in {
             return;
         }
@@ -1120,9 +1142,9 @@ impl Footplate {
                     })
             }
             (None, Adding::Hosted) => {
-                let address = self.address.read(cx).text().trim().to_string();
+                let address = self.address.read(cx).value().trim().to_string();
                 // Called by its address's host where no name is typed.
-                let name = match self.yard_name.read(cx).text().trim() {
+                let name = match self.yard_name.read(cx).value().trim() {
                     "" => settings::host_of(&address),
                     name => name.to_string(),
                 };
@@ -1132,7 +1154,7 @@ impl Footplate {
                 // Which of the account's yards at the edge; empty is the
                 // account's own yard. The pairing's QR code may name one
                 // still, when the device is paired next.
-                yard.edge_yard = self.edge_yard.read(cx).text().trim().to_string();
+                yard.edge_yard = self.edge_yard.read(cx).value().trim().to_string();
                 let settings = self.settings.clone();
                 settings
                     .with_yard(None, yard, kept.as_deref())
@@ -1151,15 +1173,17 @@ impl Footplate {
                 return;
             }
         };
-        let email = self.email.read(cx).text().trim().to_string();
+        let email = self.email.read(cx).value().trim().to_string();
         if email.is_empty() {
             self.yard_said =
                 Some("An email is wanted: the Kratos account to sign in as.".to_string());
             return;
         }
-        // The masked line gives up the password before the request starts,
+        // The masked field gives up the password before the request starts,
         // whatever the edge takes to answer.
-        let password = self.password.update(cx, |line, cx| line.take_text(cx));
+        let password = self.password.read(cx).value().to_string();
+        self.password
+            .update(cx, |input, cx| input.set_value("", window, cx));
         if password.is_empty() {
             self.yard_said = Some("A password is wanted: the Kratos account's.".to_string());
             return;
@@ -1192,7 +1216,7 @@ impl Footplate {
                 cx.notify();
                 // The password is sent: it stands in no field any longer,
                 // whatever the sign-in came to.
-                this.password.update(cx, |line, cx| line.set_text("", cx));
+                set_input_value(this.handle, &this.password, String::new(), cx);
                 let (account, handle) = match answer {
                     Ok(signed) => signed,
                     Err(why) => {
@@ -1200,7 +1224,7 @@ impl Footplate {
                         return;
                     }
                 };
-                this.email.update(cx, |line, cx| line.set_text("", cx));
+                set_input_value(this.handle, &this.email, String::new(), cx);
                 match &adding {
                     Adding::Hosted => {
                         // The account stands with the added yard, and the
@@ -1235,8 +1259,8 @@ impl Footplate {
                                 // while the sign-in's answer is still on
                                 // its way.
                                 cx.defer(move |cx| {
-                                    let _ = handle.update(cx, |_, window, _| {
-                                        window.focus(&focus)
+                                    let _ = handle.update(cx, |_, window, cx| {
+                                        window.focus(&focus, cx)
                                     });
                                 });
                             }
@@ -1359,14 +1383,15 @@ impl Footplate {
                     .child(faint(format!(
                         "FOOTPLATE_YARD is set, and this window is of the one yard it names: {address}. The yards of the settings are for a start without it."
                     )))
-                    .child(div().flex().child(card_button(
-                        "yard again".to_string(),
-                        "pair again".to_string(),
-                        palette,
-                        Some(cx.listener(|this, _, window, cx| {
-                            this.pair_again(None, window, cx)
-                        })),
-                    )));
+                    .child(div().flex().child(
+                        Button::new("yard again")
+                            .primary()
+                            .label("pair again")
+                            .debug_selector(|| "yard again".to_string())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.pair_again(None, window, cx)
+                            })),
+                    ));
             }
             None => {
                 for listed in &self.settings.yards {
@@ -1381,8 +1406,9 @@ impl Footplate {
                         // A yard of this machine is reached by its socket,
                         // which Windows has not.
                         .children(cfg!(unix).then(|| {
-                            small_button("add a yard of this machine".to_string(), palette)
-                                .id("add near")
+                            Button::new("add near")
+                                .outline()
+                                .label("add a yard of this machine")
                                 .debug_selector(|| "add near".to_string())
                                 .when(self.adding == Some(Adding::Near), |el| el.bg(palette.open))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1390,8 +1416,9 @@ impl Footplate {
                                 }))
                         }))
                         .child(
-                            small_button("add a yard at an address".to_string(), palette)
-                                .id("add far")
+                            Button::new("add far")
+                                .outline()
+                                .label("add a yard at an address")
                                 .debug_selector(|| "add far".to_string())
                                 .when(self.adding == Some(Adding::Far), |el| el.bg(palette.open))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1399,8 +1426,9 @@ impl Footplate {
                                 })),
                         )
                         .child(
-                            small_button("add a hosted yard".to_string(), palette)
-                                .id("add hosted")
+                            Button::new("add hosted")
+                                .outline()
+                                .label("add a hosted yard")
                                 .debug_selector(|| "add hosted".to_string())
                                 .when(self.adding == Some(Adding::Hosted), |el| {
                                     el.bg(palette.open)
@@ -1442,8 +1470,9 @@ impl Footplate {
         if !open {
             let at = format!("yard open {name}");
             actions = actions.child(
-                small_button("open".to_string(), palette)
-                    .id(SharedString::from(at.clone()))
+                Button::new(SharedString::from(at.clone()))
+                    .outline()
+                    .label("open")
                     .debug_selector(move || at.clone())
                     .on_click(cx.listener({
                         let name = name.clone();
@@ -1455,27 +1484,43 @@ impl Footplate {
         // button is theirs, beside the yard.
         if listed.member().is_some() {
             let at = format!("yard pair this {name}");
-            actions = actions.child(card_button(
-                at.clone(),
-                "pair this device".to_string(),
-                palette,
-                Some(cx.listener({
-                    let name = name.clone();
-                    move |this, _, window, cx| this.pair_this_device(&name, window, cx)
-                })),
-            ));
+            actions = actions.child(
+                Button::new(SharedString::from(at.clone()))
+                    .primary()
+                    .label("pair this device")
+                    .debug_selector(move || at.clone())
+                    .on_click(cx.listener({
+                        let name = name.clone();
+                        move |this, _, window, cx| this.pair_this_device(&name, window, cx)
+                    })),
+            );
         }
+        // The ⋯ and, while it stands open, its kit menu hung under it, as
+        // the Agents and Decide bands hang theirs.
         let at = format!("yard menu {name}");
-        actions = actions.child(
-            small_button("…".to_string(), palette)
-                .id(SharedString::from(at.clone()))
-                .debug_selector(move || at.clone())
-                .tooltip(|_, cx| cx.new(|_| RailTip("Yard actions".to_string())).into())
+        let key = format!("yard {name}");
+        let menu = (self.providers_menu.as_deref() == Some(key.as_str()))
+            .then(|| self.open_menu_for(&key))
+            .flatten()
+            .map(|popup| {
+                let spot = self.panel_spots.spot(&at);
+                menu_frame_through(format!("{at} list"), popup, spot, cx)
+            });
+        let dots = div().relative().flex_none().child(
+            Button::new(SharedString::from(at.clone()))
+                .outline()
+                .label("…")
+                .debug_selector({
+                    let at = at.clone();
+                    move || at.clone()
+                })
+                .tooltip("Yard actions")
                 .on_click(cx.listener({
                     let name = name.clone();
                     move |this, _, _, cx| this.toggle_menu(&name, cx)
                 })),
         );
+        actions = actions.child(kit_hang(dots, at, &self.panel_spots, menu));
         let mut card = div()
             .debug_selector({
                 let name = name.clone();
@@ -1556,50 +1601,6 @@ impl Footplate {
                     .child(count),
             );
         }
-        if self.yard_menu.as_deref() == Some(name.as_str()) {
-            let item = |what: &str, text: &str| {
-                let at = format!("yard {what} {name}");
-                div()
-                    .id(SharedString::from(at.clone()))
-                    .debug_selector(move || at.clone())
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-                    .child(text.to_string())
-            };
-            let mut menu = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .rounded_md()
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.ground)
-                .p_1();
-            if listed.is_far() && listed.member().is_none() {
-                menu = menu.child(item("again", "pair again").on_click(cx.listener({
-                    let name = name.clone();
-                    move |this, _, window, cx| this.pair_again(Some(name.clone()), window, cx)
-                })));
-            }
-            if listed.is_hosted() {
-                menu = menu.child(item("sign in", "sign in again").on_click(cx.listener({
-                    let name = name.clone();
-                    move |this, _, window, cx| this.sign_in_again(&name, window, cx)
-                })));
-            }
-            menu = menu.child(item("rename", "rename").on_click(cx.listener({
-                let name = name.clone();
-                move |this, _, window, cx| this.rename_start(&name, window, cx)
-            })));
-            menu = menu.child(item("remove", "remove").on_click(cx.listener({
-                let name = name.clone();
-                move |this, _, _, cx| this.remove_yard(&name, cx)
-            })));
-            card = card.child(menu);
-        }
         if matches!(&self.adding, Some(Adding::Rename(at)) if *at == name) {
             card = card.children(self.rename_asked(&name, palette, cx));
         }
@@ -1638,19 +1639,17 @@ impl Footplate {
                             .items_center()
                             .gap_2()
                             .child(div().child("start at login"))
-                            .child(segmented(
-                                [("off", false), ("on", true)]
-                                    .map(|(name, want)| {
-                                        segment(name.to_string(), want == on, palette)
-                                            .id(SharedString::from(format!("login {name}")))
-                                            .debug_selector(move || format!("login {name}"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.set_login(want, cx)
-                                            }))
-                                    })
-                                    .into_iter()
-                                    .collect(),
-                                palette,
+                            .child(ButtonGroup::new("login").outline().small().children(
+                                [("off", false), ("on", true)].map(|(name, want)| {
+                                    Button::new(SharedString::from(format!("login {name}")))
+                                        .label(name)
+                                        .selected(want == on)
+                                        .tab_stop(false)
+                                        .debug_selector(move || format!("login {name}"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.set_login(want, cx)
+                                        }))
+                                }),
                             ))
                             .when(self.switch_busy.is_some(), |el| el.opacity(0.5)),
                     )
@@ -1705,7 +1704,6 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let focus = self.agents_about.focus_handle(cx);
         let help = "how this yard's agents work with you, and the line they know about you";
         match self.switch_for() {
             SwitchFor::Far => setting("Agents & you".to_string(), help.to_string()).child(
@@ -1747,8 +1745,9 @@ impl Footplate {
                             )
                             .child(
                                 div().flex().child(
-                                    small_button("try again".to_string(), palette)
-                                        .id("agents again")
+                                    Button::new("agents again")
+                                        .outline()
+                                        .label("try again")
                                         .debug_selector(|| "agents again".to_string())
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.agents_retry(cx)),
@@ -1770,69 +1769,63 @@ impl Footplate {
             SwitchFor::Near(_) => {
                 let chosen = self.agents_style;
                 let busy = self.agents_busy.is_some();
-                let mut section = setting("Agents & you".to_string(), help.to_string())
-                    .child(
-                        div().flex().child(
-                            segmented(
-                                setup::STYLES
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(at, (key, _, _))| {
-                                        let name = setup::style_name(at);
-                                        segment(name, at == chosen, palette)
-                                            .id(SharedString::from(format!("agents style {key}")))
+                let mut section =
+                    setting("Agents & you".to_string(), help.to_string())
+                        .child(
+                            div().flex().child(
+                                ButtonGroup::new("agents style")
+                                    .outline()
+                                    .small()
+                                    .children(setup::STYLES.iter().enumerate().map(
+                                        |(at, (key, _, _))| {
+                                            let name = setup::style_name(at);
+                                            Button::new(SharedString::from(format!(
+                                                "agents style {key}"
+                                            )))
+                                            .label(name)
+                                            .selected(at == chosen)
+                                            .tab_stop(false)
                                             .debug_selector(move || format!("agents style {key}"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.agents_style = at;
                                                 cx.notify();
                                             }))
-                                    })
-                                    .collect(),
-                                palette,
-                            )
-                            .when(busy, |el| el.opacity(0.5)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(setup::STYLES[chosen].2.to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w(rems(6.)).flex_none().child("about you"))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .max_w(rems(28.))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(palette.line)
-                                    .bg(palette.side)
-                                    .debug_selector(|| "agents about".to_string())
-                                    .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                        window.focus(&focus);
-                                        window.prevent_default();
-                                    })
-                                    .child(self.agents_about.clone()),
+                                        },
+                                    ))
+                                    .when(busy, |el| el.opacity(0.5)),
                             ),
-                    )
-                    .child(
-                        div().flex().flex_wrap().items_center().gap_2().child(
-                            small_button("save (enter)".to_string(), palette)
-                                .id("agents save")
-                                .debug_selector(|| "agents save".to_string())
-                                .when(busy, |el| el.opacity(0.5))
-                                .on_click(cx.listener(|this, _, _, cx| this.save_agents(cx))),
-                        ),
-                    );
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.faint)
+                                .child(setup::STYLES[chosen].2.to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(rems(6.)).flex_none().child("about you"))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .max_w(rems(28.))
+                                        .debug_selector(|| "agents about".to_string())
+                                        .child(kit_input(&self.agents_about)),
+                                ),
+                        )
+                        .child(
+                            div().flex().flex_wrap().items_center().gap_2().child(
+                                Button::new("agents save")
+                                    .outline()
+                                    .label("save (enter)")
+                                    .debug_selector(|| "agents save".to_string())
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_agents(cx))),
+                            ),
+                        );
                 if let Some(said) = &self.agents_said {
                     section = section.child(
                         div()
@@ -1878,11 +1871,11 @@ impl Footplate {
     pub(crate) fn switch_state(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let running = self.model.is_some() && (self.down.is_none() || self.answers_under_adding());
         let (state, dot, button): (String, Rgba, Option<(&str, &str)>) = match self.switch_busy {
-            Some(SwitchBusy::Starting) => ("Starting…".to_string(), palette.accent, None),
-            Some(SwitchBusy::Stopping) => ("Stopping…".to_string(), palette.accent, None),
+            Some(SwitchBusy::Starting) => ("Yard starting…".to_string(), palette.accent, None),
+            Some(SwitchBusy::Stopping) => ("Yard stopping…".to_string(), palette.accent, None),
             Some(SwitchBusy::Installing) => ("Installing yardr…".to_string(), palette.accent, None),
             _ if self.stopped_while_reconnecting() => (
-                "Stopped".to_string(),
+                "Yard stopped".to_string(),
                 palette.faint,
                 Some(("switch start", "Start")),
             ),
@@ -1897,7 +1890,7 @@ impl Footplate {
             ),
             _ if self.switch_program.is_none() && self.switch_note.is_some() => match running {
                 true => (
-                    "Running · yardr is not installed".to_string(),
+                    "Yard running · yardr is not installed".to_string(),
                     palette.warn,
                     Some(("switch try again", self.switch_install_word())),
                 ),
@@ -1908,7 +1901,7 @@ impl Footplate {
                 ),
             },
             _ if running => (
-                "Running".to_string(),
+                "Yard running".to_string(),
                 palette.ok,
                 Some(("switch stop", "Stop")),
             ),
@@ -1924,12 +1917,12 @@ impl Footplate {
                 // Processes without a socket: half started, or half
                 // stopped. Start repairs it, and is safe to repeat.
                 Some(status) if status.server_running() || status.daemon_running() => (
-                    "Starting…".to_string(),
+                    "Yard starting…".to_string(),
                     palette.accent,
                     Some(("switch start", "Start")),
                 ),
                 Some(_) => (
-                    "Stopped".to_string(),
+                    "Yard stopped".to_string(),
                     palette.faint,
                     Some(("switch start", "Start")),
                 ),
@@ -1960,8 +1953,10 @@ impl Footplate {
                     .child(state),
             );
         if let Some((id, text)) = button {
-            let button = quiet_button(text.to_string(), palette)
-                .id(id)
+            let button = Button::new(id)
+                .ghost()
+                .small()
+                .label(text.to_string())
                 .debug_selector(move || id.to_string())
                 .flex_none();
             row = row.child(match id {
@@ -2019,7 +2014,7 @@ impl Footplate {
                 (None, Some(counts)) => {
                     let (number, words) = counts.switcher();
                     count
-                        .tooltip(move |_, cx| cx.new(|_| RailTip(words.clone())).into())
+                        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
                         // What waits reads in text rust; a yard with
                         // nothing waiting keeps its dim zero.
                         .when(counts.waiting() > 0, |el| {
@@ -2057,33 +2052,33 @@ impl Footplate {
                     // them. A click rights the yard instead of opening it.
                     if why == session::SIGN_IN_AGAIN {
                         let again = name.clone();
+                        let sel = format!("switch sign in {name}");
                         second = second.child(
-                            card_button(
-                                format!("switch sign in {name}"),
-                                "sign in again".to_string(),
-                                palette,
-                                Some(cx.listener(move |this, _, window, cx| {
+                            Button::new(SharedString::from(sel.clone()))
+                                .primary()
+                                .label("sign in again")
+                                .debug_selector(move || sel.clone())
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.switching = None;
                                     this.sign_in_again(&again, window, cx);
-                                })),
-                            )
-                            .flex_none(),
+                                }))
+                                .flex_none(),
                         );
                     } else if yard.is_far() {
                         let again = name.clone();
+                        let sel = format!("switch again {name}");
                         second = second.child(
-                            card_button(
-                                format!("switch again {name}"),
-                                "pair again".to_string(),
-                                palette,
-                                Some(cx.listener(move |this, _, window, cx| {
+                            Button::new(SharedString::from(sel.clone()))
+                                .primary()
+                                .label("pair again")
+                                .debug_selector(move || sel.clone())
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.switching = None;
                                     this.pair_again(Some(again.clone()), window, cx);
-                                })),
-                            )
-                            .flex_none(),
+                                }))
+                                .flex_none(),
                         );
                     }
                 }
@@ -2207,18 +2202,9 @@ impl Footplate {
                         .truncate()
                         .child("↑↓ move · ↵ open · esc close ·"),
                 )
-                .child(
-                    div()
-                        .id("switch add")
-                        .debug_selector(|| "switch add".to_string())
-                        .flex_none()
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(palette.text))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.add_yard_from_switcher(window, cx)
-                        }))
-                        .child("+ add a yard"),
-                )
+                .child(kit_link("switch add".to_string(), "+ add a yard").on_click(
+                    cx.listener(|this, _, window, cx| this.add_yard_from_switcher(window, cx)),
+                ))
                 .child(
                     div()
                         .flex()
@@ -2227,7 +2213,7 @@ impl Footplate {
                         .items_center()
                         .gap_1()
                         .child("·")
-                        .child(keys_hint("keys hint switch", palette, cx).flex_none()),
+                        .child(keys_hint("keys hint switch", cx).flex_none()),
                 ),
         );
         // The list between its narrowest and its widest, capped at the
@@ -2316,21 +2302,13 @@ impl Footplate {
     }
     /// The away screen's details line, where no yard was ever made: shut
     /// at first, it opens on a click or Enter.
-    pub(crate) fn away_details_line(
-        &self,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(crate) fn away_details_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.away_details;
-        div()
-            .id("away details")
-            .debug_selector(|| "away details".to_string())
-            .text_sm()
-            .text_color(palette.faint)
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_away_details(cx)))
-            .child(format!("{} details", if open { "▾" } else { "▸" }))
+        kit_link(
+            "away details".to_string(),
+            format!("{} details", if open { "▾" } else { "▸" }),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_away_details(cx)))
     }
     /// What the open details hold: the error and where it was looked for,
     /// as they stood on the screen before.
@@ -2445,7 +2423,7 @@ impl Footplate {
                             // Where no yard was ever made the socket, the error and
                             // the hint at yardr status hide under details, shut at
                             // first; anywhere else they stand as they did.
-                            .children(setup_here.then(|| self.away_details_line(palette, cx)))
+                            .children(setup_here.then(|| self.away_details_line(cx)))
                             .children(
                                 (setup_here && self.away_details)
                                     .then(|| self.away_details_body(why, place.clone(), palette)),
@@ -2512,18 +2490,18 @@ impl Footplate {
                                         // not there: this run's, and no other. It
                                         // stands filled, as the one to take.
                                         .children(setup_here.then(|| {
-                                            card_button(
-                                                "way here".to_string(),
-                                                "set up a yard here".to_string(),
-                                                palette,
-                                                Some(cx.listener(|this, _, window, cx| {
+                                            Button::new("way here")
+                                                .primary()
+                                                .label("set up a yard here")
+                                                .debug_selector(|| "way here".to_string())
+                                                .on_click(cx.listener(|this, _, window, cx| {
                                                     this.set_up_here(window, cx)
-                                                })),
-                                            )
+                                                }))
                                         }))
                                         .children(ways.map(|(id, text, adding)| {
-                                            small_button(text.to_string(), palette)
-                                                .id(id)
+                                            Button::new(id)
+                                                .outline()
+                                                .label(text.to_string())
                                                 .debug_selector(move || id.to_string())
                                                 .when(self.adding == Some(adding.clone()), |el| {
                                                     el.bg(palette.open)
@@ -2565,25 +2543,23 @@ impl Footplate {
                             .items_center()
                             .gap_2()
                             .children(pair_again.then(|| {
-                                card_button(
-                                    "pair again".to_string(),
-                                    "pair again".to_string(),
-                                    palette,
-                                    Some(cx.listener(|this, _, window, cx| {
+                                Button::new("pair again")
+                                    .primary()
+                                    .label("pair again")
+                                    .debug_selector(|| "pair again".to_string())
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.pair_again(None, window, cx)
-                                    })),
-                                )
+                                    }))
                             }))
                             .children(sign_in_again.then(|| {
-                                card_button(
-                                    "sign in again".to_string(),
-                                    "sign in again".to_string(),
-                                    palette,
-                                    Some(cx.listener(|this, _, window, cx| {
+                                Button::new("sign in again")
+                                    .primary()
+                                    .label("sign in again")
+                                    .debug_selector(|| "sign in again".to_string())
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         let name = this.yard.clone();
                                         this.sign_in_again(&name, window, cx)
-                                    })),
-                                )
+                                    }))
                             })),
                     ),
                 )
@@ -2621,8 +2597,7 @@ impl Footplate {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("yard"))
                     .when(unread > 0, |el| {
                         el.child(
-                            small_button(format!("mark {unread} read (X)"), palette)
-                                .id("mark all read")
+                            Button::new("mark all read").outline().label(format!("mark {unread} read (X)"))
                                 .debug_selector(|| "mark all read".to_string())
                                 .on_click(cx.listener(|this, _, _, cx| this.dismiss_all(cx))),
                         )
@@ -2668,7 +2643,7 @@ impl Footplate {
                     .child("No notices. The yard reports here what you subscribe to."),
             )
         } else {
-            list.children(said.into_iter().enumerate().map(|(item, (_, said))| {
+            list.children(said.into_iter().map(|(_, said)| {
                 let n = match said {
                     Said::Notice(n) => n,
                     Said::Mail(mut entry) => {
@@ -2676,9 +2651,30 @@ impl Footplate {
                         // reads under another's name here: every one carries
                         // its own.
                         entry.head = true;
-                        return self.entry(entry, item, palette, cx).into_any_element();
+                        return self.entry(entry, palette, cx).into_any_element();
                     }
                 };
+                // The notice carries the first 500 characters of a hook
+                // delivery. The operator reads the whole of it on a press,
+                // and a member never does: they receive the notice too, and
+                // the yard serves the body to the operator alone.
+                let seq = n.seq;
+                let offered = n.hook && model.payload_offered();
+                let shown = model.payloads_shown(&[seq]);
+                let whole = match offered {
+                    true => model.payload(seq),
+                    false => None,
+                }
+                .map(|read| {
+                    self.outside_lines(
+                        &format!("hook {seq}"),
+                        OutsideKind::Webhook,
+                        read,
+                        palette,
+                        cx,
+                    )
+                })
+                .unwrap_or_default();
                 div()
                     .flex()
                     .flex_col()
@@ -2710,6 +2706,27 @@ impl Footplate {
                             .pt_1()
                             .child(self.picture(file, false, false, palette, cx))
                     }))
+                    .when(offered, |el| {
+                        el.child(
+                            div().pl_4().pt_1().flex().child(
+                                kit_link(format!("read whole {seq}"), read_label(true, 1, shown))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.read_payloads(vec![seq], cx)
+                                    })),
+                            ),
+                        )
+                    })
+                    .when(!whole.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .pl_4()
+                                .pt_2()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(whole),
+                        )
+                    })
                     .into_any_element()
             }))
         };
@@ -2748,7 +2765,52 @@ impl Footplate {
                     .text_color(palette.faint)
                     .child(keys)
                     .child("·")
-                    .child(keys_hint("keys hint yard", palette, cx)),
+                    .child(keys_hint("keys hint yard", cx)),
             )
     }
+}
+
+/// The entries of the ⋯ menu on the card of the yard `listed`, in the
+/// order the card offered them: pair again (a far yard paired by no
+/// member), sign in again (a hosted one), rename and remove.
+pub(crate) fn yard_card_entries(listed: &settings::Yard) -> Vec<MenuEntry> {
+    let name = listed.name.clone();
+    let entry = |what: &str, label: &str, act: MenuAct| MenuEntry {
+        selector: format!("yard {what} {name}"),
+        label: label.to_string(),
+        separated: false,
+        danger: what == "remove",
+        disabled: false,
+        act,
+    };
+    let mut entries = Vec::new();
+    if listed.is_far() && listed.member().is_none() {
+        let name = name.clone();
+        entries.push(entry(
+            "again",
+            "pair again",
+            Box::new(move |this, window, cx| this.pair_again(Some(name.clone()), window, cx)),
+        ));
+    }
+    if listed.is_hosted() {
+        let name = name.clone();
+        entries.push(entry(
+            "sign in",
+            "sign in again",
+            Box::new(move |this, window, cx| this.sign_in_again(&name, window, cx)),
+        ));
+    }
+    let renamed = name.clone();
+    entries.push(entry(
+        "rename",
+        "rename",
+        Box::new(move |this, window, cx| this.rename_start(&renamed, window, cx)),
+    ));
+    let removed = name.clone();
+    entries.push(entry(
+        "remove",
+        "remove",
+        Box::new(move |this, _, cx| this.remove_yard(&removed, cx)),
+    ));
+    entries
 }

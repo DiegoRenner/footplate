@@ -1,0 +1,76 @@
+# footplate on Linux: it builds, and its tests pass, on the Debian 13 and the
+# packages the Linux release is built with (scripts/linux-container.sh). The
+# yard's own gate (.yardr/test) runs on a Mac, where the Linux half of the
+# code is never compiled; this is that try. A run builds gpui's whole tree and
+# costs Actions minutes, so it runs by hand and on no push, as windows.yml
+# does. A builder on a Linux bead starts a run on its branch: gh workflow run
+# linux.yml --ref yard/<bead>.
+name: linux
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    # Bash stops at the first command that fails, and pipefail makes a pipe
+    # count: a curl that fails fails the step, where rustup's installer would
+    # have read nothing, ended well and left no cargo.
+    shell: bash
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # The release is built in debian:13, in a container linux_provision starts
+    # with --init, so this is too. The runner's own has tail as PID 1, which
+    # reaps nothing: a process that is killed after its parent died stays a
+    # zombie, and kill(pid, 0) still finds it. fetch's test of a hung login
+    # shell failed on that.
+    #
+    # The image has no git: the checkout is downloaded as an archive, which is
+    # all the build and the tests need of it.
+    container:
+      image: debian:13
+      options: --init
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The packages of linux_provision in scripts/linux-container.sh. The
+      # two lists must match: a package the release build needs is one this
+      # run needs.
+      - name: Packages
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            build-essential curl ca-certificates pkg-config \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libx11-dev libvulkan-dev libasound2-dev
+
+      # The image has no Rust: rustup installs the toolchain pinned by
+      # rust-toolchain.toml on the first rustc call, and the steps after this
+      # one find cargo through GITHUB_PATH.
+      - name: Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none -q
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustc" --version
+          "$HOME/.cargo/bin/cargo" --version
+
+      # gpui's tree is most of the build, and a cache of `target` would be
+      # gigabytes: it is built each time.
+      - name: Build
+        run: cargo build --locked
+
+      - name: Test
+        run: cargo test --locked

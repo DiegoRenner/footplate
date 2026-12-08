@@ -22,17 +22,20 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString, Stateful, Task, Window,
+    AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString, Task, Window,
     div, prelude::*, rems,
 };
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    input::{InputEvent, InputState},
+};
 
-use super::ask::card_button;
-use super::small_button;
+use super::ui::{input as kit_input, set_input_value};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
-use crate::input::{Line, Submitted};
 use crate::select;
 use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Reach, Yardr};
 use crate::theme::Palette;
@@ -94,7 +97,8 @@ pub struct Means {
     /// goes: the person's home, and footplate's own directory for programs.
     pub machine: Machine,
     pub open: Opens,
-    /// This is a Mac: git comes with Apple's own installer.
+    /// This is a Mac: git comes with Apple's own installer, and a terminal
+    /// opens a login shell, which is asked for its PATH.
     pub apple: bool,
     /// Where the window's content reaches up into its title bar, as on a
     /// Mac, what the window does for a gesture on its top strip. None where
@@ -275,10 +279,10 @@ pub struct FirstRun {
     /// The yard as it was created: the commands after it are its
     /// operator's.
     form: Form,
-    operator: Entity<Line>,
-    yardmaster: Entity<Line>,
-    model: Entity<Line>,
-    about: Entity<Line>,
+    operator: Entity<InputState>,
+    yardmaster: Entity<InputState>,
+    model: Entity<InputState>,
+    about: Entity<InputState>,
     /// The harness and the style chosen in the form.
     harness: Option<String>,
     /// The model picked from the chosen harness's offers: None is the
@@ -292,20 +296,20 @@ pub struct FirstRun {
     login: Option<Login>,
     need: Option<Need>,
     page: Option<String>,
-    code: Entity<Line>,
+    code: Entity<InputState>,
     _leading: Option<Task<()>>,
     /// The automatic re-check's countdown: its stored spawn, the seconds
     /// until it looks again, and the delay the next one waits.
     _again: Option<Task<()>>,
     again_in: Option<u64>,
     again_after: u64,
-    folder: Entity<Line>,
-    depot: Entity<Line>,
-    base: Entity<Line>,
+    folder: Entity<InputState>,
+    depot: Entity<InputState>,
+    base: Entity<InputState>,
     /// The depot that was set up, which the first bead is of.
     made: String,
-    title: Entity<Line>,
-    goal: Entity<Line>,
+    title: Entity<InputState>,
+    goal: Entity<InputState>,
     /// Whether the person is told when a bead lands.
     tell: bool,
     focus: FocusHandle,
@@ -337,9 +341,10 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.find(cx);
         this
     }
@@ -354,9 +359,10 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.doctor = Some(crate::shot::setup_doctor());
         let harness = this.doctor.as_ref().and_then(|doctor| {
             doctor
@@ -379,9 +385,10 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.doctor = Some(crate::shot::setup_doctor());
         let home = PathBuf::from("/Users/jo");
         this.reach = Some(Reach {
@@ -395,27 +402,29 @@ impl FirstRun {
         this
     }
 
-    /// The step that lists what the machine has, posed for a screenshot: a
-    /// claude on PATH that is not Claude Code, with the one fetched to
-    /// `~/.local/bin` read as standing behind it, and a codex still to
-    /// fetch. A debug build's alone, and a unix one's: nothing is fetched or
-    /// read, and no command runs.
+    /// The step that lists what the machine has, posed for a screenshot with
+    /// the answer `doctor` (the shot's own: a claude on PATH that is not
+    /// Claude Code with the one fetched to `~/.local/bin` standing behind
+    /// it, or a Linux box's herdr), after a check that left `said`, with the
+    /// next look counting down. A debug build's alone, and a unix one's:
+    /// nothing is fetched or read, and no command runs, and no timer ticks.
     #[cfg(all(debug_assertions, unix))]
+    #[allow(clippy::too_many_arguments)]
     pub fn shot_needs(
         means: Means,
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        doctor: Doctor,
+        said: Option<&str>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::build(means, socket, name, handle, cx);
-        let doctor = crate::shot::other_doctor();
+        let mut this = Self::build(means, socket, name, handle, window, cx);
         this.shadowed = doctor.shadowed(|_| true);
         this.doctor = Some(doctor);
         this.step = Step::Needs;
-        // Posed as a check that found herdr new, with the next look counting
-        // down: no command runs, and no timer ticks.
-        this.said = Some("herdr is installed.".to_string());
+        this.said = said.map(str::to_string);
         this.again_in = Some(7);
         this
     }
@@ -427,23 +436,47 @@ impl FirstRun {
         socket: &Path,
         name: &str,
         handle: AnyWindowHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = |hint: &'static str, text: &str, cx: &mut Context<Self>| {
-            let field = cx.new(|cx| {
-                let mut field = Line::new(cx);
-                field.set_placeholder(hint, cx);
-                field.set_text(text, cx);
-                field
-            });
-            // Enter in a field is the step's own button.
-            cx.subscribe(&field, |this, _, _: &Submitted, cx| this.submit(cx))
+        let field =
+            |hint: &'static str, text: &str, window: &mut Window, cx: &mut Context<Self>| {
+                let text = text.to_string();
+                let field = cx.new(|cx| {
+                    let input = InputState::new(window, cx).placeholder(hint);
+                    match text.is_empty() {
+                        true => input,
+                        false => input.default_value(text),
+                    }
+                });
+                // Enter in a field is the step's own button.
+                cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            shift: false,
+                        }
+                    ) {
+                        this.submit(cx);
+                    }
+                })
                 .detach();
-            field
-        };
-        let code = cx.new(Line::masked);
-        cx.subscribe(&code, |this, _, _: &Submitted, cx| this.give_code(cx))
-            .detach();
+                field
+            };
+        let code = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe_in(&code, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                }
+            ) {
+                this.give_code(window, cx);
+            }
+        })
+        .detach();
         FirstRun {
             means,
             home: socket.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -456,10 +489,10 @@ impl FirstRun {
             shadowed: Vec::new(),
             existing: false,
             form: Form::default(),
-            operator: field("Jo", name, cx),
-            yardmaster: field("yardmaster", "yardmaster", cx),
-            model: field("the pick above stands", "", cx),
-            about: field("I teach history and do not read code", "", cx),
+            operator: field("Jo", name, window, cx),
+            yardmaster: field("yardmaster", "yardmaster", window, cx),
+            model: field("the pick above stands", "", window, cx),
+            about: field("I teach history and do not read code", "", window, cx),
             harness: None,
             model_pick: None,
             style: 0,
@@ -471,14 +504,15 @@ impl FirstRun {
             _again: None,
             again_in: None,
             again_after: AGAIN_FIRST,
-            folder: field("/Users/jo/essays", "", cx),
-            depot: field("essays", "", cx),
-            base: field("main", "", cx),
+            folder: field("/Users/jo/essays", "", window, cx),
+            depot: field("essays", "", window, cx),
+            base: field("main", "", window, cx),
             made: String::new(),
-            title: field("A first draft of the essay on 1848", "", cx),
+            title: field("A first draft of the essay on 1848", "", window, cx),
             goal: field(
                 "Done when it reads well aloud and is under 800 words.",
                 "",
+                window,
                 cx,
             ),
             tell: true,
@@ -565,25 +599,27 @@ impl FirstRun {
 
     /// Step 1: what the machine has, as doctor says it. The automatic
     /// re-check stops: this check looks now, and what follows it is
-    /// scheduled anew.
-    fn check(&mut self, cx: &mut Context<Self>) {
+    /// scheduled anew. The window's tests call it where no button does: a
+    /// ready doctor has no "check again".
+    pub(super) fn check(&mut self, cx: &mut Context<Self>) {
         let Some(mut yardr) = self.yardr.clone() else {
             return;
         };
         self.step = Step::Needs;
         self.stop_looking();
-        // Only a Mac fetches programs to `~/.local/bin`. The login shell
-        // is asked here, beside doctor, and not when "go on" is pressed;
-        // so is the file a fetch left, which the rows would otherwise read
-        // as they are drawn.
+        // A Mac and a Linux box both fetch programs to `~/.local/bin`. What
+        // `reach` asks (the shell's file, and a Mac's login shell) is asked
+        // here, beside doctor, and not when "go on" is pressed; so is the
+        // file a fetch left, which the rows would otherwise read as they are
+        // drawn.
         let (machine, apple) = (self.means.machine.clone(), self.means.apple);
         self.work(
             "looking at what this machine has…",
             move || {
                 let doctor = yardr.needs();
-                let (reach, shadowed) = match doctor.as_ref().ok().filter(|_| apple) {
+                let (reach, shadowed) = match doctor.as_ref().ok() {
                     Some(doctor) => (
-                        setup::reach(&machine, &yardr.program, doctor),
+                        setup::reach(&machine, &yardr.program, doctor, apple),
                         doctor.shadowed(fetch::stands),
                     ),
                     None => (None, Vec::new()),
@@ -678,12 +714,6 @@ impl FirstRun {
                 Err(why) => why,
             });
             cx.notify();
-            return;
-        }
-        // Doctor's fetch data is a Mac installer road. Linux must stay a
-        // list with the maker's page and yardr's instructions, even if a
-        // later yardr release accidentally includes that data there.
-        if !self.means.apple {
             return;
         }
         let wanted = doctor
@@ -827,7 +857,7 @@ impl FirstRun {
         self.harness = harness;
         self.step = Step::Yard;
         self.said = None;
-        window.focus(&self.operator.focus_handle(cx));
+        window.focus(&self.operator.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -846,7 +876,7 @@ impl FirstRun {
         let (Some(mut yardr), Some(harness)) = (self.yardr.clone(), self.harness.clone()) else {
             return;
         };
-        let typed = |line: &Entity<Line>| line.read(cx).text().trim().to_string();
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let form = Form {
             operator: typed(&self.operator),
             harness,
@@ -1000,7 +1030,7 @@ impl FirstRun {
                     // Afterwards: the window is not to be had from here.
                     let (handle, focus) = (self.handle, self.code.focus_handle(cx));
                     cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                        let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
                     });
                 }
                 self.need = Some(need);
@@ -1015,7 +1045,7 @@ impl FirstRun {
         self._leading = None;
         self.need = None;
         self.page = None;
-        self.code.update(cx, |line, cx| line.set_text("", cx));
+        set_input_value(self.handle, &self.code, String::new(), cx);
     }
 
     /// An answer to the login that is underway.
@@ -1038,11 +1068,13 @@ impl FirstRun {
 
     /// Enter in the code's field: what the page gave goes to yardr, and
     /// is in the field no longer.
-    fn give_code(&mut self, cx: &mut Context<Self>) {
+    fn give_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.need, Some(Need::Input { .. })) {
             return;
         }
-        let typed = self.code.update(cx, |line, cx| line.take_text(cx));
+        let typed = self.code.read(cx).value().to_string();
+        self.code
+            .update(cx, |input, cx| input.set_value("", window, cx));
         if typed.trim().is_empty() {
             return;
         }
@@ -1125,12 +1157,12 @@ impl FirstRun {
     /// it, each to be changed.
     fn folder_is(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let text = dir.to_string_lossy().into_owned();
-        self.folder.update(cx, |line, cx| line.set_text(&text, cx));
+        set_input_value(self.handle, &self.folder, text, cx);
         let name = setup::depot_name(dir);
-        self.depot.update(cx, |line, cx| line.set_text(&name, cx));
+        set_input_value(self.handle, &self.depot, name, cx);
         let path = self.yardr.as_ref().map(|yardr| yardr.path.clone());
         let branch = setup::branch_of(dir, &path.unwrap_or_default()).unwrap_or_default();
-        self.base.update(cx, |line, cx| line.set_text(&branch, cx));
+        set_input_value(self.handle, &self.base, branch, cx);
         cx.notify();
     }
 
@@ -1140,7 +1172,7 @@ impl FirstRun {
         let Some(yardr) = self.yardr.clone() else {
             return;
         };
-        let typed = |line: &Entity<Line>| line.read(cx).text().trim().to_string();
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let (folder, name, base) = (typed(&self.folder), typed(&self.depot), typed(&self.base));
         let dir = PathBuf::from(&folder);
         if !dir.is_absolute() || !dir.is_dir() {
@@ -1188,7 +1220,7 @@ impl FirstRun {
         let Some(yardr) = self.yardr.clone() else {
             return;
         };
-        let typed = |line: &Entity<Line>| line.read(cx).text().trim().to_string();
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
         let (title, goal) = (typed(&self.title), typed(&self.goal));
         if title.is_empty() {
             self.said =
@@ -1230,15 +1262,18 @@ impl FirstRun {
     /// A row of what the yard needs: the program, whether it is there,
     /// and where it is missing how it comes: installed from here where
     /// yardr names a way, and else from its maker's page, with the words
-    /// yardr has for it. A harness that another program answers for says
-    /// so, with what that printed; where the one fetched stands behind it,
-    /// the row offers nothing and says what keeps it from running. A
-    /// harness whose version flag failed or hung is installed, with a
-    /// warning.
+    /// yardr has for it and, where it names the command to paste, a button
+    /// that copies that command alone. A harness that another program
+    /// answers for says so, with what that printed; where the one fetched
+    /// stands behind it, the row offers nothing and says what keeps it from
+    /// running. A harness whose version flag failed or hung is installed,
+    /// with a warning.
     fn row(&self, item: &Item, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let program = item.program.clone();
-        let can_fetch = self.means.apple
-            && item.fetch.is_some()
+        // Where doctor gives a file to fetch, on any system: yardr pins one
+        // for the machine it runs on, and a machine it pins none for gets
+        // none, so that the row is the list it was.
+        let can_fetch = item.fetch.is_some()
             && self.means.machine.home.is_some()
             && self.means.machine.own.is_some();
         let shadowed = self.shadowed.contains(&program);
@@ -1276,8 +1311,10 @@ impl FirstRun {
                     .child(div().text_color(palette.faint).child(state))
                     .when(installs, |el| {
                         let program = program.clone();
+                        let busy_blocks = !(program == "git" && self.means.apple);
                         el.child(
                             self.button(format!("setup install {program}"), "install", palette)
+                                .disabled(self.busy.is_some() && busy_blocks)
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.install(&program, cx)),
                                 ),
@@ -1313,25 +1350,54 @@ impl FirstRun {
                     .child(words)
             }));
         }
-        // Installed by hand: how, as yardr says it.
+        // Installed by hand: how, as yardr says it, and where it names the
+        // command to paste, a button that copies that command alone. The
+        // line is not squeezed for the button, which would break herdr's
+        // address in two: it stands beside the line where there is room,
+        // and under it where there is none.
         if let Some(get) = item.get.as_ref().filter(|_| to_get && !installs) {
-            let program = program.clone();
+            let copy = item
+                .command
+                .clone()
+                .filter(|command| !command.trim().is_empty())
+                .map(|command| {
+                    self.button(format!("setup copy {program}"), "copy", palette)
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy(&command, cx)))
+                });
+            let selector = format!("setup get {program}");
             row = row.child(
                 div()
-                    .debug_selector(move || format!("setup get {program}"))
-                    .text_sm()
-                    .child(format!("To install it: {get}")),
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .debug_selector(move || selector.clone())
+                            .text_sm()
+                            .child(format!("To install it: {get}")),
+                    )
+                    .children(copy),
             );
         }
         row.into_any_element()
     }
 
-    /// A button of the first run, drawn pale while something is underway.
-    fn button(&self, id: String, text: &str, palette: Palette) -> gpui::Stateful<Div> {
-        small_button(text.to_string(), palette)
-            .id(SharedString::from(id.clone()))
+    /// "copy": puts the command alone on the clipboard, for a person to
+    /// paste in a terminal, and says so.
+    fn copy(&mut self, command: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
+        self.said = Some("Copied.".to_string());
+        cx.notify();
+    }
+
+    /// A button of the first run. Callers whose click does nothing while
+    /// `self.busy.is_some()` add `.disabled(self.busy.is_some())`.
+    fn button(&self, id: String, text: &str, _palette: Palette) -> Button {
+        Button::new(SharedString::from(id.clone()))
+            .outline()
+            .label(text.to_string())
             .debug_selector(move || id)
-            .when(self.busy.is_some(), |el| el.opacity(0.5))
             // A click on a button leaves the keys where they are: in the
             // field the person was typing in, or is about to.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -1339,20 +1405,25 @@ impl FirstRun {
 
     /// The step's onward button: the one filled button, standing as the one
     /// to take, with the keys kept where they are as `button` keeps them.
-    /// Quiet, taking no click, while the step is busy or where the step
+    /// Disabled, taking no click, while the step is busy or where the step
     /// passes none: a click then would be refused anyway.
     fn onward(
         &self,
         id: String,
         text: &str,
-        palette: Palette,
+        _palette: Palette,
         click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-    ) -> Stateful<Div> {
+    ) -> Button {
         let click = match self.busy.is_some() {
             true => None,
             false => click,
         };
-        card_button(id, text.to_string(), palette, click)
+        Button::new(SharedString::from(id.clone()))
+            .primary()
+            .label(text.to_string())
+            .debug_selector(move || id)
+            .disabled(click.is_none())
+            .when_some(click, |el, click| el.on_click(click))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
     }
 
@@ -1360,11 +1431,10 @@ impl FirstRun {
     fn typed(
         &self,
         name: &'static str,
-        line: &Entity<Line>,
-        palette: Palette,
-        cx: &mut Context<Self>,
+        input: &Entity<InputState>,
+        _palette: Palette,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
-        let focus = line.focus_handle(cx);
         div()
             .flex()
             .items_center()
@@ -1374,18 +1444,8 @@ impl FirstRun {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(palette.line)
-                    .bg(palette.side)
                     .debug_selector(move || format!("setup {name}"))
-                    .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                        window.focus(&focus);
-                        window.prevent_default();
-                    })
-                    .child(line.clone()),
+                    .child(kit_input(input)),
             )
             .into_any_element()
     }
@@ -1450,15 +1510,19 @@ impl FirstRun {
                     );
                 }
                 let ready = doctor.ready();
+                // Once all is found there is nothing to look at again: the
+                // foot is "go on" alone. (The button of a check that got no
+                // answer, above, stays.)
                 body.push(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(
+                        .children((!ready).then(|| {
                             self.button("setup check".to_string(), "check again", palette)
-                                .on_click(cx.listener(|this, _, _, cx| this.check_again(cx))),
-                        )
+                                .disabled(self.busy.is_some())
+                                .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
+                        }))
                         .child(
                             self.onward(
                                 "setup go on".to_string(),
@@ -1853,6 +1917,7 @@ impl FirstRun {
             ))
             .child(
                 self.button("setup later".to_string(), "not now", palette)
+                    .disabled(self.busy.is_some())
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.busy.is_none() {
                             this.talk(cx)
@@ -1924,7 +1989,7 @@ impl FirstRun {
                             "setup code".to_string(),
                             "send (enter)",
                             palette,
-                            Some(cx.listener(|this, _, _, cx| this.give_code(cx))),
+                            Some(cx.listener(|this, _, window, cx| this.give_code(window, cx))),
                         ))
                         .into_any_element(),
                 );
@@ -1960,8 +2025,9 @@ impl FirstRun {
             div()
                 .flex()
                 .child(
-                    small_button("stop this login".to_string(), palette)
-                        .id("setup stop login")
+                    Button::new("setup stop login")
+                        .outline()
+                        .label("stop this login")
                         .debug_selector(|| "setup stop login".to_string())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.leave_login(cx);
@@ -2059,8 +2125,9 @@ impl Render for FirstRun {
                                         ),
                                 )
                                 .child(
-                                    small_button("leave (esc)".to_string(), palette)
-                                        .id("setup leave")
+                                    Button::new("setup leave")
+                                        .outline()
+                                        .label("leave (esc)")
                                         .debug_selector(|| "setup leave".to_string())
                                         .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
                                 ),
@@ -2142,7 +2209,7 @@ impl FirstRun {
             "done when" => &self.goal,
             other => panic!("the first run has no field {other}"),
         };
-        field.update(cx, |line, cx| line.set_text(text, cx));
+        set_input_value(self.handle, field, text.to_string(), cx);
     }
 
     /// What stands in the field `name`.
@@ -2154,7 +2221,7 @@ impl FirstRun {
             "base branch" => &self.base,
             other => panic!("the first run has no field {other}"),
         };
-        field.read(cx).text().to_string()
+        field.read(cx).value().to_string()
     }
 
     /// The folder is `dir`, as the system's chooser gives one.

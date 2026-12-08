@@ -1,0 +1,8 @@
+# gpui-pre 0.3.15 (Cargo.toml) calls str::trim_prefix, which stable Rust
+# 1.99 does not have; 1.100.1 builds it. Pinned exactly so that the gate,
+# the CI jobs and every builder's machine build with the same compiler.
+# The gate runs rustfmt and clippy, so both come with it.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

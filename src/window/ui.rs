@@ -1,17 +1,23 @@
 //! The small pieces the window draws with: its glyphs, the band of its
-//! top, its buttons, its field, its segments, its checkboxes and its
-//! selects.
+//! top, its links, its fields and its selects.
+
+use std::cell::Cell;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, MouseButton, Pixels, Rgba,
-    SharedString, Stateful, Window, div, prelude::*, px, relative, rems,
+    AnyElement, AnyWindowHandle, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable,
+    Pixels, Rgba, SharedString, Task, Window, div, prelude::*, px, rems,
+};
+use gpui_kit::base::actions::SelectDown;
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, IndexPath, Sizable,
+    input::{Input, InputState, Textarea, TextareaState},
+    link::Link,
+    select::{SearchableVec, Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
 };
 
 use super::Footplate;
-use super::metrics::SELECT_CHOICE;
-use crate::input::Line;
 use crate::model::Outcome;
-use crate::theme::Palette;
+use crate::theme::{Palette, TYPE_META};
 
 /// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
 /// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
@@ -136,7 +142,13 @@ pub(crate) fn glyph_circle(
 /// timetable's. Its strokes are the track-icon asset's (two rails 10
 /// apart, three sleepers, 24 by 24).
 pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
+    track_glyph_at(28., color)
+}
+
+/// The track glyph at `size` pixels: Build's Linked yard tile draws it at a
+/// tile glyph's size, beside the agents' and the script's.
+pub(crate) fn track_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
         let mut rails = gpui::PathBuilder::stroke(px(2. * s));
         glyph_line(&mut rails, o, s, 7., 1.5, 7., 22.5);
         glyph_line(&mut rails, o, s, 17., 1.5, 17., 22.5);
@@ -201,11 +213,11 @@ pub(crate) fn gear_glyph(color: Rgba) -> impl IntoElement {
     })
 }
 
-/// The terminal: Octicons', a rounded square holding a ">" prompt
-/// and an underscore, on the mock's grid. The conversation header's
-/// screen control; no icon font is loaded for the one glyph.
-pub(crate) fn terminal_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
+/// The terminal at `size` pixels: Octicons', a rounded square holding a
+/// ">" prompt and an underscore, on the mock's grid. The one Build's disc
+/// draws for a stage a script serves.
+pub(crate) fn terminal_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
         let mut path = gpui::PathBuilder::stroke(px(2. * s));
         // The rounded square, drawn clockwise from the top edge: the
         // corner arcs join the straight sides.
@@ -224,6 +236,58 @@ pub(crate) fn terminal_glyph(color: Rgba) -> impl IntoElement {
         glyph_line(&mut path, o, s, 9., 8.5, 12.5, 12.);
         glyph_line(&mut path, o, s, 12.5, 12., 9., 15.5);
         glyph_line(&mut path, o, s, 8., 17.5, 16., 17.5);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
+/// Lucide's bot, the face with its antenna and its two eyes, drawn from
+/// Lucide's 24-grid paths at its stroke, at `size` pixels: Build's glyph for
+/// a stage a herdr group serves, an agent.
+pub(crate) fn bot_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(2. * s));
+        // The antenna, then the head, drawn clockwise from the top edge:
+        // the corner arcs join the straight sides.
+        glyph_poly(&mut path, o, s, &[(12., 8.), (12., 4.), (8., 4.)]);
+        glyph_poly(&mut path, o, s, &[(6., 8.), (18., 8.)]);
+        glyph_arc(&mut path, o, s, 2., 20., 10.);
+        glyph_poly(&mut path, o, s, &[(20., 10.), (20., 18.)]);
+        glyph_arc(&mut path, o, s, 2., 18., 20.);
+        glyph_poly(&mut path, o, s, &[(18., 20.), (6., 20.)]);
+        glyph_arc(&mut path, o, s, 2., 4., 18.);
+        glyph_poly(&mut path, o, s, &[(4., 18.), (4., 10.)]);
+        glyph_arc(&mut path, o, s, 2., 6., 8.);
+        path.close();
+        // The ears and the eyes.
+        glyph_line(&mut path, o, s, 2., 14., 4., 14.);
+        glyph_line(&mut path, o, s, 20., 14., 22., 14.);
+        glyph_line(&mut path, o, s, 15., 13., 15., 15.);
+        glyph_line(&mut path, o, s, 9., 13., 9., 15.);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
+/// Lucide's user, a head over shoulders, drawn from Lucide's 24-grid paths
+/// at its stroke, at `size` pixels: Build's glyph for a stage a manual group
+/// serves, a person.
+pub(crate) fn person_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(2. * s));
+        // The shoulders, from the right foot up, over and down to the left:
+        // the corners turn the other way to the head's, counter-clockwise.
+        let at = |x: f32, y: f32| gpui::point(o.x + px(x * s), o.y + px(y * s));
+        let corner = gpui::point(px(4. * s), px(4. * s));
+        path.move_to(at(19., 21.));
+        path.line_to(at(19., 19.));
+        path.arc_to(corner, px(0.), false, false, at(15., 15.));
+        path.line_to(at(9., 15.));
+        path.arc_to(corner, px(0.), false, false, at(5., 19.));
+        path.line_to(at(5., 21.));
+        glyph_circle(&mut path, o, s, 12., 7., 4.);
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
         }
@@ -259,6 +323,19 @@ pub(crate) fn file_glyph(size: f32, color: Rgba) -> impl IntoElement {
     })
 }
 
+/// Lucide's plus, the "+" of Build's track, at `size` pixels: its two
+/// strokes at the kit's weight of 2.25 on the 24 grid.
+pub(crate) fn plus_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    glyph_canvas_at(size, move |o, s, window| {
+        let mut path = gpui::PathBuilder::stroke(px(2.25 * s));
+        glyph_line(&mut path, o, s, 5., 12., 19., 12.);
+        glyph_line(&mut path, o, s, 12., 5., 12., 19.);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
+}
+
 /// The window's top band, where the content reaches up into the title bar
 /// and the traffic lights stand over the rail's top: `top` pixels high, with
 /// the hairline at its foot. The rail, the list's head and the settings'
@@ -275,82 +352,6 @@ pub(crate) fn band(top: f32, palette: Palette) -> Div {
         .border_color(palette.line)
 }
 
-/// A card standing over the window, as the About card and the Feedback form
-/// do: `rows` in a card of the kit's popover shadow, centred, over an overlay
-/// of the whole window that takes the mouse, so that a click outside the card
-/// is `shut`'s and no click on what stands under it. Where the content
-/// reaches up into the title bar (`top` pixels) the overlay starts under that
-/// strip, which stays the window's handle: a drag there still moves it. The
-/// overlay is found by `name`, and the card by `name card`.
-pub(crate) fn card_layer(
-    name: &'static str,
-    top: f32,
-    palette: Palette,
-    shut: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    rows: Vec<AnyElement>,
-) -> impl IntoElement {
-    let card = format!("{name} card");
-    div()
-        .id(SharedString::from(format!("{name} overlay")))
-        .debug_selector(move || name.to_string())
-        // A click outside the card shuts it and is no click on what
-        // stands under it.
-        .block_mouse_except_scroll()
-        .absolute()
-        .top(px(top))
-        .left(px(0.))
-        .right(px(0.))
-        .bottom(px(0.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_click(shut)
-        .child(
-            div()
-                .id(SharedString::from(card.clone()))
-                .debug_selector(move || card.clone())
-                .w(rems(28.))
-                .max_w(relative(0.9))
-                .rounded_lg()
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.raised)
-                // The kit's popover shadow, as the bar of reactions
-                // has it: the card floats over the conversation's
-                // lines, which it does not cover.
-                .shadow(vec![gpui::BoxShadow {
-                    color: palette.shadow.into(),
-                    offset: gpui::point(px(0.), px(6.)),
-                    blur_radius: px(20.),
-                    spread_radius: px(0.),
-                }])
-                .p_4()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .children(rows),
-        )
-}
-
-/// The quiet button: words that take a click, without the border. The
-/// status row at the list's head ends in one, in the title bar's strip, so
-/// it stands at its words' height and not the control's: any taller and the
-/// band stands past the strip. The hover's ground is what says so, with the
-/// words in the text colour. Pressed takes no step: gpui styles one only on
-/// an element with an id, and this helper names none.
-pub(crate) fn quiet_button(text: String, palette: Palette) -> Div {
-    div()
-        .px_2()
-        .rounded_md()
-        .text_size(rems(0.8))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.faint)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover).text_color(palette.text))
-        .child(text)
-}
-
 /// Why Send does nothing while the yard is reconnecting, beside the
 /// control that sends: the draft stays as typed, and goes on Enter once
 /// the yard answers.
@@ -362,29 +363,16 @@ pub(crate) fn send_held(palette: Palette) -> impl IntoElement {
         .child("sends when the yard answers")
 }
 
-/// The secondary button at the card's smaller padding: Later and
-/// Decline beside the send button, with their keys, and the small bordered
-/// controls everywhere else. Raised, with the strong border and the text
-/// colour. Pressed takes no step: gpui styles one only on an element with
-/// an id, and this helper names none.
-pub(crate) fn small_button(text: String, palette: Palette) -> Div {
-    div()
-        .min_h(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.strong)
-        .bg(palette.raised)
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette.text)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover))
-        .child(text)
+/// A control that is a word and no button, for what acts on the text it
+/// stands beside: the kit's `Link` in the meta role, as the run block's
+/// `Copy` is. `id` names it and the test finds it by that name, on the
+/// words inside, since `Link` takes no selector of its own.
+pub(crate) fn kit_link(id: String, label: impl Into<SharedString>) -> Link {
+    let label = label.into();
+    Link::new(SharedString::from(id.clone()))
+        .flex_none()
+        .text_size(rems(TYPE_META))
+        .child(div().debug_selector(move || id).child(label))
 }
 
 /// "? all keys", which opens the cheatsheet of the open view's keys:
@@ -392,18 +380,14 @@ pub(crate) fn small_button(text: String, palette: Palette) -> Div {
 /// line's text. It takes its size from where it stands. `id` names
 /// the place, one per hint, and the test finds it by that name: two
 /// hints can stand at once, as the switcher's does over a card's.
-pub(crate) fn keys_hint(
-    id: &'static str,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .text_color(palette.link)
-        .cursor_pointer()
+pub(crate) fn keys_hint(id: &'static str, cx: &mut Context<Footplate>) -> Link {
+    Link::new(id)
         .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx)))
-        .child("? all keys")
+        .child(
+            div()
+                .debug_selector(move || id.to_string())
+                .child("? all keys"),
+        )
 }
 
 /// The row of keys under a card: its `keys` in words, a dot, and the
@@ -439,43 +423,7 @@ pub(crate) fn keys_row(
                 .child(keys)
         }))
         .children(prose.then(|| div().child("·")))
-        .child(keys_hint(hint, palette, cx))
-}
-
-/// One segment of a segmented control: the choice `label`, filled with
-/// the accent where it is chosen, quiet text otherwise. The caller joins
-/// the segments with [`segmented`] and puts the clicks on them.
-pub(crate) fn segment(label: String, chosen: bool, palette: Palette) -> Div {
-    div()
-        .px_3()
-        .py_1()
-        .text_sm()
-        .cursor_pointer()
-        .when(chosen, |el| {
-            el.bg(palette.accent)
-                .text_color(palette.on_accent)
-                .font_weight(FontWeight::SEMIBOLD)
-        })
-        .when(!chosen, |el| {
-            el.text_color(palette.faint)
-                .hover(|style| style.bg(palette.hover).text_color(palette.text))
-        })
-        .child(label)
-}
-
-/// Joins `segments` into one segmented control: a single bordered row
-/// with a hairline between each two, rounded at its ends.
-pub(crate) fn segmented(segments: Vec<gpui::Stateful<Div>>, palette: Palette) -> Div {
-    let mut row = div()
-        .flex()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .overflow_hidden();
-    for (at, segment) in segments.into_iter().enumerate() {
-        row = row.child(segment.when(at > 0, |el| el.border_l_1().border_color(palette.line)));
-    }
-    row
+        .child(keys_hint(hint, cx))
 }
 
 /// A fold's chevron, which says that a head opens its rows: Lucide's
@@ -515,244 +463,519 @@ pub(crate) fn fold_chevron(open: bool, color: Rgba) -> impl IntoElement {
     .flex_none()
 }
 
-/// A dropdown's chevron, which says that a field opens a list: drawn with two
-/// strokes, in the field's own colour. A character would draw on one desktop
-/// and stand in for a missing glyph on the next.
-pub(crate) fn chevron(color: Rgba) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let scale = f32::from(bounds.size.width) / 16.;
-            let at = |x: f32, y: f32| {
-                gpui::point(
-                    bounds.origin.x + px(x * scale),
-                    bounds.origin.y + px(y * scale),
-                )
-            };
-            let mut path = gpui::PathBuilder::stroke(px(1.8 * scale));
-            path.move_to(at(3.5, 6.));
-            path.line_to(at(8., 10.5));
-            path.line_to(at(12.5, 6.));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(rems(1.))
-    .flex_none()
+#[cfg(test)]
+thread_local! {
+    static TEXT_LAYOUTS: std::cell::RefCell<std::collections::HashMap<String, gpui::TextLayout>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// `text` cut after its first `budget` chars and ended with an ellipsis where
-/// it is longer than that, else as it is. It is for the text of a flex item
-/// that shrinks, where `truncate()` alone draws no ellipsis but clips the
-/// glyph at the edge: in gpui 0.2.2 a line that does not wrap has no wrap
-/// width (`src/elements/text.rs`, :347-353), is cut to a width only where the
-/// layout gives a definite one (:356-371), and is measured once, at the width
-/// its whole text wants, which every measure after returns (:373-378), so the
-/// width the item shrinks to never reaches the cut and the line is drawn
-/// whole under the item's `overflow_hidden`. The cut is made in the string
-/// instead, which is plain and tested, and which the order gpui measures in
-/// does not touch. The element keeps its `truncate()` as a second net, for a
-/// row narrower than its budget was sized for (`metrics.rs` has them). A char
-/// is a Unicode scalar value, so the cut is never inside a multi-byte one,
-/// though it can part a letter from the accent after it. At the gpui bump,
-/// try `truncate()` alone in a shrunk flex item: where it draws its ellipsis,
-/// this and the budgets go.
-pub(crate) fn shorten(text: &str, budget: usize) -> String {
-    match text.char_indices().nth(budget) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_string(),
+/// Renders `text`, capturing its gpui `TextLayout` under `key` in tests so
+/// window tests can assert the drawn text ends in `"…"` inside its element's
+/// bounds. In non-test builds this hands the string straight to gpui.
+pub(crate) fn text_measured(key: &str, text: impl Into<SharedString>) -> AnyElement {
+    #[cfg(test)]
+    {
+        let styled = gpui::StyledText::new(text.into());
+        let layout = styled.layout().clone();
+        TEXT_LAYOUTS.with(|map| {
+            map.borrow_mut().insert(key.to_string(), layout);
+        });
+        styled.into_any_element()
+    }
+    #[cfg(not(test))]
+    {
+        let _ = key;
+        text.into().into_any_element()
     }
 }
 
-/// The window's field: what is typed in, on the side ground with the
-/// hairline border at three by two of padding, as the design system records
-/// the window's form. A press in it focuses the line it holds. The caller
-/// names it and gives it its keys.
-pub(crate) fn field(focus: gpui::FocusHandle, input: Entity<Line>, palette: Palette) -> Div {
-    div()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.side)
-        .on_mouse_down(MouseButton::Left, move |_, window, _| {
-            window.focus(&focus);
-            window.prevent_default();
-        })
-        .child(input)
+/// Returns the last painted `(text, bounds)` captured by [`text_measured`]
+/// under `key`.
+#[cfg(test)]
+pub(crate) fn measured_text(key: &str) -> (String, gpui::Bounds<Pixels>) {
+    TEXT_LAYOUTS.with(|map| {
+        let map = map.borrow();
+        let layout = map
+            .get(key)
+            .unwrap_or_else(|| panic!("no measured text layout recorded for {key:?}"));
+        (layout.text(), layout.bounds())
+    })
 }
 
-/// A Select's field, as the design system has it: 32 px high, the choice and
-/// a chevron that says it opens a list, brighter under the pointer. The
-/// caller adds the click that opens the list. A choice longer than
-/// [`SELECT_CHOICE`] chars ends in an ellipsis. `id` is its element id and,
-/// in a test, how it is found.
-pub(crate) fn select_field(id: &'static str, choice: String, palette: Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(|| id.to_string())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .min_h(px(32.))
-        .px_3()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.side)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover))
-        .child(
+/// The fewest choices a Select offers before the kit adds its search box.
+pub(crate) const SEARCH_AT: usize = 10;
+
+/// One choice of a kit Select ([`ChoiceSelect`]): the value the pick
+/// carries, the words its row and field say, the debug selector its row is
+/// found by in a test, and an optional quiet note drawn at the row's right
+/// (the Voice and Microphone pickers), with its own name and note selectors
+/// where a test measures them separately.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Choice {
+    pub value: String,
+    pub words: SharedString,
+    pub selector: SharedString,
+    pub note: Option<SharedString>,
+    pub name_selector: Option<SharedString>,
+    pub note_selector: Option<SharedString>,
+}
+
+impl Choice {
+    pub(crate) fn new(
+        value: impl Into<String>,
+        words: impl Into<SharedString>,
+        selector: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            value: value.into(),
+            words: words.into(),
+            selector: selector.into(),
+            note: None,
+            name_selector: None,
+            note_selector: None,
+        }
+    }
+
+    pub(crate) fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    pub(crate) fn part_selectors(
+        mut self,
+        name: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+    ) -> Self {
+        self.name_selector = Some(name.into());
+        self.note_selector = Some(note.into());
+        self
+    }
+}
+
+impl SelectItem for Choice {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.words.clone()
+    }
+
+    fn value(&self) -> &String {
+        &self.value
+    }
+
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let selector = self.selector.clone();
+        div()
+            .debug_selector(move || selector.to_string())
+            .flex_1()
+            .w_full()
+            .min_w_0()
+            .truncate()
+            .overflow_hidden()
+            .child(self.words.clone())
+    }
+}
+
+/// A searchable list of [`Choice`]s for the kit's Select. Two-part rows
+/// (Voice and Microphone, which carry a quiet note) render through
+/// [`SelectDelegate::render_item`] so the row spans the full width with the
+/// name on the left and the note at the right before the kit's check mark
+/// (the default adapter wraps `SelectItem::render` in a non-growing div).
+pub(crate) struct ChoiceList(SearchableVec<Choice>);
+
+impl ChoiceList {
+    pub(crate) fn new(items: Vec<Choice>) -> Self {
+        Self(SearchableVec::new(items))
+    }
+}
+
+impl SelectDelegate for ChoiceList {
+    type Item = Choice;
+
+    fn items_count(&self, section: usize) -> usize {
+        self.0.items_count(section)
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&Choice> {
+        self.0.item(ix)
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        Choice: SelectItem<Value = V>,
+        V: PartialEq,
+    {
+        self.0.position(value)
+    }
+
+    fn perform_search(&mut self, query: &str, window: &mut Window, cx: &mut App) -> Task<()> {
+        self.0.perform_search(query, window, cx)
+    }
+
+    fn render_item(
+        &self,
+        _ix: IndexPath,
+        item: &Choice,
+        checked: bool,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let note = item.note.as_ref()?;
+        let selector = item.selector.clone();
+        let name = div()
+            .when_some(item.name_selector.clone(), |el, at| {
+                el.debug_selector(move || at.to_string()).max_w(rems(16.))
+            })
+            .flex_shrink_0()
+            .min_w_0()
+            .truncate()
+            .overflow_hidden()
+            .child(match item.name_selector.as_deref() {
+                Some(key) => text_measured(key, item.words.clone()),
+                None => item.words.clone().into_any_element(),
+            });
+        let right = div()
+            .when_some(item.note_selector.clone(), |el, at| {
+                el.debug_selector(move || at.to_string())
+            })
+            .min_w_0()
+            .truncate()
+            .overflow_hidden()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(match item.note_selector.as_deref() {
+                Some(key) => text_measured(key, note.clone()),
+                None => note.clone().into_any_element(),
+            });
+        let check = Icon::new(IconName::Check)
+            .xsmall()
+            .flex_shrink_0()
+            .when(!checked, |el| el.invisible());
+        Some(
             div()
+                .debug_selector(move || selector.to_string())
                 .flex_1()
+                .w_full()
                 .min_w_0()
-                .truncate()
-                .child(shorten(&choice, SELECT_CHOICE)),
-        )
-        .child(chevron(palette.faint))
-}
-
-/// The list a Select opens under its field: it stands inline, as the yard
-/// card's menu does, and scrolls past its height. The caller adds its rows
-/// ([`select_option`]).
-pub(crate) fn select_list(id: &'static str, palette: Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(|| id.to_string())
-        .flex()
-        .flex_col()
-        .max_h(rems(14.))
-        .overflow_y_scroll()
-        .rounded_md()
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.side)
-        .p_1()
-}
-
-/// One row of a Select's list, `here` where it is the choice. `at` is its
-/// element id and, in a test, how it is found; the caller adds what it says
-/// and the click that picks it.
-pub(crate) fn select_option(at: String, here: bool, palette: Palette) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(at.clone()))
-        .debug_selector(move || at.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .cursor_pointer()
-        .when(here, |el| {
-            el.bg(palette.open).font_weight(FontWeight::SEMIBOLD)
-        })
-        .when(!here, |el| el.hover(|style| style.bg(palette.hover)))
-}
-
-/// A drawn check mark, so the checkbox does not depend on a text glyph.
-pub(crate) fn checkmark(color: Rgba) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let scale = f32::from(bounds.size.width) / 16.;
-            let at = |x: f32, y: f32| {
-                gpui::point(
-                    bounds.origin.x + px(x * scale),
-                    bounds.origin.y + px(y * scale),
-                )
-            };
-            let mut path = gpui::PathBuilder::stroke(px(1.8 * scale));
-            path.move_to(at(3.2, 8.2));
-            path.line_to(at(6.5, 11.2));
-            path.line_to(at(12.8, 4.8));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(rems(1.))
-    .flex_none()
-}
-
-/// A checkbox: a box with a tick where `checked`, beside its label. The
-/// caller puts the click on.
-pub(crate) fn checkbox(label: String, checked: bool, palette: Palette) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_h(px(32.))
-        .cursor_pointer()
-        .child(
-            div()
-                .size(rems(1.))
-                .flex_none()
                 .flex()
                 .items_center()
-                .justify_center()
-                .rounded_sm()
-                .border_1()
-                .border_color(palette.line)
-                .when(checked, |el| {
-                    el.bg(palette.accent)
-                        .border_color(palette.accent)
-                        .child(checkmark(palette.on_accent))
-                }),
+                .justify_between()
+                .gap_2()
+                .child(name)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(right)
+                        .child(check),
+                )
+                .into_any_element(),
         )
-        .child(div().text_sm().child(label))
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The kit's Select element over a [`Picker`]'s state, capped at the
+/// 14-rem list height so a long list fits under its field inside the
+/// window instead of covering its own field.
+pub(crate) fn select(picker: &Picker) -> Select<ChoiceList> {
+    Select::new(&picker.state).menu_max_h(rems(14.))
+}
 
-    /// Where the text is within its budget it is left as it is, and a cut
-    /// that is one char past it replaces that char by the ellipsis. The
-    /// budget counts chars, not bytes: `日本語` is nine bytes and three
-    /// chars, and a cut among chars of two, three and four bytes falls
-    /// between two of them.
-    #[test]
-    fn a_string_is_cut_after_its_budget_of_chars_and_no_sooner() {
-        for (text, budget, shown) in [
-            ("", 0, ""),
-            ("", 3, ""),
-            ("abc", 3, "abc"),
-            ("abc", 4, "abc"),
-            ("abcd", 3, "abc…"),
-            ("abcd", 0, "…"),
-            (
-                "coreaudio:AppleUSBAudioEngine:Apple Inc.:Studio Display:4D7",
-                18,
-                "coreaudio:AppleUSB…",
-            ),
-            ("日本語", 3, "日本語"),
-            ("日本語のマイク", 3, "日本語…"),
-            ("éé", 2, "éé"),
-            ("ééé", 2, "éé…"),
-            ("🎤🎧", 2, "🎤🎧"),
-            ("🎤🎧🎙🔊", 2, "🎤🎧…"),
-            ("a日🎤z", 2, "a日…"),
-            ("a日🎤z", 3, "a日🎤…"),
-        ] {
-            assert_eq!(shorten(text, budget), shown, "{text:?} in {budget}");
-        }
+/// The kit's one-line Input element over an [`InputState`].
+pub(crate) fn input(state: &Entity<InputState>) -> Input {
+    Input::new(state)
+}
 
-        // At every budget, from none to past the string's end, the result
-        // is its first chars and the ellipsis or the string whole: chars of
-        // every width never have a cut through one.
-        let text = "aé日🎤z日é🎤a";
-        let chars: Vec<char> = text.chars().collect();
-        for budget in 0..=chars.len() + 2 {
-            let expected = match budget < chars.len() {
-                true => format!("{}…", chars[..budget].iter().collect::<String>()),
-                false => text.to_string(),
-            };
-            assert_eq!(shorten(text, budget), expected, "budget {budget}");
+/// The kit's multi-line Textarea element over a [`TextareaState`].
+pub(crate) fn textarea(state: &Entity<TextareaState>) -> Textarea {
+    Textarea::new(state)
+}
+
+/// Sets a kit [`InputState`]'s text where the caller has no `&mut Window` in
+/// hand (an async callback or a model change): updates the window at once
+/// where it is not borrowed on the call stack, else defers until the current
+/// update finishes.
+pub(crate) fn set_input_value(
+    handle: AnyWindowHandle,
+    field: &Entity<InputState>,
+    text: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = text.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| input.set_value(text, window, cx))
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_value(again, window, cx))
+            });
+        });
+    }
+}
+
+/// Sets a kit [`TextareaState`]'s text where the caller has no `&mut Window`
+/// in hand (an async callback or a model change): updates the window at once
+/// where it is not borrowed on the call stack, else defers until the current
+/// update finishes.
+pub(crate) fn set_textarea_value(
+    handle: AnyWindowHandle,
+    field: &Entity<TextareaState>,
+    text: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = text.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| input.set_value(text, window, cx))
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_value(again, window, cx))
+            });
+        });
+    }
+}
+
+/// Sets a kit [`TextareaState`]'s text and places the caret at its end without
+/// moving focus, where the caller has no `&mut Window` in hand: updates the
+/// window at once where it is not borrowed on the call stack, else defers
+/// until the current update finishes.
+pub(crate) fn set_textarea_value_at_end(
+    handle: AnyWindowHandle,
+    field: &Entity<TextareaState>,
+    text: String,
+    cx: &mut App,
+) {
+    let apply = |field: &Entity<TextareaState>, text: String, window: &mut Window, cx: &mut App| {
+        field.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            let end = input.text().len();
+            input.set_selected_range(end..end, cx);
+        });
+    };
+    let field = field.clone();
+    let again = text.clone();
+    if handle
+        .update(cx, |_, window, cx| apply(&field, text, window, cx))
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| apply(&field, again, window, cx));
+        });
+    }
+}
+
+/// Sets a kit [`TextareaState`]'s placeholder where the caller has no
+/// `&mut Window` in hand: updates the window at once where it is not
+/// borrowed, else defers until the current update finishes.
+pub(crate) fn set_textarea_placeholder(
+    handle: AnyWindowHandle,
+    field: &Entity<TextareaState>,
+    placeholder: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = placeholder.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            })
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_placeholder(again, window, cx))
+            });
+        });
+    }
+}
+
+/// Sets a kit [`InputState`]'s placeholder where the caller has no
+/// `&mut Window` in hand: updates the window at once where it is not
+/// borrowed, else defers until the current update finishes.
+pub(crate) fn set_input_placeholder(
+    handle: AnyWindowHandle,
+    field: &Entity<InputState>,
+    placeholder: String,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    let again = placeholder.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            })
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_placeholder(again, window, cx))
+            });
+        });
+    }
+}
+
+/// Sets a kit [`InputState`]'s masked flag where the caller has no
+/// `&mut Window` in hand: updates the window at once where it is not
+/// borrowed, else defers until the current update finishes.
+pub(crate) fn set_input_masked(
+    handle: AnyWindowHandle,
+    field: &Entity<InputState>,
+    masked: bool,
+    cx: &mut App,
+) {
+    let field = field.clone();
+    if handle
+        .update(cx, |_, window, cx| {
+            field.update(cx, |input, cx| input.set_masked(masked, window, cx))
+        })
+        .is_err()
+    {
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                field.update(cx, |input, cx| input.set_masked(masked, window, cx))
+            });
+        });
+    }
+}
+
+/// The kit's Select state for every picker in footplate.
+pub(crate) type ChoiceSelect = SelectState<ChoiceList>;
+
+/// One kit Select held by the window: its [`ChoiceSelect`], its focus
+/// handle while shut (the kit hands the list's focus while open, and says
+/// so no other way), the choices it was last given (so each frame tells it
+/// only what changed), and whether it was made searchable (lists past
+/// [`SEARCH_AT`] items; the kit has no setter, so crossing the line remakes
+/// the state while shut).
+pub(crate) struct Picker {
+    pub state: Entity<ChoiceSelect>,
+    closed: FocusHandle,
+    given: Vec<Choice>,
+    searchable: bool,
+}
+
+impl Picker {
+    pub(crate) fn new(
+        searchable: bool,
+        on_pick: impl Fn(&mut Footplate, String, &mut Window, &mut Context<Footplate>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Footplate>,
+    ) -> Self {
+        let state = cx.new(|cx| {
+            SelectState::new(ChoiceList::new(Vec::new()), None, window, cx).searchable(searchable)
+        });
+        cx.subscribe_in(
+            &state,
+            window,
+            move |this, _, event: &SelectEvent<ChoiceList>, window, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                on_pick(this, value.clone(), window, cx);
+            },
+        )
+        .detach();
+        // The kit's cancel restores the cursor with `ListState::set_selected_index`,
+        // which does not scroll: re-applying the committed value on dismiss puts
+        // the scroll back on the chosen row for the next open.
+        cx.subscribe_in(&state, window, |_, state, _: &DismissEvent, window, cx| {
+            state.update(cx, |select, cx| {
+                if let Some(value) = select.selected_value().cloned() {
+                    select.set_selected_value(&value, window, cx);
+                }
+            });
+        })
+        .detach();
+        let closed = state.focus_handle(cx);
+        Self {
+            state,
+            closed,
+            given: Vec::new(),
+            searchable,
         }
+    }
+
+    pub(crate) fn is_open(&self, cx: &App) -> bool {
+        self.state.focus_handle(cx) != self.closed
+    }
+
+    /// Calls `opened` whenever this Select's list transitions from shut to
+    /// open.
+    pub(crate) fn on_open(
+        &self,
+        opened: impl Fn(&mut Footplate, &mut Context<Footplate>) + 'static,
+        cx: &mut Context<Footplate>,
+    ) {
+        let closed = self.closed.clone();
+        let was_open = Cell::new(false);
+        cx.observe(&self.state, move |this, state, cx| {
+            let open = state.focus_handle(cx) != closed;
+            let prev = was_open.replace(open);
+            if open && !prev {
+                opened(this, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// Gives the Select its choices and chosen value where either changed,
+    /// remaking the state while shut if its length crossed [`SEARCH_AT`].
+    /// A chosen value not among `items` leaves no row checked so the
+    /// Select's placeholder stands in its trigger.
+    pub(crate) fn sync(
+        &mut self,
+        items: Vec<Choice>,
+        chosen: &str,
+        make: impl FnOnce(bool, &mut Window, &mut Context<Footplate>) -> Self,
+        window: &mut Window,
+        cx: &mut Context<Footplate>,
+    ) {
+        let want_search = items.len() > SEARCH_AT;
+        if want_search != self.searchable && !self.is_open(cx) {
+            *self = make(want_search, window, cx);
+        }
+        if self.given != items {
+            self.given = items.clone();
+            self.state.update(cx, |select, cx| {
+                select.set_items(ChoiceList::new(items), window, cx)
+            });
+        }
+        let expected = self
+            .given
+            .iter()
+            .any(|choice| choice.value == chosen)
+            .then_some(chosen);
+        let shown = self.state.read(cx).selected_value().cloned();
+        if shown.as_deref() != expected {
+            self.state.update(cx, |select, cx| match expected {
+                Some(value) => select.set_selected_value(&value.to_string(), window, cx),
+                None => select.set_selected_index(None, window, cx),
+            });
+        }
+    }
+
+    /// Opens the list as a press on its field opens it, by the kit's own
+    /// action on the field, once the frame that draws the field is done.
+    pub(crate) fn open_later(&self, window: &mut Window, cx: &mut Context<Footplate>) {
+        let select = self.state.clone();
+        cx.defer_in(window, move |_, window, cx| {
+            let focus = select.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+            focus.dispatch_action(&SelectDown, window, cx);
+        });
     }
 }

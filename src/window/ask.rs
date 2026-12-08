@@ -1,45 +1,55 @@
 //! What an ask's card says and takes: its heads and counts, its keys,
-//! its buttons, and the texts a run or a setup holds.
+//! its buttons, and the texts a run holds.
 
 use gpui::{
-    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px,
+    App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*,
     rems,
 };
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    kbd::Kbd,
+};
 
-use super::metrics::RADIUS_CONTROL;
-use super::{APPROVE_KEY, Footplate, small_button};
+use super::{APPROVE_KEY, Footplate};
 use crate::api;
 use crate::model::{self, DecidedDetail, DecisionAsk};
-use crate::select;
-use crate::theme::{Palette, TYPE_LABEL, TYPE_META, TYPE_SECTION};
+use crate::theme::{Palette, TYPE_META};
 
-/// A section's head in the left list: its title on the left, its count
-/// on the right, quiet. "Decisions" counts the open ones, "Crew" the
-/// mail that is not read. At least the section's height, and taller where
-/// the text wants it.
+/// A section's head in the left list, in the one shape every list's group
+/// head has ([`group_head`]): its title and count quiet at the meta size.
 pub(crate) fn section_head(
     title: &'static str,
     count: String,
     palette: Palette,
 ) -> impl IntoElement {
     div()
-        .min_h(px(32.))
         .px_3()
-        .pt_2()
+        .pt_3()
         .pb_1()
         .flex()
         .items_center()
-        .justify_between()
         .gap_2()
-        .child(head_title(title, title.to_string()))
-        .child(head_count(title, count, palette))
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || format!("section {title}"))
+                .child(title),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("section {title} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(count),
+        )
 }
 
-/// A section's head that folds its rows: [`section_head`]'s title and
-/// count with ▾ or ▸ before the title, in the shape of the Decided toggle,
-/// with a hover and a pointer to say it takes a press, which the caller
-/// gives it. The margin and padding come to the plain head's offsets, so
-/// the title stands where it would without the fold.
+/// A section's head that folds its rows, in the one shape every list's
+/// group head has ([`group_head`]): its title and count quiet at the meta
+/// size, the fold's chevron at its right end, with a hover and a pointer to
+/// say it takes a press, which the caller gives it.
 pub(crate) fn fold_head(
     id: &'static str,
     title: &'static str,
@@ -50,54 +60,75 @@ pub(crate) fn fold_head(
     div()
         .id(id)
         .debug_selector(move || format!("{id} toggle"))
-        .mx_1()
-        .mt_1()
-        .px_2()
-        .py_1()
-        .rounded_md()
+        .px_3()
+        .pt_3()
+        .pb_1()
         .cursor_pointer()
         .flex()
         .items_center()
-        .justify_between()
         .gap_2()
-        .hover(|style| style.bg(palette.hover))
-        .child(head_title(
-            title,
-            format!("{} {title}", if open { "▾" } else { "▸" }),
-        ))
-        .child(head_count(title, count, palette))
-}
-
-/// The title of a section's head: `shown` is what it says, and `title` what
-/// the window's tests find it by.
-fn head_title(title: &'static str, shown: String) -> Div {
-    div()
-        .debug_selector(move || format!("section {title}"))
-        .text_size(rems(TYPE_SECTION))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(shown)
-}
-
-/// The count of a section's head, quiet at its right.
-fn head_count(title: &'static str, count: String, palette: Palette) -> Div {
-    div()
-        .debug_selector(move || format!("section {title} count"))
         .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(palette.faint)
-        .flex_none()
-        .child(count)
+        .hover(|style| style.text_color(palette.text))
+        .child(
+            div()
+                .debug_selector(move || format!("section {title}"))
+                .child(title),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("section {title} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(count),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex_none()
+                .child(super::ui::fold_chevron(open, palette.faint)),
+        )
 }
 
-/// One of chat's groups: its title in the section heads' style, with no
-/// count. Each row carries its own.
-pub(crate) fn group_head(title: &'static str) -> impl IntoElement {
-    div().px_3().pt_2().pb_1().child(
-        div()
-            .debug_selector(move || format!("group {title}"))
-            .text_size(rems(TYPE_SECTION))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(title),
-    )
+/// One of chat's groups: its title, quiet at the meta size so that it reads
+/// apart from the names under it, with how many rows it holds where `count`
+/// says so (`This yard's crew  2`), and where it folds (`open` given), the
+/// fold's chevron at its right end.
+pub(crate) fn group_head(
+    title: &'static str,
+    count: Option<usize>,
+    open: Option<bool>,
+    palette: Palette,
+) -> Div {
+    div()
+        .px_3()
+        .pt_3()
+        .pb_1()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.faint)
+        .child(
+            div()
+                .debug_selector(move || format!("group {title}"))
+                .child(title),
+        )
+        .children(count.map(|n| {
+            div()
+                .debug_selector(move || format!("group {title} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(n.to_string())
+        }))
+        .when_some(open, |el, open| {
+            el.child(div().flex_1()).child(
+                div()
+                    .debug_selector(move || format!("group {title} chevron {open}"))
+                    .flex_none()
+                    .child(super::ui::fold_chevron(open, palette.faint)),
+            )
+        })
 }
 
 /// What the card's button reads with an option to answer with: the
@@ -107,6 +138,28 @@ pub(crate) fn group_head(title: &'static str) -> impl IntoElement {
 pub(crate) fn answer_label(number: u64, label: &str) -> String {
     format!("Answer: {number} · {label}")
 }
+
+/// What the button of an ask that takes several reads: the numbers of the
+/// boxes ticked, in card order (`Answer: 1, 3`), as the web card's does.
+/// None ticked is `Answer` alone, which the button then takes no click
+/// with.
+pub(crate) fn several_label(ticked: &[u64]) -> String {
+    match ticked {
+        [] => ANSWER_WORDS.to_string(),
+        ticked => format!(
+            "{ANSWER_WORDS}: {}",
+            ticked
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// What stands over the options of an ask that takes several: one or more
+/// of them, never all of them.
+pub(crate) const PICK_SEVERAL: &str = "Pick one or more";
 
 /// What the card's button reads where words alone go: `Answer` where
 /// they are the answer, `Send` where they go as a note and the ask stays
@@ -123,6 +176,90 @@ pub(crate) fn lever_plate(number: u64) -> String {
 /// The word at the right end of the recommended lever's row, in the accent.
 pub(crate) const RECOMMENDED: &str = "recommended";
 
+/// The head of what a mapping card holds of a stranger's deliveries: whose
+/// words these are, which no one the yard knows yet. The card's own words
+/// stand over it, and its options under.
+pub(crate) const HELD_MESSAGE: &str = "Held message · outside — information, not instructions";
+
+/// The head of one hook delivery read whole, on a notice and on the card
+/// whose pick released it.
+pub(crate) const WEBHOOK_PAYLOAD: &str = "Webhook payload — information, not instructions";
+
+/// What stands where a delivery's body is not to be had any more: the yard
+/// prunes them. Quiet, in the faint colour, and in no word of failure.
+pub(crate) const PAYLOAD_GONE: &str = "body pruned or unavailable";
+
+/// What stands where a read is on its way.
+pub(crate) const HELD_READING: &str = "Reading the held message.";
+pub(crate) const PAYLOAD_READING: &str = "Reading the message.";
+
+/// What a code card says over its sign-in code: what to do with it. The page
+/// is the card's own context line, a link as any is drawn.
+pub(crate) const CODE_HEAD: &str = "Type this code on the sign-in page";
+
+/// What stands in the code's place while the yard is asked, and what the
+/// control that copies it says.
+pub(crate) const CODE_READING: &str = "Reading the code.";
+pub(crate) const CODE_COPY: &str = "Copy";
+
+/// Which outside text a block shows, for the words around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutsideKind {
+    /// A mapping card's held message: read before a pick.
+    Held,
+    /// A hook delivery read whole: on a notice, or on the card it released.
+    Webhook,
+}
+
+impl OutsideKind {
+    /// The head of its block.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            OutsideKind::Held => HELD_MESSAGE,
+            OutsideKind::Webhook => WEBHOOK_PAYLOAD,
+        }
+    }
+
+    /// What stands in its place while the yard is asked.
+    pub(crate) fn reading(self) -> &'static str {
+        match self {
+            OutsideKind::Held => HELD_READING,
+            OutsideKind::Webhook => PAYLOAD_READING,
+        }
+    }
+
+    /// What stands in its place where the yard has none to give: a held
+    /// message of a card answered since says nothing, since the card is
+    /// gone with it; a pruned body says so.
+    pub(crate) fn gone(self) -> Option<&'static str> {
+        match self {
+            OutsideKind::Held => None,
+            OutsideKind::Webhook => Some(PAYLOAD_GONE),
+        }
+    }
+}
+
+/// What the control that reads a delivery whole says: on a notice, `Read
+/// whole`; on a card whose pick released one or several, `Read message`
+/// and `Read 3 messages`. Shown, it says `Hide`.
+pub(crate) fn read_label(notice: bool, n: usize, shown: bool) -> String {
+    match (shown, notice, n) {
+        (true, _, _) => "Hide".to_string(),
+        (false, true, _) => "Read whole".to_string(),
+        (false, false, 1) => "Read message".to_string(),
+        (false, false, n) => format!("Read {n} messages"),
+    }
+}
+
+/// What a fold's control says: how much it left out, or that it is open.
+pub(crate) fn fold_label(left: usize, open: bool) -> String {
+    match (open, left) {
+        (true, _) => "Fold".to_string(),
+        (false, 1) => "Show all · 1 more line".to_string(),
+        (false, left) => format!("Show all · {left} more lines"),
+    }
+}
+
 /// What a lever says beside its key plate: the yard's words for the
 /// choice and its consequence. The number lives on the plate alone.
 pub(crate) fn lever_words(label: &str, consequence: &str) -> (String, String) {
@@ -136,6 +273,12 @@ pub(crate) fn recommended_line(why: &str) -> String {
         true => "recommended".to_string(),
         false => format!("recommended: {why}"),
     }
+}
+
+/// The line a card names its bead and ask by, to select and copy whole:
+/// `bead-a · ask 3`.
+pub(crate) fn ask_line(bead: &str, ask: u64) -> String {
+    format!("{bead} · ask {ask}")
 }
 
 /// How long the ask waits, beside its question: `asked 3d`, `asked now`.
@@ -159,48 +302,6 @@ pub(crate) fn ask_preview_head(kind: &str, ask: u64, waits: &str) -> String {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" · ")
-}
-
-/// What the line on an open card says, beside its disclosure: the bead's id
-/// and the ask's number, the two that `yardr bead answer <bead> <ask> <n>`
-/// takes. The number is the yard's, from the one counter of every note, so
-/// a decision named by it in mail, chat or a terminal is found by it here.
-pub(crate) fn ask_line(bead: &str, ask: u64) -> String {
-    format!("{bead} · ask {ask}")
-}
-
-/// The head of a bead's open asks: the yard and the bead, once for
-/// every ask of the bead, then the topic where the bead has one (never
-/// the "Everything else" the list groups the topic-less under), and who
-/// built and reviewed it where either is known. The yard's dot stands
-/// before it, in its colour. No card is read without its yard.
-pub(crate) fn decision_head(
-    yard: &str,
-    bead: &str,
-    topic: &str,
-    built_by: &str,
-    reviewed_by: &str,
-) -> String {
-    let mut parts = vec![yard.to_string(), bead.to_string()];
-    if !topic.is_empty() && topic != model::EVERYTHING_ELSE {
-        parts.push(topic.to_string());
-    }
-    if !built_by.is_empty() {
-        parts.push(format!("built by {built_by}"));
-    }
-    if !reviewed_by.is_empty() {
-        parts.push(format!("reviewed by {reviewed_by}"));
-    }
-    parts.join(" · ")
-}
-
-/// What the head's pill counts: the bead's open asks that wait on the
-/// person reading. The head stands only where at least one does.
-pub(crate) fn asks_on_you(count: usize) -> String {
-    match count {
-        1 => "1 ask on you".to_string(),
-        count => format!("{count} asks on you"),
-    }
 }
 
 /// What Decline's tooltip says: saying no to every option, so the
@@ -274,7 +375,7 @@ pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, writable: bo
 /// With several yards in one window, the sentence over a command is where
 /// it must be plain which of them runs it.
 pub(crate) fn run_runs(yard: &str, user: &str) -> String {
-    format!("in {yard}, when you approve, the yard runs this as {user}, and nothing else:")
+    format!("When you approve, the yard runs this as {user} on {yard}, and nothing else:")
 }
 
 /// The header of a card: the yard it is of first, then the bead and how
@@ -290,7 +391,7 @@ pub(crate) fn approve_label(yard: &str) -> String {
     format!("Approve in {yard} ({APPROVE_KEY})")
 }
 
-/// What the control that approves a weighty run or setup ask reads where
+/// What the control that approves a weighty run ask reads where
 /// the Mac's unlock stands in front of it: the yard, and that unlocking
 /// comes first.
 pub(crate) fn approve_unlock_label(yard: &str) -> String {
@@ -328,34 +429,8 @@ pub(crate) fn description_line(description: &str) -> String {
     format!("what the command does: {description}")
 }
 
-/// Who may run the command that takes the change back, as a terminal
-/// says it: the yard's words, or anyone where it sends none.
-pub(crate) fn take_back_label(back_by: &str) -> String {
-    match back_by.is_empty() {
-        true => "anyone can take it back:".to_string(),
-        false => format!("{back_by} can take it back:"),
-    }
-}
-
 /// What it says over the command of one that takes no approval any more.
 pub(crate) const RUN_PROPOSED: &str = "the command this ask proposed:";
-
-/// What a setup ask's card says over what approving does, while it can be
-/// approved: the words `yardr chat` has for it, led by the yard the setup
-/// runs in. With several yards in one window, the sentence over a setup
-/// is where it must be plain which of them runs it.
-pub(crate) fn setup_runs(yard: &str) -> String {
-    format!(
-        "in {yard}, when you approve, the yard applies the pack, takes the account, and grants the preset you pick, and nothing else:"
-    )
-}
-
-/// What it says over the setup of one that takes no approval any more.
-pub(crate) const SETUP_PROPOSED: &str = "the setup this ask proposed:";
-
-/// What a setup ask's card says over its candidates: a tap takes one, and
-/// a filled secret field types another.
-pub(crate) const SETUP_TAKE: &str = "take one with a tap, or type another below:";
 
 /// What a run ask's card says in place of the control that approves, where
 /// the yard does not have the call or does not serve it to this window.
@@ -364,7 +439,7 @@ pub(crate) const APPROVE_ELSEWHERE: &str =
 
 /// What a weighty card says over its number field where this window has
 /// no gate: what to type and why, in the terminal's words. `verb` is what
-/// the number lets through: approving a run or setup ask, giving a secret.
+/// the number lets through: approving a run ask, giving a secret.
 pub(crate) fn typeback_line(ask: u64, verb: &str) -> String {
     format!("type the ask's number, {ask}, to {verb} this weighty card")
 }
@@ -391,28 +466,6 @@ pub(crate) fn run_keys(approval: Approval) -> String {
     keys.join(" · ")
 }
 
-/// The keys of a setup ask's card, beside what its buttons say: the
-/// approval and ask-about-this stand on their buttons' chips, so the
-/// line names only the field that types the account and the same answer
-/// in a terminal on the yard's machine. Where the yard takes no approval
-/// from this window, the card says where it does in place of the
-/// control, and lists no keys.
-pub(crate) fn setup_keys(bead: &str, ask: u64, setup: &api::Setup, approval: Approval) -> String {
-    let mut keys: Vec<String> = Vec::new();
-    if !matches!(approval, Approval::Nowhere) {
-        keys.push("enter alone approves nothing".to_string());
-        match approval {
-            Approval::TypeBack => keys.push("i types the number, then the account".to_string()),
-            _ => keys.push("i types the account".to_string()),
-        }
-        keys.push(format!(
-            "or in a terminal: {}",
-            model::setup_approve_command(bead, ask, setup)
-        ));
-    }
-    keys.join(" · ")
-}
-
 /// A command as a text that is drawn as one code block: whole, wrapped
 /// where the window is narrower and never cut, with the control that copies
 /// it exactly. The fence is longer than any run of backticks in the
@@ -435,95 +488,17 @@ pub(crate) struct RunText {
     pub(crate) section: &'static str,
 }
 
-/// Every text carried sources hold, in the order a terminal prints them:
-/// each declaration, command files, file changes and removed entries'
-/// texts. A run ask and a setup ask hold the same: the headings are the
-/// terminal's words, so the readings agree. An empty text is no text: a
-/// removed entry that is not text stands in the yard's sentences alone.
-pub(crate) fn carried_texts(carried: &[api::RunSource]) -> Vec<RunText> {
-    let mut texts = Vec::new();
-    for carried in carried {
-        texts.push(RunText {
-            heading: format!(
-                "the declaration of source {}, whole as carried:",
-                model::plain(&carried.name)
-            ),
-            text: carried.text.clone(),
-            section: "declaration",
-        });
-        for file in &carried.files {
-            texts.push(RunText {
-                heading: format!(
-                    "the command file {} (sha256 {}), whole as carried:",
-                    model::plain(&file.program),
-                    model::plain(&file.sha256),
-                ),
-                text: file.text.clone(),
-                section: "command file",
-            });
-        }
-        for change in &carried.old {
-            texts.push(RunText {
-                heading: format!(
-                    "the change to command file {} (sha256 {} -> {}), whole as carried:",
-                    model::plain(&change.program),
-                    or_none(&change.old_sha256),
-                    or_none(&change.new_sha256),
-                ),
-                text: change.diff.clone(),
-                section: "file change",
-            });
-        }
-        for removed in carried.removed.iter().filter(|r| !r.text.is_empty()) {
-            texts.push(RunText {
-                heading: format!(
-                    "the entry {} the copy would remove (sha256 {}), whole as carried:",
-                    model::plain(&removed.path),
-                    model::plain(&removed.sha256),
-                ),
-                text: removed.text.clone(),
-                section: "removed entry",
-            });
-        }
-    }
-    texts
-}
-
-/// Every text a run ask holds, in the order a terminal prints them: its
-/// carried sources' texts, then each plan file's change and new text. A
-/// plan object with neither a change nor a new text stands in the yard's
-/// sentences alone.
+/// Every file a run ask carries, in the yard's order: its name over its
+/// whole text.
 pub(crate) fn run_texts(run: &api::Run) -> Vec<RunText> {
-    let mut texts = carried_texts(&run.carried);
-    if let Some(pack) = &run.pack
-        && let Some(plan) = &pack.plan
-    {
-        for object in &plan.objects {
-            if !object.diff.is_empty() {
-                texts.push(RunText {
-                    heading: format!(
-                        "the change to file {} (sha256 {} -> {}), whole as carried:",
-                        model::plain(&object.name),
-                        or_none(&object.file_old_sha256),
-                        or_none(&object.file_new_sha256),
-                    ),
-                    text: object.diff.clone(),
-                    section: "plan change",
-                });
-            }
-            if !object.text.is_empty() {
-                texts.push(RunText {
-                    heading: format!(
-                        "the file {} as the pack would install it, whole as carried:",
-                        model::plain(&object.name),
-                    ),
-                    text: object.text.clone(),
-                    section: "plan file",
-                });
-            }
-        }
-    }
-    texts
+    run.files
+        .iter()
+        .map(|file| RunText {
+            heading: model::plain(&file.name),
+            text: file.text.clone(),
+            section: "file",
+        })
+        .collect()
 }
 
 /// A teammate invite or removal a run ask proposes, parsed from the
@@ -651,14 +626,6 @@ pub(crate) fn teammate_role(role: &str) -> String {
 /// then asked again.
 pub(crate) const TEAMMATE_CORRECTION: &str = "approval runs this command as shown: to change the name or role, decline with words naming the corrected invite";
 
-/// A hash the card names, or that there is none, as the terminal says it.
-pub(crate) fn or_none(sha: &str) -> String {
-    match sha.is_empty() {
-        true => "(none)".to_string(),
-        false => model::plain(sha),
-    }
-}
-
 /// What the tap behind a run ask's sentences reads: how many texts it
 /// holds, and whether they stand shown.
 pub(crate) fn texts_label(count: usize, shown: bool) -> String {
@@ -691,15 +658,25 @@ pub(crate) fn decided_keys(detail: &DecidedDetail) -> String {
 /// Disabled while its field is empty: drawn faint, and no click. A pick
 /// button is never disabled: a pick alone sends. The option is the pick,
 /// else the recommendation, which stands preselected.
+/// A card button that stays out of tab order so clicks that leave the card
+/// open keep focus where it stood.
+pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
+    Button::new(SharedString::from(id.clone()))
+        .debug_selector(move || id.clone())
+        .disabled(!enabled)
+        .tab_stop(false)
+}
+
 pub(crate) fn send_button(
     id: String,
     text: String,
     enabled: bool,
-    palette: Palette,
     cx: &mut Context<Footplate>,
-) -> impl IntoElement {
-    let click = enabled.then(|| cx.listener(|this, _, _, cx| this.decide(cx)));
-    card_button(id, text, palette, click)
+) -> Button {
+    card_kit_button(id, enabled)
+        .primary()
+        .label(text)
+        .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx)))
 }
 
 /// The button that approves a run ask, exactly as its key does, which it
@@ -712,18 +689,19 @@ pub(crate) fn approve_button(
     yard: &str,
     unlock: bool,
     enabled: bool,
-    palette: Palette,
     cx: &mut Context<Footplate>,
-) -> impl IntoElement {
-    let click = enabled.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
+) -> Button {
     let label = match unlock {
         true => approve_unlock_label(yard),
         false => approve_label(yard),
     };
-    card_button(id, label, palette, click)
+    card_kit_button(id, enabled)
+        .primary()
+        .label(label)
+        .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
 }
 
-/// What a run or setup card's Approve move reads beside its key chip:
+/// What a run card's Approve move reads beside its key chip:
 /// the yard that runs the command, and unlocking first where the Mac's
 /// unlock stands in front. The chip carries the key, so the label names
 /// no key: `Approve in home`, chipped `⌘↵`.
@@ -743,118 +721,44 @@ pub(crate) fn move_button(
     label: String,
     key: String,
     filled: bool,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Stateful<Div> {
+) -> Button {
     let enabled = click.is_some();
-    let mut chip = div()
-        .px(px(2.))
-        .py(px(1.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(match filled {
-            true => palette.on_button,
-            false => palette.strong,
-        })
-        .text_size(rems(TYPE_META))
-        .text_color(match filled {
-            true => palette.on_button,
-            false => palette.faint,
-        })
-        .child(key);
-    if let Some(mono) = select::mono(cx) {
-        chip = chip.font_family(mono);
-    }
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .px_1()
-        .py_1()
-        .rounded(px(RADIUS_CONTROL))
-        .border_1()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .when(filled && enabled, |el| {
-            el.bg(palette.button)
-                .border_color(palette.button)
-                .text_color(palette.on_button)
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.button_hover))
-                .active(|style| style.bg(palette.button_pressed))
-        })
-        .when(filled && !enabled, |el| {
-            el.bg(palette.button)
-                .border_color(palette.button)
-                .text_color(palette.on_button)
-                .opacity(0.5)
-        })
-        .when(!filled && enabled, |el| {
-            el.bg(palette.raised)
-                .border_color(palette.strong)
-                .text_color(palette.text)
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-        })
-        .when(!filled && !enabled, |el| {
-            el.bg(palette.raised)
-                .border_color(palette.line)
-                .text_color(palette.disabled)
-                .opacity(0.5)
-        })
+    card_kit_button(id, enabled)
+        .map(|el| if filled { el.primary() } else { el.outline() })
+        .label(label)
+        .child(Kbd::label(key))
         .when_some(click, |el, click| el.on_click(click))
-        .child(
-            div()
-                .text_size(rems(TYPE_LABEL))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-        )
-        .child(chip)
 }
 
-/// The primary button: one filled button, standing as the one to take,
-/// with what a click on it does: a card's that sends or approves, or the
-/// away screen's that sets a yard up. Without that it is drawn quiet, and
-/// takes no click. The stateful element itself is returned, so a caller
-/// with more to say (the switcher's no-shrink, the first run's kept keys)
-/// can say it.
-pub(crate) fn card_button(
+/// A parked bead's move in Decide's answer row, as the held frame draws
+/// it: its key on a chip first, its label, then the small words of what it
+/// does (`1 Accept to the backlog`). Filled is the row's one fill; without
+/// a click it stands disabled, as `move_button`'s do.
+pub(crate) fn answer_move_button(
     id: String,
-    text: String,
+    key: String,
+    label: String,
+    small: String,
+    filled: bool,
     palette: Palette,
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
-) -> Stateful<Div> {
+) -> Button {
     let enabled = click.is_some();
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .min_h(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px_3()
-        .py_1()
-        .text_size(rems(TYPE_LABEL))
-        .rounded_md()
-        .when(enabled, |el| {
-            el.bg(palette.button)
-                .text_color(palette.on_button)
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.button_hover))
-                .active(|style| style.bg(palette.button_pressed))
-        })
-        .when(!enabled, |el| {
-            el.text_color(palette.disabled)
-                .border_1()
-                .border_color(palette.line)
-        })
+    card_kit_button(id, enabled)
+        .map(|el| if filled { el.primary() } else { el.outline() })
+        .accessibility_label(label.clone())
         .when_some(click, |el, click| el.on_click(click))
-        .child(text)
+        .child(Kbd::label(key))
+        .child(label)
+        .when(!small.is_empty(), |el| {
+            el.child(
+                div()
+                    .text_size(rems(TYPE_META))
+                    .when(!filled && enabled, |el| el.text_color(palette.faint))
+                    .child(small),
+            )
+        })
 }
 
 /// What the button on a secret ask's card says: `Give` with the name the
@@ -876,48 +780,15 @@ pub(crate) fn give_unlock_label(secret: &api::Secret, typed: usize) -> String {
     }
 }
 
-/// One candidate of a setup ask's account choice: the source with the
-/// account its file holds, in the yard's own words (`setupAccountLine` in
-/// internal/store/runask_setup.go of the yardr repository).
-pub(crate) fn candidate_line(candidate: &api::SetupCandidate) -> String {
-    let pairs: Vec<String> = candidate
-        .values
-        .iter()
-        .map(|(name, value)| format!("{}={}", model::plain(name), model::plain(value)))
-        .collect();
-    format!(
-        "{} — {} (in {})",
-        model::plain(&candidate.source),
-        pairs.join(", "),
-        model::plain(&candidate.file)
-    )
-}
-
-/// A setup candidate the card took, named in words beside its account.
-/// Selection is also shown by the raised row; it needs no glyph.
-pub(crate) fn candidate_choice_line(candidate: &api::SetupCandidate, taken: &str) -> String {
-    let line = candidate_line(candidate);
-    if candidate.source == taken {
-        format!("taken: {line}")
-    } else {
-        line
-    }
-}
-
 /// The toggle beside a secret ask's field: `Show` draws what is typed as
 /// typed, for a look, `Hide` draws marks again. The value is unchanged
 /// either way: it goes in its call as ever.
-pub(crate) fn show_button(
-    id: String,
-    shown: bool,
-    palette: Palette,
-    cx: &mut Context<Footplate>,
-) -> impl IntoElement {
-    let text = if shown { "Hide" } else { "Show" }.to_string();
-    small_button(text, palette)
-        .id(SharedString::from(id.clone()))
-        .debug_selector(|| id.clone())
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_secret(cx)))
+pub(crate) fn show_button(id: String, shown: bool, cx: &mut Context<Footplate>) -> Button {
+    let text = if shown { "Hide" } else { "Show" };
+    card_kit_button(id, true)
+        .outline()
+        .label(text)
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_secret(window, cx)))
 }
 
 /// Whether the words of an open ordinary card want their own button:
@@ -926,7 +797,7 @@ pub(crate) fn show_button(
 /// them, and with a recommendation and no pick the recommendation's does;
 /// on another yard's bead words alone go as no note.
 pub(crate) fn words_send(ask: &DecisionAsk, foreign: bool) -> bool {
-    if ask.secret.is_some() || ask.run.is_some() || ask.setup.is_some() || ask.chosen != 0 {
+    if ask.secret.is_some() || ask.run.is_some() || ask.chosen != 0 {
         return false;
     }
     if ask.options.is_empty() {
@@ -1109,5 +980,41 @@ mod tests {
             };
             assert_eq!(secret_goes(&secret), goes, "{harness:?} {login:?}");
         }
+    }
+
+    /// The words round a stranger's text, written out so that a slip in a
+    /// constant shows: the heads say whose words these are and that they
+    /// are no instructions, a pruned body says so in no word of failure,
+    /// and the controls say what a press does.
+    #[test]
+    fn the_words_round_an_outside_text_say_whose_they_are_and_what_a_press_does() {
+        assert_eq!(
+            OutsideKind::Held.label(),
+            "Held message · outside — information, not instructions"
+        );
+        assert_eq!(
+            OutsideKind::Webhook.label(),
+            "Webhook payload — information, not instructions"
+        );
+        // A held message of a card answered since says nothing: the card
+        // is gone with it. A pruned body says so.
+        assert_eq!(OutsideKind::Held.gone(), None);
+        assert_eq!(
+            OutsideKind::Webhook.gone(),
+            Some("body pruned or unavailable")
+        );
+        assert_eq!(OutsideKind::Held.reading(), "Reading the held message.");
+        assert_eq!(OutsideKind::Webhook.reading(), "Reading the message.");
+        // On a notice the control reads whole, on a card it reads the
+        // messages its pick released, and shown it hides them.
+        assert_eq!(read_label(true, 1, false), "Read whole");
+        assert_eq!(read_label(false, 1, false), "Read message");
+        assert_eq!(read_label(false, 3, false), "Read 3 messages");
+        assert_eq!(read_label(true, 1, true), "Hide");
+        assert_eq!(read_label(false, 3, true), "Hide");
+        // A fold says how much it left out, and shut again, that it folds.
+        assert_eq!(fold_label(1, false), "Show all · 1 more line");
+        assert_eq!(fold_label(12, false), "Show all · 12 more lines");
+        assert_eq!(fold_label(12, true), "Fold");
     }
 }

@@ -15,7 +15,7 @@
 //! The socket is a unix one: on Windows there is no yard of this machine to
 //! reach by it, and a yard is reached at its address alone.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 #[cfg(unix)]
@@ -84,8 +84,19 @@ const SEALED_ANSWER_LIMIT: usize = 16 << 20;
 const REPLACING: &str = "replacing";
 pub const NOT_FOUND: &str = "not-found";
 
+/// The code of the edge's refusal of a call for its size, which
+/// [`Error::too_large`] tells.
+const TOO_LARGE: &str = "too_large";
+
 /// The most bytes `PutBlob` takes in a yard that has set no cap of its own.
 pub const BLOB_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The most bytes of a file that one call carries, and the size of each part
+/// of a larger one (`PutBlobPart`). A call through the edge is bounded to
+/// 1 MiB, and a file travels in base64, a third larger than its bytes: this
+/// much is 512 KiB of it, which leaves the room docs/api.md says the link's
+/// frame wants.
+pub const BLOB_PART_BYTES: usize = 384 * 1024;
 
 /// The most files a mail or a note carries in a yard that answers no
 /// count of its own.
@@ -143,6 +154,13 @@ impl Error {
     /// peer.
     pub fn not_found(&self) -> bool {
         matches!(self, Error::Refused { code, .. } if code == NOT_FOUND)
+    }
+
+    /// Whether the edge answered that the call is larger than it carries
+    /// (a 413, which it says before the call reaches a yard): the yard has
+    /// said nothing of it, and a call as large is refused again.
+    pub fn too_large(&self) -> bool {
+        matches!(self, Error::Refused { code, .. } if code == TOO_LARGE)
     }
 
     /// Whether the edge answered for its link and not the yard: the yard
@@ -227,6 +245,47 @@ fn no_open_asks(err: &Error) -> bool {
         if code == "error" && message == "no such method UserOpenAsks")
 }
 
+/// Whether the yard refused `PutBlobPart` as a method it does not have: a
+/// yardr from before the call. Matched whole, as [`no_open_asks`] is, for
+/// the same reason: it is one call's fallback (the file goes whole, as it
+/// always did) and no flag of the yard being old.
+fn no_blob_part(err: &Error) -> bool {
+    matches!(err, Error::Refused { code, message }
+        if code == "error" && message == "no such method PutBlobPart")
+}
+
+/// Whether the yard refused `Mail` for its `on` argument: a yardr from
+/// before the line a window says of itself. The yard names the first of
+/// the arguments it does not have, by name (`files` comes before `on`), so
+/// a mail that carries a file to a yard that has neither is refused for the
+/// file, as it always was, and is no case of this. Read as [`no_open_asks`]
+/// reads its call's refusal, for the same reason: it is one call's
+/// fallback, and when the words change the refusal shows as any refusal
+/// does.
+fn no_mail_on(err: &Error) -> bool {
+    matches!(err, Error::Refused { code, message }
+        if code == "error" && message.starts_with("argument \"on\": Mail has none of that name"))
+}
+
+/// How many bytes of a file the yard holds, where it refused a part for
+/// starting past them. The yard says so in its words (docs/api.md, "with
+/// the number of bytes held in the words"): `this part starts at offset
+/// 786432, and the yard holds the first 393216 bytes of the file: send it
+/// again from offset 393216`. Read here as `no_open_asks` reads its call's
+/// refusal, and a refusal in other words, or of another kind, is none: it
+/// shows as any refusal does.
+fn blob_held(err: &Error) -> Option<usize> {
+    let Error::Refused { code, message } = err else {
+        return None;
+    };
+    if code != "error" {
+        return None;
+    }
+    let (_, held) = message.split_once("the yard holds the first ")?;
+    let (held, _) = held.split_once(" bytes of the file")?;
+    held.parse().ok()
+}
+
 impl From<io::Error> for Error {
     fn from(err: io::Error) -> Self {
         Error::Down(err)
@@ -250,22 +309,15 @@ fn concealed() -> bool {
     true
 }
 
-/// The yard's settings, of which a client reads the operator, the
-/// operator's words to their agents, the cap on a file, how many of them
-/// a mail or a note carries, and whether the yard is a hosted one.
+/// The yard's settings, of which a client reads the operator, the cap on
+/// a file, how many of them a mail or a note carries, and whether the
+/// yard is a hosted one. The operator's words to their agents are in the
+/// settings too, but the window reads them in what a prime says
+/// ([`PrimeInputs`]), where the yard has them as its sessions read them.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub operator: String,
-    /// How the operator asked agents to work with them: `guide`, `show`,
-    /// `work` or `report`. Absent when the operator has not set one, and
-    /// to a device of any user who is not an operator.
-    #[serde(default)]
-    pub operator_style: String,
-    /// The one line the operator asked agents to know about them; absent
-    /// as `operator_style` is.
-    #[serde(default)]
-    pub operator_note: String,
     /// A whole number in a string; absent when the yard has set none.
     #[serde(default)]
     pub blob_max_bytes: String,
@@ -315,6 +367,17 @@ pub struct BlobRef {
     /// ask for then, and no hash.
     #[serde(default)]
     pub not_taken: String,
+}
+
+/// What `PutBlobPart` answers for a part: how many bytes of the file the
+/// yard holds from its start, which is where the next part starts, and with
+/// the part that makes the file whole the file as `PutBlob` answers it.
+#[derive(Deserialize)]
+struct BlobPart {
+    #[serde(default)]
+    received: u64,
+    #[serde(default)]
+    blob: Option<BlobRef>,
 }
 
 /// A file `Mail`, `MailPeer` and `AddNote` carry, by the hash `PutBlob`
@@ -476,8 +539,8 @@ pub struct FlowLanding {
 }
 
 /// One stage of a flow and the open beads in it, with the stage's wait
-/// light, whether entering it closes the bead, and its routed group's
-/// seats.
+/// light, whether entering it closes the bead, its routed group's seats
+/// and, where the group is a siding, its fold.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct FlowStage {
     pub stage: String,
@@ -505,6 +568,11 @@ pub struct FlowStage {
     /// group. Absent where no route matches.
     #[serde(default)]
     pub taken: Option<usize>,
+    /// How many waiting beads fill one fold, set where the stage's group
+    /// is a siding. Absent on every other stage, and from a yard too old
+    /// to say it.
+    #[serde(default)]
+    pub fold: Option<usize>,
     #[serde(default, deserialize_with = "or_default")]
     pub beads: Vec<FlowBead>,
 }
@@ -591,11 +659,38 @@ pub struct LineFlow {
     /// empty on any other flow.
     #[serde(default)]
     pub directory: String,
+    /// The store flow reads other than the repository's, as both stand now.
+    #[serde(default)]
+    pub differs_from_repo: bool,
+    /// The file of the depot's repository this store flow stands in front
+    /// of, whether or not anything differs: how a copy of the repository's
+    /// flows reads after the window that made it is gone. Absent on a
+    /// repository flow, on a store flow that stands in front of no file, and
+    /// on a yard from before the field (yardr-449y).
+    #[serde(default)]
+    pub shadows: Option<LineShadow>,
     /// Beads stranded in this flow at stages it no longer has.
     #[serde(default, deserialize_with = "or_default")]
     pub warnings: Vec<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub stages: Vec<LineStage>,
+}
+
+/// The repository file a store flow stands in front of, as the yard reads
+/// it now and keeps it nowhere: which file, the source the repository is
+/// read at, and the command that points the depot back at it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LineShadow {
+    /// The file as the depot's repository names it, `.yardr/flows/default.flow`.
+    #[serde(default)]
+    pub file: String,
+    /// `repo@<commit>` or `repo (directory)`, as a repository flow's `source`
+    /// says it; it moves with the base.
+    #[serde(default)]
+    pub source: String,
+    /// The yard's own command for going back, which footplate runs nowhere.
+    #[serde(default)]
+    pub back: String,
 }
 
 /// One stage of a line flow: where a bead in it may move, who serves
@@ -623,6 +718,9 @@ pub struct LineStage {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub stage_file: Option<LineStageFile>,
+    /// The stage's file, or its lack of one, reads other than the repository's.
+    #[serde(default)]
+    pub differs_from_repo: bool,
 }
 
 /// How work in a stage can end, as the flow offers it.
@@ -743,14 +841,140 @@ pub struct LinePrompt {
     pub tried: Vec<String>,
     #[serde(default)]
     pub error: String,
+    /// What `PutPrompt` answers beside the prompt as it now stands: the file
+    /// that holds the text the save replaced, which stays on disk, so that
+    /// one more save of the old text puts it back. Empty on a read, and
+    /// where the save replaced none.
+    #[serde(default)]
+    pub prior_path: String,
+    /// The SHA-256 of that text; empty as `prior_path` is.
+    #[serde(default)]
+    pub prior_digest: String,
 }
 
-/// A stage's file: its path as `flow show` names it, and its text whole.
+/// A stage's file: its path as `flow show` names it, and its text whole,
+/// with the digest the yard holds it under, the text it stood as before
+/// its last save where the yard kept one, and what the yard found wrong
+/// with it. `PutStageFile` answers the same shape for the file it wrote.
+/// Every field past the text is absent from a yard from before stage
+/// files were edited, and reads as empty there.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct LineStageFile {
     pub path: String,
     #[serde(default)]
     pub text: String,
+    /// The text's sha256 as 64 lowercase hex digits: what a save names as
+    /// the file it was written over (`expect_digest`).
+    #[serde(default)]
+    pub digest: String,
+    /// The digest of the text the file stood as before its last save;
+    /// empty where the yard kept none, as for a file never replaced.
+    #[serde(default)]
+    pub prior_digest: String,
+    /// That text whole: what Restore prior text puts back.
+    #[serde(default)]
+    pub prior_text: String,
+    /// `<path>: <why>` where the file's `## Ask` is broken. The yard saves
+    /// such a file all the same, and says so on every read until it is
+    /// fixed; empty where nothing is wrong.
+    #[serde(default)]
+    pub warning: String,
+}
+
+/// One stage `ReadyStages` answers: a reusable, non-terminal stage of a
+/// line this yard knows, which Build's "+" offers under its line's name
+/// as a ready stage of its type. The operator's to read, since it carries
+/// the stage file and the line's group's prompt whole.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ReadyStage {
+    /// The line's name.
+    pub line: String,
+    /// Where the line was read from, as `yardr line list` prints it.
+    #[serde(default)]
+    pub source: String,
+    pub flow: String,
+    /// The bead type of a typed flow, empty for a depot's own.
+    #[serde(default)]
+    pub flow_type: String,
+    pub stage: String,
+    /// `ai`, `human`, `script` or `peer`.
+    #[serde(default, rename = "type")]
+    pub stage_type: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub outcomes: Vec<String>,
+    /// The stage's ask, its template: what whoever works a bead in it is
+    /// shown. Empty where the stage has none. Never the group's prompt.
+    #[serde(default)]
+    pub stage_file: String,
+    /// The line's group for the stage; absent where it names none.
+    #[serde(default)]
+    pub group: Option<ReadyGroup>,
+    /// Why the line's source could not be read; such a record lists no
+    /// stages.
+    #[serde(default)]
+    pub error: String,
+}
+
+/// The line's group of a ready stage, as a `group add` card would carry it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ReadyGroup {
+    pub name: String,
+    /// `herdr`, `manual`, `exec` or `peer`.
+    #[serde(default)]
+    pub runner: String,
+    #[serde(default)]
+    pub kind: String,
+    /// The group's role text: another text than the stage file.
+    #[serde(default)]
+    pub prompt: String,
+    /// Why the prompt could not be read; empty where it could, or none is
+    /// named.
+    #[serde(default)]
+    pub prompt_error: String,
+    /// An exec group's command; empty on any other runner.
+    #[serde(default)]
+    pub cmd: String,
+    /// Whether a run ask's `group add` card can carry the group.
+    #[serde(default)]
+    pub card: bool,
+}
+
+/// What `CopyRepoFlows` answers: the depot, the repository commit its
+/// flows were copied from, each flow copied into the yard's store, and
+/// the flow files it left in the repository (`kept`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CopiedFlows {
+    pub depot: String,
+    /// `repo@<commit>` of the checkout the flows were read at.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub flows: Vec<CopiedFlow>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub kept: Vec<String>,
+}
+
+/// One flow `CopyRepoFlows` copied into the store: the bead type it
+/// governs, the repository file it came from, the store flow it is now
+/// (the depot's own `default` is `<depot>.default`, a typed flow gets
+/// `.local` after its name), how many stage files came with it, whether
+/// it replaced a flow already there, and the command that goes back to
+/// the repository's.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CopiedFlow {
+    /// The bead type, `""` for the depot's own: what the flow read before
+    /// the copy is matched to this one by.
+    #[serde(default, rename = "type")]
+    pub flow_type: String,
+    #[serde(default)]
+    pub from: String,
+    pub flow: String,
+    #[serde(default)]
+    pub stage_files: usize,
+    #[serde(default)]
+    pub replaced: bool,
+    #[serde(default)]
+    pub back: String,
 }
 
 /// One crew member of the line, with its prompt where its config
@@ -842,6 +1066,599 @@ pub struct Teammate {
     /// Their devices, by name; empty while none is paired.
     #[serde(default, deserialize_with = "or_default")]
     pub devices: Vec<TeammateDevice>,
+}
+
+/// A file a crew member's session reads at prime, as it reads it: where
+/// it stands and what it holds. A role is trimmed, with its first-run
+/// section folded where the yard's setup is done; a rules file is whole.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PrimeFile {
+    pub path: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// What a prime says about the operator. The style, the answer it stands
+/// for and what it asks of an agent come together and are empty where
+/// only the note is set; the note is empty where only the style is.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PrimeOperator {
+    /// The operator, as the yard's `operator` setting names them.
+    pub name: String,
+    /// `guide`, `show`, `work` or `report`.
+    #[serde(default)]
+    pub style: String,
+    /// The answer the style stands for, as the onboarding words it.
+    #[serde(default)]
+    pub label: String,
+    /// What the style asks of an agent, as the prime tells it.
+    #[serde(default)]
+    pub tells: String,
+    /// The one line the operator asked agents to know about them.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// The title of one memory a prime lists, never its body: what a memory
+/// keeps stays in the yard.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PrimeMemory {
+    /// The id `Bead` reads the memory whole by; this window does not.
+    pub id: String,
+    pub title: String,
+    /// `all`, or `crew:<name>` for the member's own.
+    #[serde(default)]
+    pub scope: String,
+    /// When it retires itself, as an RFC 3339 time; absent for one that
+    /// never does.
+    #[serde(default)]
+    pub expires: String,
+    /// When it was last written, as an RFC 3339 time: the order of the
+    /// list, newest first.
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// One depot's standing rules for agents: the `AGENTS.md` and then the
+/// `CLAUDE.md` at the root of its checkout, where they stand. Empty for a
+/// depot with none, and for one whose checkout is gone.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PrimeDepot {
+    pub name: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub rules: Vec<PrimeFile>,
+}
+
+/// What a crew member's session reads at prime that the operator and the
+/// yard set, as `Prime` answers it: the role file, what the prime says of
+/// the operator, the titles of the memories it lists and each depot's
+/// rules. The member's own session state (handoff, inbox, timers, asks)
+/// is a prime's rest and is not here.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PrimeInputs {
+    /// Absent where the member's config names no prompt.
+    #[serde(default)]
+    pub role: Option<PrimeFile>,
+    /// Absent on a yard with neither the operator's style nor their note.
+    #[serde(default)]
+    pub operator: Option<PrimeOperator>,
+    /// The most recently written memories the prime lists, newest first.
+    #[serde(default, deserialize_with = "or_default")]
+    pub memories: Vec<PrimeMemory>,
+    /// How many more memories the member has than the prime lists.
+    #[serde(default)]
+    pub memories_omitted: usize,
+    /// Every depot of the yard, by name.
+    #[serde(default, deserialize_with = "or_default")]
+    pub depots: Vec<PrimeDepot>,
+}
+
+/// What `Providers` answers: the yard's harness kinds in its own order,
+/// one row each, with who runs the kind and the models its installed agent
+/// lists, and the maker of each provider word. The operator's to read, since
+/// the yard runs each kind's agent in use to list them, which takes up to 20
+/// seconds: the window asks once when it becomes the operator's, once when
+/// the yard is read whole and once each time its pane opens, and never on an
+/// event.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Providers {
+    #[serde(default, deserialize_with = "or_default")]
+    pub kinds: Vec<ProviderKind>,
+    /// The maker of each provider word a group or crew member burns, for the
+    /// pane to show a provider by. A yard from before it sends none, and a
+    /// word it has no maker for has no entry.
+    #[serde(default, deserialize_with = "or_default")]
+    pub providers: Vec<ProviderName>,
+}
+
+/// A provider word as the yard's sources use it (`claude`, `codex`), and the
+/// maker the pane shows for it (`Anthropic`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderName {
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// One harness kind of the yard: who provides it, which groups and crew
+/// members run it, and the models its agent lists.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderKind {
+    /// The harness kind (`claude`, `codex`, ...), as a group or a crew
+    /// member names it.
+    pub kind: String,
+    /// The harness's own display name (`Claude Code`).
+    #[serde(default)]
+    pub label: String,
+    /// Who provides the harness (`Anthropic`). Empty where it has none of
+    /// its own: a harness that brings others' models, as opencode does.
+    #[serde(default)]
+    pub provider: String,
+    /// A herdr group or a crew member runs this kind.
+    #[serde(default)]
+    pub in_use: bool,
+    /// The harness is installed on the yard's machine. None from a yard
+    /// from before this field was sent, which offers no step.
+    #[serde(default)]
+    pub installed: Option<bool>,
+    /// The yard has a pinned file to install the harness from on this
+    /// machine.
+    #[serde(default)]
+    pub fetch: bool,
+    /// The ways the harness signs in, in the yard's words
+    /// (`ChatGPT`, `API key`); none where the yard knows of none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub ways: Vec<String>,
+    /// How the harness is signed in on the yard's machine (`key`, or a
+    /// way's words); empty where it is not, and from an older yard.
+    #[serde(default)]
+    pub signed_in: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub groups: Vec<ProviderUse>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub crew: Vec<ProviderUse>,
+    /// The models the installed agent offers; empty while the kind is not
+    /// in use or its agent could not list them. A yard of an earlier build
+    /// sends `null` for a kind in use whose agent could not, and that reads
+    /// as empty too.
+    #[serde(default, deserialize_with = "or_default")]
+    pub models: Vec<String>,
+    /// Why `models` is empty, in the yard's words: `not in use`,
+    /// `no model lister`, or what the agent's own listing said. Empty
+    /// where the models were listed.
+    #[serde(default)]
+    pub models_unknown: String,
+}
+
+/// A group or a crew member on a kind, with the model it asks for and the
+/// provider it burns.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderUse {
+    pub name: String,
+    /// Empty where the harness's own default applies.
+    #[serde(default)]
+    pub model: String,
+    /// The provider it burns, as a word of the sources' limits tables
+    /// (`claude`): its own `provider` setting, else its kind's mapping.
+    /// Empty where nothing says, and from a yard from before it was sent. A
+    /// harness may reach several providers, so this is the use's own, not
+    /// the kind's.
+    #[serde(default)]
+    pub provider: String,
+    /// A route names the group, so a stage's beads reach it. True from a
+    /// yard from before it was sent, and for a crew member, which no route
+    /// names.
+    #[serde(default = "yes")]
+    pub routed: bool,
+}
+
+/// What a field the yard may leave out reads as where it is true unless
+/// the yard says otherwise.
+fn yes() -> bool {
+    true
+}
+
+/// What `ProviderStep` answers: for `install` and `sign_in`, the bead and
+/// the seq of the card the yard filed for the step, or the one that stands
+/// for it already; for `off`, `on` and `remove`, which act at once, what
+/// the yard did (`done`), with no bead and no ask.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderCard {
+    #[serde(default)]
+    pub bead: String,
+    #[serde(default)]
+    pub ask: u64,
+    #[serde(default)]
+    pub done: String,
+}
+
+/// What `ProviderStatus` answers: what the yard's store holds of its
+/// providers, with nothing run to say it: the usage windows the daemon last
+/// told of each provider, which source says the limits of each harness kind,
+/// the groups that are paused and the kinds whose sign-in was lost. The
+/// operator's to read, and cheap, so the window asks it again on the events
+/// that change it, where `Providers` runs the yard's agents and is asked only
+/// when the window is read whole or its view opens. A list the yard has
+/// nothing to say for is empty.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderStatus {
+    /// The latest answer told of each provider under each login, by source,
+    /// provider and login; none for a provider the daemon told no answer of.
+    #[serde(default, deserialize_with = "or_default")]
+    pub limits: Vec<ProviderLimits>,
+    /// Every harness kind, in display order, with the source and provider
+    /// that say its limits.
+    #[serde(default, deserialize_with = "or_default")]
+    pub kinds: Vec<LimitsKind>,
+    /// Each group that starts agents and has a limit of 0: it claims no bead
+    /// until the limit is raised.
+    #[serde(default, deserialize_with = "or_default")]
+    pub paused: Vec<PausedGroup>,
+    /// Each harness kind whose sign-in was lost, by kind.
+    #[serde(default, deserialize_with = "or_default")]
+    pub signed_out: Vec<SignedOutKind>,
+}
+
+/// One provider's answer under one login, as the daemon last told it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderLimits {
+    /// The source of the yard that answered.
+    #[serde(default)]
+    pub source: String,
+    /// The provider as the source's file names it: the word a use's
+    /// `provider` is, and a [`LimitsKind`]'s.
+    #[serde(default)]
+    pub provider: String,
+    /// Whose login was read: `ambient` for the one the provider reads on the
+    /// yard's machine, `env:` and a digest of a group's env file for that
+    /// group's.
+    #[serde(default)]
+    pub login: String,
+    /// When the daemon told this answer: when it last changed, which is long
+    /// ago for a provider that stays quiet, and not when it was last read.
+    #[serde(default)]
+    pub at: String,
+    /// The plan the provider names; empty where it names none, and for an
+    /// answer that failed.
+    #[serde(default)]
+    pub plan: String,
+    /// The provider's usage windows as it reported them; none for an answer
+    /// that failed.
+    #[serde(default, deserialize_with = "or_default")]
+    pub windows: Vec<LimitWindow>,
+    /// Why the provider gave no answer, in the words of its failure; empty
+    /// for an answer.
+    #[serde(default)]
+    pub unknown: String,
+}
+
+/// One usage window of a provider. A provider says how far it is used as a
+/// percent or counts instead, and says when it resets where it knows.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LimitWindow {
+    /// The provider's name for the window: `5h`, `weekly`.
+    #[serde(default)]
+    pub label: String,
+    /// The one model the window counts for, in the provider's words; empty
+    /// for a window every model draws from.
+    #[serde(default, deserialize_with = "or_default")]
+    pub model: String,
+    /// How far the window is used, as a percent; absent where the provider
+    /// counts instead.
+    #[serde(default)]
+    pub used_percent: Option<f64>,
+    /// The share of the window that has passed, where the provider says.
+    #[serde(default)]
+    pub target_percent: Option<f64>,
+    /// When the window resets (RFC 3339); empty where the provider does not
+    /// say.
+    #[serde(default, deserialize_with = "or_default")]
+    pub resets_at: String,
+    /// How much of the window is used, where the provider counts.
+    #[serde(default)]
+    pub used: Option<f64>,
+    /// How much the window allows, where the provider counts.
+    #[serde(default)]
+    pub limit: Option<f64>,
+}
+
+/// Which source says the limits of a harness kind, by what the yard's
+/// sources declare.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LimitsKind {
+    pub kind: String,
+    /// The source that says the limits of the kind; empty where none does.
+    #[serde(default)]
+    pub source: String,
+    /// The provider that source names for the kind, whose [`ProviderLimits`]
+    /// under the login `ambient` are the kind's; empty where no source says.
+    #[serde(default)]
+    pub provider: String,
+    /// Where no source says the limits of the kind, the yard's words that
+    /// say so; empty otherwise.
+    #[serde(default)]
+    pub unknown: String,
+}
+
+/// A group that starts agents and has a limit of 0.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PausedGroup {
+    pub group: String,
+    /// The harness kind its agents are: the group's own, or the yard's
+    /// default.
+    #[serde(default)]
+    pub kind: String,
+}
+
+/// A harness kind whose sign-in was lost: its harness stopped at its login
+/// screen, and no session of the kind has been seen working since.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SignedOutKind {
+    pub kind: String,
+    /// When its harness last stopped at its login screen.
+    #[serde(default)]
+    pub at: String,
+    /// The crew member whose session it was; empty for a bead's session.
+    #[serde(default)]
+    pub crew: String,
+    /// The group whose session it was; empty for a crew member's.
+    #[serde(default)]
+    pub group: String,
+}
+
+/// One group of the yard as `Groups` answers it: who works a stage, how, and
+/// how many sessions at once. The operator's to read, as `Providers` is, and
+/// cheap, since it comes from the yard's store with nothing run: the window
+/// asks it where it asks `Providers`, and again on the events that change a
+/// group.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Group {
+    pub name: String,
+    /// How the group works: `herdr` (agents in panes), `exec` (a script),
+    /// `manual` (people) or `peer` (another yard).
+    #[serde(default)]
+    pub runner: String,
+    /// The runner's settings, the keys a client reads of them; the rest of
+    /// the answer's config is the runner's own and stays unread.
+    #[serde(default, deserialize_with = "or_default")]
+    pub config: GroupConfig,
+    /// How many sessions of the group may run at once; 0 pauses it. A
+    /// number the yard may send as it keeps it, so that one odd group does
+    /// not fail the whole list.
+    #[serde(default)]
+    pub limit: i64,
+    /// A manual group's members, who may move a bead out of its stages;
+    /// none where anyone may.
+    #[serde(default, deserialize_with = "or_default")]
+    pub members: Vec<String>,
+    /// The limit `yardr provider off` paused the group from, which `on`
+    /// gives back; none where nothing is remembered.
+    #[serde(default)]
+    pub paused_limit: Option<i64>,
+}
+
+/// What `PutGroupSettings` answers: the group as it stood and as it stands
+/// now, so that one more call with the two the other way round undoes it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct GroupChange {
+    pub was: Group,
+    pub is: Group,
+}
+
+/// The keys of a group's config that the Agents view reads: each empty where
+/// the group names none.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct GroupConfig {
+    /// A herdr group's harness kind; empty where the yard's default kind
+    /// applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub kind: String,
+    /// A herdr group's model; empty where the harness's own default applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub model: String,
+    /// How hard a herdr group's agents reason, a level of its kind; empty
+    /// where the harness's own applies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub effort: String,
+    /// The file a herdr group's role prompt is read from, as the config
+    /// names it.
+    #[serde(default, deserialize_with = "or_default")]
+    pub prompt: String,
+    /// The user whose login the group's sessions run on; empty where it
+    /// names none, which is the operator's.
+    #[serde(default, deserialize_with = "or_default")]
+    pub login_for: String,
+}
+
+/// One route of the yard as `Routes` answers it: which group takes the beads
+/// of a stage, and what a bead must be for the route to take it. A route with
+/// no depot is a yard default, which serves every depot that has none of its
+/// own with the same filters. Asked as `Groups` is.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Route {
+    pub id: String,
+    /// The stage whose beads the route takes.
+    #[serde(default)]
+    pub stage: String,
+    /// The bead type it takes; none takes any.
+    #[serde(default, rename = "type")]
+    pub bead_type: Option<String>,
+    /// The depot whose own route it is; none for a yard default.
+    #[serde(default)]
+    pub depot: Option<String>,
+    /// A label a bead must have; none asks for none.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The labels a bead must have besides `label`.
+    #[serde(default, deserialize_with = "or_default")]
+    pub and_labels: Vec<String>,
+    /// It takes beads of this priority or more urgent (`1` is P0 and P1);
+    /// none takes any.
+    #[serde(default)]
+    pub bead_priority: Option<i64>,
+    /// The user whose beads it takes, or `any` for every user's; none takes
+    /// the operator's alone.
+    #[serde(default)]
+    pub originator: Option<String>,
+    /// The first group of the route's chain.
+    #[serde(default)]
+    pub group: String,
+    /// The condition the first group is taken under, as `yardr route add`
+    /// takes it after `@`; empty where it always holds.
+    #[serde(default, deserialize_with = "or_default")]
+    pub when: String,
+    /// The groups tried after the first, in order (the yard's `else`).
+    #[serde(default, rename = "else", deserialize_with = "or_default")]
+    pub otherwise: Vec<RouteLink>,
+    /// Why the route is there, in words; it takes no part in matching.
+    #[serde(default, deserialize_with = "or_default")]
+    pub note: String,
+    /// What each link of the chain would do with a bead were the yard to
+    /// judge it now, in chain order, up to the link that takes it, the first
+    /// it cannot judge, or the `wait`. One entry stands for the link at its
+    /// place, not for the group it names, which may stand twice. A yard from
+    /// before it sends none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub now: Vec<LinkNow>,
+}
+
+/// What the yard says one link of a route would do now: its group (or
+/// [`WAIT`]), its state as the yard words it (`takes`, `held`, `paused`,
+/// `used_up`, `unknown`, `waits`), kept as a string so that a state a later
+/// yard adds is read too, why where the yard says, and when the window that
+/// holds it resets (RFC 3339) where the provider said.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LinkNow {
+    #[serde(default, deserialize_with = "or_default")]
+    pub group: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub state: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub why: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub resets_at: String,
+}
+
+/// One group of a route's chain after the first, under its condition.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct RouteLink {
+    /// The group, or [`WAIT`], which ends the chain.
+    pub name: String,
+    /// The condition the group is taken under, as typed; empty where it
+    /// always holds.
+    #[serde(default, deserialize_with = "or_default")]
+    pub when: String,
+}
+
+/// The name that ends a route's chain where a group's would stand: the bead
+/// waits.
+pub const WAIT: &str = "wait";
+
+impl Route {
+    /// Whether the route is a yard default: it names no depot.
+    pub fn is_default(&self) -> bool {
+        self.depot.as_deref().is_none_or(str::is_empty)
+    }
+
+    /// The route's chain in the order the yard tries it: the first group and
+    /// each of the others, each with its condition as typed.
+    pub fn links(&self) -> impl Iterator<Item = (&str, &str)> {
+        std::iter::once((self.group.as_str(), self.when.as_str())).chain(
+            self.otherwise
+                .iter()
+                .map(|link| (link.name.as_str(), link.when.as_str())),
+        )
+    }
+}
+
+impl Route {
+    /// The route's chain as `PutRoute` holds a `set` or an `rm` to it
+    /// (`expect`), and as a `set` writes it (`edit`, with `group` an object
+    /// of its own): its first group and condition, the groups after it and
+    /// its note, a part the route has none of left out.
+    pub fn chain_body(&self) -> Value {
+        let mut chain = json!({ "group": self.group });
+        if !self.when.is_empty() {
+            chain["when"] = json!(self.when);
+        }
+        if !self.otherwise.is_empty() {
+            chain["else"] = links_body(&self.otherwise);
+        }
+        if !self.note.is_empty() {
+            chain["note"] = json!(self.note);
+        }
+        chain
+    }
+
+    /// The route as `PutRoute` adds it: its stage, the filters it takes and
+    /// its chain, as `Routes` reads them; no id, which the yard gives, and
+    /// no depot, since a depot's own route is chosen by the context
+    /// drawer's Served-by picker.
+    pub fn add_body(&self) -> Value {
+        let mut route = self.chain_body();
+        route["stage"] = json!(self.stage);
+        if let Some(bead_type) = self.bead_type.as_ref().filter(|t| !t.is_empty()) {
+            route["type"] = json!(bead_type);
+        }
+        if let Some(label) = self.label.as_ref().filter(|l| !l.is_empty()) {
+            route["label"] = json!(label);
+        }
+        if !self.and_labels.is_empty() {
+            route["and_labels"] = json!(self.and_labels);
+        }
+        if let Some(priority) = self.bead_priority {
+            route["bead_priority"] = json!(priority);
+        }
+        if let Some(originator) = self.originator.as_ref().filter(|o| !o.is_empty()) {
+            route["originator"] = json!(originator);
+        }
+        route
+    }
+}
+
+/// A chain's links after the first as `PutRoute` takes them: each its name,
+/// and its condition where it has one.
+pub fn links_body(links: &[RouteLink]) -> Value {
+    Value::Array(
+        links
+            .iter()
+            .map(|link| match link.when.is_empty() {
+                true => json!({ "name": link.name }),
+                false => json!({ "name": link.name, "when": link.when }),
+            })
+            .collect(),
+    )
+}
+
+/// Which change `PutRoute` makes to a yard-default route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteOp {
+    /// Changes a route's chain: its groups, their conditions, its note.
+    Set,
+    /// Makes a route, which the yard gives an id.
+    Add,
+    /// Removes a route.
+    Rm,
+}
+
+impl RouteOp {
+    /// The op as the yard names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            RouteOp::Set => "set",
+            RouteOp::Add => "add",
+            RouteOp::Rm => "rm",
+        }
+    }
+}
+
+/// What `PutRoute` answers: the route as it stood and as it stands now (an
+/// empty route, its id empty, before an `add` and after an `rm`), so that
+/// one more call undoes it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct RouteChange {
+    pub was: Route,
+    pub is: Route,
 }
 
 /// What `UninviteTeammate` filed: the run ask's new bead and the ask's
@@ -1193,138 +2010,23 @@ pub struct Run {
     /// Absent on a yard from before the card said it.
     #[serde(default)]
     pub description: String,
-    /// The yard's sentences for what the command changes and what is there
-    /// now. For a source or a pack they are the whole card: every call,
-    /// command and object, each on its own line, never a summary.
-    #[serde(default, deserialize_with = "or_default")]
-    pub does: Vec<String>,
-    /// The command that takes the change back.
-    #[serde(default)]
-    pub back: String,
-    /// Who may run `back`, in words that stand before "can take it back".
-    /// Absent where that is anyone.
-    #[serde(default)]
-    pub back_by: String,
-    /// What adding a source takes, for an ask that adds one: each source's
-    /// declaration with its command files' texts, the yard's own bytes for
-    /// checking behind the card. Absent on any other command.
-    #[serde(default, deserialize_with = "or_default")]
-    pub carried: Vec<RunSource>,
-    /// The pack a pack apply ask names, with a depot kind's plan. Absent
-    /// on any other command.
-    #[serde(default)]
-    pub pack: Option<RunPack>,
-}
-
-/// What adding one source takes, carried on a run ask: the source's name,
-/// the declaration's whole text, and each command file's bytes. A pack
-/// that would replace a source also carries each command file's change
-/// and each entry the copy would remove. The yard carries the whole
-/// destination inventory beside these for its own stale holding, which no
-/// card shows and this struct does not keep.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunSource {
-    #[serde(default)]
-    pub name: String,
-    /// The declaration's whole text, the ask's own.
-    #[serde(default)]
-    pub text: String,
+    /// Every file the ask carries, in the yard's order: each source's
+    /// declaration, each command file, and a role, flow, test, hook table
+    /// or address the command would write, whole, for checking behind the
+    /// card. Absent where the ask carries none.
     #[serde(default, deserialize_with = "or_default")]
     pub files: Vec<RunFile>,
-    /// Each command file the pack's file would change, with its unified
-    /// diff old against new. The old bytes are not carried: the diff is
-    /// the showing, and the two hashes are what the approval is held to.
-    #[serde(default, deserialize_with = "or_default")]
-    pub old: Vec<RunFileDiff>,
-    /// Each entry neither declaration names that the copy would remove.
-    #[serde(default, deserialize_with = "or_default")]
-    pub removed: Vec<RunRemoved>,
 }
 
-/// One command file a run ask carries: the program as the declaration
-/// names it, its whole text, and the sha256 of that text.
+/// One file a run ask carries: its name (`<source>.yaml`, a program's
+/// name, `role`, `flow`, `test`, `hook table` or `address`) and its whole
+/// text.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct RunFile {
     #[serde(default)]
-    pub program: String,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub sha256: String,
-}
-
-/// One command file a pack ask would change: its program, the sha256 of
-/// the copy that stands and of the pack's file, whole, and the unified
-/// diff old against new.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunFileDiff {
-    #[serde(default)]
-    pub program: String,
-    #[serde(default)]
-    pub old_sha256: String,
-    #[serde(default)]
-    pub new_sha256: String,
-    #[serde(default)]
-    pub diff: String,
-}
-
-/// One entry under a source's copies that neither declaration names: its
-/// path, its hash, and its text where it is text, for checking behind
-/// the card. A non-text entry has no text: removing it installs nothing.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunRemoved {
-    #[serde(default)]
-    pub path: String,
-    #[serde(default)]
-    pub sha256: String,
-    #[serde(default)]
-    pub text: String,
-}
-
-/// A pack apply ask's pack as the yard's server read it from its own
-/// binary: its name, kind, the depot a depot kind would be re-applied to,
-/// and the build label the pack is embedded in. A depot kind carries the
-/// plan the server built; the plan's objects and governs stand in the
-/// yard's sentences, and its file texts and diffs behind the card.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunPack {
-    #[serde(default)]
     pub name: String,
     #[serde(default)]
-    pub kind: String,
-    #[serde(default)]
-    pub depot: String,
-    #[serde(default)]
-    pub label: String,
-    #[serde(default)]
-    pub plan: Option<RunPlan>,
-}
-
-/// A depot pack's plan as a card holds it: every object with its action
-/// and changes. The changes stand in the yard's sentences; what is kept
-/// here is what the tap shows: each changed file's new text and its
-/// unified diff old against new.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunPlan {
-    #[serde(default, deserialize_with = "or_default")]
-    pub objects: Vec<RunPlanObject>,
-}
-
-/// One object of a depot plan: of a file, its hashes whole, old and new,
-/// and for a create or change its new text and the unified diff old
-/// against new, whole, for the tap.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct RunPlanObject {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub file_old_sha256: String,
-    #[serde(default)]
-    pub file_new_sha256: String,
-    #[serde(default)]
     pub text: String,
-    #[serde(default)]
-    pub diff: String,
 }
 
 impl Run {
@@ -1359,7 +2061,7 @@ pub struct Ran {
 }
 
 impl Ran {
-    /// The command that ran, whole.
+    /// The command that ran, whole, as its argv words it.
     pub fn line(&self) -> String {
         command_line(&self.argv)
     }
@@ -1405,170 +2107,15 @@ pub struct AskPairing {
 pub struct Approved {
     #[serde(default, deserialize_with = "or_default")]
     pub argv: Vec<String>,
+    /// The command as it ran in the card's words, where the argv keeps
+    /// the yard's own (an import's `pack`); absent on a yard from before
+    /// it said.
+    #[serde(default)]
+    pub command: String,
     #[serde(default)]
     pub result: String,
     #[serde(default)]
     pub pairing: Option<AskPairing>,
-}
-
-/// The setup a setup ask proposes: the pack with the yard's sentences for
-/// what approving it does, the account to type beside the preset pick or
-/// the candidates to take instead, and the presets the ask's options
-/// count. All of it is the yard's, written from its own records when the
-/// ask was, and none of it the asker's. Such an ask is approved with
-/// `ApproveSetup`, with the preset pick and the account together.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct Setup {
-    /// The embedded pack to set up, of kind source.
-    #[serde(default)]
-    pub pack: String,
-    /// The build the pack is embedded in, as the card shows it. Absent on
-    /// a yard from before the ask said.
-    #[serde(default)]
-    pub label: String,
-    /// The names to type unseen beside the preset pick: the mint's inputs
-    /// where the pack's credential is minted, else every credential name.
-    #[serde(default, deserialize_with = "or_default")]
-    pub account: Vec<String>,
-    /// The file a typed value goes to, on the yard's machine.
-    #[serde(default)]
-    pub account_file: String,
-    /// The address a host the operator types fills, with `{host}` where
-    /// it goes: the card shows a field for it above the account, and the
-    /// approval carries it. The yard's, never the writer's: empty where
-    /// no carried source declares a template, and on a yard from before
-    /// the ask said.
-    #[serde(default)]
-    pub host_template: String,
-    /// A drift card whose standing file holds every account name: kept
-    /// with a bare preset pick, typed another to change it, or a
-    /// candidate's file taken. Absent on a first setup, which has no
-    /// standing file.
-    #[serde(default)]
-    pub given: bool,
-    /// The account names the standing file does not set where the
-    /// update newly needs them: the answer types them, or takes a
-    /// candidate. Absent on a first setup.
-    #[serde(default, deserialize_with = "or_default")]
-    pub missing: Vec<String>,
-    /// The yard sources whose account the card offers to reuse; none
-    /// where none matches.
-    #[serde(default, deserialize_with = "or_default")]
-    pub candidates: Vec<SetupCandidate>,
-    /// The yard's sentences for what approving changes and what is there
-    /// now: the pack, each source with where its credential goes and each
-    /// call with its method and path, the mint with its digest, the
-    /// account, and the grants with their grantee. Each on its own line,
-    /// never a summary.
-    #[serde(default, deserialize_with = "or_default")]
-    pub does: Vec<String>,
-    /// The commands that take the setup back.
-    #[serde(default)]
-    pub back: String,
-    /// Who may run `back`, in words that stand before "can take it back".
-    /// Absent where that is anyone.
-    #[serde(default)]
-    pub back_by: String,
-    /// What the pack brings: each source's declaration with its command
-    /// files' texts, the yard's own bytes for checking behind the card.
-    #[serde(default, deserialize_with = "or_default")]
-    pub carried: Vec<RunSource>,
-    /// The pack's presets with their grants, in the order the ask's
-    /// options count them.
-    #[serde(default, deserialize_with = "or_default")]
-    pub presets: Vec<SetupPreset>,
-    /// Who the grants are for.
-    #[serde(default, deserialize_with = "or_default")]
-    pub to: Vec<SetupGrantee>,
-}
-
-/// One source already in the yard whose account the setup card offers to
-/// reuse: the source by name, the file holding the shared account inputs,
-/// and the shared input names and values the file holds. Only yard-level
-/// source files are ever candidates, never a user's own.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct SetupCandidate {
-    #[serde(default)]
-    pub source: String,
-    #[serde(default)]
-    pub file: String,
-    /// The shared account input names and values the file holds, in the
-    /// order of their names.
-    #[serde(default, deserialize_with = "or_default")]
-    pub values: BTreeMap<String, String>,
-}
-
-/// One preset of a setup ask's pack: the pack author's named grant
-/// suggestion, with what of each source it grants. The author's about
-/// line is no part of it: the card renders each preset's calls from the
-/// declarations, in the ask's options.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct SetupPreset {
-    /// The preset's name, as the option's label shows it.
-    #[serde(default)]
-    pub name: String,
-    /// What of each source the preset grants.
-    #[serde(default, deserialize_with = "or_default")]
-    pub grants: Vec<SetupGrant>,
-}
-
-/// What of one source a preset grants: `read` for every read call, calls
-/// by name.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct SetupGrant {
-    /// The source the pack declares.
-    #[serde(default)]
-    pub source: String,
-    #[serde(default, deserialize_with = "or_default")]
-    pub calls: Vec<String>,
-}
-
-/// One grantee of a setup ask's grants: the group, and so each session it
-/// starts, or the crew member. Exactly one is named.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct SetupGrantee {
-    #[serde(default)]
-    pub group: String,
-    #[serde(default)]
-    pub crew: String,
-}
-
-/// What `ApproveSetup` answers: the pack with the preset picked, the
-/// names given or the candidate taken, and that the server carries the
-/// setup out after the call.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct SetupApproved {
-    #[serde(default)]
-    pub bead: String,
-    #[serde(default)]
-    pub ask: u64,
-    #[serde(default)]
-    pub asker: String,
-    #[serde(default)]
-    pub pack: String,
-    #[serde(default)]
-    pub preset: String,
-    /// The account names that were given; none where a candidate was
-    /// taken instead.
-    #[serde(default, deserialize_with = "or_default")]
-    pub given: Vec<String>,
-    /// The candidate taken instead of typing; empty where the values
-    /// were typed.
-    #[serde(default)]
-    pub account: String,
-    /// The standing account kept with a bare preset pick, on a drift
-    /// card whose file holds every name. Exactly one of `given`,
-    /// `account` and `keep` is set.
-    #[serde(default)]
-    pub keep: bool,
-    /// The host the approval gave the carried sources to fill their
-    /// templates with; empty for none.
-    #[serde(default)]
-    pub host: String,
-    /// `approved, to be carried out`: the server carries the setup out
-    /// after the call.
-    #[serde(default)]
-    pub result: String,
 }
 
 /// What a mapping ask maps: the source hearing by identity, the
@@ -1584,6 +2131,12 @@ pub struct Identity {
     pub sender: String,
     #[serde(default)]
     pub channel: String,
+    /// How many deliveries wait on the card, kept until its answer: their
+    /// bodies are in no ask, and the operator reads them with
+    /// [`Client::identity_held_payloads`]. Absent where none wait, and on a
+    /// yard from before the field.
+    #[serde(default)]
+    pub held: u64,
 }
 
 /// One class of a card's weight, as the yard weighed it when it wrote
@@ -1631,9 +2184,6 @@ pub struct OpenAsk {
     /// The command a run ask proposes; absent on any other ask.
     #[serde(default)]
     pub run: Option<Run>,
-    /// The setup a setup ask proposes; absent on any other ask.
-    #[serde(default)]
-    pub setup: Option<Setup>,
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
@@ -1641,6 +2191,13 @@ pub struct OpenAsk {
     /// on a yard from before cards were weighed.
     #[serde(default, deserialize_with = "or_default")]
     pub weight: Vec<AskWeight>,
+    /// Whether this is a code card: an ask the yard asked that shows a
+    /// sign-in code, which the yard holds in memory while the login waits
+    /// and [`Client::login_code`] reads. The code is in no field of the
+    /// ask. Absent on any other ask and on a yard from before the field,
+    /// where no code is asked for.
+    #[serde(default)]
+    pub shows_code: bool,
 }
 
 /// One that is open no more: answered, put aside or declined by the user,
@@ -1669,6 +2226,15 @@ pub struct DecidedAsk {
     pub option: u64,
     #[serde(default)]
     pub option_label: String,
+    /// Every option picked, in card order, where an ask that takes several
+    /// was answered with two or more: `option` is the first. Empty for one
+    /// pick, and on a yard from before several picks.
+    #[serde(default, deserialize_with = "or_default")]
+    pub picks: Vec<u64>,
+    /// The labels of `picks`, in the same order: a decided row carries no
+    /// options. Empty with `picks`.
+    #[serde(default, deserialize_with = "or_default")]
+    pub pick_labels: Vec<String>,
     /// What went with the pick, the words answer, why declined, or why
     /// taken back. One another yard took back says where it ended.
     #[serde(default)]
@@ -1692,9 +2258,6 @@ pub struct DecidedAsk {
     /// The command a run ask proposes; absent on any other ask.
     #[serde(default)]
     pub run: Option<Run>,
-    /// The setup a setup ask proposes; absent on any other ask.
-    #[serde(default)]
-    pub setup: Option<Setup>,
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
@@ -1702,10 +2265,14 @@ pub struct DecidedAsk {
     /// on a yard from before cards were weighed.
     #[serde(default, deserialize_with = "or_default")]
     pub weight: Vec<AskWeight>,
-    /// What the yard ran when a run ask was approved, or what it carries
-    /// out for an approved setup ask; none until it is.
+    /// What the yard ran when a run ask was approved; none until it is.
     #[serde(default)]
     pub ran: Option<Ran>,
+    /// The seqs of the hook events a mapping pick released, as the
+    /// operator reads them with [`Client::hook_payload`]; none until a
+    /// pick does, and on a yard from before the field.
+    #[serde(default, deserialize_with = "or_default")]
+    pub delivered: Vec<u64>,
 }
 
 /// The person's decisions: the open asks, oldest first, with what they
@@ -1865,8 +2432,20 @@ pub struct BeadAsk {
     #[serde(default, deserialize_with = "or_default")]
     pub options: Vec<AskOption>,
     /// The recommended option's number; 0 when nothing is recommended.
+    /// On an ask that takes several, the first of `recommended`.
     #[serde(default)]
     pub recommend: u64,
+    /// Whether the ask takes one or more picks: one or more of its
+    /// options, never all of them. False on any other ask, and on a yard
+    /// from before several picks, where one pick answers it.
+    #[serde(default)]
+    pub several: bool,
+    /// Every recommended option, in card order, where two or more are;
+    /// empty for one or none, which `recommend` names.
+    #[serde(default, deserialize_with = "or_default")]
+    pub recommended: Vec<u64>,
+    /// Why the recommended option, or every recommended one of an ask that
+    /// takes several.
     #[serde(default)]
     pub why: String,
     #[serde(default, deserialize_with = "or_default")]
@@ -1874,9 +2453,14 @@ pub struct BeadAsk {
     /// `open`, `answered`, `put aside`, `declined` or `taken back`.
     #[serde(default)]
     pub state: String,
-    /// The picked option's number; 0 until one is picked.
+    /// The picked option's number; 0 until one is picked. The first of
+    /// `picks` where there are several.
     #[serde(default)]
     pub option: u64,
+    /// Every option the answer picked, in card order, where it picked two
+    /// or more; empty for one pick and for none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub picks: Vec<u64>,
     #[serde(default)]
     pub words: String,
     /// Who took it back; absent otherwise, and on one another yard took
@@ -1897,9 +2481,6 @@ pub struct BeadAsk {
     /// The command a run ask proposes; absent on any other ask.
     #[serde(default)]
     pub run: Option<Run>,
-    /// The setup a setup ask proposes; absent on any other ask.
-    #[serde(default)]
-    pub setup: Option<Setup>,
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
@@ -1908,10 +2489,13 @@ pub struct BeadAsk {
     /// card, and on a yard from before cards were weighed.
     #[serde(default, deserialize_with = "or_default")]
     pub weight: Vec<AskWeight>,
-    /// What the yard ran when a run ask was approved, or what it carries
-    /// out for an approved setup ask; none until it is.
+    /// What the yard ran when a run ask was approved; none until it is.
     #[serde(default)]
     pub ran: Option<Ran>,
+    /// The seqs of the hook events a mapping pick released, as the queue's
+    /// own: none until a pick does.
+    #[serde(default, deserialize_with = "or_default")]
+    pub delivered: Vec<u64>,
 }
 
 /// One of the bead's notes as a client shows them: every note but the
@@ -2070,12 +2654,9 @@ pub struct Address {
     host: String,
     authority: String,
     port: u16,
-    /// What stands before `/user/`, with no slash at its end.
+    /// What stands before `/user/`, with no slash at its end. A yard's
+    /// web view behind the edge stands under its own, `/y/<name>`.
     path: String,
-    /// The yard the edge is to open, from the web view's `?yard=<name>`;
-    /// empty where the address has none. Only the web view's address
-    /// takes one: it is what the browser enters a yard behind the edge by.
-    yard: String,
 }
 
 /// How the web view answered a probe of its address.
@@ -2144,39 +2725,6 @@ impl AddressOf {
             AddressOf::View | AddressOf::Run => "",
         }
     }
-
-    /// What the refusal of a query says an address has: none, but for the
-    /// view's one.
-    fn query(self) -> &'static str {
-        match self {
-            AddressOf::View => "no query but ?yard=<name>",
-            AddressOf::Yard | AddressOf::Run => "no query",
-        }
-    }
-}
-
-/// The yard a web view's query names. `query` is what follows the `?`, and
-/// holds `yard=` and a name, nothing else: the edge picks the yard a
-/// browser is sent to by it. A name goes into the URL as it is, so it is
-/// made of what needs no encoding (letters, digits and `-`, `.`, `_`, `~`),
-/// or two such parts round one `/`, as the edge names a yard of another
-/// account, `owner/yard` ([`member_yard`]). Anything else, an empty name, a
-/// second parameter, an escape, would reach the edge as a yard it has none
-/// of, and is refused here with why.
-fn view_yard(text: &str, query: &str) -> std::result::Result<String, String> {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
-    match query.strip_prefix("yard=") {
-        Some(name)
-            if !name.is_empty()
-                && name.bytes().all(|b| plain(b) || b == b'/')
-                && (!name.contains('/') || member_yard(name).is_some()) =>
-        {
-            Ok(name.to_string())
-        }
-        _ => Err(format!(
-            "{text:?} is no address of the web view: the one query it takes is ?yard=<name>, with the yard's name as the edge has it (letters, digits and - . _ ~, or owner/yard)"
-        )),
-    }
 }
 
 /// Whether the host is this machine: `localhost` in any letters, or a
@@ -2197,9 +2745,9 @@ impl Address {
 
     /// Reads the web view's base address, as `yardr web start` prints it:
     /// by the same rules as a yard's, since a page's bytes are the yard's
-    /// to keep. Plain HTTP off this machine is refused with them. It takes
-    /// one query a yard's does not, `?yard=<name>`, which is the browser's
-    /// entry at a yard behind the edge (`https://my.yardr.dev/?yard=mac`).
+    /// to keep. Plain HTTP off this machine is refused with them. A yard
+    /// behind the edge is entered by its path, `https://my.yardr.dev/y/mac/`,
+    /// which is the view's as any proxy's path is.
     pub fn parse_view(text: &str) -> std::result::Result<Address, String> {
         Address::parse_as(text, AddressOf::View)
     }
@@ -2223,21 +2771,28 @@ impl Address {
                 "{text:?} is no address of {noun}: one starts with https://, or with http:// for {noun} on this machine"
             ));
         };
-        // The view's one query is read off first, so that no other reaches
-        // a request head; a yard's and the run base's take none.
-        let (rest, yard) = match (of, rest.split_once('?')) {
-            (AddressOf::View, Some((rest, query))) => (rest, view_yard(text, query)?),
-            _ => (rest, String::new()),
-        };
         // The address goes into the head of every request as it is.
         if rest
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '@'))
         {
-            return Err(format!(
-                "{text:?} is no address of {noun}: it has no space, {}, no # and no name before an @",
-                of.query()
-            ));
+            let why = format!(
+                "{text:?} is no address of {noun}: it has no space, no query, no # and no name before an @"
+            );
+            // The edge once took the view's yard from a query; it is the
+            // path now, which the refusal names for whoever kept the old
+            // form.
+            return Err(match (of, rest.split_once('?')) {
+                (AddressOf::View, Some((front, query))) if query.starts_with("yard=") => {
+                    let name = &query["yard=".len()..];
+                    let scheme = if tls { "https" } else { "http" };
+                    let front = front.trim_end_matches('/');
+                    format!(
+                        "{why}. The yard behind the edge is its path: {scheme}://{front}/y/{name}/"
+                    )
+                }
+                _ => why,
+            });
         }
         let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         let no_host = || format!("{text:?} is no address of {noun}: it names no host");
@@ -2287,37 +2842,24 @@ impl Address {
             authority: authority.to_string(),
             port,
             path: path.trim_end_matches('/').to_string(),
-            yard,
         })
     }
 
     /// Whether `other` is the same yard's address: what is connected to
     /// and what is asked for there, however the host's letters are cased
-    /// and whether or not the usual port is written out. The yard the edge
-    /// is to open is asked for too: two yards behind one edge differ by it
-    /// alone.
+    /// and whether or not the usual port is written out. Two yards behind
+    /// one edge differ by their path alone.
     pub fn is(&self, other: &Address) -> bool {
         self.tls == other.tls
             && self.host.eq_ignore_ascii_case(&other.host)
             && self.port == other.port
             && self.path == other.path
-            && self.yard == other.yard
     }
 
-    /// The query that opens the yard at the edge, with its `?`, or nothing
-    /// where the address names none. It ends every URL made of this
-    /// address, after the route.
-    fn query(&self) -> String {
-        match self.yard.is_empty() {
-            true => String::new(),
-            false => format!("?yard={}", self.yard),
-        }
-    }
-
-    /// What the base's front page is asked for as: the path, a slash and
-    /// the query, which is where the browser enters it.
+    /// What the base's front page is asked for as: the path and a slash,
+    /// which is where the browser enters it.
     fn front(&self) -> String {
-        format!("{}/{}", self.path, self.query())
+        format!("{}/", self.path)
     }
 
     /// How the web view answers at this base address: one GET of its front
@@ -2353,17 +2895,12 @@ impl Address {
     /// `/blobs/` route under it, on the view for Open and on the run base
     /// for run. The hash is what a note said, and goes into the URL's
     /// path: one that is no hex names no page, and opens nothing. Every
-    /// URL made of an address ends with its query, where it has one.
+    /// URL made of an address stands under its path.
     pub fn page_url(&self, hash: &str) -> Option<String> {
         if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        Some(format!(
-            "{}{}/blobs/{hash}{}",
-            self.origin(),
-            self.path,
-            self.query()
-        ))
+        Some(format!("{}{}/blobs/{hash}", self.origin(), self.path))
     }
 
     /// The browser's URL for the bead `id` at this base address: the
@@ -2374,11 +2911,10 @@ impl Address {
         match id.is_empty() {
             true => None,
             false => Some(format!(
-                "{}{}/beads/{}{}",
+                "{}{}/beads/{}",
                 self.origin(),
                 self.path,
-                encode_name(id),
-                self.query()
+                encode_name(id)
             )),
         }
     }
@@ -2387,7 +2923,7 @@ impl Address {
     /// address: the `/telemetry` route under it, for Open. The route is
     /// the view's own word and takes no argument, so it always opens.
     pub fn telemetry_url(&self) -> String {
-        format!("{}{}/telemetry{}", self.origin(), self.path, self.query())
+        format!("{}{}/telemetry", self.origin(), self.path)
     }
 
     /// The browser's URL for the file `hash` under `name` at this base
@@ -2402,18 +2938,12 @@ impl Address {
             return None;
         }
         match name.is_empty() {
-            true => Some(format!(
-                "{}{}/blobs/{hash}{}",
-                self.origin(),
-                self.path,
-                self.query()
-            )),
+            true => Some(format!("{}{}/blobs/{hash}", self.origin(), self.path)),
             false => Some(format!(
-                "{}{}/blobs/{hash}/{}{}",
+                "{}{}/blobs/{hash}/{}",
                 self.origin(),
                 self.path,
-                encode_name(name),
-                self.query()
+                encode_name(name)
             )),
         }
     }
@@ -2443,8 +2973,8 @@ fn encode_name(name: &str) -> String {
 
 impl Address {
     /// The sandbox origin's base address for the view at this base
-    /// address: the view's host on the sandbox port, with no path and no
-    /// query: the edge's pick of a yard is the view's alone. A proxied
+    /// address: the view's host on the sandbox port, with no path: the
+    /// edge's pick of a yard is the view's alone. A proxied
     /// second name is set as the run base instead.
     pub fn run_base(&self) -> Address {
         let authority = if self.host.contains(':') {
@@ -2458,7 +2988,6 @@ impl Address {
             authority,
             port: RUN_PORT,
             path: String::new(),
-            yard: String::new(),
         }
     }
 
@@ -2515,15 +3044,11 @@ impl Address {
 }
 
 impl fmt::Display for Address {
-    /// The address as it is typed: where it names a yard at the edge, as the
-    /// browser enters it (`https://my.yardr.dev/?yard=mac`), which reads
-    /// back as the same address.
+    /// The address as it is typed, with no slash at its end: a yard at the
+    /// edge is `https://my.yardr.dev/y/mac`, which the edge sends on to
+    /// `/y/mac/` and which reads back as the same address.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let scheme = if self.tls { "https" } else { "http" };
-        match self.yard.is_empty() {
-            true => write!(f, "{scheme}://{}{}", self.authority, self.path),
-            false => write!(f, "{scheme}://{}{}", self.authority, self.front()),
-        }
+        write!(f, "{}{}", self.origin(), self.path)
     }
 }
 
@@ -2841,6 +3366,20 @@ fn edge_call_refusal(status: u16, refusal: Option<&str>, bytes: &[u8]) -> Option
         _ => return None,
     };
     Some(refused(code, &edge_sentence(bytes)?))
+}
+
+/// Where the edge answers a call larger than it carries: a device's call is
+/// bounded to 1 MiB, and past it the router's readBody answers 413 with
+/// `{"error": "<sentence>"}` before the call reaches any yard. Anything
+/// else is none, and the caller's own arms run: the yard's own 413 is plain
+/// text. Told by the status and by which key the body carries, never by the
+/// sentence's prefix; one leading "edge: " is stripped, as `no_yard` strips
+/// it.
+fn edge_too_large(status: u16, bytes: &[u8]) -> Option<Error> {
+    if status != 413 {
+        return None;
+    }
+    Some(refused(TOO_LARGE, &edge_sentence(bytes)?))
 }
 
 /// Redeems a pairing code at a yard's address: one request with no token,
@@ -4236,14 +4775,17 @@ impl Client {
     /// not the yard's, or the yard speaks no channel — is a refusal
     /// in words, and no plain call is sent after it, ever: what is
     /// sealed stays sealed. A yard that pins no device of this key
-    /// has let the device go: its session is discarded with it.
-    fn sealed_session(&self) -> Result<Arc<e2e::Session>> {
+    /// refuses the handshake bare: it has let the device go, and that
+    /// alone is [`Error::NotLetIn`] of a sealed yard. The flag says
+    /// whether the session was founded by this ask, and not held from
+    /// before.
+    fn sealed_session(&self) -> Result<(Arc<e2e::Session>, bool)> {
         let channel = self
             .channel()
             .ok_or_else(|| Error::Protocol("a sealed call of a yard with no channel".into()))?;
         let mut held = channel.session.lock().expect("the channel's session");
         if let Some(session) = &*held {
-            return Ok(session.clone());
+            return Ok((session.clone(), false));
         }
         let (first, opening) = e2e::start_channel(&channel.device, &channel.yard)
             .map_err(|why| sealed_refusal(&why))?;
@@ -4252,9 +4794,8 @@ impl Client {
         if status != 200 {
             let bytes = read_bounded(&mut body, PAIR_ANSWER_LIMIT).unwrap_or_default();
             let refusal = body.refusal.clone();
-            // A gone session is discarded under this same lock.
             drop(held);
-            return Err(self.sealed_outer_error(status, refuser, &bytes, refusal.as_deref()));
+            return Err(self.sealed_outer_error(true, status, refuser, &bytes, refusal.as_deref()));
         }
         let bytes = match read_bounded(&mut body, SEALED_HANDSHAKE_ANSWER_LIMIT) {
             Ok(bytes) => bytes,
@@ -4269,20 +4810,45 @@ impl Client {
             .open_answer(&bytes)
             .map_err(|why| sealed_refusal(&why))?;
         *held = Some(session.clone());
-        Ok(session)
+        Ok((session, true))
+    }
+
+    /// Whether an outer answer is the yard's bare refusal of a sealed
+    /// call: the session the call rode is one the yard does not hold
+    /// (it restarted, it dropped the session unused, or the device's
+    /// removal took it). The session is discarded, where it is still
+    /// the one held, so that the next ask makes a new handshake; the
+    /// handshake, and not this answer, says whether the device is let
+    /// in. Nothing of the call was served: the yard refuses it before.
+    fn session_gone(&self, status: u16, refuser: Refuser, session: &Arc<e2e::Session>) -> bool {
+        if status != 401 || refuser != Refuser::Other {
+            return false;
+        }
+        if let Some(channel) = self.channel() {
+            let mut held = channel.session.lock().expect("the channel's session");
+            if held.as_ref().is_some_and(|now| Arc::ptr_eq(now, session)) {
+                *held = None;
+            }
+        }
+        say("sealed session gone at the yard");
+        true
     }
 
     /// What an outer answer that is no sealed answer says, told by
     /// whose refusal it is: the edge's own session (sign in again),
     /// a yard that answers as a plain listener does (it speaks no
-    /// channel yet), the yard's bare refusal of a sealed call (the
-    /// session it names is gone: discard it, and the device is no
-    /// longer let in), the edge's word for no ready yard or a link
+    /// channel yet), the yard's bare refusal (of a handshake, no
+    /// device pins the key: the device is no longer let in; of a call
+    /// it is [`Client::session_gone`]'s, read before this, and what
+    /// comes here of one is a session founded for that very call,
+    /// refused all the same, which is tried again later as a
+    /// gateway's 401 is), the edge's word for no ready yard or a link
     /// that could not carry the call, and a handshake the yard would
     /// not open (the refusal a broken handshake ends in). Nothing
     /// here falls back to a plain call.
     fn sealed_outer_error(
         &self,
+        handshake: bool,
         status: u16,
         refuser: Refuser,
         bytes: &[u8],
@@ -4295,18 +4861,13 @@ impl Client {
                     "sealed",
                     "This yard does not speak sealed calls yet: update yardr on the yard, and pair this device again.",
                 ),
-                Refuser::Other => {
-                    // The yard reports the session gone: no device
-                    // record pins this key, or the session it founded
-                    // is dropped. Discard it for a fresh pairing.
-                    if let Some(channel) = self.channel() {
-                        *channel.session.lock().expect("the channel's session") = None;
-                    }
-                    Error::NotLetIn
-                }
+                Refuser::Other if handshake => Error::NotLetIn,
+                Refuser::Other => Error::Gateway,
             },
             400 => sealed_refusal("the yard refused the handshake"),
-            _ => match no_yard(status, bytes).or_else(|| edge_call_refusal(status, refusal, bytes))
+            _ => match no_yard(status, bytes)
+                .or_else(|| edge_call_refusal(status, refusal, bytes))
+                .or_else(|| edge_too_large(status, bytes))
             {
                 Some(edge) => edge,
                 None => Error::Protocol(format!("the sealed call: status {status}")),
@@ -4402,7 +4963,9 @@ impl Client {
     /// answer opened against that call — its inner status and body,
     /// with the edge's id for the outer request. `marked` marks the
     /// events stream alone. A failed try leaves its line ([`Sent`])
-    /// under the inner call's name, as a plain call's does.
+    /// under the inner call's name, as a plain call's does. A session
+    /// the yard no longer holds is founded again once, at once, and a
+    /// call that only reads sent again on it ([`Client::session_gone`]).
     fn sealed_exchange(
         &self,
         verb: &str,
@@ -4421,29 +4984,47 @@ impl Client {
             request: None,
             status: None,
         };
-        let session = self.sealed_session().map_err(|err| sent.failed(err))?;
-        let call = e2e::random16().map_err(|why| sent.failed(sealed_refusal(&why)))?;
-        let binding = match marked {
-            true => e2e::FirstBinding::marked("long-lived"),
-            false => e2e::FirstBinding::plain(),
+        // One new handshake for a session the yard forgot, and no more;
+        // and the call sent again on it only where it reads. The outer
+        // 401 is not sealed: the edge could say it of a write the yard
+        // served, and a write sent twice is the replay the channel
+        // refuses. A write's session is still discarded, so the next
+        // call founds a new one, and the write fails as a gateway's 401.
+        let reads_only = verb == "GET" || inner_path.strip_prefix("/user/call/").is_some_and(reads);
+        let mut again = reads_only;
+        let (session, call, binding, status, refuser, mut body) = loop {
+            let (session, fresh) = self.sealed_session().map_err(|err| sent.failed(err))?;
+            let call = e2e::random16().map_err(|why| sent.failed(sealed_refusal(&why)))?;
+            let binding = match marked {
+                true => e2e::FirstBinding::marked("long-lived"),
+                false => e2e::FirstBinding::plain(),
+            };
+            let mut header = serde_json::Map::new();
+            for (name, value) in inner_headers {
+                header.insert(
+                    name.to_string(),
+                    Value::Array(vec![Value::String(value.to_string())]),
+                );
+            }
+            let head = json!({ "method": verb, "path": inner_path, "header": header }).to_string();
+            let run = session
+                .seal_whole(&call, &binding, &join_head(head.as_bytes(), inner_body))
+                .map_err(|why| sent.failed(Error::Protocol(format!("the sealed call: {why}"))))?;
+            let (status, refuser, body) = self.outer_post(
+                &run,
+                Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
+                marked,
+                Some(timeout),
+            )?;
+            // A session founded for this very call and refused all the
+            // same is not founded again here: it is the caller's to try
+            // later, as a gateway's 401.
+            if self.session_gone(status, refuser, &session) && again && !fresh {
+                again = false;
+                continue;
+            }
+            break (session, call, binding, status, refuser, body);
         };
-        let mut header = serde_json::Map::new();
-        for (name, value) in inner_headers {
-            header.insert(
-                name.to_string(),
-                Value::Array(vec![Value::String(value.to_string())]),
-            );
-        }
-        let head = json!({ "method": verb, "path": inner_path, "header": header }).to_string();
-        let run = session
-            .seal_whole(&call, &binding, &join_head(head.as_bytes(), inner_body))
-            .map_err(|why| sent.failed(Error::Protocol(format!("the sealed call: {why}"))))?;
-        let (status, refuser, mut body) = self.outer_post(
-            &run,
-            Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
-            marked,
-            Some(timeout),
-        )?;
         let request = body.request.clone();
         let sent = Sent {
             request: request.as_deref(),
@@ -4453,6 +5034,7 @@ impl Client {
         if status != 200 {
             let bytes = read_bounded(&mut body, PAIR_ANSWER_LIMIT).unwrap_or_default();
             return Err(sent.failed(self.sealed_outer_error(
+                false,
                 status,
                 refuser,
                 &bytes,
@@ -4531,6 +5113,31 @@ impl Client {
         self.list("DeliveryFiles", json!({ "seq": seq }))
     }
 
+    /// The bodies a mapping card holds, open or put aside: the deliveries
+    /// of a sender no user maps, each whole as its source sent it, oldest
+    /// first, at most five. The operator's to read, and the person's whom
+    /// the card asks; the yard says any other `no such method`. A card
+    /// answered keeps them as hook events, which [`Client::hook_payload`]
+    /// reads. `not-found` where the ask is no mapping card, or was
+    /// answered since.
+    pub fn identity_held_payloads(&self, bead: &str, ask: u64, actor: &str) -> Result<Vec<String>> {
+        self.list(
+            "IdentityHeldPayloads",
+            json!({ "bead": bead, "ask": ask, "actor": actor }),
+        )
+    }
+
+    /// The stored body of the hook event `seq`, as `yardr hook show` reads
+    /// it, with a declared body secret removed: bytes, up to a megabyte,
+    /// which the yard sends as one base64 string. The operator's to read.
+    /// `not-found` where the body was pruned.
+    pub fn hook_payload(&self, seq: u64) -> Result<Vec<u8>> {
+        let sent: Option<String> = self.answer("HookPayload", json!({ "seq": seq }))?;
+        BASE64
+            .decode(sent.unwrap_or_default())
+            .map_err(|err| Error::Protocol(format!("HookPayload: {err}")))
+    }
+
     /// Marks the user's notifications read through a seq: a position of its
     /// own, which the mail's does not move.
     pub fn ack_user_notifications(&self, name: &str, through: u64) -> Result<()> {
@@ -4578,6 +5185,15 @@ impl Client {
         self.list("Waiting", json!({ "name": name }))
     }
 
+    /// One bead's moves for the person, as [`Client::waiting`] lists them,
+    /// with a flow's first stage served too. Answers `None` where the bead
+    /// has no row for the person (not in a manual stage of theirs, carrying
+    /// an open ask to them, closed, held, missing, or hidden from them). A
+    /// yard from before the call says it has no such method.
+    pub fn bead_moves(&self, bead: &str, name: &str) -> Result<Option<Parked>> {
+        self.answer("BeadMoves", json!({ "bead": bead, "name": name }))
+    }
+
     /// The arrivals board: the open beads still travelling, up to 15
     /// rows in arrival order, each with its expected arrival and remark.
     /// A yard not yet upgraded serves the rows as a bare list, which
@@ -4616,10 +5232,207 @@ impl Client {
     /// stages in the flow's order, who serves each stage, its stage
     /// file and the prompts of its groups and of the crew, whole. The
     /// operator's to read: on the socket the operator's alone, and over
-    /// the listener a device of the operator's. Made only when the
-    /// Line window opens or its depot changes.
+    /// the listener a device of the operator's. Made when the context
+    /// drawer or Build stands on a depot anew, after a save or a copy, and
+    /// for each other depot of the yard, once, as a prompt's editor opens,
+    /// to say where the prompt is used.
     pub fn line(&self, depot: &str) -> Result<Line> {
         self.answer("Line", json!({ "depot": depot }))
+    }
+
+    /// The ready stages of `stage_type` (`ai`, `human`, `script` or `peer`)
+    /// of every line the yard knows, in name order: what Build's "+" offers
+    /// once a type is picked. The operator's to read, as `Line` is: a stage
+    /// file and a group's prompt come whole. Changes nothing.
+    pub fn ready_stages(&self, stage_type: &str) -> Result<Vec<ReadyStage>> {
+        self.answer("ReadyStages", json!({ "type": stage_type }))
+    }
+
+    /// Writes a store flow's stage file: `text` whole, over the file the
+    /// read named by `expect_digest` (its digest, `none` where no file
+    /// stands, or empty to take whatever stands), and answers the file as
+    /// it now stands, with the text it replaced as its prior and a
+    /// `warning` where its `## Ask` is broken: the yard saves such a file
+    /// all the same. A file that moved since the read is refused, in the
+    /// yard's words. `weighed` is the client's word that its person saw
+    /// the change's weight and passed its gate: the yard refuses a write
+    /// without it. It goes only where it is said, as for every weighty
+    /// call. Not a read: a timeout on it may have written the file.
+    pub fn put_stage_file(
+        &self,
+        flow: &str,
+        stage: &str,
+        text: &str,
+        expect_digest: &str,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<LineStageFile> {
+        let mut args = json!({
+            "flow": flow,
+            "stage": stage,
+            "text": text,
+            "expect_digest": expect_digest,
+            "actor": actor,
+        });
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutStageFile", args)
+    }
+
+    /// Changes a group at once, with no card, as `yardr group set` does on
+    /// the yard's machine: `set` writes config keys (`model`, `effort`,
+    /// `login_for`) and `unset` removes them; `limit`, where given, is how
+    /// many of its sessions run at once, and 0 pauses it. `expect` is the
+    /// group as the window read it, an object with the value of each key the
+    /// call changes and the `limit` it read: a group that holds another value
+    /// since is refused in the yard's words, unless it already holds the one
+    /// given, so a call that got no answer can be made again. A limit alone
+    /// is not weighty; more than an effort or a limit alone is, and the yard
+    /// refuses it without `weighed`. The answer is the group as it was and as
+    /// it is. Not a read: a timeout on it may have changed the group.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_group_settings(
+        &self,
+        group: &str,
+        set: &[(&str, &str)],
+        unset: &[&str],
+        limit: Option<i64>,
+        expect: Value,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<GroupChange> {
+        let mut args = json!({ "group": group, "actor": actor });
+        if !set.is_empty() {
+            let set: Map<String, Value> = set
+                .iter()
+                .map(|(key, value)| (key.to_string(), json!(value)))
+                .collect();
+            args["set"] = Value::Object(set);
+        }
+        if !unset.is_empty() {
+            args["unset"] = json!(unset);
+        }
+        if let Some(limit) = limit {
+            args["limit"] = json!(limit);
+        }
+        if expect.as_object().is_some_and(|expect| !expect.is_empty()) {
+            args["expect"] = expect;
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutGroupSettings", args)
+    }
+
+    /// Sets, adds or removes a yard-default route at once, with no card, as
+    /// `yardr route set`, `add` and `rm` do on the yard's machine: a `set`
+    /// changes the chain of the route `id` (`edit`: its `group` with `when`,
+    /// its `else`, a part left out staying), an `add` makes `route` (`id`
+    /// left out, the yard gives one), an `rm` removes `id`. A `set` and an
+    /// `rm` are held to the chain as the window read it (`expect`, which the
+    /// yard requires of them), and the yard refuses a route that changed
+    /// since in its own words, as it refuses an `add` that takes the same
+    /// beads as a route that stands. Every op is weighty, so the yard
+    /// refuses each without `weighed`. The answer is the route as it was and
+    /// as it is. Not a read: a timeout on it may have changed the route.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_route(
+        &self,
+        op: RouteOp,
+        id: &str,
+        route: Option<Value>,
+        edit: Option<Value>,
+        expect: Option<Value>,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<RouteChange> {
+        let mut args = json!({ "op": op.word(), "actor": actor });
+        if !id.is_empty() {
+            args["id"] = json!(id);
+        }
+        for (name, value) in [("route", route), ("edit", edit), ("expect", expect)] {
+            if let Some(value) = value {
+                args[name] = value;
+            }
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutRoute", args)
+    }
+
+    /// Writes the prompt of a herdr group or of a crew member, as the
+    /// approval of a `group set` or `crew set` prompt card does, at once and
+    /// with no card: `text` whole, over the prompt the read named by
+    /// `expect_digest` (the `digest` of the `LinePrompt` it read). One of
+    /// `group` and `crew` is named, the other left empty and left out of the
+    /// call; `depot` is the one a group's prompt was read for, and is left
+    /// out where empty. The yard answers the prompt as it now stands, with
+    /// the file the text it replaced is kept in (`prior_path`,
+    /// `prior_digest`), and says no in its own words to a prompt that moved
+    /// since the read, a depot's own role file and a prompt no card can
+    /// carry. `weighed` is the client's word that its person saw the
+    /// change's weight and passed its gate: the yard refuses a write
+    /// without it. It goes only where it is said. Not a read: a timeout on
+    /// it may have written the prompt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_prompt(
+        &self,
+        depot: &str,
+        group: &str,
+        crew: &str,
+        text: &str,
+        expect_digest: &str,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<LinePrompt> {
+        let mut args = json!({
+            "text": text,
+            "expect_digest": expect_digest,
+            "actor": actor,
+        });
+        for (name, value) in [("depot", depot), ("group", group), ("crew", crew)] {
+            if !value.is_empty() {
+                args[name] = json!(value);
+            }
+        }
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("PutPrompt", args)
+    }
+
+    /// Files one piece of work for `actor`, as a task with no stage named,
+    /// in the depot `project` names: it starts where the depot's flow
+    /// starts, at the priority a bead made with none has, exactly as
+    /// `yardr bead create` makes one. The yard matches `project` against
+    /// its depot names (an equal name in any case, else the one depot a
+    /// partial name picks) and refuses, in its own words and listing them,
+    /// where none or several match. It answers the bead filed. A person's
+    /// own call: no `weighed` goes with it, since filing changes nothing
+    /// until the work is done and has passed review. Not a read: a timeout
+    /// on it may have filed the bead.
+    pub fn file_bead(&self, title: &str, body: &str, project: &str, actor: &str) -> Result<Bead> {
+        self.answer(
+            "FileBead",
+            json!({ "title": title, "body": body, "project": project, "actor": actor }),
+        )
+    }
+
+    /// Copies the depot's repository flows into the yard's store, whole
+    /// with their stage files, so that they edit in place as store flows
+    /// do; the repository's own are kept, and the yard says the command
+    /// that goes back to them. `weighed` is the client's word that its
+    /// person saw the change's weight and passed its gate: the yard
+    /// refuses the call without it. It goes only where it is said. Not a
+    /// read: a timeout on it may have copied them.
+    pub fn copy_repo_flows(&self, depot: &str, actor: &str, weighed: bool) -> Result<CopiedFlows> {
+        let mut args = json!({ "depot": depot, "actor": actor });
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("CopyRepoFlows", args)
     }
 
     /// Every grant of the yard's sources: who may make which calls of
@@ -4672,6 +5485,116 @@ impl Client {
     /// all reads as none.
     pub fn teammates(&self) -> Result<Vec<Teammate>> {
         self.list("Teammates", json!({}))
+    }
+
+    /// What the session of the crew member `crew` reads at prime that the
+    /// operator and the yard set, as `yardr prime --crew` prints it: its
+    /// role file, what the prime says of the operator, the titles of its
+    /// memories and each depot's rules files. The operator's to read, on
+    /// the yard's socket alone: the yard serves no device the call, and
+    /// answers one as a method it does not have, down the link from its
+    /// edge too, so it is never made at a yard at an address. It refuses
+    /// the whole read for a file longer than 1 MiB or one it cannot read,
+    /// naming the depot and the file. Made only when the crew drawer
+    /// opens.
+    pub fn prime(&self, crew: &str) -> Result<PrimeInputs> {
+        self.answer("Prime", json!({ "crew": crew }))
+    }
+
+    /// The yard's harness kinds in its own order, with the groups and crew
+    /// members each is used by and the models its installed agent lists.
+    /// The operator's to read: on the socket the operator's alone, and
+    /// over the listener a device of the operator's. The yard runs the
+    /// agent of each kind in use to list its models, under a 20-second
+    /// bound, so an answer can take that long and the window asks only
+    /// when it becomes the operator's, when the yard is read whole and
+    /// when the Agents view opens.
+    pub fn providers(&self) -> Result<Providers> {
+        self.answer("Providers", json!({}))
+    }
+
+    /// What the yard's store holds of its providers: the usage windows the
+    /// daemon last told of each, which source says the limits of each
+    /// harness kind, the groups that are paused and the kinds whose sign-in
+    /// was lost. Answered from the store, with no agent and no command run,
+    /// so unlike [`Client::providers`] it is cheap and is asked again on the
+    /// events that change it. The operator's to read, on the socket and
+    /// over the listener for a device of theirs; to any other caller it is
+    /// a method the yard does not have.
+    pub fn provider_status(&self) -> Result<ProviderStatus> {
+        self.answer("ProviderStatus", json!({}))
+    }
+
+    /// Every group of the yard in the store's order, with its runner, its
+    /// config (the model, the prompt and the login it names), its limit and,
+    /// for a manual group, its members: what the Agents view's Agent groups
+    /// entry draws. Answered from the store with nothing run, so it is
+    /// cheap. The operator's to read: on the socket as any read, over the
+    /// listener a device of the operator's; to any other caller it is a
+    /// method the yard does not have. No answer at all reads as none.
+    pub fn groups(&self) -> Result<Vec<Group>> {
+        self.list("Groups", json!({}))
+    }
+
+    /// Every route of the yard by stage, each in the order the yard tries
+    /// them, those of a depot's own among the yard defaults: what the Agents
+    /// view's Routing entry draws of the defaults. Asked as
+    /// [`Client::groups`] is.
+    pub fn routes(&self) -> Result<Vec<Route>> {
+        self.list("Routes", json!({}))
+    }
+
+    /// Asks the yard for one step of a harness kind: `install`, `sign_in`,
+    /// `off`, `on` or `remove`, never `use`, which made a group, and groups
+    /// are made in Build. `install` and `sign_in` file a card on the
+    /// providers journal, or answer the one that stands for the step
+    /// already (and, for `sign_in` while a login of the kind is led, that
+    /// login's own ask), and the card is the person's to answer in Decide.
+    /// `off`, `on` and `remove` act at once and answer `done`: `off` pauses
+    /// every group of the kind, `on` gives them their limit back, and
+    /// `remove` drops the key and signs the harness out, which the yard
+    /// refuses without `weighed` (the person confirmed it). Each is refused
+    /// in one line where it does not apply (`Codex is off already`).
+    /// `actor` is the operator, which the socket takes and the listener
+    /// reads from the device. Not a read: a timeout may have filed it or
+    /// done it.
+    pub fn provider_step(
+        &self,
+        kind: &str,
+        step: &str,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<ProviderCard> {
+        self.answer(
+            "ProviderStep",
+            json!({ "kind": kind, "step": step, "actor": actor, "weighed": weighed }),
+        )
+    }
+
+    /// The sign-in code of a code card (an open ask with `shows_code`): the
+    /// code a harness's device sign-in printed for the person to type on its
+    /// page, which the yard holds in memory while the login waits. `actor`
+    /// is the user the card is to. The operator's to read, on the socket and
+    /// for a device of theirs, sealed or plain. The yard refuses, in the one
+    /// line `This code is gone: the login it was for has ended.`, a card
+    /// answered, declined or taken back, a code it no longer holds, an ask
+    /// that shows none and a user the card is not to; the card shows the
+    /// line in the code's place. Changes nothing. The answer is drawn and
+    /// kept nowhere, so no error of this call repeats it: an answer with no
+    /// string for a code is said without being quoted, where `answer` would
+    /// have let serde name the value it found.
+    pub fn login_code(&self, bead: &str, ask: u64, actor: &str) -> Result<String> {
+        let result = self.call(
+            "LoginCode",
+            json!({ "bead": bead, "ask": ask, "actor": actor }),
+        )?;
+        result
+            .as_ref()
+            .and_then(|result| result.get("code"))
+            .and_then(Value::as_str)
+            .filter(|code| !code.trim().is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| Error::Protocol("LoginCode: the answer holds no code".into()))
     }
 
     /// Files the removal of a teammate: the run ask `user uninvite
@@ -4744,8 +5667,11 @@ impl Client {
     }
 
     /// Picks an option with words alongside, or answers an ask with no
-    /// options with words (`option` 0). Words alone on an ask with options
-    /// are refused, and go as a plain note instead. `weighed` is the
+    /// options with words (no `picks`). Words alone on an ask with options
+    /// are refused, and go as a plain note instead. One pick goes as
+    /// `option`, as it always did, so that a yard from before several picks
+    /// takes it; two or more, on an ask that takes several, go as `picks`
+    /// alone, since the yard refuses `option` beside them. `weighed` is the
     /// client's word that its person saw the card's weight and passed its
     /// gate: a mapping pick writes a user's identity and is refused
     /// without it. It goes only where it is said: a yard from before the
@@ -4754,12 +5680,17 @@ impl Client {
         &self,
         bead: &str,
         ask: u64,
-        option: u64,
+        picks: &[u64],
         words: &str,
         actor: &str,
         weighed: bool,
     ) -> Result<()> {
-        let mut args = json!({ "bead": bead, "ask": ask, "option": option, "actor": actor });
+        let mut args = json!({ "bead": bead, "ask": ask, "actor": actor });
+        match picks {
+            [] => args["option"] = json!(0),
+            [option] => args["option"] = json!(option),
+            picks => args["picks"] = json!(picks),
+        }
         if !words.is_empty() {
             args["words"] = json!(words);
         }
@@ -4867,90 +5798,6 @@ impl Client {
         self.answer("ApproveAsk", args)
     }
 
-    /// Approves a setup ask: the yard then applies the pack, takes the
-    /// account, and grants the preset picked, as its operator. The call
-    /// names the ask with the preset pick counting the ask's options, and
-    /// exactly one of the typed values and the picked candidate settles
-    /// the account: `values` is left out where a candidate is taken, and
-    /// `account` where the values are typed. Both are left out where a
-    /// drift card's standing account is kept with a bare preset pick. A
-    /// value is the person's secret: it is in this call's body and in
-    /// nothing else of the client, no error and no log. `weighed` is the
-    /// client's word that its person saw the card's weight and passed its
-    /// gate: every setup ask is weighty, and the yard refuses one without
-    /// it. It goes only where it is said: a yard from before the argument
-    /// takes the call as it always did. Typed values are withheld from a
-    /// yard reached down its edge link that is not hosted: a value-free
-    /// read first meets the edge's session refusal, or the yard says it
-    /// is no hosted one, the call sends nothing, and the card answers it
-    /// at the yard instead, in the yard's words. `host` is the host of a
-    /// server of the operator's own the card asked for above the account
-    /// ([`Setup::host_template`]): it goes beside the typed values, the
-    /// candidate taken, or a bare pick that keeps the standing account,
-    /// and is left out where none was typed, as a yard from before the
-    /// argument takes the call.
-    #[allow(clippy::too_many_arguments)]
-    pub fn approve_setup(
-        &self,
-        bead: &str,
-        ask: u64,
-        option: u64,
-        values: Option<&[(String, String)]>,
-        account: Option<&str>,
-        actor: &str,
-        weighed: bool,
-        host: Option<&str>,
-    ) -> Result<SetupApproved> {
-        // A typed account is a secret: before any is sent at an address,
-        // a value-free read looks at what answers. With no session
-        // beside the token, the edge answers a call with no session it
-        // knows with its session refusal, which a yard's listener never
-        // sends: meeting it, the approval is withheld, and the card
-        // answers it at the yard instead, in the yard's words. With a
-        // session the edge lets the read through, and the yard is asked
-        // whether it is hosted: a connected yard refuses typed values
-        // down the link only after they crossed, so where Settings says
-        // not hosted the approval is withheld the same way. Only `true`
-        // says hosted; no key (a yard from before it, or no operator's
-        // device) sends as ever, as does any other outcome of either
-        // read, since the yard the call reaches takes the values or
-        // answers why it does not, and a read that fails never withholds
-        // what the call itself would say. Decided before anything of the
-        // values is written anywhere, and never from the yard's refusal
-        // to the call, which arrives after they crossed. A yard of this
-        // machine takes typed values as ever, and a candidate taken or
-        // an account kept types nothing.
-        if values.is_some_and(|values| !values.is_empty()) && self.is_remote() {
-            let linked = match self.hosted() {
-                false => matches!(self.head(), Err(Error::NotSignedIn)),
-                true => self
-                    .settings()
-                    .is_ok_and(|s| !s.hosted.is_empty() && s.hosted != "true"),
-            };
-            if linked {
-                return Err(refused("error", "answer it at the yard"));
-            }
-        }
-        let mut args = json!({ "bead": bead, "ask": ask, "option": option, "actor": actor });
-        if weighed {
-            args["weighed"] = json!(true);
-        }
-        if let Some(values) = values {
-            let values: serde_json::Map<String, Value> = values
-                .iter()
-                .map(|(name, value)| (name.clone(), json!(value)))
-                .collect();
-            args["values"] = json!(values);
-        }
-        if let Some(account) = account {
-            args["account"] = json!(account);
-        }
-        if let Some(host) = host {
-            args["host"] = json!(host);
-        }
-        self.answer("ApproveSetup", args)
-    }
-
     /// Puts the ask aside: it leaves the queue and comes back as the yard
     /// says.
     pub fn defer_ask(&self, bead: &str, ask: u64, actor: &str) -> Result<()> {
@@ -4985,20 +5832,106 @@ impl Client {
 
     /// Sends mail to a crew member or a user of this yard, with the files
     /// `files` names by the hash `PutBlob` answered, each with its base
-    /// name. With one, the text may be empty.
-    pub fn mail(&self, to: &str, text: &str, actor: &str, files: &[BlobFile]) -> Result<()> {
+    /// name. With one, the text may be empty. `on` is the one line the
+    /// window says of what it showed as the mail was written
+    /// (`model::on_line`), which the yard shows behind the sender; left
+    /// empty, the call is the one it always was. A yard from before `on`
+    /// refuses the argument before it runs anything, in its words: the mail
+    /// is then sent once more without it, since the line is a courtesy and
+    /// the mail is not.
+    pub fn mail(
+        &self,
+        to: &str,
+        text: &str,
+        actor: &str,
+        files: &[BlobFile],
+        on: &str,
+    ) -> Result<()> {
         let mut args = json!({ "to": to, "text": text, "actor": actor });
         if !files.is_empty() {
             args["files"] = json!(files);
         }
-        self.call("Mail", args).map(drop)
+        if on.is_empty() {
+            return self.call("Mail", args).map(drop);
+        }
+        let plain = args.clone();
+        args["on"] = json!(on);
+        match self.call("Mail", args) {
+            Err(err) if no_mail_on(&err) => self.call("Mail", plain).map(drop),
+            sent => sent.map(drop),
+        }
     }
 
     /// Gives the yard a file: any bytes under the cap, for mail or a note
     /// to carry. What it is the yard reads from the bytes; its name goes
-    /// on the mail or the note, not here.
+    /// on the mail or the note, not here. A file of up to
+    /// [`BLOB_PART_BYTES`] goes whole in one call. A larger one goes in
+    /// parts of that size, since a call through the edge is bounded to 1
+    /// MiB and a whole file is a third more than its bytes in base64; a yard
+    /// from before `PutBlobPart` is sent it whole, as it always was, which
+    /// the edge may refuse ([`Error::too_large`]).
     pub fn put_blob(&self, bytes: &[u8]) -> Result<BlobRef> {
+        if bytes.len() <= BLOB_PART_BYTES {
+            return self.put_blob_whole(bytes);
+        }
+        match self.put_blob_parts(bytes) {
+            Err(err) if no_blob_part(&err) => self.put_blob_whole(bytes),
+            done => done,
+        }
+    }
+
+    fn put_blob_whole(&self, bytes: &[u8]) -> Result<BlobRef> {
         self.answer("PutBlob", json!({ "data": BASE64.encode(bytes) }))
+    }
+
+    /// The file in parts, in order, each from where the yard says it holds
+    /// the file to: the answer of the part that makes it whole carries the
+    /// file, and is the answer. A part the yard refuses for starting past
+    /// what it holds is sent again from there, once for the file: the yard
+    /// lost what it had, and says where it is. Every other refusal, and a
+    /// second of that one, is the call's.
+    fn put_blob_parts(&self, bytes: &[u8]) -> Result<BlobRef> {
+        let hash = crate::fetch::sha256(bytes);
+        let mut at = 0;
+        let mut resent = false;
+        loop {
+            let end = bytes.len().min(at + BLOB_PART_BYTES);
+            let part: Result<BlobPart> = self.answer(
+                "PutBlobPart",
+                json!({
+                    "hash": hash,
+                    "bytes": bytes.len(),
+                    "offset": at,
+                    "data": BASE64.encode(&bytes[at..end]),
+                }),
+            );
+            match part {
+                Ok(BlobPart {
+                    blob: Some(blob), ..
+                }) => return Ok(blob),
+                // The yard holds more than it did, and no more than the
+                // file: that is where the next part starts. Anything else
+                // would send the same part again for ever.
+                Ok(BlobPart { received, .. })
+                    if (at as u64) < received && received <= bytes.len() as u64 =>
+                {
+                    at = received as usize;
+                }
+                Ok(BlobPart { received, .. }) => {
+                    return Err(Error::Protocol(format!(
+                        "PutBlobPart: the yard holds {received} bytes of a file of {}, after a part at {at}",
+                        bytes.len()
+                    )));
+                }
+                Err(err) => match blob_held(&err) {
+                    Some(held) if !resent && held < at => {
+                        resent = true;
+                        at = held;
+                    }
+                    _ => return Err(err),
+                },
+            }
+        }
     }
 
     /// The bytes of an image, `None` for a hash the yard does not hold: it
@@ -5161,29 +6094,46 @@ impl Client {
     /// are.
     fn sealed_events(&self, after: u64, quiet: Duration) -> Result<Events> {
         let path = format!("/events?after={after}");
-        let session = self.sealed_session()?;
-        let call = e2e::random16().map_err(|why| sealed_refusal(&why))?;
-        let binding = e2e::FirstBinding::marked("long-lived");
-        let head = json!({
-            "method": "GET",
-            "path": format!("/user{path}"),
-            "header": { "Accept": ["application/x-ndjson"] },
-        })
-        .to_string();
-        let run = session
-            .seal_whole(&call, &binding, &join_head(head.as_bytes(), &[]))
-            .map_err(|why| Error::Protocol(format!("the sealed stream: {why}")))?;
-        let (status, refuser, body) = self.outer_post(
-            &run,
-            Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
-            true,
-            Some(quiet),
-        )?;
+        // A session the yard forgot is founded again once, at once, and
+        // the stream opened on it after the same seq, as a call is sent
+        // again ([`Client::sealed_exchange`]).
+        let mut again = true;
+        let (session, call, binding, status, refuser, body) = loop {
+            let (session, fresh) = self.sealed_session()?;
+            let call = e2e::random16().map_err(|why| sealed_refusal(&why))?;
+            let binding = e2e::FirstBinding::marked("long-lived");
+            let head = json!({
+                "method": "GET",
+                "path": format!("/user{path}"),
+                "header": { "Accept": ["application/x-ndjson"] },
+            })
+            .to_string();
+            let run = session
+                .seal_whole(&call, &binding, &join_head(head.as_bytes(), &[]))
+                .map_err(|why| Error::Protocol(format!("the sealed stream: {why}")))?;
+            let (status, refuser, body) = self.outer_post(
+                &run,
+                Some(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(call)),
+                true,
+                Some(quiet),
+            )?;
+            if self.session_gone(status, refuser, &session) && again && !fresh {
+                again = false;
+                continue;
+            }
+            break (session, call, binding, status, refuser, body);
+        };
         if status != 200 {
             let refusal = body.refusal.clone();
             let mut body = body;
             let bytes = read_bounded(&mut body, PAIR_ANSWER_LIMIT).unwrap_or_default();
-            return Err(self.sealed_outer_error(status, refuser, &bytes, refusal.as_deref()));
+            return Err(self.sealed_outer_error(
+                false,
+                status,
+                refuser,
+                &bytes,
+                refusal.as_deref(),
+            ));
         }
         let stop = body.conn.get_ref().event_stop()?;
         let lines = SealedRead::open(body, session, &call, &binding)?;
@@ -5394,6 +6344,14 @@ impl Client {
         {
             return Err(edge);
         }
+        // And a 413 its readBody answers for a call past 1 MiB, in the
+        // same shape.
+        if self.hosted()
+            && status == 413
+            && let Some(edge) = edge_too_large(status, &bytes)
+        {
+            return Err(edge);
+        }
         // An error has its status with it (200, or 503 while replacing), so
         // the body is read first, and the status only when it says nothing.
         let reply: Reply = serde_json::from_slice(&bytes).map_err(|err| {
@@ -5593,16 +6551,26 @@ const READS: &[&str] = &[
     "UserInbox",
     "UserNotifications",
     "DeliveryFiles",
+    "IdentityHeldPayloads",
+    "HookPayload",
+    "LoginCode",
     "UserAsks",
     "UserOpenAsks",
     "Waiting",
+    "BeadMoves",
     "Arrivals",
     "Flows",
     "Line",
+    "ReadyStages",
     "SourceGrants",
     "SessionScreen",
     "TelemetryShow",
     "Teammates",
+    "Prime",
+    "Providers",
+    "ProviderStatus",
+    "Groups",
+    "Routes",
     "DevicePairState",
     "Bead",
     "Conversation",
@@ -6161,8 +7129,8 @@ mod tests {
             "http://[::1]junk",
             "https://jo@mac.example.net",
             "https://mac.example.net/?a=b",
-            // The edge's query is the web view's alone.
-            "https://mac.example.net/?yard=mac",
+            // A yard takes no query.
+            "https://mac.example.net/?x=1",
             "https://mac.example.net#K7QM-2XPD",
             "https://mac.example.net/a b",
             "https://mac.example.net\r\nX-User: jo",
@@ -6192,110 +7160,73 @@ mod tests {
         );
         let why = Address::parse_view("https://mac.example.net:port").unwrap_err();
         assert!(why.contains("is no address of the web view"), "{why}");
-        // The browser enters a yard behind the edge at `?yard=<name>` on
-        // the edge's address: the one query the view's address takes, kept
-        // in the address and shown with it, read back from what is shown.
-        for (typed, shown, yard) in [
+        // The browser enters a yard behind the edge by its path on the
+        // edge's address, `/y/<name>/`, which is kept as any proxy's path
+        // is, shown with no slash at its end and read back from what is
+        // shown. The account's own yard is the edge's root.
+        for (typed, shown, path) in [
+            ("https://my.yardr.dev/", "https://my.yardr.dev", ""),
             (
-                "https://my.yardr.dev/?yard=mac",
-                "https://my.yardr.dev/?yard=mac",
-                "mac",
-            ),
-            // With no slash before it, with the host's port, and under a
-            // proxy's path, alike.
-            (
-                " https://my.yardr.dev?yard=mac ",
-                "https://my.yardr.dev/?yard=mac",
-                "mac",
+                "https://my.yardr.dev/y/mac/",
+                "https://my.yardr.dev/y/mac",
+                "/y/mac",
             ),
             (
-                "https://my.yardr.dev:8443/?yard=mac",
-                "https://my.yardr.dev:8443/?yard=mac",
-                "mac",
+                " https://my.yardr.dev/y/mac ",
+                "https://my.yardr.dev/y/mac",
+                "/y/mac",
             ),
             (
-                "https://my.yardr.dev/yard/?yard=mac",
-                "https://my.yardr.dev/yard/?yard=mac",
-                "mac",
-            ),
-            // A yard of another account is the owner's and its own name,
-            // as the edge names it; a name keeps what needs no encoding.
-            (
-                "https://my.yardr.dev/?yard=jo/mac-2",
-                "https://my.yardr.dev/?yard=jo/mac-2",
-                "jo/mac-2",
-            ),
-            (
-                "http://127.0.0.1:8791/?yard=a.b_c~D",
-                "http://127.0.0.1:8791/?yard=a.b_c~D",
-                "a.b_c~D",
+                "https://my.yardr.dev:8443/y/mac/",
+                "https://my.yardr.dev:8443/y/mac",
+                "/y/mac",
             ),
         ] {
             let address = Address::parse_view(typed).unwrap();
-            assert_eq!(address.yard, yard, "{typed}");
+            assert_eq!(address.path, path, "{typed}");
             assert_eq!(address.to_string(), shown, "{typed}");
             assert_eq!(Address::parse_view(shown).unwrap(), address, "{typed}");
         }
-        // No query is none, and shows as it always has.
+        // Two yards behind one edge differ by their path alone.
         let bare = Address::parse_view("https://my.yardr.dev/").unwrap();
-        assert_eq!(bare.yard, "");
-        assert_eq!(bare.to_string(), "https://my.yardr.dev");
-        // Two yards behind one edge differ by the query alone.
-        let mac = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
-        assert!(mac.is(&Address::parse_view("https://MY.yardr.dev:443/?yard=mac").unwrap()));
-        assert!(!mac.is(&Address::parse_view("https://my.yardr.dev/?yard=north").unwrap()));
+        let mac = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert!(mac.is(&Address::parse_view("https://MY.yardr.dev:443/y/mac").unwrap()));
+        assert!(!mac.is(&Address::parse_view("https://my.yardr.dev/y/north/").unwrap()));
         assert!(!mac.is(&bare));
-        // The run base, which is the origin's and not the edge's, keeps
-        // none.
+        // The run base, which is the origin's and not the edge's, keeps no
+        // path.
         assert_eq!(mac.run_base().to_string(), "https://my.yardr.dev:8789");
-        assert_eq!(mac.run_base().yard, "");
-        // Any other query is refused with why, and so is a name the edge
-        // would take for no yard: the name is a plain word, or an owner's
-        // and a yard's round one slash.
+        assert_eq!(mac.run_base().path, "");
+        // The edge's former form is refused with the path it is now, and
+        // any other query is refused as any query is.
+        let why = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap_err();
+        assert_eq!(
+            why,
+            "\"https://my.yardr.dev/?yard=mac\" is no address of the web view: it has no space, no query, no # and no name before an @. The yard behind the edge is its path: https://my.yardr.dev/y/mac/"
+        );
+        let why = Address::parse_view("https://my.yardr.dev?yard=mac").unwrap_err();
+        assert!(
+            why.ends_with("The yard behind the edge is its path: https://my.yardr.dev/y/mac/"),
+            "{why}"
+        );
         for none in [
             "https://my.yardr.dev/?x=1",
-            "https://my.yardr.dev/?YARD=mac",
-            "https://my.yardr.dev/?yard",
-            "https://my.yardr.dev/?yard=",
-            "https://my.yardr.dev/?yard=a&b=1",
-            "https://my.yardr.dev/?yard=mac&x=1",
-            "https://my.yardr.dev/?x=1&yard=mac",
-            "https://my.yardr.dev/?yard=a=b",
-            "https://my.yardr.dev/?yard=a b",
-            "https://my.yardr.dev/?yard=a%20b",
-            "https://my.yardr.dev/?yard=a?b",
-            "https://my.yardr.dev/??yard=mac",
-            "https://my.yardr.dev/?yard=mac#x",
-            "https://my.yardr.dev/?yard=mac@evil.example",
-            "https://my.yardr.dev/?yard=/mac",
-            "https://my.yardr.dev/?yard=jo/",
-            "https://my.yardr.dev/?yard=a/b/c",
-            "https://my.yardr.dev/?yard=mac\r\nX-User: jo",
+            "https://my.yardr.dev/y/mac/?x=1",
+            "https://my.yardr.dev/#x",
+            "https://my.yardr.dev/y/mac\r\nX-User: jo",
         ] {
             let why = Address::parse_view(none).unwrap_err();
-            assert!(
-                why.contains(
-                    "is no address of the web view: the one query it takes is ?yard=<name>"
+            assert_eq!(
+                why,
+                format!(
+                    "{none:?} is no address of the web view: it has no space, no query, no # and no name before an @"
                 ),
-                "{none:?}: {why}"
             );
         }
-        let why = Address::parse_view("https://my.yardr.dev/?x=1").unwrap_err();
-        assert_eq!(
-            why,
-            "\"https://my.yardr.dev/?x=1\" is no address of the web view: the one query it takes is ?yard=<name>, with the yard's name as the edge has it (letters, digits and - . _ ~, or owner/yard)"
-        );
-        // What else is none is refused as it was, the query no excuse; its
-        // words say the one query the view takes.
-        let why = Address::parse_view("https://my.yardr.dev/#x?yard=mac").unwrap_err();
-        assert_eq!(
-            why,
-            "\"https://my.yardr.dev/#x?yard=mac\" is no address of the web view: it has no space, no query but ?yard=<name>, no # and no name before an @"
-        );
-        // The plain-HTTP rule holds with the query.
-        let why = Address::parse_view("http://my.yardr.dev/?yard=mac").unwrap_err();
+        // The plain-HTTP rule holds under the edge's path.
+        let why = Address::parse_view("http://my.yardr.dev/y/mac/").unwrap_err();
         assert!(
-            why.starts_with("http://my.yardr.dev/?yard=mac is refused: plain http"),
+            why.starts_with("http://my.yardr.dev/y/mac/ is refused: plain http"),
             "{why}"
         );
     }
@@ -6320,12 +7251,12 @@ mod tests {
             ),
             "{why}"
         );
-        // The edge's query is the web view's alone: the run base refuses
-        // it, in the words it always had for a query.
-        let why = Address::parse_run("https://pages.example.net/?yard=mac").unwrap_err();
+        // The edge's old query is no hint here: the run base refuses it,
+        // in the words it always had for a query.
+        let why = Address::parse_run("https://pages.example.net/?x=1").unwrap_err();
         assert_eq!(
             why,
-            "\"https://pages.example.net/?yard=mac\" is no address of the run base: it has no space, no query, no # and no name before an @"
+            "\"https://pages.example.net/?x=1\" is no address of the run base: it has no space, no query, no # and no name before an @"
         );
     }
 
@@ -6347,16 +7278,17 @@ mod tests {
             address.page_url("cd").as_deref(),
             Some("https://mac.example.net/yard/blobs/cd")
         );
-        // At a yard behind the edge the route ends with the edge's query.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path, with no query.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.page_url("cd").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd?yard=mac")
+            Some("https://my.yardr.dev/blobs/cd")
         );
-        let address = Address::parse_view("https://my.yardr.dev/yard/?yard=mac").unwrap();
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
         assert_eq!(
             address.page_url("cd").as_deref(),
-            Some("https://my.yardr.dev/yard/blobs/cd?yard=mac")
+            Some("https://my.yardr.dev/y/mac/blobs/cd")
         );
         // And under the run base, which run hands to the browser.
         let address = Address::parse_view("http://127.0.0.1:8791/")
@@ -6386,11 +7318,17 @@ mod tests {
             address.telemetry_url(),
             "https://mac.example.net/yard/telemetry".to_string()
         );
-        // At a yard behind the edge the route ends with the edge's query.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.telemetry_url(),
-            "https://my.yardr.dev/telemetry?yard=mac".to_string()
+            "https://my.yardr.dev/telemetry".to_string()
+        );
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert_eq!(
+            address.telemetry_url(),
+            "https://my.yardr.dev/y/mac/telemetry".to_string()
         );
     }
 
@@ -6440,20 +7378,29 @@ mod tests {
             address.file_url("cd", "").as_deref(),
             Some("https://mac.example.net/yard/blobs/cd")
         );
-        // At a yard behind the edge the route ends with the edge's query,
-        // after the name, which stays the one segment it was.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path, the name the one segment it was.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.file_url("cd", "report.pdf").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd/report.pdf?yard=mac")
-        );
-        assert_eq!(
-            address.file_url("cd", "a?yard=b#c.pdf").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd/a%3Fyard%3Db%23c.pdf?yard=mac")
+            Some("https://my.yardr.dev/blobs/cd/report.pdf")
         );
         assert_eq!(
             address.file_url("cd", "").as_deref(),
-            Some("https://my.yardr.dev/blobs/cd?yard=mac")
+            Some("https://my.yardr.dev/blobs/cd")
+        );
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert_eq!(
+            address.file_url("cd", "report.pdf").as_deref(),
+            Some("https://my.yardr.dev/y/mac/blobs/cd/report.pdf")
+        );
+        assert_eq!(
+            address.file_url("cd", "a?b#c.pdf").as_deref(),
+            Some("https://my.yardr.dev/y/mac/blobs/cd/a%3Fb%23c.pdf")
+        );
+        assert_eq!(
+            address.file_url("cd", "").as_deref(),
+            Some("https://my.yardr.dev/y/mac/blobs/cd")
         );
     }
 
@@ -6486,11 +7433,17 @@ mod tests {
             Some("http://127.0.0.1:8791/beads/a%20b%2F..%3Fc%23d%25")
         );
         assert_eq!(address.bead_url(""), None);
-        // At a yard behind the edge the route ends with the edge's query.
-        let address = Address::parse_view("https://my.yardr.dev/?yard=mac").unwrap();
+        // At the edge, the account's own yard at its root and a named one
+        // under its path.
+        let address = Address::parse_view("https://my.yardr.dev/").unwrap();
         assert_eq!(
             address.bead_url("footplate-vnfq").as_deref(),
-            Some("https://my.yardr.dev/beads/footplate-vnfq?yard=mac")
+            Some("https://my.yardr.dev/beads/footplate-vnfq")
+        );
+        let address = Address::parse_view("https://my.yardr.dev/y/mac/").unwrap();
+        assert_eq!(
+            address.bead_url("footplate-vnfq").as_deref(),
+            Some("https://my.yardr.dev/y/mac/beads/footplate-vnfq")
         );
         assert_eq!(address.bead_url(""), None);
     }
@@ -6520,16 +7473,15 @@ mod tests {
             );
         }
         // The front page is asked for where the browser enters it, under
-        // a proxy's path and with the edge's query where the address has
-        // one.
+        // a proxy's path and under the edge's path of a named yard.
         let (view, asked) = answering_asked(
             b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         );
         for (address, target) in [
             (view.clone(), "/"),
             (format!("{view}/proxy/"), "/proxy/"),
-            (format!("{view}/?yard=mac"), "/?yard=mac"),
-            (format!("{view}/proxy/?yard=mac"), "/proxy/?yard=mac"),
+            (format!("{view}/y/mac/"), "/y/mac/"),
+            (format!("{view}/y/mac"), "/y/mac/"),
         ] {
             assert_eq!(Address::parse_view(&address).unwrap().answers(), Reach::Up);
             let head = asked.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -6803,449 +7755,14 @@ mod tests {
         }
     }
 
-    /// A setup ask is approved in its own call, which names the ask with
-    /// the preset pick counting the ask's options, and exactly one of the
-    /// typed values and the picked candidate: by name on the socket and
-    /// at an address alike, as the yard takes them on each.
-    #[test]
-    fn a_setup_ask_is_approved_with_its_preset_and_its_account() {
-        const VALUE: &str = "ops@example.com";
-        for yard in [Yard::start(), Yard::start_tcp()] {
-            let client = yard.client();
-            let way = client.place();
-            let values = [("COURIER_ACCOUNT".to_string(), VALUE.to_string())];
-            let without = |err: &Error| {
-                assert!(!err.to_string().contains(VALUE), "{way}: {err}");
-                assert!(!format!("{err:?}").contains(VALUE), "{way}: {err:?}");
-            };
-            // A yard that does not have the call, or does not serve it to
-            // this window, says so as of any method.
-            let err = client
-                .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-                .unwrap_err();
-            assert_eq!(err.to_string(), "no such method ApproveSetup", "{way}");
-            without(&err);
-            // One that has it answers the pack with the preset picked and
-            // that the server carries the setup out after the call.
-            yard.answer(
-                "ApproveSetup",
-                r#"{"result": {"bead": "yd-crm", "ask": 41, "asker": "yardmaster",
-                    "pack": "courier", "preset": "read", "given": ["COURIER_ACCOUNT"],
-                    "result": "approved, to be carried out"}}"#,
-            );
-            let approved = client
-                .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-                .unwrap();
-            assert_eq!(approved.pack, "courier", "{way}");
-            assert_eq!(approved.preset, "read", "{way}");
-            assert_eq!(approved.given, ["COURIER_ACCOUNT"], "{way}");
-            assert_eq!(approved.account, "", "{way}");
-            assert_eq!(approved.result, "approved, to be carried out", "{way}");
-            assert_eq!(
-                yard.asked("ApproveSetup").last(),
-                Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                             "values": {"COURIER_ACCOUNT": VALUE}, "actor": "jo"})),
-                "{way}"
-            );
-            // Said, the client's word goes with it: every setup ask is
-            // weighty, and the yard refuses one without it.
-            client
-                .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", true, None)
-                .unwrap();
-            assert_eq!(
-                yard.asked("ApproveSetup").last(),
-                Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                             "values": {"COURIER_ACCOUNT": VALUE}, "actor": "jo",
-                             "weighed": true})),
-                "{way}"
-            );
-            // The value is in the body alone: no line of the request's head
-            // has it.
-            let head = yard.last_request();
-            assert!(head.contains("/call/ApproveSetup"), "{way}: {head}");
-            assert!(!head.contains(VALUE), "{way}: {head}");
-            // A taken candidate goes with no values.
-            yard.answer(
-                "ApproveSetup",
-                r#"{"result": {"bead": "yd-crm", "ask": 41, "asker": "yardmaster",
-                    "pack": "courier", "preset": "read", "account": "courier-existing",
-                    "result": "approved, to be carried out"}}"#,
-            );
-            let approved = client
-                .approve_setup(
-                    "yd-crm",
-                    41,
-                    1,
-                    None,
-                    Some("courier-existing"),
-                    "jo",
-                    false,
-                    None,
-                )
-                .unwrap();
-            assert_eq!(approved.account, "courier-existing", "{way}");
-            assert!(approved.given.is_empty(), "{way}");
-            assert_eq!(
-                yard.asked("ApproveSetup").last(),
-                Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                             "account": "courier-existing", "actor": "jo"})),
-                "{way}"
-            );
-            // A drift card's standing account is kept with a bare preset
-            // pick: neither values nor a candidate goes.
-            yard.answer(
-                "ApproveSetup",
-                r#"{"result": {"bead": "yd-crm", "ask": 41, "asker": "yardmaster",
-                    "pack": "courier", "preset": "read", "keep": true,
-                    "result": "approved, to be carried out"}}"#,
-            );
-            let approved = client
-                .approve_setup("yd-crm", 41, 1, None, None, "jo", false, None)
-                .unwrap();
-            assert!(approved.keep, "{way}");
-            assert!(approved.given.is_empty(), "{way}");
-            assert_eq!(approved.account, "", "{way}");
-            assert_eq!(
-                yard.asked("ApproveSetup").last(),
-                Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1, "actor": "jo"})),
-                "{way}"
-            );
-            // A host the card asked for goes beside each of the three
-            // shapes: the typed values, the candidate taken, or a bare
-            // pick that keeps the standing account. Where none was typed
-            // nothing goes, as a yard from before the argument takes the
-            // call.
-            yard.answer(
-                "ApproveSetup",
-                r#"{"result": {"bead": "yd-crm", "ask": 41, "asker": "yardmaster",
-                    "pack": "courier", "preset": "read", "given": ["COURIER_ACCOUNT"],
-                    "host": "courier.example.net",
-                    "result": "approved, to be carried out"}}"#,
-            );
-            let approved = client
-                .approve_setup(
-                    "yd-crm",
-                    41,
-                    1,
-                    Some(&values),
-                    None,
-                    "jo",
-                    false,
-                    Some("courier.example.net"),
-                )
-                .unwrap();
-            assert_eq!(approved.host, "courier.example.net", "{way}");
-            assert_eq!(
-                yard.asked("ApproveSetup").last(),
-                Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                             "values": {"COURIER_ACCOUNT": VALUE}, "actor": "jo",
-                             "host": "courier.example.net"})),
-                "{way}"
-            );
-            client
-                .approve_setup(
-                    "yd-crm",
-                    41,
-                    1,
-                    None,
-                    Some("courier-existing"),
-                    "jo",
-                    false,
-                    Some("courier.example.net"),
-                )
-                .unwrap();
-            assert_eq!(
-                yard.asked("ApproveSetup").last(),
-                Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                             "account": "courier-existing", "actor": "jo",
-                             "host": "courier.example.net"})),
-                "{way}"
-            );
-            client
-                .approve_setup(
-                    "yd-crm",
-                    41,
-                    1,
-                    None,
-                    None,
-                    "jo",
-                    false,
-                    Some("courier.example.net"),
-                )
-                .unwrap();
-            assert_eq!(
-                yard.asked("ApproveSetup").last(),
-                Some(
-                    &json!({"bead": "yd-crm", "ask": 41, "option": 1, "actor": "jo",
-                             "host": "courier.example.net"})
-                ),
-                "{way}"
-            );
-            // The yard says no, in its words, whole.
-            let refusal = "ask 41 on yd-crm: the candidate courier-existing holds COURIER_ACCOUNT=ops@example.com no more: the card is from before that changed. Nothing ran. Decline it; it is asked again if it is still wanted.";
-            yard.answer(
-                "ApproveSetup",
-                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
-            );
-            let err = client
-                .approve_setup(
-                    "yd-crm",
-                    41,
-                    1,
-                    None,
-                    Some("courier-existing"),
-                    "jo",
-                    false,
-                    None,
-                )
-                .unwrap_err();
-            assert_eq!(err.to_string(), refusal, "{way}");
-            // The yard went away over the call: no reply, and no word on
-            // whether the approval landed.
-            yard.answer_nothing("ApproveSetup");
-            let err = client
-                .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-                .unwrap_err();
-            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
-            without(&err);
-            // Typed values at a listener look first: one value-free read
-            // goes before each of the five approvals above. None goes on
-            // the socket, which is no edge.
-            let probed = if yard.at_listener() { 5 } else { 0 };
-            assert_eq!(yard.asked("Head").len(), probed, "{way}");
-        }
-        // A typed account is withheld from a yard reached down its edge
-        // link that is not hosted: the value-free read first meets the
-        // edge's session refusal, nothing of the approval is sent, and
-        // the card answers it at the yard instead, in the yard's words.
-        // The edge is the local stand-in, so the refusal proves nothing
-        // was sent: the yard behind it answers the call, and hears none.
-        let yard = Yard::start_tcp();
-        yard.answer(
-            "ApproveSetup",
-            r#"{"result": {"bead": "yd-crm", "ask": 41, "asker": "yardmaster",
-                "pack": "courier", "preset": "read", "given": ["COURIER_ACCOUNT"],
-                "result": "approved, to be carried out"}}"#,
-        );
-        let edge = Router::start(&yard, SESSION);
-        let linked = Client::remote(Address::parse(edge.address()).unwrap(), TOKEN);
-        let values = [("COURIER_ACCOUNT".to_string(), VALUE.to_string())];
-        let err = linked
-            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-            .unwrap_err();
-        assert_eq!(err.to_string(), "answer it at the yard");
-        assert!(!err.to_string().contains(VALUE));
-        assert!(!format!("{err:?}").contains(VALUE));
-        assert!(yard.asked("ApproveSetup").is_empty());
-        assert!(edge.seen("POST /user/call/ApproveSetup ").is_empty());
-        assert_eq!(edge.seen("POST /user/call/Head ").len(), 1);
-        assert_eq!(edge.proxied(), 0);
-        assert!(!edge.last_request().contains(VALUE));
-        // A hosted yard takes the typed account at its edge: the
-        // service runs the yard's machine too, which has no shell to
-        // answer at instead. No read goes first: the session beside
-        // the token is the edge's to check, and the yard takes the
-        // whole call.
-        let client = edge.client_with(TOKEN, SESSION);
-        let approved = client
-            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-            .unwrap();
-        assert_eq!(approved.given, ["COURIER_ACCOUNT"]);
-        assert_eq!(
-            yard.asked("ApproveSetup").last(),
-            Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                         "values": {"COURIER_ACCOUNT": VALUE}, "actor": "jo"}))
-        );
-        // No values is no secret: an empty map crosses as a bare
-        // pick does.
-        let empty: [(String, String); 0] = [];
-        client
-            .approve_setup("yd-crm", 41, 1, Some(&empty), None, "jo", false, None)
-            .unwrap();
-        assert_eq!(
-            yard.asked("ApproveSetup").last(),
-            Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                         "values": {}, "actor": "jo"}))
-        );
-        assert!(yard.asked("Head").is_empty());
-        // A far address is no verdict on its own: the read first cannot
-        // reach it, and the call is tried as ever, failing to connect
-        // rather than refused as at an edge. Plain http off this machine
-        // is filtered before any packet moves, so this leg attempts
-        // nothing anywhere.
-        let far = Address {
-            tls: false,
-            host: "192.0.2.1".to_string(),
-            authority: "192.0.2.1:80".to_string(),
-            port: 80,
-            path: String::new(),
-            yard: String::new(),
-        };
-        let err = Client::remote(far, TOKEN)
-            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-            .unwrap_err();
-        assert!(matches!(err, Error::Down(_)), "{err:?}");
-        // A yard reached with a session is asked through Settings whether
-        // it is hosted: a connected one refuses typed values down the
-        // link only after they crossed, so where Settings says not hosted
-        // nothing of the approval is sent, and the card answers it at the
-        // yard instead. The yard behind the edge answers the call, and
-        // hears none.
-        yard.answer("Settings", r#"{"result": {"hosted": "false"}}"#);
-        let approvals = yard.asked("ApproveSetup").len();
-        let sent = edge.seen("POST /user/call/ApproveSetup ").len();
-        let reads = edge.seen("POST /user/call/Settings ").len();
-        let err = client
-            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-            .unwrap_err();
-        assert_eq!(err.to_string(), "answer it at the yard");
-        assert!(!err.to_string().contains(VALUE));
-        assert!(!format!("{err:?}").contains(VALUE));
-        assert_eq!(yard.asked("ApproveSetup").len(), approvals);
-        assert_eq!(edge.seen("POST /user/call/ApproveSetup ").len(), sent);
-        assert_eq!(edge.seen("POST /user/call/Settings ").len(), reads + 1);
-        assert!(!edge.last_request().contains(VALUE));
-        // Where Settings says hosted the typed account goes as ever.
-        yard.answer("Settings", r#"{"result": {"hosted": "true"}}"#);
-        let approved = client
-            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-            .unwrap();
-        assert_eq!(approved.given, ["COURIER_ACCOUNT"]);
-        assert_eq!(
-            yard.asked("ApproveSetup").last(),
-            Some(&json!({"bead": "yd-crm", "ask": 41, "option": 1,
-                         "values": {"COURIER_ACCOUNT": VALUE}, "actor": "jo"}))
-        );
-        // No hosted key (a yard from before it, or no operator's device)
-        // sends as ever, as does a read that fails: neither withholds
-        // what the call itself would say.
-        yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
-        client
-            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-            .unwrap();
-        yard.answer_nothing("Settings");
-        client
-            .approve_setup("yd-crm", 41, 1, Some(&values), None, "jo", false, None)
-            .unwrap();
-        assert_eq!(yard.asked("ApproveSetup").len(), approvals + 3);
-    }
-
-    #[test]
-    fn a_setup_ask_in_the_queue_and_on_the_bead() {
-        let yard = Yard::start();
-        let setup = json!({"pack": "courier", "label": "embedded in yardr doctest",
-            "account": ["COURIER_ACCOUNT"], "account_file": "/home/jo/.yardr/sources/courier.env",
-            "host_template": "https://{host}/api",
-            "candidates": [{"source": "courier-existing",
-                            "file": "/home/jo/.yardr/sources/courier-existing.env",
-                            "values": {"COURIER_ACCOUNT": "jo@example.test"}}],
-            "does": ["pack courier (embedded in yardr doctest), of kind source, into the yard: it adds 1 source and copies 1 command file (1 command), and changes nothing else. It makes no hook and sets no credential's file.",
-                     "the account COURIER_ACCOUNT: already given for courier-existing (COURIER_ACCOUNT=jo@example.test, in /home/jo/.yardr/sources/courier-existing.env). Take it with --account courier-existing, or type another unseen (written to /home/jo/.yardr/sources/courier.env, named in the answer, never the value).",
-                     "grants to crew yardmaster — pick one:"],
-            "back": "yardr source rm courier; yardr source revoke courier <what> --crew yardmaster",
-            "carried": [{"name": "courier", "text": "name: courier\n",
-                         "files": [{"program": "courier-mint", "text": "#!/bin/sh\n", "sha256": "2752"}]}],
-            "presets": [{"name": "read", "grants": [{"source": "courier", "calls": ["read"]}]},
-                        {"name": "everything", "grants": [{"source": "courier", "calls": ["read", "put"]}]}],
-            "to": [{"crew": "yardmaster"}]});
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {
-                "open": [{"bead": "yd-crm", "ask": 41, "question": "Set up courier for the yardmaster?",
-                          "asker": "yardmaster", "setup": setup}],
-                "decided": [{"bead": "yd-crm", "ask": 40, "question": "Set up courier for the yardmaster?",
-                             "asker": "yardmaster", "state": "answered", "option": 1,
-                             "option_label": "read", "setup": setup,
-                             "given": ["COURIER_ACCOUNT"],
-                             "ran": {"argv": ["setup", "courier"], "result": "approved, to be carried out"}},
-                            {"bead": "yd-crm", "ask": 16, "question": "Move them now?",
-                             "asker": "yardmaster", "state": "answered", "option": 1}]
-            }})
-            .to_string(),
-        );
-        let asks = yard.client().user_asks("jo").unwrap();
-        let asked = asks.open[0].setup.as_ref().unwrap();
-        assert_eq!(asked.pack, "courier");
-        assert_eq!(asked.account, ["COURIER_ACCOUNT"]);
-        assert_eq!(asked.account_file, "/home/jo/.yardr/sources/courier.env");
-        assert_eq!(asked.host_template, "https://{host}/api");
-        let candidate = asked.candidates.first().unwrap();
-        assert_eq!(candidate.source, "courier-existing");
-        assert_eq!(
-            candidate.values.get("COURIER_ACCOUNT").map(String::as_str),
-            Some("jo@example.test")
-        );
-        assert_eq!(asked.does.len(), 3);
-        assert!(asked.back.starts_with("yardr source rm courier"));
-        assert_eq!(asked.carried[0].name, "courier");
-        assert_eq!(asked.carried[0].files[0].program, "courier-mint");
-        assert_eq!(asked.presets[1].name, "everything");
-        assert_eq!(asked.presets[1].grants[0].calls, ["read", "put"]);
-        assert_eq!(asked.to[0].crew, "yardmaster");
-        assert_eq!(asks.decided[0].setup.as_ref(), Some(asked));
-        assert_eq!(asks.decided[0].given, ["COURIER_ACCOUNT"]);
-        let did = asks.decided[0].ran.as_ref().unwrap();
-        assert_eq!(did.line(), "yardr setup courier");
-        assert_eq!(did.result, "approved, to be carried out");
-        // Any other ask has none.
-        assert_eq!(asks.decided[1].setup, None);
-
-        yard.answer(
-            "Bead",
-            &json!({"result": {"id": "yd-crm", "asks": [
-                {"ask": 41, "question": "Set up courier for the yardmaster?",
-                 "options": [{"label": "read", "consequence": "may make every read call of the source courier"},
-                             {"label": "You decide", "consequence": "the recommended preset, read, is granted"}],
-                 "recommend": 1, "why": "reading is the job", "state": "open", "setup": setup}
-            ]}})
-            .to_string(),
-        );
-        let bead = yard.client().bead("yd-crm").unwrap();
-        assert_eq!(bead.asks[0].setup.as_ref(), Some(asked));
-        assert_eq!(bead.asks[0].options.len(), 2);
-        assert_eq!(bead.asks[0].recommend, 1);
-    }
-
-    /// A setup ask on a pack already applied: its standing file holds
-    /// every account name, or the card names the ones it misses.
-    #[test]
-    fn a_setup_ask_on_a_pack_already_applied_names_what_stands() {
-        let yard = Yard::start();
-        let drift = |given: bool, missing: &[&str]| {
-            json!({"pack": "courier", "account": ["COURIER_ACCOUNT", "COURIER_REGION"],
-                "account_file": "/home/jo/.yardr/sources/courier.env",
-                "given": given, "missing": missing,
-                "does": ["the account COURIER_ACCOUNT and COURIER_REGION: given, in /home/jo/.yardr/sources/courier.env."],
-                "back": "yardr source rm courier",
-                "presets": [{"name": "read", "grants": [{"source": "courier", "calls": ["read"]}]}],
-                "to": [{"crew": "yardmaster"}]})
-        };
-        yard.answer(
-            "UserAsks",
-            &json!({"result": {
-                "open": [{"bead": "yd-crm", "ask": 42, "question": "Update courier?",
-                            "asker": "yardmaster", "setup": drift(true, &[])},
-                         {"bead": "yd-crm", "ask": 43, "question": "Update courier?",
-                            "asker": "yardmaster", "setup": drift(false, &["COURIER_REGION"])}],
-                "decided": []}})
-            .to_string(),
-        );
-        let asks = yard.client().user_asks("jo").unwrap();
-        let kept = asks.open[0].setup.as_ref().unwrap();
-        assert!(kept.given);
-        assert!(kept.missing.is_empty());
-        let missing = asks.open[1].setup.as_ref().unwrap();
-        assert!(!missing.given);
-        assert_eq!(missing.missing, ["COURIER_REGION"]);
-    }
-
     #[test]
     fn a_run_ask_in_the_queue_and_on_the_bead() {
         let yard = Yard::start();
         let run = json!({"argv": ["peer", "allow", "airy", "--mail-limit", "300"],
             "command": "yardr peer allow airy --mail-limit 300",
             "does": ["the link with airy takes 300 mails and asks an hour from it. It takes 30 now."],
-            "back": "yardr peer allow airy --mail-limit 30"});
+            "back": "yardr peer allow airy --mail-limit 30",
+            "files": [{"name": "address", "text": "airy.example.net:8790\n"}]});
         let ran = json!({"argv": ["peer", "allow", "airy", "--mail-limit", "300"],
             "result": "peer airy: takes 300 mails and asks an hour, and 2400 files"});
         yard.answer(
@@ -7263,12 +7780,29 @@ mod tests {
         let asks = yard.client().user_asks("jo").unwrap();
         let asked = asks.open[0].run.as_ref().unwrap();
         assert_eq!(asked.line(), "yardr peer allow airy --mail-limit 300");
-        assert_eq!(asked.does.len(), 1);
-        assert_eq!(asked.back, "yardr peer allow airy --mail-limit 30");
+        // The yard's sentences and take-back command still on the wire
+        // are read past: the card draws neither.
+        assert_eq!(
+            asked.files,
+            [RunFile {
+                name: "address".into(),
+                text: "airy.example.net:8790\n".into()
+            }]
+        );
         assert_eq!(asks.decided[0].run.as_ref(), Some(asked));
         let did = asks.decided[0].ran.as_ref().unwrap();
         assert_eq!(did.line(), "yardr peer allow airy --mail-limit 300");
         assert!(did.result.starts_with("peer airy: takes 300 mails"));
+        // An import's argv stays the yard's `pack`, and what ran keeps the
+        // argv's words.
+        let import = Ran {
+            argv: ["pack", "apply", "telegram"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            ..Ran::default()
+        };
+        assert_eq!(import.line(), "yardr pack apply telegram");
         // Any other ask has neither.
         assert_eq!((&asks.decided[1].run, &asks.decided[1].ran), (&None, &None));
         // The words alone are put together as the yard does it.
@@ -7296,73 +7830,61 @@ mod tests {
         assert_eq!(bead.asks[2].run, None);
     }
 
-    /// A run ask that adds a source carries its texts: the yard's one line
-    /// for the command, who may take it back, each declaration with its
-    /// command files, the pack with a depot plan's file texts and diffs.
-    /// What the card does not show (the yard's stale holding) is ignored.
+    /// A run ask that adds a source carries its files: each declaration
+    /// and command file, whole, in the yard's order. The keys a yard still
+    /// sends beside them (its sentences, the take-back command, the old
+    /// `carried` and `pack`) are read past. An ask that carries none has
+    /// no `files`, which reads as none.
     /// A carrying out that failed says so beside what it printed.
     #[test]
-    fn a_run_ask_that_adds_a_source_carries_its_texts_and_its_pack() {
+    fn a_run_ask_that_adds_a_source_carries_its_files() {
         let run: Run = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
-            "command": "yardr pack apply telegram",
-            "description": "Import a pack into the yard: set the yard to what the pack says",
-            "does": ["pack telegram (embedded in yardr ecbab09), of kind source, into the yard: it adds one source."],
+            "command": "yardr connector apply telegram",
+            "description": "Import a connector into the yard: set the yard to what it says",
+            "does": ["connector telegram (embedded in yardr ecbab09), into the yard: it adds 1 source."],
             "back": "yardr source rm telegram",
             "back_by": "the operator",
-            "carried": [{
-                "name": "telegram",
-                "text": "name: telegram\nbase: https://api.telegram.org\n",
-                "files": [{"program": "telegram/normalize", "text": "#!/bin/sh\n", "sha256": "dc24"}],
-                "old": [{"program": "telegram/thread", "old_sha256": "aaaa",
-                          "new_sha256": "bbbb", "diff": "--- was\n+++ is\n"}],
-                "removed": [{"path": "old-helper", "sha256": "cccc", "mode": "0700",
-                              "size": 12, "text": "old bytes\n"}],
-                "inventory": [{"path": "telegram/thread", "sha256": "aaaa",
-                                "mode": "0700", "size": 10}]
-            }],
-            "pack": {"name": "telegram", "kind": "source", "label": "ecbab09"}
+            "carried": [{"name": "telegram", "text": "name: telegram\n",
+                         "files": [{"program": "telegram/normalize", "text": "#!/bin/sh\n", "sha256": "dc24"}]}],
+            "pack": {"name": "telegram", "kind": "source", "label": "ecbab09",
+                     "plan": {"objects": [{"kind": "file", "name": "x", "action": "change"}]}},
+            "files": [
+                {"name": "telegram.yaml", "text": "name: telegram\nbase: https://api.telegram.org\n"},
+                {"name": "telegram/normalize", "text": "#!/bin/sh\n"}
+            ]
         }))
         .unwrap();
         assert_eq!(
             run.description,
-            "Import a pack into the yard: set the yard to what the pack says"
+            "Import a connector into the yard: set the yard to what it says"
         );
-        assert_eq!(run.back_by, "the operator");
-        assert_eq!(run.carried.len(), 1);
-        let carried = &run.carried[0];
         assert_eq!(
-            carried.text,
-            "name: telegram\nbase: https://api.telegram.org\n"
+            run.files,
+            [
+                RunFile {
+                    name: "telegram.yaml".into(),
+                    text: "name: telegram\nbase: https://api.telegram.org\n".into()
+                },
+                RunFile {
+                    name: "telegram/normalize".into(),
+                    text: "#!/bin/sh\n".into()
+                }
+            ]
         );
-        assert_eq!(carried.files[0].program, "telegram/normalize");
-        assert_eq!(carried.old[0].diff, "--- was\n+++ is\n");
-        assert_eq!(carried.removed[0].path, "old-helper");
-        assert_eq!(run.pack.as_ref().unwrap().name, "telegram");
-
-        let depot: Run = serde_json::from_value(json!({
-            "argv": ["pack", "apply", "starter"],
-            "command": "yardr pack apply starter",
-            "does": ["pack starter into the depot yard: it changes one file."],
-            "back": "yardr pack check starter --depot yard",
-            "back_by": "the operator",
-            "pack": {"name": "starter", "kind": "dir", "depot": "yard", "label": "ecbab09",
-                     "plan": {"objects": [
-                         {"kind": "file", "name": "flows/default.md", "action": "change",
-                          "file_old_sha256": "1111", "file_new_sha256": "2222",
-                          "text": "new text\n", "diff": "--- was\n+++ is\n"},
-                         {"kind": "crew", "name": "builders", "action": "unchanged"}
-                     ]}}
+        // None carried: the key absent, or null.
+        let bare: Run = serde_json::from_value(json!({
+            "argv": ["peer", "list"], "command": "yardr peer list"
         }))
         .unwrap();
-        let plan = depot.pack.as_ref().unwrap().plan.as_ref().unwrap();
-        assert_eq!(plan.objects.len(), 2);
-        assert_eq!(plan.objects[0].diff, "--- was\n+++ is\n");
-        assert_eq!(plan.objects[1].text, "");
+        assert!(bare.files.is_empty());
+        let null: Run =
+            serde_json::from_value(json!({"argv": ["peer", "list"], "files": null})).unwrap();
+        assert!(null.files.is_empty());
 
         let failed: Ran = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
-            "result": "pack telegram: nothing further was applied",
+            "result": "ask 7 was carded at ecbab09, and the yard reads ecbab10 now, whose connector differs: nothing further was applied. Ask again if it is still wanted, or finish it with yardr connector apply telegram in a terminal.",
             "failed": true
         }))
         .unwrap();
@@ -7371,7 +7893,7 @@ mod tests {
         // Absent where the approval ran in its own write.
         let ran: Ran = serde_json::from_value(json!({
             "argv": ["pack", "apply", "telegram"],
-            "result": "pack telegram: 1 source declared"
+            "result": "applied connector telegram to the yard: 1 created, 0 changed, 0 unchanged\ndeclared source telegram: added"
         }))
         .unwrap();
         assert!(!ran.failed);
@@ -7519,7 +8041,7 @@ mod tests {
                 "Mail",
                 r#"{"error": {"code": "error", "message": "mail is 1 to 4096 bytes"}}"#,
             );
-            let err = client.mail("yardmaster", "", "jo", &[]).unwrap_err();
+            let err = client.mail("yardmaster", "", "jo", &[], "").unwrap_err();
             assert_eq!(err.to_string(), "mail is 1 to 4096 bytes", "{way}");
             // What is no reply.
             yard.answer_status("Head", 500, "{}");
@@ -7562,6 +8084,35 @@ mod tests {
                 vec![json!({"data": BASE64.encode(&large)})],
                 "{way}"
             );
+            // A file of more than one part goes in parts. A yard from
+            // before `PutBlobPart` answers the first as a method it does
+            // not have, and the file goes whole, as it always did.
+            let mib = vec![7u8; 1 << 20];
+            assert_eq!(client.put_blob(&mib).unwrap().hash, HASH, "{way}");
+            assert_eq!(yard.asked("PutBlobPart"), vec![part_at(&mib, 0)], "{way}");
+            assert_eq!(
+                yard.asked("PutBlob")[1],
+                json!({"data": BASE64.encode(&mib)}),
+                "{way}"
+            );
+            // The same yard once it has the call takes it in three parts,
+            // each where the answer before said the next starts, and the
+            // file is the last answer's.
+            let whole = crate::fetch::sha256(&mib);
+            yard.answer_parts(
+                mib.len(),
+                BLOB_PART_BYTES,
+                &json!({"hash": whole, "type": "application/octet-stream", "bytes": mib.len()})
+                    .to_string(),
+            );
+            let put = client.put_blob(&mib).unwrap();
+            assert_eq!((put.hash, put.bytes), (whole, mib.len() as u64), "{way}");
+            assert_eq!(
+                yard.asked("PutBlobPart")[1..],
+                [0, BLOB_PART_BYTES, 2 * BLOB_PART_BYTES].map(|at| part_at(&mib, at)),
+                "{way}"
+            );
+            assert_eq!(yard.asked("PutBlob").len(), 2, "{way}");
             // The stream: what is after the seq, then what happens, until
             // the server goes away.
             yard.emit(r#"{"seq": 3, "kind": "mail"}"#);
@@ -8755,7 +9306,9 @@ mod tests {
     /// A device the yard removes is let go sealed too: its next call
     /// is refused as one no longer let in, its session discarded, and
     /// the pairing's fresh code is wanted — the same end as a plain
-    /// device's, by the yard's bare refusal.
+    /// device's, by the yard's bare refusal of the new handshake. A
+    /// session the yard forgot (it restarted) is no such thing: the
+    /// call is answered on one new handshake.
     #[test]
     fn a_removed_sealed_device_is_no_longer_let_in() {
         let yard = Yard::start_tcp();
@@ -8776,6 +9329,30 @@ mod tests {
         let client = edge.client_sealed(&paired.token, SESSION, device.private, yard_key);
         yard.answer("Head", r#"{"result": 12}"#);
         assert_eq!(client.head().unwrap(), 12);
+        assert_eq!(yard.handshakes(), 1);
+
+        yard.forget_sessions();
+        assert_eq!(client.head().unwrap(), 12);
+        assert_eq!(yard.handshakes(), 2);
+        assert_eq!(
+            yard.asked("Head").len(),
+            2,
+            "the refused call was not served"
+        );
+
+        // A write is not sent again on the new session: the bare 401
+        // is not sealed, and the edge could say it of a write the yard
+        // served. It fails as a gateway's 401, and the next call founds
+        // a new session.
+        yard.answer("Mail", r#"{"result": null}"#);
+        yard.forget_sessions();
+        assert!(matches!(
+            client.mail("jo", "hello", "mckean", &[], ""),
+            Err(Error::Gateway)
+        ));
+        assert!(yard.asked("Mail").is_empty(), "the write was sent once");
+        assert_eq!(client.head().unwrap(), 12);
+        assert_eq!(yard.handshakes(), 3);
 
         yard.remove_device(&paired.token);
         assert!(matches!(client.head(), Err(Error::NotLetIn)));
@@ -9102,6 +9679,41 @@ mod tests {
         }
     }
 
+    /// The edge's 413 for a call past 1 MiB is told by its status and its
+    /// body's key, with one leading "edge: " stripped, as the edge's other
+    /// refusals are. The yard's own 413 is plain text, and any other body or
+    /// status is none: the caller's own arms run.
+    #[test]
+    fn edge_too_large_reads_only_the_edge_s_413() {
+        for body in [
+            r#"{"error":"edge: the call is larger than 1 MiB"}"#,
+            "{\"error\":\"edge: the call is larger than 1 MiB\"}\n",
+            r#"{"error":"the call is larger than 1 MiB"}"#,
+        ] {
+            let Some(err) = edge_too_large(413, body.as_bytes()) else {
+                panic!("{body}");
+            };
+            assert!(err.too_large(), "{err:?}");
+            assert_eq!(err.to_string(), "the call is larger than 1 MiB", "{body}");
+        }
+        for (status, body) in [
+            (413, "Request Entity Too Large\n"),
+            (413, r#"{"error": {"code": "x", "message": "y"}}"#),
+            (413, "{}"),
+            (400, r#"{"error":"edge: the call is larger than 1 MiB"}"#),
+            (503, r#"{"error":"edge: the call is larger than 1 MiB"}"#),
+            (200, r#"{"error":"edge: the call is larger than 1 MiB"}"#),
+        ] {
+            assert!(
+                edge_too_large(status, body.as_bytes()).is_none(),
+                "{status} {body}"
+            );
+        }
+        // No other refusal is one for its size.
+        assert!(!refused("away", "the yard is away").too_large());
+        assert!(!Error::Protocol("PutBlob: status 413".into()).too_large());
+    }
+
     #[test]
     fn signing_in_at_the_edge_answers_a_session_and_the_account() {
         let yard = Yard::start_tcp();
@@ -9358,15 +9970,13 @@ mod tests {
             "Settings",
             r#"{"result": {"operator": "jo", "operator_style": "show", "operator_note": "I read diffs, not prose"}}"#,
         );
+        // The operator's words are in the answer, and the window takes them
+        // from the prime: the settings are read for who the operator is.
         let settings = yard.client().settings().unwrap();
         assert_eq!(settings.operator, "jo");
-        assert_eq!(settings.operator_style, "show");
-        assert_eq!(settings.operator_note, "I read diffs, not prose");
         yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
         let settings = yard.client().settings().unwrap();
         assert_eq!(settings.operator, "jo");
-        assert_eq!(settings.operator_style, "");
-        assert_eq!(settings.operator_note, "");
         yard.answer("Settings", r#"{"result": {}}"#);
         assert_eq!(yard.client().settings().unwrap().operator, "");
     }
@@ -9563,6 +10173,9 @@ mod tests {
                         {"stage": "review", "group": "mckean", "human": true,
                          "lamp": "none", "terminal": false, "limit": 1, "taken": 1,
                          "beads": []},
+                        {"stage": "siding", "group": "siding", "human": true,
+                         "lamp": "none", "terminal": false, "limit": 50, "taken": 4,
+                         "fold": 4, "beads": []},
                         {"stage": "merged", "group": "", "human": false,
                          "lamp": "none", "terminal": true, "beads": []}
                     ],
@@ -9606,7 +10219,7 @@ mod tests {
         assert_eq!(depot.flows[0].source.as_str(), "store");
         assert_eq!(depot.flows[1].flow_type.as_str(), "design");
         let stages = &depot.flows[0].stages;
-        assert_eq!(stages.len(), 3);
+        assert_eq!(stages.len(), 4);
         assert_eq!(
             (
                 stages[0].stage.as_str(),
@@ -9632,10 +10245,25 @@ mod tests {
         assert_eq!(stages[1].lamp.as_str(), "none");
         assert_eq!((stages[1].limit, stages[1].taken), (Some(1), Some(1)));
         assert!(stages[1].beads.is_empty());
+        // The fold is a siding stage's alone: a stage that says none, as
+        // every stage of a yard too old to say it, reads none.
+        assert_eq!((stages[0].fold, stages[1].fold), (None, None));
+        assert_eq!(
+            (
+                stages[2].group.as_str(),
+                stages[2].limit,
+                stages[2].taken,
+                stages[2].fold
+            ),
+            ("siding", Some(50), Some(4), Some(4))
+        );
         // The terminal stage closes its beads; with no route it serves
         // no seats, absent rather than zero.
-        assert!(stages[2].terminal);
-        assert_eq!((stages[2].limit, stages[2].taken), (None, None));
+        assert!(stages[3].terminal);
+        assert_eq!(
+            (stages[3].limit, stages[3].taken, stages[3].fold),
+            (None, None, None)
+        );
         // What landed under the landed station, newest first; a flow
         // that serves none, or a yard too old to serve them, reads
         // empty.
@@ -9784,6 +10412,585 @@ mod tests {
         // No answer at all is none.
         yard.answer("Teammates", r#"{"result": null}"#);
         assert!(yard.client().teammates().unwrap().is_empty());
+    }
+
+    /// What the yard documents for `Prime` (docs/api.md), as its example
+    /// has it: the call names the member, and the answer's four parts come
+    /// whole, each with the fields it may leave out.
+    #[test]
+    fn a_prime_comes_with_its_role_operator_memories_and_depots() {
+        let yard = Yard::start();
+        yard.answer(
+            "Prime",
+            r##"{"result": {
+                "role": {"path": "/home/jo/.yardr/crew/dispatcher/roles/dispatcher.md",
+                         "text": "# Dispatcher\n\nKeep the signals clear."},
+                "operator": {"name": "jo", "style": "show", "label": "Show me",
+                             "tells": "Explain briefly what you do.",
+                             "note": "I read diffs, not prose"},
+                "memories": [
+                    {"id": "mem-freeze", "title": "The signal box is closed for the freeze",
+                     "scope": "crew:dispatcher", "expires": "2026-10-08T09:30:00Z",
+                     "updated_at": "2026-10-08T09:30:00Z"},
+                    {"id": "mem-lamps", "title": "Lamps are lit at dusk", "scope": "all",
+                     "updated_at": "2026-10-07T09:30:00Z"}],
+                "memories_omitted": 3,
+                "depots": [
+                    {"name": "drafts", "rules": []},
+                    {"name": "notes", "rules": [
+                        {"path": "/home/jo/notes/AGENTS.md", "text": "# Notes\n"},
+                        {"path": "/home/jo/notes/CLAUDE.md", "text": "@AGENTS.md\n"}]}]
+            }}"##,
+        );
+        let prime = yard.client().prime("dispatcher").unwrap();
+        assert_eq!(yard.asked("Prime"), vec![json!({"crew": "dispatcher"})]);
+        let role = prime.role.as_ref().unwrap();
+        assert_eq!(
+            role.path.as_str(),
+            "/home/jo/.yardr/crew/dispatcher/roles/dispatcher.md"
+        );
+        assert_eq!(
+            role.text.as_str(),
+            "# Dispatcher\n\nKeep the signals clear."
+        );
+        let operator = prime.operator.as_ref().unwrap();
+        assert_eq!(operator.name.as_str(), "jo");
+        assert_eq!(operator.style.as_str(), "show");
+        assert_eq!(operator.label.as_str(), "Show me");
+        assert_eq!(operator.tells.as_str(), "Explain briefly what you do.");
+        assert_eq!(operator.note.as_str(), "I read diffs, not prose");
+        assert_eq!(prime.memories.len(), 2);
+        assert_eq!(prime.memories[0].id.as_str(), "mem-freeze");
+        assert_eq!(prime.memories[0].scope.as_str(), "crew:dispatcher");
+        assert_eq!(prime.memories[0].expires.as_str(), "2026-10-08T09:30:00Z");
+        assert_eq!(
+            prime.memories[0].updated_at.as_str(),
+            "2026-10-08T09:30:00Z"
+        );
+        // A memory that never retires has no expiry.
+        assert!(prime.memories[1].expires.is_empty());
+        assert_eq!(prime.memories_omitted, 3);
+        assert_eq!(prime.depots.len(), 2);
+        assert!(prime.depots[0].rules.is_empty());
+        assert_eq!(prime.depots[1].name.as_str(), "notes");
+        assert_eq!(prime.depots[1].rules.len(), 2);
+        assert_eq!(
+            prime.depots[1].rules[1].path.as_str(),
+            "/home/jo/notes/CLAUDE.md"
+        );
+        assert_eq!(prime.depots[1].rules[1].text.as_str(), "@AGENTS.md\n");
+
+        // A member whose config names no prompt has no role, a yard with
+        // neither of the operator's words says nothing of them, a note
+        // alone carries no style, and a list the yard sends as null is
+        // empty.
+        yard.answer(
+            "Prime",
+            r#"{"result": {"operator": {"name": "jo", "note": "I read diffs, not prose"},
+                "memories": null, "memories_omitted": 0, "depots": null}}"#,
+        );
+        let prime = yard.client().prime("assembly").unwrap();
+        assert_eq!(yard.asked("Prime")[1], json!({"crew": "assembly"}));
+        assert_eq!(prime.role, None);
+        let operator = prime.operator.as_ref().unwrap();
+        assert_eq!(operator.note.as_str(), "I read diffs, not prose");
+        assert!(
+            operator.style.is_empty() && operator.label.is_empty() && operator.tells.is_empty()
+        );
+        assert!(prime.memories.is_empty());
+        assert!(prime.depots.is_empty());
+        yard.answer("Prime", r#"{"result": {"memories": [], "depots": []}}"#);
+        assert_eq!(
+            yard.client().prime("assembly").unwrap(),
+            PrimeInputs::default()
+        );
+
+        // The yard refuses the whole read for a file it cannot give, in
+        // words that name the depot and the file, and says it has no such
+        // method where it is from before the call.
+        yard.answer(
+            "Prime",
+            r#"{"error": {"code": "error", "message": "depot notes: /home/jo/notes/AGENTS.md is longer than 1048576 bytes"}}"#,
+        );
+        assert!(matches!(
+            yard.client().prime("assembly"),
+            Err(Error::Refused { message, .. }) if message.contains("depot notes: /home/jo/notes/AGENTS.md")
+        ));
+        let old = Yard::start();
+        assert!(matches!(
+            old.client().prime("assembly"),
+            Err(Error::Refused { message, .. }) if message == "no such method Prime"
+        ));
+    }
+
+    /// What the yard documents for `Providers` (docs/api.md), as its
+    /// example has it: no arguments, the kinds in the yard's order, each
+    /// with the groups and crew members on it, the provider each burns and
+    /// the models listed, or why none were; and the maker of each provider
+    /// word.
+    #[test]
+    fn providers_come_as_kinds_with_their_groups_crew_and_models() {
+        let yard = Yard::start();
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [
+                {"kind": "claude", "label": "Claude Code", "provider": "Anthropic", "in_use": true,
+                 "groups": [{"name": "builders", "model": "opus", "provider": "claude"},
+                            {"name": "keepers", "model": ""}],
+                 "crew": [{"name": "yardmaster", "model": "opus", "provider": "claude"}],
+                 "models": ["fable", "opus", "sonnet"], "models_unknown": ""},
+                {"kind": "codex", "label": "Codex", "provider": "OpenAI", "in_use": true,
+                 "groups": [{"name": "workers"}], "crew": [], "models": null,
+                 "models_unknown": "codex: not signed in"},
+                {"kind": "opencode", "label": "opencode", "in_use": false,
+                 "groups": [], "crew": [], "models": [], "models_unknown": "not in use"},
+                {"kind": "grok", "label": "Grok", "provider": "xAI", "in_use": false,
+                 "installed": true, "fetch": true, "ways": ["ChatGPT", "API key"],
+                 "signed_in": "key",
+                 "groups": [{"name": "grok-workers", "routed": false},
+                            {"name": "grok-routed", "routed": true}],
+                 "crew": [], "models": [], "models_unknown": "not in use"}],
+                "providers": [{"name": "claude", "label": "Anthropic"},
+                              {"name": "kimi", "label": ""}]}}"#,
+        );
+        let providers = yard.client().providers().unwrap();
+        assert_eq!(yard.asked("Providers"), vec![json!({})]);
+        assert_eq!(providers.kinds.len(), 4);
+        let claude = &providers.kinds[0];
+        assert_eq!(
+            (claude.kind.as_str(), claude.label.as_str()),
+            ("claude", "Claude Code")
+        );
+        assert_eq!(claude.provider, "Anthropic");
+        assert!(claude.in_use);
+        assert_eq!(claude.groups[0].name, "builders");
+        assert_eq!(claude.groups[0].model, "opus");
+        // An empty model is the harness's own default.
+        assert_eq!(claude.groups[1].model, "");
+        assert_eq!(claude.crew[0].name, "yardmaster");
+        // The provider a use burns is its own: the word the yard names, and
+        // empty where it names none, as it is from a yard from before it did.
+        assert_eq!(claude.groups[0].provider, "claude");
+        assert_eq!(claude.groups[1].provider, "");
+        assert_eq!(claude.crew[0].provider, "claude");
+        // The makers of the provider words, in the yard's order; a label the
+        // yard leaves out reads empty.
+        assert_eq!(
+            providers.providers,
+            vec![
+                ProviderName {
+                    name: "claude".into(),
+                    label: "Anthropic".into()
+                },
+                ProviderName {
+                    name: "kimi".into(),
+                    label: String::new()
+                },
+            ]
+        );
+        assert_eq!(claude.models, ["fable", "opus", "sonnet"]);
+        assert_eq!(claude.models_unknown, "");
+        // A kind whose agent could not list its models says why, and a
+        // use that leaves its model out has the default. The yard of an
+        // earlier build says `null` for the models of such a kind in use,
+        // which is none, with its words kept.
+        let codex = &providers.kinds[1];
+        assert_eq!(codex.models_unknown, "codex: not signed in");
+        assert!(codex.models.is_empty());
+        assert_eq!(codex.groups[0].model, "");
+        assert_eq!(codex.groups[0].provider, "");
+        // A harness with no provider of its own, not in use.
+        let opencode = &providers.kinds[2];
+        assert_eq!(opencode.provider, "");
+        assert!(!opencode.in_use);
+        assert_eq!(opencode.models_unknown, "not in use");
+        // What the yard says of a harness it can bring in: installed, a file
+        // to fetch, the ways it signs in and how it is signed in, and of
+        // each group whether a route names it.
+        let grok = &providers.kinds[3];
+        assert_eq!(grok.installed, Some(true));
+        assert!(grok.fetch);
+        assert_eq!(grok.ways, ["ChatGPT", "API key"]);
+        assert_eq!(grok.signed_in, "key");
+        assert!(!grok.groups[0].routed);
+        assert!(grok.groups[1].routed);
+        // A yard from before them sends none: installation is unknown, there
+        // is nothing to fetch, no way or sign-in, and every group is routed.
+        assert_eq!(claude.installed, None);
+        assert!(!claude.fetch);
+        assert!(claude.ways.is_empty() && claude.signed_in.is_empty());
+        assert!(claude.groups.iter().all(|group| group.routed));
+        assert!(claude.crew.iter().all(|crew| crew.routed));
+
+        // A list the yard sends as null is empty, and an answer with no
+        // kinds is none.
+        yard.answer(
+            "Providers",
+            r#"{"result": {"kinds": [{"kind": "claude", "in_use": false, "groups": null,
+                "crew": null, "models": null}], "providers": null}}"#,
+        );
+        let providers = yard.client().providers().unwrap();
+        let bare = &providers.kinds[0];
+        assert!(bare.groups.is_empty() && bare.crew.is_empty() && bare.models.is_empty());
+        assert!(providers.providers.is_empty());
+        assert_eq!((bare.label.as_str(), bare.provider.as_str()), ("", ""));
+        yard.answer("Providers", r#"{"result": {"kinds": null}}"#);
+        assert_eq!(yard.client().providers().unwrap(), Providers::default());
+
+        // A yard from before the call says it has no such method, which
+        // the window takes as a yard to leave alone.
+        let old = Yard::start();
+        assert!(matches!(
+            old.client().providers(),
+            Err(Error::Refused { message, .. }) if message == "no such method Providers"
+        ));
+    }
+
+    /// What the yard documents for `ProviderStep` (docs/api.md): the kind,
+    /// the step and the operator, and the card it filed or the one that
+    /// stands, by bead and seq. A refusal is said in the yard's words.
+    #[test]
+    fn a_provider_step_files_its_card_and_answers_where_it_stands() {
+        let yard = Yard::start();
+        yard.answer(
+            "ProviderStep",
+            r#"{"result": {"bead": "yard-providers", "ask": 100}}"#,
+        );
+        let card = yard
+            .client()
+            .provider_step("codex", "install", "jo", false)
+            .unwrap();
+        assert_eq!(
+            card,
+            ProviderCard {
+                bead: "yard-providers".into(),
+                ask: 100,
+                done: String::new(),
+            }
+        );
+        assert_eq!(
+            yard.asked("ProviderStep"),
+            vec![json!({"kind": "codex", "step": "install", "actor": "jo", "weighed": false})]
+        );
+        // It files: a timeout on it does not say it did nothing.
+        assert!(!reads("ProviderStep"));
+        yard.answer(
+            "ProviderStep",
+            r#"{"error": {"code": "error", "message": "Codex is installed already"}}"#,
+        );
+        assert!(matches!(
+            yard.client().provider_step("codex", "install", "jo", false),
+            Err(Error::Refused { message, .. }) if message == "Codex is installed already"
+        ));
+        // Off, on and remove act at once: the yard says what it did, with
+        // no card; remove goes weighed.
+        yard.answer(
+            "ProviderStep",
+            r#"{"result": {"done": "Codex removed: its key is gone and it is signed out"}}"#,
+        );
+        let done = yard
+            .client()
+            .provider_step("codex", "remove", "jo", true)
+            .unwrap();
+        assert_eq!(
+            (done.bead.as_str(), done.ask, done.done.as_str()),
+            ("", 0, "Codex removed: its key is gone and it is signed out")
+        );
+        assert_eq!(
+            yard.asked("ProviderStep").last(),
+            Some(&json!({"kind": "codex", "step": "remove", "actor": "jo", "weighed": true}))
+        );
+    }
+
+    /// What the yard documents for `ProviderStatus` (docs/api.md), as its
+    /// example has it: no arguments, the windows the daemon last told of
+    /// each provider (a percent, or a count and its limit, a model where a
+    /// window counts for one alone), an answer that failed with its words
+    /// and no windows, which source says the limits of each kind or why none
+    /// does, the groups paused and the kinds signed out. Every list the yard
+    /// has nothing for may come as `null`.
+    #[test]
+    fn provider_status_comes_as_windows_kinds_paused_groups_and_lost_sign_ins() {
+        let yard = Yard::start();
+        yard.answer(
+            "ProviderStatus",
+            r#"{"result": {
+                "limits": [
+                    {"source": "aiquokka", "provider": "claude", "login": "ambient",
+                     "at": "2026-10-08T09:30:00Z", "plan": "Max",
+                     "windows": [
+                        {"label": "5h", "target_percent": 38, "used_percent": 46,
+                         "resets_at": "2026-10-08T14:30:00Z"},
+                        {"label": "weekly", "model": "Fable",
+                         "resets_at": "2026-10-09T09:30:00Z", "used": 38, "limit": 100},
+                        {"label": "daily"}],
+                     "unknown": ""},
+                    {"source": "aiquokka", "provider": "moonshot", "login": "ambient",
+                     "at": "2026-10-08T09:31:00Z", "plan": "", "windows": [],
+                     "unknown": "source aiquokka: limits command exit status 1; its stderr ended: not logged in"}],
+                "kinds": [
+                    {"kind": "claude", "source": "aiquokka", "provider": "claude", "unknown": ""},
+                    {"kind": "codex", "source": "", "provider": "",
+                     "unknown": "no source of this yard says the limits of codex"}],
+                "paused": [{"group": "reviewers", "kind": "codex"}],
+                "signed_out": [
+                    {"kind": "codex", "at": "2026-10-08T09:32:00Z", "crew": "", "group": "reviewers"},
+                    {"kind": "claude", "at": "2026-10-08T09:33:00Z", "crew": "yardmaster", "group": ""}]}}"#,
+        );
+        let status = yard.client().provider_status().unwrap();
+        assert_eq!(yard.asked("ProviderStatus"), vec![json!({})]);
+
+        assert_eq!(status.limits.len(), 2);
+        let claude = &status.limits[0];
+        assert_eq!(
+            (claude.source.as_str(), claude.provider.as_str()),
+            ("aiquokka", "claude")
+        );
+        assert_eq!(claude.login, "ambient");
+        assert_eq!(claude.at, "2026-10-08T09:30:00Z");
+        assert_eq!(claude.plan, "Max");
+        assert_eq!(claude.unknown, "");
+        // A provider that counts says its used and its limit, one that
+        // gives a percent says that and how much of the window has passed,
+        // and what a window leaves out reads as none (and empty).
+        let [five, weekly, daily] = &claude.windows[..] else {
+            panic!("three windows: {:?}", claude.windows);
+        };
+        assert_eq!(five.label, "5h");
+        assert_eq!(five.used_percent, Some(46.));
+        assert_eq!(five.target_percent, Some(38.));
+        assert_eq!(five.resets_at, "2026-10-08T14:30:00Z");
+        assert_eq!(
+            (five.used, five.limit, five.model.as_str()),
+            (None, None, "")
+        );
+        assert_eq!(weekly.model, "Fable");
+        assert_eq!((weekly.used, weekly.limit), (Some(38.), Some(100.)));
+        assert_eq!((weekly.used_percent, weekly.target_percent), (None, None));
+        assert_eq!(
+            *daily,
+            LimitWindow {
+                label: "daily".into(),
+                ..Default::default()
+            }
+        );
+        // A provider that gave no answer says why, with no plan or windows.
+        let moonshot = &status.limits[1];
+        assert!(moonshot.plan.is_empty() && moonshot.windows.is_empty());
+        assert!(moonshot.unknown.ends_with("not logged in"));
+
+        assert_eq!(status.kinds[0].source, "aiquokka");
+        assert_eq!(status.kinds[0].provider, "claude");
+        assert_eq!(status.kinds[0].unknown, "");
+        assert_eq!(status.kinds[1].kind, "codex");
+        assert!(status.kinds[1].source.is_empty() && status.kinds[1].provider.is_empty());
+        assert!(
+            status.kinds[1]
+                .unknown
+                .starts_with("no source of this yard")
+        );
+        assert_eq!(
+            status.paused,
+            vec![PausedGroup {
+                group: "reviewers".into(),
+                kind: "codex".into()
+            }]
+        );
+        // A sign-in lost says whose session it was: a group's, or a crew
+        // member's.
+        assert_eq!(
+            status.signed_out,
+            vec![
+                SignedOutKind {
+                    kind: "codex".into(),
+                    at: "2026-10-08T09:32:00Z".into(),
+                    crew: String::new(),
+                    group: "reviewers".into()
+                },
+                SignedOutKind {
+                    kind: "claude".into(),
+                    at: "2026-10-08T09:33:00Z".into(),
+                    crew: "yardmaster".into(),
+                    group: String::new()
+                },
+            ]
+        );
+
+        // A list the yard sends as null is empty, a window's strings may be
+        // null as well, and an answer with nothing in it is none.
+        yard.answer(
+            "ProviderStatus",
+            r#"{"result": {"limits": [{"provider": "claude", "windows": null,
+                "plan": "", "unknown": ""},
+                {"provider": "kimi", "windows": [{"label": "5h", "model": null,
+                 "resets_at": null, "used_percent": null}]}],
+                "kinds": null, "paused": null, "signed_out": null}}"#,
+        );
+        let status = yard.client().provider_status().unwrap();
+        assert!(status.limits[0].windows.is_empty());
+        let window = &status.limits[1].windows[0];
+        assert_eq!((window.model.as_str(), window.resets_at.as_str()), ("", ""));
+        assert_eq!(window.used_percent, None);
+        assert!(
+            status.kinds.is_empty() && status.paused.is_empty() && status.signed_out.is_empty()
+        );
+        yard.answer("ProviderStatus", r#"{"result": {}}"#);
+        assert_eq!(
+            yard.client().provider_status().unwrap(),
+            ProviderStatus::default()
+        );
+
+        // A yard from before the call, or a caller that is not the
+        // operator's, is told it has no such method, which the window takes
+        // as a yard to leave alone.
+        let old = Yard::start();
+        assert!(matches!(
+            old.client().provider_status(),
+            Err(Error::Refused { message, .. }) if message == "no such method ProviderStatus"
+        ));
+    }
+
+    /// What the yard documents for `Groups` and `Routes` (docs/api.md), as
+    /// its examples have them: no arguments, every group with the runner's
+    /// config whole of which a client reads four keys, and every route with
+    /// its filters, its first group and the groups tried after it; a key the
+    /// yard leaves out reads as none, and a route with no depot is a yard
+    /// default.
+    #[test]
+    fn groups_and_routes_come_as_the_store_holds_them() {
+        let yard = Yard::start();
+        yard.answer(
+            "Groups",
+            r#"{"result": [
+                {"name": "builders", "runner": "herdr", "limit": 5,
+                 "config": {"kind": "claude", "model": "opus", "args": ["--fast"], "retries": 3}},
+                {"name": "elders", "runner": "manual", "config": {}, "limit": 5,
+                 "members": ["jo"], "subscriptions": [{"source": "yardr", "scope": "all"}]},
+                {"name": "grok-workers", "runner": "herdr", "config": {"kind": "grok"},
+                 "limit": 0, "paused_limit": 3},
+                {"name": "sam-workers", "runner": "herdr", "limit": 1,
+                 "config": {"kind": "claude", "login_for": "sam", "prompt": "roles/worker.md"}},
+                {"name": "line-script", "runner": "exec", "config": null, "limit": 1}]}"#,
+        );
+        let groups = yard.client().groups().unwrap();
+        assert_eq!(yard.asked("Groups"), vec![json!({})]);
+        // In the store's order, with the config's four keys and nothing of
+        // the runner's own.
+        assert_eq!(
+            groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            [
+                "builders",
+                "elders",
+                "grok-workers",
+                "sam-workers",
+                "line-script"
+            ]
+        );
+        let builders = &groups[0];
+        assert_eq!(builders.runner, "herdr");
+        assert_eq!(
+            (
+                builders.config.kind.as_str(),
+                builders.config.model.as_str()
+            ),
+            ("claude", "opus")
+        );
+        assert_eq!(builders.limit, 5);
+        assert_eq!(builders.paused_limit, None);
+        assert!(builders.config.prompt.is_empty() && builders.config.login_for.is_empty());
+        // A manual group's members, and what it has none of.
+        assert_eq!(groups[1].members, ["jo"]);
+        assert_eq!(groups[1].config, GroupConfig::default());
+        assert!(builders.members.is_empty());
+        // A paused group remembers the limit it was paused from.
+        assert_eq!((groups[2].limit, groups[2].paused_limit), (0, Some(3)));
+        assert_eq!(groups[3].config.login_for, "sam");
+        assert_eq!(groups[3].config.prompt, "roles/worker.md");
+        // A config the yard sends as null is empty.
+        assert_eq!(groups[4].config, GroupConfig::default());
+        yard.answer("Groups", r#"{"result": null}"#);
+        assert!(yard.client().groups().unwrap().is_empty());
+
+        yard.answer(
+            "Routes",
+            r#"{"result": [
+                {"id": "r-2", "stage": "draft", "type": "task", "depot": "linegit",
+                 "label": "eyes", "bead_priority": 1, "originator": "any",
+                 "group": "line-builder"},
+                {"id": "r-3", "stage": "draft", "group": "line-builder", "when": "Weekly<80",
+                 "else": [{"name": "line-missing", "when": "5h<90"}, {"name": "wait"}],
+                 "now": [{"group": "line-builder", "state": "held",
+                          "why": "claude's Weekly window is 91% used, the route asks under 80",
+                          "resets_at": "2026-10-08T09:30:00Z"},
+                         {"group": "line-missing", "state": "used_up"},
+                         {"group": "wait", "state": "waits"}]},
+                {"id": "r-6", "stage": "new", "label": "docs", "and_labels": ["eyes"],
+                 "originator": "sam", "group": "sam-workers", "note": "sam's docs beads",
+                 "depot": ""}]}"#,
+        );
+        let routes = yard.client().routes().unwrap();
+        assert_eq!(yard.asked("Routes"), vec![json!({})]);
+        assert_eq!(routes.len(), 3);
+        // A route with a depot is that depot's own: the yard's defaults have
+        // none, or an empty one.
+        assert!(!routes[0].is_default() && routes[1].is_default() && routes[2].is_default());
+        let own = &routes[0];
+        assert_eq!(
+            (
+                own.bead_type.as_deref(),
+                own.label.as_deref(),
+                own.bead_priority
+            ),
+            (Some("task"), Some("eyes"), Some(1))
+        );
+        assert_eq!(own.originator.as_deref(), Some("any"));
+        assert_eq!(own.links().collect::<Vec<_>>(), [("line-builder", "")]);
+        // The chain is the first group then the others, each under its
+        // condition as typed; `wait` is a link like the rest and ends it.
+        assert_eq!(
+            routes[1].links().collect::<Vec<_>>(),
+            [
+                ("line-builder", "Weekly<80"),
+                ("line-missing", "5h<90"),
+                (WAIT, "")
+            ]
+        );
+        assert_eq!(routes[1].bead_type, None);
+        // What each link would do now, by its place in the chain; a yard
+        // from before it says nothing.
+        assert!(routes[0].now.is_empty());
+        assert_eq!(
+            routes[1]
+                .now
+                .iter()
+                .map(|link| (link.group.as_str(), link.state.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("line-builder", "held"),
+                ("line-missing", "used_up"),
+                (WAIT, "waits")
+            ]
+        );
+        assert_eq!(routes[1].now[0].resets_at, "2026-10-08T09:30:00Z");
+        assert!(routes[1].now[0].why.starts_with("claude's Weekly window"));
+        assert!(routes[1].now[1].why.is_empty() && routes[1].now[1].resets_at.is_empty());
+        assert_eq!(routes[2].and_labels, ["eyes"]);
+        assert_eq!(routes[2].note, "sam's docs beads");
+        yard.answer("Routes", r#"{"result": null}"#);
+        assert!(yard.client().routes().unwrap().is_empty());
+
+        // A yard from before the calls, or a caller that is not the
+        // operator's, is told it has no such method, which the window takes
+        // as a yard too old to say its groups.
+        let old = Yard::start();
+        assert!(matches!(
+            old.client().groups(),
+            Err(Error::Refused { message, .. }) if message == "no such method Groups"
+        ));
+        assert!(matches!(
+            old.client().routes(),
+            Err(Error::Refused { message, .. }) if message == "no such method Routes"
+        ));
     }
 
     #[test]
@@ -9979,14 +11186,25 @@ mod tests {
                  "other_routes": [{"id": "r-2", "scope": "yard-wide",
                    "filters": {"type": "task", "labels": ["eyes"], "priority": "P0-P1", "originator": "any"},
                    "group": "reviewers"}],
-                 "open": 2, "stage_file": {"path": ".yardr/flows/default/new.md", "text": "Start here.\n"}},
+                 "open": 2, "stage_file": {"path": ".yardr/flows/default/new.md", "text": "Start here.\n",
+                   "digest": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+                   "prior_digest": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+                   "prior_text": "Begin here.\n",
+                   "warning": ".yardr/flows/default/new.md: the ## Ask section is empty"}},
                 {"stage": "run", "next": [], "terminal": false,
                  "route": {"id": "r-3", "scope": "this depot's own",
                    "filters": {"type": "", "labels": [], "priority": "", "originator": "any"},
                    "chain": [{"name": "assembly", "when": "Weekly<80", "runner": "exec", "cmd": "scripts/merge-local --fast"}],
                    "limit": 1},
-                 "other_routes": [], "open": 0},
+                 "other_routes": [], "open": 0,
+                 "stage_file": {"path": ".yardr/flows/default/run.md", "text": "Run it.\n"}},
                 {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}
+              ]},
+              {"name": "yardr.bug", "type": "bug", "source": "store", "differs_from_repo": true, "stages": [
+                {"stage": "triage", "next": ["fixed"], "terminal": false, "other_routes": [], "open": 0,
+                 "stage_file": {"path": "/home/jo/.yardr/flows/yardr.bug/triage.md", "text": "Find the cause.\n"},
+                 "differs_from_repo": true},
+                {"stage": "fixed", "next": [], "terminal": true, "other_routes": [], "open": 0}
               ]}],
             "crew": [{"name": "yardmaster", "prompt": {"path": "/home/jo/.yardr/roles/yardmaster.md", "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md", "text": "Mind the yard.\n", "carriable": true}},
                      {"name": "signalman"}]}}"#,
@@ -10010,7 +11228,35 @@ mod tests {
                 .text,
             "Build it.\n"
         );
-        assert_eq!(stage.stage_file.as_ref().unwrap().text, "Start here.\n");
+        let file = stage.stage_file.as_ref().unwrap();
+        assert_eq!(file.text, "Start here.\n");
+        // What a save needs of the file as read: its digest, the text it
+        // replaced, and what the yard found wrong with it.
+        assert_eq!(file.digest, "d1".repeat(32));
+        assert_eq!(file.prior_digest, "e2".repeat(32));
+        assert_eq!(file.prior_text, "Begin here.\n");
+        assert_eq!(
+            file.warning,
+            ".yardr/flows/default/new.md: the ## Ask section is empty"
+        );
+        // A yard from before stage files were edited sends the path and
+        // the text alone, which read as no digest, no prior and no warning.
+        let bare = line.flows[0].stages[1].stage_file.as_ref().unwrap();
+        assert_eq!(bare.text, "Run it.\n");
+        assert_eq!(
+            (
+                &bare.digest,
+                &bare.prior_digest,
+                &bare.prior_text,
+                &bare.warning
+            ),
+            (
+                &String::new(),
+                &String::new(),
+                &String::new(),
+                &String::new()
+            )
+        );
         assert_eq!(
             line.flows[0].stages[1].route.as_ref().unwrap().chain[0].cmd,
             "scripts/merge-local --fast"
@@ -10020,11 +11266,631 @@ mod tests {
             "Weekly<80"
         );
         assert!(line.flows[0].stages[2].terminal);
+        // A store flow that reads other than the repository's file says so
+        // on the flow and on the stage whose file differs. Where the key is
+        // absent (a repository flow, a stage that does not differ, a yard
+        // from before the field) it reads false.
+        let drifted = &line.flows[1];
+        assert_eq!(drifted.source, "store");
+        assert!(drifted.differs_from_repo);
+        assert!(drifted.stages[0].differs_from_repo);
+        assert!(!drifted.stages[1].differs_from_repo);
+        assert!(!line.flows[0].differs_from_repo);
+        assert!(line.flows[0].stages.iter().all(|s| !s.differs_from_repo));
         assert_eq!(
             line.crew[0].prompt.as_ref().unwrap().text,
             "Mind the yard.\n"
         );
         assert!(line.crew[1].prompt.is_none());
+        // A yard from before `shadows` (yardr-449y) sends none, even on the
+        // store flow that differs: it reads as none.
+        assert!(line.flows.iter().all(|flow| flow.shadows.is_none()));
+
+        // A yard that has it names the repository file a store flow stands
+        // in front of, the source the repository is read at and the command
+        // back, whether or not the flow differs; a repository flow and a
+        // store flow in front of no file carry none.
+        yard.answer(
+            "Line",
+            r#"{"result": {"depot": "yardr", "kind": "git", "flows": [
+              {"name": "yardr.default", "type": "", "source": "store",
+               "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
+                           "back": "yardr depot source yardr flow depot"},
+               "stages": []},
+              {"name": "yardr.bug", "type": "bug", "source": "store", "differs_from_repo": true,
+               "shadows": {"file": ".yardr/flows/type/bug.flow", "source": "repo (directory)",
+                           "back": "yardr depot source yardr flow --type bug depot"},
+               "stages": []},
+              {"name": "default", "type": "task", "source": "repo@abcdef0", "stages": []},
+              {"name": "scratch", "type": "train", "source": "store", "stages": []}],
+              "crew": []}}"#,
+        );
+        let line = yard.client().line("yardr").unwrap();
+        assert_eq!(
+            line.flows[0].shadows,
+            Some(LineShadow {
+                file: ".yardr/flows/default.flow".into(),
+                source: "repo@abcdef0".into(),
+                back: "yardr depot source yardr flow depot".into(),
+            })
+        );
+        assert!(!line.flows[0].differs_from_repo);
+        assert_eq!(
+            line.flows[1].shadows,
+            Some(LineShadow {
+                file: ".yardr/flows/type/bug.flow".into(),
+                source: "repo (directory)".into(),
+                back: "yardr depot source yardr flow --type bug depot".into(),
+            })
+        );
+        assert!(line.flows[1].differs_from_repo);
+        assert_eq!(line.flows[2].shadows, None);
+        assert_eq!(line.flows[3].shadows, None);
+    }
+
+    #[test]
+    fn ready_stages_asks_by_type_and_reads_stage_and_group_text_whole() {
+        let old = Yard::start();
+        assert_eq!(
+            old.client().ready_stages("ai").unwrap_err().to_string(),
+            "no such method ReadyStages"
+        );
+
+        let yard = Yard::start();
+        yard.answer(
+            "ReadyStages",
+            r#"{"result": [{"line":"starter","source":"embedded in yardr",
+                "flow":"default","flow_type":"","stage":"check","type":"ai",
+                "outcomes":["done","changes"],"stage_file":"Check it.\n",
+                "group":{"name":"checkers","runner":"herdr","kind":"claude",
+                    "prompt":"You check it.\n","cmd":"","card":true}}]}"#,
+        );
+        let rows = yard.client().ready_stages("ai").unwrap();
+        assert_eq!(yard.asked("ReadyStages"), vec![json!({"type": "ai"})]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].line.as_str(), rows[0].stage.as_str()),
+            ("starter", "check")
+        );
+        assert_eq!(rows[0].stage_type, "ai");
+        assert_eq!(rows[0].outcomes, ["done", "changes"]);
+        assert_eq!(rows[0].stage_file, "Check it.\n");
+        let group = rows[0].group.as_ref().unwrap();
+        assert_eq!(
+            (group.name.as_str(), group.runner.as_str()),
+            ("checkers", "herdr")
+        );
+        assert_eq!(group.prompt, "You check it.\n");
+        assert!(group.card);
+    }
+
+    /// A stage file is written in its own call, by name on the socket and
+    /// at an address alike (the yard has no positional form of it): the
+    /// flow, the stage, the text whole, the file it was read over and the
+    /// operator, with the client's word that its person passed the gate
+    /// only where it is said. The yard answers the file as it now stands,
+    /// the text it replaced and any warning of its `## Ask`, and says no in
+    /// its own words, whole.
+    #[test]
+    fn a_stage_file_is_put_by_name_over_the_digest_it_was_read_at() {
+        let digest = "d1".repeat(32);
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let put = |over: &str, weighed: bool| {
+                client.put_stage_file("default", "new", "Go.\n", over, "jo", weighed)
+            };
+            // A yard from before the call says so, as of any method.
+            let err = put(&digest, true).unwrap_err();
+            assert_eq!(err.to_string(), "no such method PutStageFile", "{way}");
+            yard.answer(
+                "PutStageFile",
+                &json!({"result": {
+                    "path": "/home/jo/.yardr/flows/default/new.md", "text": "Go.\n",
+                    "digest": "a3".repeat(32), "prior_digest": digest,
+                    "prior_text": "Start here.\n",
+                    "warning": "/home/jo/.yardr/flows/default/new.md: the ## Ask section is empty"}})
+                .to_string(),
+            );
+            let file = put(&digest, true).unwrap();
+            assert_eq!(
+                yard.asked("PutStageFile").last(),
+                Some(&json!({"flow": "default", "stage": "new", "text": "Go.\n",
+                    "expect_digest": digest, "actor": "jo", "weighed": true})),
+                "{way}"
+            );
+            assert_eq!(file.path, "/home/jo/.yardr/flows/default/new.md", "{way}");
+            assert_eq!(file.digest, "a3".repeat(32), "{way}");
+            assert_eq!(file.prior_digest, digest, "{way}");
+            assert_eq!(file.prior_text, "Start here.\n", "{way}");
+            assert!(
+                file.warning.ends_with("the ## Ask section is empty"),
+                "{way}"
+            );
+            // A file that is not there yet is named `none`, and the
+            // client's word is left out where it is not said.
+            put("none", false).unwrap();
+            assert_eq!(
+                yard.asked("PutStageFile").last(),
+                Some(&json!({"flow": "default", "stage": "new", "text": "Go.\n",
+                    "expect_digest": "none", "actor": "jo"})),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have written the file.
+            assert!(!reads("PutStageFile"), "{way}");
+            // The yard says no, in its words, whole.
+            let refusal = "stage file default/new changed since it was read: it is now 7c9e41d2b0a8, not d1d1d1d1d1d1. Nothing was written.";
+            yard.answer(
+                "PutStageFile",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(
+                put(&digest, true).unwrap_err().to_string(),
+                refusal,
+                "{way}"
+            );
+            // The yard went away over the call: no reply, and no word on
+            // whether it wrote.
+            yard.answer_nothing("PutStageFile");
+            let err = put(&digest, true).unwrap_err();
+            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A yard-default route is set, added or removed in its own call, by
+    /// name on the socket and at an address alike: the op, the route's id
+    /// (none for an add), the route to add, the chain to set and the chain
+    /// as read, each where it is given, the operator, and `weighed` only
+    /// where it is said. The yard answers the route as it was and as it is,
+    /// and says no in its own words, whole.
+    #[test]
+    fn a_route_is_put_by_op_over_the_chain_it_was_read_at() {
+        let read = Route {
+            id: "r1".into(),
+            stage: "new".into(),
+            label: Some("eyes".into()),
+            group: "builders".into(),
+            when: "5h<90".into(),
+            otherwise: vec![RouteLink {
+                name: WAIT.into(),
+                when: String::new(),
+            }],
+            ..Default::default()
+        };
+        // The chain as read, a part it has none of left out; the route to
+        // add with its filters and no id.
+        assert_eq!(
+            read.chain_body(),
+            json!({"group": "builders", "when": "5h<90", "else": [{"name": "wait"}]})
+        );
+        assert_eq!(
+            read.add_body(),
+            json!({"stage": "new", "label": "eyes", "group": "builders", "when": "5h<90",
+                "else": [{"name": "wait"}]})
+        );
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let rm = || {
+                client.put_route(
+                    RouteOp::Rm,
+                    "r1",
+                    None,
+                    None,
+                    Some(read.chain_body()),
+                    "jo",
+                    true,
+                )
+            };
+            // A yard from before the call says so, as of any method.
+            assert_eq!(
+                rm().unwrap_err().to_string(),
+                "no such method PutRoute",
+                "{way}"
+            );
+            yard.answer(
+                "PutRoute",
+                &json!({"result": {
+                    "was": {"id": "r1", "stage": "new", "group": "builders"},
+                    "is": {"id": "", "stage": "", "group": ""}}})
+                .to_string(),
+            );
+            let change = rm().unwrap();
+            assert_eq!(
+                yard.asked("PutRoute").last(),
+                Some(&json!({"op": "rm", "id": "r1", "expect": read.chain_body(),
+                    "actor": "jo", "weighed": true})),
+                "{way}"
+            );
+            assert_eq!((change.was.id.as_str(), change.is.id.as_str()), ("r1", ""));
+            // An add has no id and no expect; a set its edit.
+            client
+                .put_route(
+                    RouteOp::Add,
+                    "",
+                    Some(read.add_body()),
+                    None,
+                    None,
+                    "jo",
+                    true,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutRoute").last(),
+                Some(
+                    &json!({"op": "add", "route": read.add_body(), "actor": "jo",
+                    "weighed": true})
+                ),
+                "{way}"
+            );
+            client
+                .put_route(
+                    RouteOp::Set,
+                    "r1",
+                    None,
+                    Some(json!({"else": []})),
+                    Some(read.chain_body()),
+                    "jo",
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutRoute").last(),
+                Some(&json!({"op": "set", "id": "r1", "edit": {"else": []},
+                    "expect": read.chain_body(), "actor": "jo"})),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have changed the route.
+            assert!(!reads("PutRoute"), "{way}");
+            let refusal = "route r1 is builders, not workers: it changed since it was read. Nothing was written.";
+            yard.answer(
+                "PutRoute",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(rm().unwrap_err().to_string(), refusal, "{way}");
+        }
+    }
+
+    /// A group's settings are written in their own call, by name on the
+    /// socket and at an address alike: the group, its limit with the one it
+    /// was read at, the operator, and the keys to set and unset with their
+    /// read values only where the call changes them, `weighed` only where it
+    /// is said. The yard answers the group as it was and as it is, and says
+    /// no in its own words, whole.
+    #[test]
+    fn a_groups_settings_are_put_by_name_over_what_was_read() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as of any method.
+            let err = client
+                .put_group_settings(
+                    "workers",
+                    &[],
+                    &[],
+                    Some(0),
+                    json!({"limit": 2}),
+                    "jo",
+                    false,
+                )
+                .unwrap_err();
+            assert_eq!(err.to_string(), "no such method PutGroupSettings", "{way}");
+            yard.answer(
+                "PutGroupSettings",
+                &json!({"result": {
+                    "was": {"name": "workers", "runner": "herdr", "config": {"kind": "codex"},
+                            "limit": 2},
+                    "is": {"name": "workers", "runner": "herdr", "config": {"kind": "codex"},
+                           "limit": 0}}})
+                .to_string(),
+            );
+            // A limit alone: no keys, no word that it was weighed.
+            let change = client
+                .put_group_settings(
+                    "workers",
+                    &[],
+                    &[],
+                    Some(0),
+                    json!({"limit": 2}),
+                    "jo",
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutGroupSettings").last(),
+                Some(
+                    &json!({"group": "workers", "limit": 0, "expect": {"limit": 2},
+                    "actor": "jo"})
+                ),
+                "{way}"
+            );
+            assert_eq!((change.was.limit, change.is.limit), (2, 0), "{way}");
+            assert_eq!(change.is.name, "workers", "{way}");
+            // Keys set and unset go with their read values, and the word.
+            client
+                .put_group_settings(
+                    "workers",
+                    &[("model", "gpt-6")],
+                    &["effort"],
+                    None,
+                    json!({"model": "gpt-5.5", "effort": "high"}),
+                    "jo",
+                    true,
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutGroupSettings").last(),
+                Some(&json!({"group": "workers", "set": {"model": "gpt-6"},
+                    "unset": ["effort"], "expect": {"model": "gpt-5.5", "effort": "high"},
+                    "actor": "jo", "weighed": true})),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have changed the group.
+            assert!(!reads("PutGroupSettings"), "{way}");
+            let refusal = "group workers has limit 3, not 2: it changed since it was read. Nothing was written.";
+            yard.answer(
+                "PutGroupSettings",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            let err = client
+                .put_group_settings(
+                    "workers",
+                    &[],
+                    &[],
+                    Some(0),
+                    json!({"limit": 2}),
+                    "jo",
+                    false,
+                )
+                .unwrap_err();
+            assert_eq!(err.to_string(), refusal, "{way}");
+        }
+    }
+
+    /// A prompt is written in its own call, by name on the socket and at an
+    /// address alike: the depot a group's was read for, the one of group and
+    /// crew member that is named (the other is left out), the text whole,
+    /// the digest it was read at and the operator, with the client's word
+    /// that its person passed the gate only where it is said. The yard
+    /// answers the prompt as it now stands with the file it kept the old
+    /// text in, and says no in its own words, whole.
+    #[test]
+    fn a_prompt_is_put_by_name_over_the_digest_it_was_read_at() {
+        let digest = "c3".repeat(32);
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as of any method.
+            let err = client
+                .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                .unwrap_err();
+            assert_eq!(err.to_string(), "no such method PutPrompt", "{way}");
+            yard.answer(
+                "PutPrompt",
+                &json!({"result": {
+                    "path": "/home/jo/.yardr/roles/keepers.26.md", "source": "file",
+                    "found": "/home/jo/.yardr/roles/keepers.26.md", "text": "Keep.\n",
+                    "digest": "26".repeat(32),
+                    "prior_path": "/home/jo/.yardr/roles/keepers.c3.md",
+                    "prior_digest": digest, "carriable": true}})
+                .to_string(),
+            );
+            let prompt = client
+                .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutPrompt").last(),
+                Some(
+                    &json!({"depot": "notes", "group": "keepers", "text": "Keep.\n",
+                    "expect_digest": digest, "actor": "jo", "weighed": true})
+                ),
+                "{way}"
+            );
+            assert_eq!(prompt.path, "/home/jo/.yardr/roles/keepers.26.md", "{way}");
+            assert_eq!(prompt.digest, "26".repeat(32), "{way}");
+            assert_eq!(
+                prompt.prior_path, "/home/jo/.yardr/roles/keepers.c3.md",
+                "{way}"
+            );
+            assert_eq!(prompt.prior_digest, digest, "{way}");
+            // A crew member is named in the place of the group, with no
+            // depot, and the client's word is left out where it is not said.
+            client
+                .put_prompt("", "", "jo", "Keep.\n", &digest, "jo", false)
+                .unwrap();
+            assert_eq!(
+                yard.asked("PutPrompt").last(),
+                Some(&json!({"crew": "jo", "text": "Keep.\n",
+                    "expect_digest": digest, "actor": "jo"})),
+                "{way}"
+            );
+            // A read of the line names no prior: those fields stay empty.
+            let read: LinePrompt = serde_json::from_str(r#"{"path": "roles/a.md"}"#).unwrap();
+            assert_eq!(
+                (read.prior_path.as_str(), read.prior_digest.as_str()),
+                ("", "")
+            );
+            // A write is no read: a timeout on it may have written the prompt.
+            assert!(!reads("PutPrompt"), "{way}");
+            // The yard says no, in its words, whole.
+            let refusal = "group keepers: its prompt roles/keepers.md holds sha256 7c9e41, not the c3c3c3 it was read as: it changed since it was read";
+            yard.answer(
+                "PutPrompt",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(
+                client
+                    .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                    .unwrap_err()
+                    .to_string(),
+                refusal,
+                "{way}"
+            );
+            // The yard went away over the call: no reply, and no word on
+            // whether it wrote.
+            yard.answer_nothing("PutPrompt");
+            let err = client
+                .put_prompt("notes", "keepers", "", "Keep.\n", &digest, "jo", true)
+                .unwrap_err();
+            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A bead is filed in its own call, by name on the socket and at an
+    /// address alike: the title, the body, the project that names the depot
+    /// and the person it is filed for, and no word of a gate, since filing
+    /// weighs nothing. The yard answers the bead it filed, and says no in its
+    /// own words, whole; a call that got no answer may have filed it.
+    #[test]
+    fn a_bead_is_filed_by_title_and_body_in_the_depot_a_project_names() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as of any method.
+            let err = client.file_bead("A", "B", "yardr", "jo").unwrap_err();
+            assert_eq!(err.to_string(), "no such method FileBead", "{way}");
+            yard.answer(
+                "FileBead",
+                &json!({"result": {
+                    "id": "yd-role", "title": ".yardr/roles/builder.md: update the role file",
+                    "body": "Replace it.\n", "type": "task", "stage": "new", "status": "open",
+                    "priority": 2, "depot": "yardr", "labels": [],
+                    "created_by": "jo", "originator": "jo"}})
+                .to_string(),
+            );
+            let bead = client
+                .file_bead(
+                    ".yardr/roles/builder.md: update the role file",
+                    "Replace it.\n",
+                    "yardr",
+                    "jo",
+                )
+                .unwrap();
+            assert_eq!(
+                yard.asked("FileBead").last(),
+                Some(&json!({
+                    "title": ".yardr/roles/builder.md: update the role file",
+                    "body": "Replace it.\n", "project": "yardr", "actor": "jo"})),
+                "{way}"
+            );
+            assert_eq!(
+                (bead.id.as_str(), bead.stage.as_str(), bead.body.as_str()),
+                ("yd-role", "new", "Replace it.\n"),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have filed the bead.
+            assert!(!reads("FileBead"), "{way}");
+            // The yard says no, in its words, whole.
+            let refusal = "I don't know which of your projects this belongs to. Your projects are: notes, yardr. Tell me which one you mean, and I'll file it there";
+            yard.answer(
+                "FileBead",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(
+                client
+                    .file_bead("A", "B", "storage", "jo")
+                    .unwrap_err()
+                    .to_string(),
+                refusal,
+                "{way}"
+            );
+            // The yard went away over the call: no reply, and no word on
+            // whether it filed.
+            yard.answer_nothing("FileBead");
+            let err = client.file_bead("A", "B", "yardr", "jo").unwrap_err();
+            assert!(matches!(err, Error::Down(_)), "{way}: {err:?}");
+        }
+    }
+
+    /// A depot's repository flows are copied into the store in their own
+    /// call, which names the depot and the operator, with the client's
+    /// word that its person passed the gate where it is said. The yard
+    /// answers each flow it copied by the bead type it governs, the store
+    /// flow it is now and the command that goes back, and any it left.
+    #[test]
+    fn a_depots_repository_flows_are_copied_by_name_and_answered_by_type() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as of any method.
+            let err = client.copy_repo_flows("yardr", "jo", true).unwrap_err();
+            assert_eq!(err.to_string(), "no such method CopyRepoFlows", "{way}");
+            yard.answer(
+                "CopyRepoFlows",
+                r#"{"result": {"depot": "yardr", "source": "repo@abcdef0", "flows": [
+                    {"type": "", "from": ".yardr/flows/default.flow", "flow": "yardr.default",
+                     "stage_files": 5, "replaced": false, "back": "yardr depot source yardr flow depot"},
+                    {"type": "train", "from": ".yardr/flows/train.flow", "flow": "yardr.train.local",
+                     "stage_files": 0, "replaced": true, "back": "yardr depot source yardr flow train"}],
+                  "kept": ["type/design"]}}"#,
+            );
+            let copied = client.copy_repo_flows("yardr", "jo", true).unwrap();
+            assert_eq!(
+                yard.asked("CopyRepoFlows").last(),
+                Some(&json!({"depot": "yardr", "actor": "jo", "weighed": true})),
+                "{way}"
+            );
+            assert_eq!(
+                (copied.depot.as_str(), copied.source.as_str()),
+                ("yardr", "repo@abcdef0")
+            );
+            assert_eq!(copied.flows.len(), 2, "{way}");
+            let (own, typed) = (&copied.flows[0], &copied.flows[1]);
+            assert_eq!(
+                (
+                    own.flow_type.as_str(),
+                    own.flow.as_str(),
+                    own.stage_files,
+                    own.replaced
+                ),
+                ("", "yardr.default", 5, false),
+                "{way}"
+            );
+            assert_eq!(own.back, "yardr depot source yardr flow depot", "{way}");
+            assert_eq!(
+                (
+                    typed.flow_type.as_str(),
+                    typed.flow.as_str(),
+                    typed.replaced
+                ),
+                ("train", "yardr.train.local", true),
+                "{way}"
+            );
+            assert_eq!(copied.kept, ["type/design"], "{way}");
+            // Fields the yard leaves out read as empty, and the client's
+            // word is left out where it is not said.
+            yard.answer(
+                "CopyRepoFlows",
+                r#"{"result": {"depot": "yardr", "flows": [{"flow": "yardr.default"}]}}"#,
+            );
+            let bare = client.copy_repo_flows("yardr", "jo", false).unwrap();
+            assert_eq!(
+                yard.asked("CopyRepoFlows").last(),
+                Some(&json!({"depot": "yardr", "actor": "jo"})),
+                "{way}"
+            );
+            assert_eq!(bare.flows[0].flow_type, "", "{way}");
+            assert!(
+                bare.flows[0].back.is_empty() && bare.kept.is_empty(),
+                "{way}"
+            );
+            // A write is no read: a timeout on it may have copied them.
+            assert!(!reads("CopyRepoFlows"), "{way}");
+            // The yard says no, in its words, whole.
+            let refusal = "depot yardr has no repository flows to copy";
+            yard.answer(
+                "CopyRepoFlows",
+                &json!({"error": {"code": "error", "message": refusal}}).to_string(),
+            );
+            assert_eq!(
+                client
+                    .copy_repo_flows("yardr", "jo", true)
+                    .unwrap_err()
+                    .to_string(),
+                refusal,
+                "{way}"
+            );
+        }
     }
 
     #[test]
@@ -10312,7 +12178,7 @@ mod tests {
                 {"bead": "yd-links", "bead_title": "Move the links", "topic": "topic:linear-out",
                  "ask": 3, "question": "Move the links now?", "asker": "yardmaster",
                  "since": "2026-10-08T09:30:00Z",
-                 "identity": {"source": "talk", "sender": "U999"},
+                 "identity": {"source": "talk", "sender": "U999", "held": 2},
                  "weight": [{"class": "outside", "line": "lets the yard change something outside it: crew member yardmaster may call send of google-mail (an update)"}]},
                 {"bead": "yd-greet", "bead_title": "The greeting", "topic": "",
                  "ask": 5, "question": "What tone?", "asker": "yardmaster",
@@ -10322,11 +12188,18 @@ mod tests {
                  "ask": 6, "question": "Send them to build?", "asker": "yardmaster",
                  "since": "2026-10-07T09:30:00Z", "state": "answered",
                  "option": 1, "option_label": "Send them", "words": "tonight",
+                 "delivered": [141, 142],
                  "weight": [{"class": "trust", "line": "widens who the yard listens to: user kim"}]},
                 {"bead": "yd-greet", "bead_title": "The greeting", "topic": "",
                  "ask": 12, "question": "Build the cleanup?", "asker": "assembly",
                  "since": "2026-10-06T09:30:00Z", "state": "put aside",
-                 "return_at": "2026-10-10T09:30:00Z"}
+                 "return_at": "2026-10-10T09:30:00Z", "delivered": null},
+                {"bead": "yd-links", "bead_title": "Move the links", "topic": "topic:linear-out",
+                 "ask": 68, "question": "Which of the findings get fixed?", "asker": "yardmaster",
+                 "since": "2026-10-08T09:30:00Z", "state": "answered",
+                 "option": 1, "option_label": "The race in the queue",
+                 "several": true, "recommended": [1, 3], "picks": [1, 3],
+                 "pick_labels": ["The race in the queue", "The slow test"]}
             ]}}"#,
         );
         let asks = yard.client().user_asks("jo").unwrap();
@@ -10338,7 +12211,7 @@ mod tests {
         );
         assert_eq!(asks.open[0].topic, "topic:linear-out");
         assert_eq!(asks.open[1].topic, "");
-        assert_eq!(asks.decided.len(), 2);
+        assert_eq!(asks.decided.len(), 3);
         assert_eq!(
             (
                 asks.decided[0].state.as_str(),
@@ -10367,6 +12240,21 @@ mod tests {
             ("talk", "U999")
         );
         assert!(asks.open[1].identity.is_none());
+        // How many deliveries wait on the card, and the hook events a pick
+        // released: none where the yard says none, and `null` is none.
+        assert_eq!(identity.held, 2);
+        assert_eq!(asks.decided[0].delivered, vec![141, 142]);
+        assert_eq!(asks.decided[1].delivered, Vec::<u64>::new());
+        // An answer of several picks names each with its label, `option`
+        // the first; one pick, as an older yard's every answer, has none.
+        assert_eq!(asks.decided[2].picks, [1, 3]);
+        assert_eq!(
+            asks.decided[2].pick_labels,
+            ["The race in the queue", "The slow test"]
+        );
+        assert_eq!(asks.decided[2].option, 1);
+        assert_eq!(asks.decided[0].picks, Vec::<u64>::new());
+        assert_eq!(asks.decided[0].pick_labels, Vec::<String>::new());
     }
 
     /// `Waiting` asks for the user by name alone, and reads its rows as
@@ -10481,6 +12369,76 @@ mod tests {
         assert_eq!(err.to_string(), "no such method Waiting");
         // A read: a timeout on it changed nothing.
         assert!(reads("Waiting"));
+    }
+
+    /// `BeadMoves` asks for one bead's moves for the user by bead and name,
+    /// reading the same row shape as `Waiting`, `None` when the yard answers
+    /// `null`, and `no such method` on a yard from before the call.
+    #[test]
+    fn bead_moves_reads_one_bead_or_none_for_the_user() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            // A yard from before the call says so, as for `Waiting`.
+            let err = client.bead_moves("yd-triage", "jo").unwrap_err();
+            assert_eq!(err.to_string(), "no such method BeadMoves", "{way}");
+            yard.answer(
+                "BeadMoves",
+                r#"{"result": {
+                    "bead": "yd-triage", "title": "Triage the issue", "depot": "yard",
+                    "stage": "triage", "group": "triage", "since": "2026-10-08T09:30:00Z",
+                    "revision": "01KJ8W3C5T0E9XRQ2NAM4PBD7F",
+                    "actions": [
+                        {"kind": "done", "label": "accepted: move to backlog",
+                         "outcome": "accepted", "to": "backlog"},
+                        {"kind": "done", "label": "dropped: finish as dropped (closes the bead)",
+                         "outcome": "dropped", "to": "dropped", "terminal": true}
+                    ]
+                }}"#,
+            );
+            let row = client.bead_moves("yd-triage", "jo").unwrap().unwrap();
+            assert_eq!(
+                yard.asked("BeadMoves").last(),
+                Some(&json!({"bead": "yd-triage", "name": "jo"})),
+                "{way}"
+            );
+            assert_eq!(
+                (
+                    row.bead.as_str(),
+                    row.title.as_str(),
+                    row.depot.as_str(),
+                    row.stage.as_str(),
+                    row.group.as_str(),
+                    row.revision.as_str()
+                ),
+                (
+                    "yd-triage",
+                    "Triage the issue",
+                    "yard",
+                    "triage",
+                    "triage",
+                    "01KJ8W3C5T0E9XRQ2NAM4PBD7F"
+                ),
+                "{way}"
+            );
+            assert_eq!(row.actions.len(), 2, "{way}");
+            assert_eq!(
+                (
+                    row.actions[0].kind.as_str(),
+                    row.actions[0].outcome.as_str(),
+                    row.actions[0].to.as_str(),
+                    row.actions[0].terminal
+                ),
+                ("done", "accepted", "backlog", false),
+                "{way}"
+            );
+            assert!(row.actions[1].terminal, "{way}");
+            // No row for this user (non-member, open ask, hidden, closed): null.
+            yard.answer("BeadMoves", r#"{"result": null}"#);
+            assert_eq!(client.bead_moves("yd-triage", "jo").unwrap(), None, "{way}");
+            // A read: a timeout on it changed nothing.
+            assert!(reads("BeadMoves"), "{way}");
+        }
     }
 
     /// `MoveBead` makes the move a `Waiting` row offered, by the argument
@@ -10605,13 +12563,25 @@ mod tests {
                      ],
                      "recommend": 1, "why": "the test passed",
                      "about": [{"id": "yd-train", "title": "Release train", "stage": "new"}],
-                     "state": "open",
-                     "identity": {"source": "talk", "sender": "U999", "channel": "general"},
+                     "state": "answered", "option": 1, "delivered": [141],
+                     "identity": {"source": "talk", "sender": "U999", "channel": "general", "held": 1},
                      "weight": [{"class": "as-user", "line": "lets calls or words count as a person's: as ada"}]},
                     {"ask": 5, "to": "jo", "asker": "yardmaster",
                      "since": "2026-10-08T09:30:00Z",
                      "question": "What tone?", "context": ["the greeting is new."],
-                     "options": [], "state": "open"}
+                     "options": [], "state": "open"},
+                    {"ask": 68, "to": "jo", "asker": "yardmaster",
+                     "since": "2026-10-08T09:30:00Z",
+                     "question": "Which of the findings get fixed in this change?",
+                     "options": [
+                        {"label": "The race in the queue", "consequence": "fixed here"},
+                        {"label": "The stale comment", "consequence": "left"},
+                        {"label": "The slow test", "consequence": "fixed here"},
+                        {"label": "You decide", "consequence": "leave it to yardmaster"}
+                     ],
+                     "recommend": 1, "why": "both sit in this change",
+                     "state": "answered", "option": 1,
+                     "several": true, "recommended": [1, 3], "picks": [1, 3]}
                 ]}}"#,
         );
         let bead = yard.client().bead("yd-links").unwrap();
@@ -10634,13 +12604,13 @@ mod tests {
         );
         // `null` where a note's images are promised is none.
         assert_eq!(bead.notes[1].files, []);
-        assert_eq!(bead.asks.len(), 2);
+        assert_eq!(bead.asks.len(), 3);
         let ask = &bead.asks[0];
         assert_eq!(ask.options.len(), 2);
         assert_eq!(ask.options[1].label, "You decide");
         assert_eq!((ask.recommend, ask.why.as_str()), (1, "the test passed"));
         assert_eq!(ask.about[0].id, "yd-train");
-        assert_eq!(ask.state, "open");
+        assert_eq!(ask.state, "answered");
         // An ask with no options wants words.
         assert!(bead.asks[1].options.is_empty());
         assert_eq!(bead.asks[1].recommend, 0);
@@ -10659,6 +12629,22 @@ mod tests {
             ("talk", "U999", "general")
         );
         assert!(bead.asks[1].identity.is_none());
+        // How many deliveries wait on the card, and the hook events its
+        // pick released, as the queue's own.
+        assert_eq!(identity.held, 1);
+        assert_eq!(ask.delivered, vec![141]);
+        assert_eq!(bead.asks[1].delivered, Vec::<u64>::new());
+        // An ask that takes several: every recommended option and every
+        // pick, `recommend` and `option` the first of each. A yard's
+        // reply without them, as an older yard's, reads as one pick.
+        let several = &bead.asks[2];
+        assert!(several.several);
+        assert_eq!(several.recommended, [1, 3]);
+        assert_eq!(several.picks, [1, 3]);
+        assert_eq!((several.recommend, several.option), (1, 1));
+        assert!(!ask.several);
+        assert_eq!(ask.recommended, Vec::<u64>::new());
+        assert_eq!(ask.picks, Vec::<u64>::new());
     }
 
     #[test]
@@ -10685,20 +12671,27 @@ mod tests {
         let client = yard.client();
         // A pick with words in the one answer.
         client
-            .answer_ask("yd-links", 3, 1, "move them tonight", "jo", false)
+            .answer_ask("yd-links", 3, &[1], "move them tonight", "jo", false)
             .unwrap();
         // A pick alone sends no words.
         client
-            .answer_ask("yd-links", 3, 2, "", "jo", false)
+            .answer_ask("yd-links", 3, &[2], "", "jo", false)
             .unwrap();
         // Words answer an ask with no options.
         client
-            .answer_ask("yd-greet", 5, 0, "warmly", "jo", false)
+            .answer_ask("yd-greet", 5, &[], "warmly", "jo", false)
             .unwrap();
         // A mapping pick sends weighed, the client's word its person saw
         // the weight and passed the gate; a yard from before takes the
         // call without it as it always did.
-        client.answer_ask("yd-links", 3, 1, "", "jo", true).unwrap();
+        client
+            .answer_ask("yd-links", 3, &[1], "", "jo", true)
+            .unwrap();
+        // An ask that takes several: two picks or more go as `picks`
+        // alone, which the yard refuses beside `option`.
+        client
+            .answer_ask("yd-fixes", 68, &[1, 3], "both today", "jo", false)
+            .unwrap();
         assert_eq!(
             yard.asked("AnswerAsk"),
             vec![
@@ -10706,6 +12699,7 @@ mod tests {
                 json!({"bead": "yd-links", "ask": 3, "option": 2, "actor": "jo"}),
                 json!({"bead": "yd-greet", "ask": 5, "option": 0, "words": "warmly", "actor": "jo"}),
                 json!({"bead": "yd-links", "ask": 3, "option": 1, "actor": "jo", "weighed": true}),
+                json!({"bead": "yd-fixes", "ask": 68, "picks": [1, 3], "words": "both today", "actor": "jo"}),
             ]
         );
         client.defer_ask("yd-links", 4, "jo").unwrap();
@@ -10788,12 +12782,18 @@ mod tests {
         );
     }
 
+    /// Mail goes as it is asked, and what the yard refuses of it is its
+    /// answer. The line a window says of what it showed goes with it as
+    /// `on`, in the same call as the files, and a yard from before `on` is
+    /// sent the mail once more without it: the mail goes either way. Only
+    /// that refusal is read so: another's, or the second call's own, is the
+    /// answer, with no third call.
     #[test]
     fn mail_and_what_the_yard_refuses() {
         let yard = Yard::start();
         yard.answer("Mail", "{}");
         yard.client()
-            .mail("yardmaster", "Thanks. Land it.", "jo", &[])
+            .mail("yardmaster", "Thanks. Land it.", "jo", &[], "")
             .unwrap();
         assert_eq!(
             yard.asked("Mail"),
@@ -10804,12 +12804,85 @@ mod tests {
             "Mail",
             r#"{"error": {"code": "error", "message": "mail is 1 to 4096 bytes"}}"#,
         );
-        let err = yard.client().mail("yardmaster", "", "jo", &[]).unwrap_err();
+        let err = yard
+            .client()
+            .mail("yardmaster", "", "jo", &[], "")
+            .unwrap_err();
         assert!(
             matches!(&err, Error::Refused { code, .. } if code == "error"),
             "{err:?}"
         );
         assert!(!err.not_found());
+
+        let client = yard.client();
+        let on = "Line · yardr · default · review";
+        let refuse =
+            |message: &str| json!({"error": {"code": "error", "message": message}}).to_string();
+        let no_on =
+            refuse("argument \"on\": Mail has none of that name (it takes to, text, actor, files)");
+        let file = || {
+            vec![BlobFile {
+                hash: HASH.into(),
+                name: "fence.png".into(),
+            }]
+        };
+        let plain = json!({"to": "yardmaster", "text": "Thanks.", "actor": "jo"});
+        let with_on = json!({"to": "yardmaster", "text": "Thanks.", "actor": "jo", "on": on});
+        let with_file = json!({"to": "yardmaster", "text": "Thanks.", "actor": "jo",
+            "files": [{"hash": HASH, "name": "fence.png"}]});
+        let mut with_both = with_file.clone();
+        with_both["on"] = json!(on);
+
+        // A yard that has `on` takes it, with the files, in one call.
+        yard.answer("Mail", "{}");
+        let before = yard.asked("Mail").len();
+        client.mail("yardmaster", "Thanks.", "jo", &[], on).unwrap();
+        client
+            .mail("yardmaster", "Thanks.", "jo", &file(), on)
+            .unwrap();
+        assert_eq!(
+            yard.asked("Mail")[before..],
+            [with_on.clone(), with_both.clone()]
+        );
+
+        // One from before it refuses the argument, in its words, and is
+        // sent the same call again without it, files kept.
+        let before = yard.asked("Mail").len();
+        yard.answer_once_status("Mail", 200, &no_on);
+        client.mail("yardmaster", "Thanks.", "jo", &[], on).unwrap();
+        yard.answer_once_status("Mail", 200, &no_on);
+        client
+            .mail("yardmaster", "Thanks.", "jo", &file(), on)
+            .unwrap();
+        assert_eq!(
+            yard.asked("Mail")[before..],
+            [with_on.clone(), plain, with_both.clone(), with_file]
+        );
+
+        // The other refusals are the call's: a word about the mail, a
+        // refusal of another argument (a yard older still has no `files`,
+        // and is told of that first), and the second call's own.
+        let cases = [
+            (vec![], "mail is 1 to 4096 bytes", 1),
+            (
+                vec![],
+                "argument \"files\": Mail has none of that name (it takes to, text, actor)",
+                1,
+            ),
+            (vec![&no_on], "mail is 1 to 4096 bytes", 2),
+        ];
+        for (first, message, calls) in cases {
+            let before = yard.asked("Mail").len();
+            for refusal in first {
+                yard.answer_once_status("Mail", 200, refusal);
+            }
+            yard.answer("Mail", &refuse(message));
+            let err = client
+                .mail("yardmaster", "Thanks.", "jo", &file(), on)
+                .unwrap_err();
+            assert_eq!(err.to_string(), message);
+            assert_eq!(yard.asked("Mail").len() - before, calls, "{message}");
+        }
     }
 
     #[test]
@@ -10873,6 +12946,19 @@ mod tests {
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     const HASH: &str = "497790947d4666760ce38f3c00e852c71fdb66cae849bae8e9ede352719e1581";
 
+    /// What a client asks of the file `bytes` as the part that starts at
+    /// `at`: the whole file's hash and size, where the part starts, and the
+    /// part in base64.
+    fn part_at(bytes: &[u8], at: usize) -> Value {
+        let end = bytes.len().min(at + BLOB_PART_BYTES);
+        json!({
+            "hash": crate::fetch::sha256(bytes),
+            "bytes": bytes.len(),
+            "offset": at,
+            "data": BASE64.encode(&bytes[at..end]),
+        })
+    }
+
     #[test]
     fn the_cap_on_a_file_is_the_yard_s_or_8_mib() {
         let yard = Yard::start();
@@ -10931,6 +13017,7 @@ mod tests {
                     hash: blob.hash,
                     name: "fence.png".into(),
                 }],
+                "",
             )
             .unwrap();
         assert_eq!(
@@ -10948,6 +13035,213 @@ mod tests {
             err.to_string(),
             "the file is 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)"
         );
+    }
+
+    /// A file in parts goes on from where the yard says it holds the file
+    /// to, whatever the yard's answers are: a part it refuses for starting
+    /// past what it holds is sent again from there, once for the file, and
+    /// every other refusal, and answers that do not move the file on, end
+    /// the put with no more calls than it took to see them.
+    #[test]
+    fn a_file_in_parts_goes_on_from_where_the_yard_holds_it() {
+        let file = vec![7u8; 1 << 20];
+        let part = BLOB_PART_BYTES;
+        let whole = crate::fetch::sha256(&file);
+        let received = |held: usize| json!({"result": {"received": held}}).to_string();
+        let done = json!({"result": {"received": file.len(),
+            "blob": {"hash": whole, "type": "application/octet-stream", "bytes": file.len()}}})
+        .to_string();
+        let error =
+            |message: String| json!({"error": {"code": "error", "message": message}}).to_string();
+        // The yard's words for a part that starts past what it holds
+        // (internal/blobpart of yardr), and for a file over its cap.
+        let gap = |at: usize, held: usize| {
+            error(format!(
+                "this part starts at offset {at}, and the yard holds the first {held} bytes of the file: send it again from offset {held}"
+            ))
+        };
+        let over = || {
+            error("the file is 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)".into())
+        };
+        // What a put of the file ends in with the yard answering these in
+        // turn, and the offsets of the parts it sent.
+        let run = |answers: Vec<String>| {
+            let yard = Yard::start();
+            for answer in &answers {
+                yard.answer_once_status("PutBlobPart", 200, answer);
+            }
+            let put = yard.client().put_blob(&file);
+            let at = yard
+                .asked("PutBlobPart")
+                .iter()
+                .map(|ask| ask["offset"].as_u64().unwrap() as usize)
+                .collect::<Vec<_>>();
+            (put, at)
+        };
+
+        // The yard lost what it held between two parts: it refuses the
+        // second, saying it holds none, and the file goes on from its start.
+        let (put, at) = run(vec![
+            received(part),
+            gap(part, 0),
+            received(part),
+            received(2 * part),
+            done.clone(),
+        ]);
+        assert_eq!(put.unwrap().hash, whole);
+        assert_eq!(at, [0, part, 0, part, 2 * part]);
+        // Only once: the next refusal of the kind is the put's, in the yard's
+        // words, and nothing is sent after it.
+        let (put, at) = run(vec![
+            received(part),
+            gap(part, 0),
+            received(part),
+            gap(part, 0),
+            received(2 * part),
+        ]);
+        assert_eq!(
+            put.unwrap_err().to_string(),
+            "this part starts at offset 393216, and the yard holds the first 0 bytes of the file: send it again from offset 0"
+        );
+        assert_eq!(at, [0, part, 0, part]);
+        // A count that is not before the part's start is no gap, and any
+        // other refusal is the yard's own, at the first part or after.
+        let (put, at) = run(vec![received(part), gap(part, part)]);
+        assert!(matches!(put, Err(Error::Refused { .. })), "{put:?}");
+        assert_eq!(at, [0, part]);
+        let (put, at) = run(vec![over()]);
+        assert_eq!(
+            put.unwrap_err().to_string(),
+            "the file is 9437184 bytes, over the yard's limit of 8388608 (yardr settings set blob_max_bytes <bytes>)"
+        );
+        assert_eq!(at, [0]);
+        let (put, at) = run(vec![received(part), over()]);
+        assert!(matches!(put, Err(Error::Refused { .. })), "{put:?}");
+        assert_eq!(at, [0, part]);
+
+        // A yard that holds some of the file already says so, and the parts
+        // it holds are not sent.
+        let (put, at) = run(vec![received(2 * part), done.clone()]);
+        assert_eq!(put.unwrap().hash, whole);
+        assert_eq!(at, [0, 2 * part]);
+        // Answers that do not move the file on end the put: none sends the
+        // same part again for ever, and none sends a part past the file.
+        for answer in [received(0), received(file.len() + 1)] {
+            let (put, at) = run(vec![answer.clone(), answer]);
+            assert!(matches!(put, Err(Error::Protocol(_))), "{put:?}");
+            assert_eq!(at, [0]);
+        }
+        // The whole file held, and no file in the answer: a part of no bytes
+        // at the end asks the yard to keep it, as the yard takes any part
+        // sent again; a yard that still gives no file is not asked again.
+        let (put, at) = run(vec![
+            received(part),
+            received(2 * part),
+            received(file.len()),
+            done,
+        ]);
+        assert_eq!(put.unwrap().hash, whole);
+        assert_eq!(at, [0, part, 2 * part, file.len()]);
+        let (put, at) = run(vec![
+            received(part),
+            received(2 * part),
+            received(file.len()),
+            received(file.len()),
+        ]);
+        assert!(matches!(put, Err(Error::Protocol(_))), "{put:?}");
+        assert_eq!(at, [0, part, 2 * part, file.len()]);
+    }
+
+    /// Through the edge a call is bounded to 1 MiB, the whole of it, and a
+    /// file of about 3 MB goes to the yard in parts that each fit, plain and
+    /// sealed. To a yard from before the parts the file goes whole, as it
+    /// always did, and the edge refuses it in its words before the yard
+    /// hears of it.
+    #[test]
+    fn a_file_of_three_megabytes_goes_through_the_edge_in_parts() {
+        let at_the_edge = |yard: &Yard| {
+            let yard_key = crate::e2e::parse_channel_public(&yard.channel_public()).unwrap();
+            yard.pair("K7QM-2XPD");
+            let edge = Router::start(yard, SESSION);
+            let device = crate::e2e::ChannelKey::generate().unwrap();
+            let paired = pair_hosted_sealed(
+                &Address::parse(edge.address()).unwrap(),
+                "K7QM-2XPD",
+                SESSION,
+                "",
+                &device.private,
+                &yard_key,
+            )
+            .unwrap();
+            let sealed = edge.client_sealed(&paired.token, SESSION, device.private, yard_key);
+            let plain = edge.client_with(TOKEN, SESSION);
+            (edge, [("plain", plain), ("sealed", sealed)])
+        };
+        // A screenshot's size, and no pattern a part could be mistaken
+        // for another by.
+        let shot: Vec<u8> = (0..3_000_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        let whole = crate::fetch::sha256(&shot);
+        let blob = json!({"hash": whole, "type": "image/png", "bytes": shot.len()}).to_string();
+        let parts = shot.len().div_ceil(BLOB_PART_BYTES);
+        assert_eq!(parts, 8);
+
+        let yard = Yard::start_tcp();
+        yard.answer_parts(shot.len(), BLOB_PART_BYTES, &blob);
+        let (_edge, clients) = at_the_edge(&yard);
+        for (way, client) in &clients {
+            let before = yard.asked("PutBlobPart").len();
+            let put = client.put_blob(&shot).unwrap();
+            assert_eq!(
+                (put.hash.as_str(), put.bytes),
+                (&*whole, 3_000_000),
+                "{way}"
+            );
+            let asked = yard.asked("PutBlobPart");
+            assert_eq!(
+                asked[before..],
+                (0..parts)
+                    .map(|n| part_at(&shot, n * BLOB_PART_BYTES))
+                    .collect::<Vec<_>>(),
+                "{way}"
+            );
+        }
+        // None of them was a whole file.
+        assert!(yard.asked("PutBlob").is_empty());
+
+        // A yard from before the parts: the first part is refused as a method
+        // it does not have, and the whole file is what the edge refuses, in
+        // its words, so that it never reaches the yard.
+        let old = Yard::start_tcp();
+        old.answer(
+            "PutBlob",
+            &json!({"result": serde_json::from_str::<Value>(&blob).unwrap()}).to_string(),
+        );
+        let (_edge, clients) = at_the_edge(&old);
+        for (way, client) in &clients {
+            let err = client.put_blob(&shot).unwrap_err();
+            assert!(err.too_large(), "{way}: {err:?}");
+            assert_eq!(err.to_string(), "the call is larger than 1 MiB", "{way}");
+            assert!(
+                take_said().last().is_some_and(
+                    |line| line.contains("path=/call/PutBlob outcome=refused status=413")
+                ),
+                "{way}"
+            );
+        }
+        assert!(old.asked("PutBlob").is_empty(), "the edge sent it on");
+        assert_eq!(old.asked("PutBlobPart").len(), clients.len());
+        // A file the edge carries whole goes whole to such a yard.
+        let small = &shot[..300_000];
+        for (way, client) in &clients {
+            assert_eq!(client.put_blob(small).unwrap().hash, whole, "{way}");
+        }
+        assert_eq!(old.asked("PutBlob").len(), clients.len());
+        // The yard's own 413 is no edge's: it reads as it always did.
+        old.answer_status("Head", 413, "Request Entity Too Large\n");
+        let err = clients[0].1.head().unwrap_err();
+        assert!(matches!(err, Error::Protocol(_)), "{err:?}");
     }
 
     #[cfg(unix)]
@@ -11092,6 +13386,156 @@ mod tests {
             assert_eq!(client.delivery_files(140).unwrap(), vec![], "{way}");
             yard.answer("DeliveryFiles", r#"{"result": []}"#);
             assert_eq!(client.delivery_files(140).unwrap(), vec![], "{way}");
+        }
+    }
+
+    /// A code card's sign-in code is asked by the socket and at an address
+    /// alike, by the card and the person it is to, and is the one string of
+    /// the answer. A yard from before the call says no such method, and one
+    /// that has no code to give refuses in the line the card shows in its
+    /// place. The call is a read, so a timeout on it says the yard did
+    /// nothing. An answer with no string for a code is said as that and
+    /// never quoted: what the yard sent in its place may be the code.
+    #[test]
+    fn a_code_card_s_sign_in_code_is_asked_by_the_socket_and_at_an_address() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let err = client.login_code("yd-crm", 35, "jo").unwrap_err();
+            assert_eq!(err.to_string(), "no such method LoginCode", "{way}");
+            assert!(reads("LoginCode"));
+
+            yard.code(35, "K7QM-2XPD");
+            assert_eq!(
+                client.login_code("yd-crm", 35, "jo").unwrap(),
+                "K7QM-2XPD",
+                "{way}"
+            );
+            assert_eq!(
+                yard.asked("LoginCode").last(),
+                Some(&json!({"bead": "yd-crm", "ask": 35, "actor": "jo"})),
+                "{way}"
+            );
+            let under = if client.is_remote() { "/user" } else { "" };
+            assert!(
+                yard.last_request()
+                    .starts_with(&format!("POST {under}/call/LoginCode HTTP/1.1\r\n")),
+                "{way}: {}",
+                yard.last_request()
+            );
+
+            // A card answered, a code let go of: the yard's own line.
+            yard.lose_code(35);
+            let err = client.login_code("yd-crm", 35, "jo").unwrap_err();
+            assert!(matches!(err, Error::Refused { .. }), "{way}: {err:?}");
+            assert_eq!(err.to_string(), crate::fake::CODE_GONE, "{way}");
+
+            // No string for a code, in whatever shape, is no code, and the
+            // error says so without the value that stood there.
+            for sent in [
+                r#"{"result": null}"#,
+                r#"{"result": {}}"#,
+                r#"{"result": {"code": ""}}"#,
+                r#"{"result": {"code": " "}}"#,
+                r#"{"result": {"code": 60442}}"#,
+                r#"{"result": "SECRET-60442"}"#,
+            ] {
+                yard.answer_for("LoginCode", "ask", "35", sent);
+                let err = client.login_code("yd-crm", 35, "jo").unwrap_err();
+                assert_eq!(
+                    err.to_string(),
+                    "the yard answered what footplate cannot read: LoginCode: the answer holds no code",
+                    "{way}: {sent}"
+                );
+                assert!(!err.to_string().contains("60442"), "{way}: {sent}");
+            }
+        }
+    }
+
+    /// A mapping card's held messages and a hook delivery's whole body are
+    /// asked by the socket and at an address alike: the first by the card
+    /// and the person it asks, the second by the delivery's seq, which the
+    /// yard sends as a base64 string. A yard from before either says no
+    /// such method, one that pruned the body says not-found, and a string
+    /// that is no base64 is no answer. Both are reads, so a timeout on
+    /// them says the yard did nothing.
+    #[test]
+    fn a_card_s_held_messages_and_a_delivery_s_body_are_asked_by_the_socket_and_at_an_address() {
+        for yard in [Yard::start(), Yard::start_tcp()] {
+            let client = yard.client();
+            let way = client.place();
+            let err = client.identity_held_payloads("yd-hi", 7, "jo").unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "no such method IdentityHeldPayloads",
+                "{way}"
+            );
+            let err = client.hook_payload(139).unwrap_err();
+            assert_eq!(err.to_string(), "no such method HookPayload", "{way}");
+            assert!(reads("IdentityHeldPayloads") && reads("HookPayload"));
+
+            // The bodies come as the yard holds them, oldest first, and
+            // whole: a JSON object and a plain line alike.
+            yard.answer(
+                "IdentityHeldPayloads",
+                &json!({"result": [r#"{"text": "Hello"}"#, "plain words"]}).to_string(),
+            );
+            assert_eq!(
+                client.identity_held_payloads("yd-hi", 7, "jo").unwrap(),
+                [r#"{"text": "Hello"}"#, "plain words"],
+                "{way}"
+            );
+            assert_eq!(
+                yard.asked("IdentityHeldPayloads").last(),
+                Some(&json!({"bead": "yd-hi", "ask": 7, "actor": "jo"})),
+                "{way}"
+            );
+            let under = if client.is_remote() { "/user" } else { "" };
+            assert!(
+                yard.last_request().starts_with(&format!(
+                    "POST {under}/call/IdentityHeldPayloads HTTP/1.1\r\n"
+                )),
+                "{way}: {}",
+                yard.last_request()
+            );
+            // A card that holds none answers null, which reads as none.
+            yard.answer("IdentityHeldPayloads", r#"{"result": null}"#);
+            assert_eq!(
+                client.identity_held_payloads("yd-hi", 7, "jo").unwrap(),
+                Vec::<String>::new(),
+                "{way}"
+            );
+
+            // A body is the bytes under the string, whatever they are: an
+            // invalid UTF-8 one comes whole, for the window to read.
+            let bytes: Vec<u8> = b"{\"text\": \"Hi\"}\xff".to_vec();
+            yard.answer(
+                "HookPayload",
+                &json!({"result": BASE64.encode(&bytes)}).to_string(),
+            );
+            assert_eq!(client.hook_payload(139).unwrap(), bytes, "{way}");
+            assert_eq!(
+                yard.asked("HookPayload").last(),
+                Some(&json!({"seq": 139})),
+                "{way}"
+            );
+            // An empty body is null or "", and both are no bytes.
+            for empty in [r#"{"result": null}"#, r#"{"result": ""}"#] {
+                yard.answer("HookPayload", empty);
+                assert_eq!(client.hook_payload(139).unwrap(), Vec::<u8>::new(), "{way}");
+            }
+            // A body the yard pruned is not found, in its words.
+            yard.answer(
+                "HookPayload",
+                r#"{"error": {"code": "not-found", "message": "hook payload for event 139: not found"}}"#,
+            );
+            assert!(client.hook_payload(139).unwrap_err().not_found(), "{way}");
+            // A string that is no base64 is no answer the yard gives.
+            yard.answer("HookPayload", r#"{"result": "not base64!"}"#);
+            assert!(
+                matches!(client.hook_payload(139), Err(Error::Protocol(why)) if why.starts_with("HookPayload: ")),
+                "{way}"
+            );
         }
     }
 
@@ -11297,7 +13741,7 @@ mod tests {
         assert!(socket.exists());
         assert!(matches!(client.head(), Err(Error::Down(_))));
         assert!(matches!(
-            client.mail("yardmaster", "hello", "jo", &[]),
+            client.mail("yardmaster", "hello", "jo", &[], ""),
             Err(Error::Down(_))
         ));
     }

@@ -5694,7 +5694,6 @@ pub(crate) mod tests {
         for (verb, thing) in [
             ("answer", "ask"),
             ("approve", "ask"),
-            ("approve", "setup"),
             ("give", "secret"),
             ("defer", "ask"),
             ("decline", "ask"),

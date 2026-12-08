@@ -18,16 +18,22 @@ use std::time::Duration;
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Div, Focusable, FontWeight, ListOffset,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, ScrollHandle, SharedString,
-    Stateful, Task, Window, div, img, prelude::*, px, relative, rems, rgba,
+    Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, relative, rems, rgba,
+};
+use gpui_kit::component::{
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup, ButtonRounded, ButtonVariants as _},
+    checkbox::Checkbox,
+    dialog::{Dialog, DialogFooter},
+    tooltip::Tooltip,
 };
 
 use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
 use crate::draft;
 use crate::fetch::Seen;
-use crate::input;
 use crate::model::{
-    self, Effect, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row, Selected, Target,
-    Top, Width,
+    self, Dot, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
+    Selected, Target, Top, Width,
 };
 use crate::notify::{self, Permission};
 use crate::select;
@@ -42,14 +48,15 @@ use crate::yard::{self, Env};
 use super::Footplate;
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
-use super::bead::ROWS_BEFORE_MAIL;
+use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
-    DRAWER_WIDTH, HEAD_INSET, INPUT_KEPT, INPUT_NAME, INPUT_NOTE, LIST, MAIL_NEAR_TOP, RAIL,
-    RAIL_LABEL, RAIL_TILE, VOICE_LABEL, VOICE_NOTE, grown, list_cap, pane_width,
+    BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE,
+    ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
+    pane_width,
 };
-use super::rail::{PROBE_AGAIN, Picture, Probe, RailTip, Unsent, ViewUp, reaches, run_address_of};
+use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
@@ -57,11 +64,28 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    band, card_layer, checkbox, gear_glyph, keys_hint, lamp_glyph, segment, segmented,
-    select_field, select_list, select_option, semaphore_glyph, shorten, small_button, track_glyph,
+    Choice, Picker, SEARCH_AT, band, gear_glyph, input as kit_input, keys_hint, kit_link,
+    lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value,
+    track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
-use super::{Dismiss, JumpNewest, JumpOldest, Leave};
+use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
+
+/// Which picker of the Voice settings a screenshot state asks to open once
+/// drawn (`settings-voice-list`, `settings-voice-microphone`).
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoicePick {
+    Voice,
+    Microphone,
+}
+
+/// The Voice settings' two kit Selects (voice and microphone), made once
+/// when the section first draws with voice on.
+pub(crate) struct VoiceFields {
+    pub voice: Picker,
+    pub microphone: Picker,
+}
 
 /// What the Voice section says under its key field: all of what a voice
 /// session sends, and what is kept of it, in the Feedback form's manner.
@@ -75,6 +99,36 @@ pub const VOICE_PLAIN: &str = "Microphone audio from this machine streams to Ope
 /// after ([`VOICE_LABEL`]).
 fn voice_label(text: &'static str) -> Div {
     div().w(rems(VOICE_LABEL)).flex_none().child(text)
+}
+
+/// The shell of one row of the list column: its width and padding, the open
+/// row's fill, a hairline where the pointer is on a row that is not open (hover
+/// drawn apart from selection, so exactly one row ever reads open), and the
+/// pointer's cursor. `id` is its element id and its debug selector. What the
+/// row says and what a press does are the caller's: the crew's and the yard's
+/// rows through [`Footplate::row`], the Agents view's entries by theirs.
+pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id.clone())
+        .mx_1()
+        // A gap above and below, so that a chosen row's fill and a hovered
+        // row's edge stand apart from the rows beside them.
+        .my_0p5()
+        .px_2()
+        .py_1p5()
+        .rounded_md()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .cursor_pointer()
+        .border_1()
+        .border_color(rgba(0x00000000))
+        .when(chosen, |el| el.bg(palette.open))
+        .when(!chosen, |el| {
+            el.hover(|style| style.border_color(palette.line))
+        })
 }
 
 /// What the list of a conversation is told when its rows went from `old` to
@@ -100,6 +154,13 @@ fn mail_splice(old: &MailRows, new: &MailRows) -> (Range<usize>, usize) {
     )
 }
 
+/// The yard row's name in the list: what the yard did, one entry an event,
+/// and the mail of anyone with no row of their own.
+pub(crate) const YARD_LOG: &str = "Yard log";
+
+/// The window's own row's name in the list: mail to oneself.
+pub(crate) const YOUR_NOTES: &str = "Your notes";
+
 impl Footplate {
     /// As [`Footplate::opened`], with each yard's stream watched as
     /// `watch` says and each yard tried again after `retry`: the tests
@@ -113,7 +174,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::bare(env, name, window, cx).kept_in(file, cx);
+        let mut this = Self::bare(env, name, window, cx).kept_in(file, window, cx);
         this.watch = watch;
         this.retry = retry;
         this.reopen(cx);
@@ -137,7 +198,7 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-voice-list") {
             this.settings.voice = true;
             this.settings.voice_name = "beacon".to_string();
-            this.voice_menu = true;
+            this.voice_open_asked = Some(VoicePick::Voice);
         }
         // The microphone shot is the same for the microphone: voice on, the
         // machine listing microphones that are a stand-in's (the real
@@ -148,8 +209,14 @@ impl Footplate {
             this.settings.voice = true;
             this.means.inputs = std::sync::Arc::new(crate::shot::inputs);
             this.settings.voice_microphone = crate::shot::inputs()[1].id.clone();
-            this.voice_input_menu = true;
+            this.voice_open_asked = Some(VoicePick::Microphone);
             this.read_inputs(cx);
+        }
+        // The Build depot list shot opens Build's depot picker once the
+        // flow stands in Build.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("build-depots") {
+            this.build_depots_asked = true;
         }
         // The voice shot stands a session in the yardmaster's conversation
         // once the yard is read (below), against a stand-in for OpenAI's
@@ -195,12 +262,12 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("refusal") {
             this.adding = Some(Adding::Far);
             this.yard_name
-                .update(cx, |line, cx| line.set_text("droplet", cx));
-            this.address.update(cx, |line, cx| {
-                line.set_text("http://droplet-yard.tail5cf2e8.ts.net:8790", cx)
+                .update(cx, |input, cx| input.set_value("droplet", window, cx));
+            this.address.update(cx, |input, cx| {
+                input.set_value("http://droplet-yard.tail5cf2e8.ts.net:8790", window, cx)
             });
             this.code
-                .update(cx, |line, cx| line.set_text("K7QM-2XPD", cx));
+                .update(cx, |input, cx| input.set_value("K7QM-2XPD", window, cx));
             this.pair(cx);
         }
         // The member pairing shot opens its QR form: it tells the member
@@ -221,10 +288,10 @@ impl Footplate {
         ) {
             this.adding = Some(Adding::Near);
             this.yard_name
-                .update(cx, |line, cx| line.set_text("second home", cx));
+                .update(cx, |input, cx| input.set_value("second home", window, cx));
             let socket = this.env.socket.to_string_lossy().into_owned();
             this.socket
-                .update(cx, |line, cx| line.set_text(&socket, cx));
+                .update(cx, |input, cx| input.set_value(&socket, window, cx));
         }
         // The hosted shot is the first screen with the hosted way's fields
         // open and filled: the origin, which of the account's yards, and
@@ -234,15 +301,17 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("hosted") {
             this.adding = Some(Adding::Hosted);
             this.yard_name
-                .update(cx, |line, cx| line.set_text("trial", cx));
-            this.address
-                .update(cx, |line, cx| line.set_text("https://my.yardr.dev", cx));
+                .update(cx, |input, cx| input.set_value("trial", window, cx));
+            this.address.update(cx, |input, cx| {
+                input.set_value("https://my.yardr.dev", window, cx)
+            });
             this.edge_yard
-                .update(cx, |line, cx| line.set_text("airy", cx));
-            this.email
-                .update(cx, |line, cx| line.set_text("jo@example.net", cx));
+                .update(cx, |input, cx| input.set_value("airy", window, cx));
+            this.email.update(cx, |input, cx| {
+                input.set_value("jo@example.net", window, cx)
+            });
             this.password
-                .update(cx, |line, cx| line.set_text("joes-password", cx));
+                .update(cx, |input, cx| input.set_value("joes-password", window, cx));
         }
         // The rename shot is the settings' yards with the far yard's
         // rename form open in its card, with the old name standing. A
@@ -251,7 +320,7 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-yards-rename") {
             this.adding = Some(Adding::Rename("far".to_string()));
             this.yard_name
-                .update(cx, |line, cx| line.set_text("far", cx));
+                .update(cx, |input, cx| input.set_value("far", window, cx));
         }
         // The setup shot is step 2 of setting up a yard here, posed: no
         // yard answers, and the first run stands at the yard's form. A
@@ -265,6 +334,7 @@ impl Footplate {
                     &this.env.socket,
                     &this.name,
                     this.handle,
+                    window,
                     cx,
                 )
             });
@@ -281,6 +351,7 @@ impl Footplate {
                     &this.env.socket,
                     &this.name,
                     this.handle,
+                    window,
                     cx,
                 )
             });
@@ -288,16 +359,29 @@ impl Footplate {
         }
         // The setup-other shot is the step that lists what the machine has,
         // posed with a claude on PATH that is not Claude Code and the fetched
-        // one standing behind it, with nothing read or fetched. A debug
-        // build's alone, and with a socket, as above.
+        // one standing behind it, with nothing read or fetched. The
+        // setup-linux and setup-copy shots are the same step on a Linux box:
+        // herdr with its one-click install, and herdr where yardr pins no
+        // file for the machine, with its command to copy, after a click on
+        // "copy". A debug build's alone, and with a socket, as above.
         #[cfg(all(debug_assertions, unix))]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-other") {
+        if let Ok(state @ ("setup-other" | "setup-linux" | "setup-copy")) =
+            std::env::var("FOOTPLATE_SHOT").as_deref()
+        {
+            let (doctor, said) = match state {
+                "setup-linux" => (crate::shot::linux_doctor(true), None),
+                "setup-copy" => (crate::shot::linux_doctor(false), Some("Copied.")),
+                _ => (crate::shot::other_doctor(), Some("herdr is installed.")),
+            };
             let first_run = cx.new(|cx| {
                 FirstRun::shot_needs(
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
                     this.handle,
+                    doctor,
+                    said,
+                    window,
                     cx,
                 )
             });
@@ -341,6 +425,24 @@ impl Footplate {
             }
             _ => {}
         }
+        // The Providers shots stand with Feedback offered as a release's
+        // window has it, so that the rail's foot is whole: Providers,
+        // Feedback and the gear. A debug build's alone, as above.
+        #[cfg(all(debug_assertions, unix))]
+        if matches!(
+            std::env::var("FOOTPLATE_SHOT").as_deref(),
+            Ok("providers")
+                | Ok("providers-pane")
+                | Ok("providers-assignments")
+                | Ok("providers-windows")
+                | Ok("providers-needs")
+                | Ok("providers-ledger")
+                | Ok("providers-fresh")
+                | Ok("providers-unstaged")
+                | Ok("providers-menu")
+        ) {
+            this.means.feedback = crate::shot::feedback();
+        }
         // The feedback shot opens with the form standing over the
         // yardmaster's conversation, a message typed in it, and a capture
         // of this machine's to send to: the form is offered whatever the
@@ -358,11 +460,13 @@ impl Footplate {
                         this.show_feedback(window, cx);
                         if let Some(form) = this.feedback.as_ref() {
                             form.message.update(cx, |line, cx| {
-                                line.set_text(
+                                line.set_value(
                                     "The rail hides my longest depot name.\nCould it wrap, or show the whole name in its tip?",
+                                    window,
                                     cx,
                                 )
                             });
+                            cx.notify();
                         }
                     })
                 });
@@ -405,12 +509,11 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("column-top") {
             this.react_hover = Some((15, super::state::Piece::Head));
         }
-        // The reactions-zoom shot poses it on one emoji of that bar, so
-        // the emoji draws larger in its square.
+        // The reactions-zoom shot poses it on that letter's body, so its row
+        // of actions shows, the thumbs in it.
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("reactions-zoom") {
-            this.react_hover = Some((15, super::state::Piece::Bar));
-            this.emoji_hover = Some((15, "❤️".to_string()));
+            this.react_hover = Some((15, super::state::Piece::Body));
         }
         this
     }
@@ -553,7 +656,7 @@ impl Footplate {
         // A voice session in the conversation is directed to the cards the
         // other side asks.
         self.voice_asked(&news);
-        let in_view = self.front && !self.settings_open;
+        let in_view = self.front && !self.sheet_open();
         let yard = self.yard.clone();
         self.tell(&yard, news, in_view, cx);
     }
@@ -709,6 +812,7 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
+        self.agents_open = false;
         self.refresh_switch(cx);
     }
 
@@ -727,6 +831,7 @@ impl Footplate {
         self.switch_reset();
         self.agents_reset(cx);
         self.telemetry_reset();
+        self.agents_open = false;
         self.refresh_switch(cx);
     }
 
@@ -743,13 +848,11 @@ impl Footplate {
             ),
             None => (String::new(), String::new(), String::new()),
         };
-        self.view.update(cx, |line, cx| line.set_text(&view, cx));
-        self.run.update(cx, |line, cx| line.set_text(&run, cx));
-        self.view
-            .update(cx, |line, cx| line.set_placeholder(&usual, cx));
+        set_input_value(self.handle, &self.view, view, cx);
+        set_input_value(self.handle, &self.run, run, cx);
+        set_input_placeholder(self.handle, &self.view, usual, cx);
         let run_usual = self.run_usual();
-        self.run
-            .update(cx, |line, cx| line.set_placeholder(&run_usual, cx));
+        set_input_placeholder(self.handle, &self.run, run_usual, cx);
         self.view_said = None;
         self.run_said = None;
     }
@@ -783,6 +886,7 @@ impl Footplate {
             refused: HashMap::new(),
             ask_generation: 0,
             returns_read: None,
+            line_filing: false,
         };
         let client = match opening {
             Ok(client) => client,
@@ -853,7 +957,10 @@ impl Footplate {
                 let place = self.place(mode, from.clone(), kept);
                 self.places.insert(self.yard.clone(), place);
             }
-            self.keep_typed(&from, cx);
+            // What stands in the line is the draft of the row it is typed
+            // in, which beside Build is not the open row.
+            let typed_in = self.model.as_ref().and_then(Self::line_row).unwrap_or(from);
+            self.keep_typed(&typed_in, cx);
         }
         self.returning = None;
         // The pointer's mark on a letter is of the yard that is left: a
@@ -864,7 +971,6 @@ impl Footplate {
         // context drawer shuts with it: its stage is a stage of the
         // yard that is left.
         self.react_hover = None;
-        self.emoji_hover = None;
         self.drawer = None;
         self.context = None;
         let words = std::mem::take(&mut self.ask_words);
@@ -893,6 +999,12 @@ impl Footplate {
                 self.down = None;
             }
         }
+        // A selection over a sign-in code goes with the code, which is not
+        // kept for the yard's return.
+        if self.model.as_ref().is_some_and(|m| m.codes_read() > 0) {
+            self.selection
+                .update(cx, |selection, cx| selection.clear(cx));
+        }
         let mut was = Held {
             session: self.session,
             entry: self.entry.take(),
@@ -908,6 +1020,7 @@ impl Footplate {
             refused: std::mem::take(&mut self.refused),
             ask_generation: self.ask_generation,
             returns_read: self.returns_read.take(),
+            line_filing: self.line_filing,
         };
         let from = std::mem::replace(&mut self.yard, to.to_string());
         // The window before it had a yard has none to hold.
@@ -921,17 +1034,19 @@ impl Footplate {
         self.switching = None;
         self.away_details = false;
         self.images.clear();
-        // The Line window's editor and hand-off name a prompt of the yard
-        // that is left.
-        self.line_edit = None;
-        self.line_sent = None;
+        // An open editor names a stage file or a prompt of the yard that is
+        // left.
+        self.build_cmd = None;
+        self.build_plus = None;
+        self.build_cards = None;
+        self.stage_edit = None;
+        self.stage_copy = None;
+        self.stage_saved = None;
+        self.flows_copied.clear();
         self.line_filing = false;
         self.line_served_marks.clear();
         self.line_served_sending = None;
         self.line_filed = None;
-        self.line_refused = None;
-        self.line_new_stage = None;
-        self.line_new_group = None;
         self.declining = None;
         self.back_position = None;
         // The row kept in place for older mail, and the view that moves back
@@ -941,9 +1056,8 @@ impl Footplate {
         // A paging request and its scroll position belonged to the yard
         // just left; a returning yard may need to ask for the same page.
         self.older_at = None;
-        self.line.update(cx, |line, cx| line.set_text("", cx));
+        self.set_line(String::new(), cx);
         self.forget_secret(cx);
-        self.forget_host(cx);
         cx.notify();
     }
 
@@ -955,6 +1069,7 @@ impl Footplate {
         self.following = held.following.take();
         self.following_stop = held.following_stop.take();
         self.model = held.model.take();
+        self.line_filing = held.line_filing;
         self.down = held.down.take();
         self.away = held.away;
         self.said = held.said.take();
@@ -981,18 +1096,17 @@ impl Footplate {
             kept.decided_expanded,
             kept.quiet_expanded,
             kept.departures,
-            kept.flow_board,
+            kept.flow_view,
         );
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
-        model.fold_waiting(kept.waiting_folded);
-        model.show_quiet_flows(&kept.quiet_flows);
         model.show_empty_open(&kept.empty_open);
+        model.fold_stages(&kept.folded_stages);
         model.set_decided_chip(kept.decided_chip);
         model.show_folds(&kept.decided_folds);
         // The filter's field is the window's, not the yard's: what is
         // typed is this yard's filter again.
-        let typed = self.filter.read(cx).text().to_string();
+        let typed = self.filter.read(cx).value().to_string();
         model.set_decided_filter(&typed);
         // Back on Timetable: it is looked at again, and the dot clears.
         let looked = (mode == Mode::Timetable).then(|| model.timetable_visited(true));
@@ -1013,7 +1127,7 @@ impl Footplate {
         at.y = px(0.) - kept.list(mode);
         self.rows.set_offset(at);
         let typed = self.typed_for(to.as_ref());
-        self.line.update(cx, |line, cx| line.set_text(&typed, cx));
+        self.set_line(typed, cx);
         self.new_below = 0;
         self.scroll_to_newest();
         // A card that is to be put back where it stood is not told to its
@@ -1094,6 +1208,11 @@ impl Footplate {
                 // in the background, where it was not yet, and arms the
                 // return timer below once it is in.
                 effects.extend(model.seed());
+                // The providers are asked as the yard is read whole: the
+                // answer takes up to 20 seconds, so it cannot ride in the
+                // state, and the rail's mark is there when the yard is
+                // shown. A window that is not the operator's asks nothing.
+                effects.extend(model.ask_agents());
                 let notices: Vec<String> = [
                     parked_notice,
                     arrivals_notice,
@@ -1186,11 +1305,14 @@ impl Footplate {
                 let fresh = self.model.is_none();
                 // The yard was opened: in its remembered mode, on the row
                 // that mode was left on, where that is still there. A
-                // screenshot state opens its own row's mode instead.
+                // screenshot state opens in its own mode, and on its row if
+                // it has one.
                 let shot = fresh.then(shot_selected).flatten();
+                let forced_shot_mode = fresh.then(shot_mode).flatten();
                 let mode = shot
                     .as_ref()
                     .map(Selected::mode)
+                    .or(forced_shot_mode)
                     .unwrap_or_else(|| self.mode());
                 if fresh && mode != self.mode() {
                     let yard = self.yard.clone();
@@ -1223,18 +1345,36 @@ impl Footplate {
                     None => Model::new_returning(
                         state,
                         mode,
-                        kept.row(mode).or(shot),
+                        if forced_shot_mode.is_some() {
+                            None
+                        } else {
+                            kept.row(mode).or(shot)
+                        },
                         kept.decided_expanded,
                         kept.quiet_expanded,
                         kept.departures,
-                        kept.flow_board,
+                        kept.flow_view,
                     ),
                 };
                 // As of a held yard: the history is read whole, in the
                 // background, where it was not yet. A fold that stands open
                 // from the start shows it once it is in.
                 effects.extend(model.seed());
-                model.fold_waiting(kept.waiting_folded);
+                // And the providers, as of a held yard.
+                effects.extend(model.ask_agents());
+                model.fold_stages(&kept.folded_stages);
+                // The folded shot is the flow's list with its backlog
+                // folded to its head, as a press on it leaves it: a debug
+                // build's alone, as the row above.
+                #[cfg(debug_assertions)]
+                if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("lines-folded") {
+                    model.fold_stages(&std::collections::HashSet::from([(
+                        "yardr".to_string(),
+                        "default".to_string(),
+                        String::new(),
+                        "backlog".to_string(),
+                    )]));
+                }
                 // The departures shot opens the arrivals pane under the
                 // toggle: a debug build's alone, as the row above.
                 #[cfg(debug_assertions)]
@@ -1257,7 +1397,7 @@ impl Footplate {
                 }
                 // The model read again has no filter yet: what the field
                 // holds is its filter, as on a yard switched to.
-                let typed = self.filter.read(cx).text().to_string();
+                let typed = self.filter.read(cx).value().to_string();
                 model.set_decided_filter(&typed);
                 if fresh {
                     // The dot starts from when Timetable was last open,
@@ -1318,16 +1458,17 @@ impl Footplate {
                         self.returning =
                             Some(((Selected::Decision(bead.clone()), px(1_000_000.)), false));
                     }
-                    // The setup-host shot stands at the card's end, so the
-                    // host field above the account's shows with the host
-                    // posed in it: as above, past its end, where the
-                    // layout stops. A debug build's alone.
+                    // The run-texts shot opens the run card's tap and
+                    // stands at the card's end, so its files show: as
+                    // above, past its end, where the layout stops. A debug
+                    // build's alone.
                     #[cfg(debug_assertions)]
-                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-host")
-                        && let Some(Selected::Decision(bead)) = model.selected()
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("run-texts")
+                        && let Some(Selected::Decision(bead)) = model.selected().cloned()
+                        && let Some((_, ask)) = model.current_ask()
                     {
-                        self.returning =
-                            Some(((Selected::Decision(bead.clone()), px(1_000_000.)), false));
+                        model.toggle_texts(&bead, ask);
+                        self.returning = Some(((Selected::Decision(bead), px(1_000_000.)), false));
                     }
                     // The waiting-end shot stands the parked bead's card at its
                     // end, where its moves and the line for their note are,
@@ -1344,9 +1485,7 @@ impl Footplate {
                         && let Selected::Waiting(bead) | Selected::Bead(bead) = &open
                     {
                         model.choose_move(bead, 2);
-                        self.line.update(cx, |line, cx| {
-                            line.set_text("the printed fares fail the check on page 2", cx)
-                        });
+                        self.set_line("the printed fares fail the check on page 2".to_string(), cx);
                         self.returning = Some(((open, px(1_000_000.)), false));
                     }
                     // The waiting-many shots stand the many-move card at its
@@ -1395,6 +1534,16 @@ impl Footplate {
                             at: gpui::point(px(x), px(y)),
                         });
                     }
+                    // The delivered-message and hook-message shots press
+                    // `Read message` and `Read whole`, as the operator
+                    // does: the delivery is asked for, and shows when it
+                    // comes. A debug build's alone, as above.
+                    #[cfg(debug_assertions)]
+                    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                        Ok("delivered-message") => effects.extend(model.toggle_payloads(&[141])),
+                        Ok("hook-message") => effects.extend(model.toggle_payloads(&[25])),
+                        _ => {}
+                    }
                     // The drawer shot opens the bead beside the
                     // yardmaster's conversation, as a click on its chip
                     // does: the bead is read whole, and the drawer shows
@@ -1427,6 +1576,52 @@ impl Footplate {
                         });
                         effects.extend(model.open_context("footplate", "default", "task", "new"));
                     }
+                    // The stage file's shots open the drawer on the pack's
+                    // flow at new, on its Stage tab, over the depot's page;
+                    // the review's opens the editor over it once the line
+                    // is read (`shot_line_window`). A debug build's alone,
+                    // as above.
+                    #[cfg(debug_assertions)]
+                    if matches!(
+                        std::env::var("FOOTPLATE_SHOT").as_deref(),
+                        Ok("line-stage-edit") | Ok("line-stage-review")
+                    ) {
+                        self.context = Some(super::context::ContextOpen {
+                            subject: crate::model::ContextSubject::Stage {
+                                depot: "yardr".into(),
+                                flow: "managed".into(),
+                                flow_type: "".into(),
+                                stage: "new".into(),
+                            },
+                            tab: super::context::ContextTab::Stage,
+                            served_open: false,
+                            stage_whole: false,
+                            prompt_whole: false,
+                            role_whole: false,
+                        });
+                        effects.extend(model.open_context("yardr", "managed", "", "new"));
+                    }
+                    // The drift drawer's shot opens it on the store flow at
+                    // new, on its Stage tab, as above: the file there was
+                    // edited after the flow was copied from the repository.
+                    // A debug build's alone, as above.
+                    #[cfg(debug_assertions)]
+                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("line-stage-drift-drawer") {
+                        self.context = Some(super::context::ContextOpen {
+                            subject: crate::model::ContextSubject::Stage {
+                                depot: "yardr".into(),
+                                flow: "default".into(),
+                                flow_type: "".into(),
+                                stage: "new".into(),
+                            },
+                            tab: super::context::ContextTab::Stage,
+                            served_open: false,
+                            stage_whole: false,
+                            prompt_whole: false,
+                            role_whole: false,
+                        });
+                        effects.extend(model.open_context("yardr", "default", "", "new"));
+                    }
                     // The served shot opens the drawer on yardr's
                     // default flow at new, as above, on its Group tab
                     // with the serving picker open and a group marked,
@@ -1455,19 +1650,37 @@ impl Footplate {
                         );
                         effects.extend(model.open_context("yardr", "default", "", "new"));
                     }
-                    // The crew shot opens the drawer on the yardmaster's
+                    // The Build shots open yardr's default flow on its third
+                    // view, as a press on Build does: the depot's line is
+                    // read, and the pane draws it once the call answers (the
+                    // panel shots then pick their stage, as `shot_line_window`
+                    // does). A debug build's alone, as above, and a unix one's.
+                    #[cfg(all(debug_assertions, unix))]
+                    if std::env::var("FOOTPLATE_SHOT")
+                        .as_deref()
+                        .is_ok_and(crate::shot::builds)
+                    {
+                        effects.extend(model.set_flow_view(crate::model::FlowView::Build));
+                    }
+                    // The crew shots open the drawer on the yardmaster's
                     // conversation, as a press on its Context button
-                    // does: the first depot's line is read, and the
-                    // drawer shows it once the call answers. A debug
-                    // build's alone, as above.
+                    // does: the first depot's line and the member's prime
+                    // are read, and the drawer shows them once the calls
+                    // answer, on the Role tab or, for the prime's shot,
+                    // the Prime one. A debug build's alone, as above.
                     #[cfg(debug_assertions)]
-                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("crew-context") {
+                    if let shot @ ("crew-context" | "crew-prime") =
+                        std::env::var("FOOTPLATE_SHOT").unwrap_or_default().as_str()
+                    {
                         self.context = Some(super::context::ContextOpen {
                             subject: crate::model::ContextSubject::Crew {
                                 depot: "footplate".into(),
                                 member: "yardmaster".into(),
                             },
-                            tab: super::context::ContextTab::Role,
+                            tab: match shot {
+                                "crew-prime" => super::context::ContextTab::Prime,
+                                _ => super::context::ContextTab::Role,
+                            },
                             served_open: false,
                             stage_whole: false,
                             prompt_whole: false,
@@ -1475,12 +1688,117 @@ impl Footplate {
                         });
                         effects.extend(model.open_crew_context("footplate", "yardmaster"));
                     }
-                    // The waiting-folded shot stands with its section folded
-                    // to the head, and its card still open. A debug build's
-                    // alone.
+                    // The Agents view's shots open it over the yardmaster's
+                    // conversation, as a press on the rail's item does, on
+                    // the entry the state names: the yard was asked as it was
+                    // read, and the view shows the answer when it comes. A
+                    // debug build's alone, as above.
                     #[cfg(debug_assertions)]
-                    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("waiting-folded") {
-                        model.toggle_waiting();
+                    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+                        Ok(
+                            "agents-pane" | "agents-providers" | "agents-windows" | "agents-needs"
+                            | "agents-ledger" | "agents-fresh" | "agents-unstaged",
+                        ) => self.agents_open = true,
+                        // OpenAI's row, whose groups are paused, with its
+                        // "…" menu open: Turn on and Remove sign-in. A shot
+                        // has no pointer to press it.
+                        Ok("agents-menu") => {
+                            self.agents_open = true;
+                            self.providers_menu = Some("block word codex".to_string());
+                        }
+                        Ok("agents-groups") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                        }
+                        // The held Providers frame's three states: Muse's ⋯
+                        // menu open, as a press leaves it; Codex's off
+                        // refused, as the yard's answer leaves it (its words
+                        // the yard's own for a kind crew runs); and Kimi's
+                        // Remove sign-in… asking. A shot has no pointer.
+                        Ok("agents-providers-menu") => {
+                            self.agents_open = true;
+                            self.providers_menu = Some("block word muse".to_string());
+                        }
+                        Ok("agents-providers-refused") => {
+                            self.agents_open = true;
+                            let _ = model.provider_step_read(
+                                "codex",
+                                crate::model::ProviderStep::Off,
+                                Err(crate::api::Error::Refused {
+                                    code: "error".into(),
+                                    message: "Codex is run by crew porter: move them to another harness first".into(),
+                                }),
+                            );
+                            self.providers_failed =
+                                Some(("codex".to_string(), crate::model::ProviderStep::Off));
+                        }
+                        Ok("agents-providers-remove") => {
+                            self.agents_open = true;
+                            self.providers_confirm = Some("kimi".to_string());
+                        }
+                        // The frame's two states: reviewers' ⋯ menu open, as
+                        // a press would leave it, and kimi-builders' resume
+                        // refused, as the yard's answer leaves it, since a
+                        // shot has no pointer to press with.
+                        Ok("agents-groups-menu") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.providers_menu = Some(super::agents::menu_key("reviewers"));
+                        }
+                        // The Edit panel's state: builders' panel open
+                        // with its model changed, posed once the groups
+                        // are read (`shot_group_edit`).
+                        Ok("agents-groups-edit" | "agents-groups-edit-model") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                        }
+                        Ok("agents-groups-failed") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.agents_failed = Some((
+                                "kimi-builders".to_string(),
+                                "Kimi is not signed in on this machine.".to_string(),
+                                false,
+                            ));
+                        }
+                        // Decide's menu frame: yardr-kmvb's ⋯ open, as a
+                        // press would leave it.
+                        Ok("decide-menu") => {
+                            self.providers_menu = Some("decide yardr-kmvb".to_string());
+                        }
+                        // The unfolded queue shot stands with all parked
+                        // beads shown, as pressing "N more" leaves it.
+                        Ok("decide-unfolded") => self.decide_parked_all = true,
+                        Ok("agents-routing") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                        }
+                        // The Routing frame: stage new, the third band's
+                        // ⋯ open, as a press would leave it.
+                        // The route edit's shots: stage new, posed once
+                        // the routes are read (`shot_route_edit`).
+                        Ok(
+                            "agents-routing-edit"
+                            | "agents-routing-edit-pick"
+                            | "agents-routing-delete",
+                        ) => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                            self.agents_stage = Some("new".to_string());
+                        }
+                        Ok("agents-routing-new") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                            self.agents_stage = Some("new".to_string());
+                            // The shot's yard is a unix one's alone.
+                            #[cfg(unix)]
+                            {
+                                self.providers_menu = Some(super::agents::route_menu_key(
+                                    crate::shot::FRAME_ROUTE_MENU,
+                                ));
+                            }
+                        }
+                        _ => {}
                     }
                     // The decisions shots stand with the history open; the
                     // filtered one with `docs` typed in its filter, as a
@@ -1496,7 +1814,7 @@ impl Footplate {
                         let _ = model.toggle_decided();
                         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decisions-filtered") {
                             model.set_decided_filter("docs");
-                            self.filter.update(cx, |line, cx| line.set_text("docs", cx));
+                            set_input_value(self.handle, &self.filter, "docs".to_string(), cx);
                         }
                     }
                     // The pair-qr shot stands on the decided pairing card
@@ -1604,15 +1922,12 @@ impl Footplate {
                         model.notice = late;
                     }
                     let to = self.model.as_ref().and_then(|m| m.selected().cloned());
-                    let kept = self.typed_for(to.as_ref());
-                    if !kept.is_empty() {
-                        self.line.update(cx, |line, cx| {
-                            let all = draft::rejoin(kept, line.text().to_string());
-                            line.set_text(&all, cx);
-                        });
-                    }
+                    self.typed_back(to.as_ref(), None, cx);
                 }
-                self.turned(open, cx);
+                // A yard just opened had no row open, so `turned` puts back
+                // what is kept as well: it was taken above, and the line
+                // stays as it is.
+                self.turned(open, None, cx);
                 self.new_below = 0;
                 self.scroll_to_newest();
                 // A card that is to be put back where it stood is not
@@ -1642,6 +1957,37 @@ impl Footplate {
                 {
                     self.toggle_voice(cx);
                 }
+                // The draft-over-edge shot poses what a send leaves when the
+                // edge would not carry a whole file: a screenshot of about
+                // 3 MB attached to the yardmaster's draft, taken off it as
+                // `send` takes the files, and put back as `unsent` puts them,
+                // marked with the words `model::over_edge` gives, the line
+                // holding what was typed. Once, as the yard is opened. The
+                // way to those words through the edge is the tests' of
+                // `rail::post`. A debug build's alone, as above, and a unix
+                // one's.
+                #[cfg(all(debug_assertions, unix))]
+                if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("draft-over-edge") {
+                    let to = "yardmaster";
+                    let bytes = crate::shot::screenshot();
+                    let why = crate::model::over_edge(bytes.len());
+                    let found = draft::Found {
+                        name: "screenshot.png".to_string(),
+                        size: bytes.len() as u64,
+                        bytes,
+                        refused: None,
+                    };
+                    let id = self.attach(to, found, cx);
+                    let files = self.drafts.take(to);
+                    let yard = self.yard.clone();
+                    let unsent = Unsent {
+                        text: "Here is the screen where the build stops.".to_string(),
+                        files,
+                        at: Some(id),
+                        why,
+                    };
+                    self.unsent(&yard, to, to, unsent, cx);
+                }
                 // The yard answers: what a start could not start is
                 // healed, whatever turn of the follower this is.
                 self.switch_troubles = Vec::new();
@@ -1650,8 +1996,8 @@ impl Footplate {
                 // A voice session in the conversation is given the other
                 // side's mail as it arrives.
                 self.voice_hears(&event);
-                // The Line window's last prompt edit is given the
-                // yardmaster's answer the same way.
+                // The last filing mailed is given the yardmaster's answer
+                // the same way.
                 self.line_hears(&event);
                 self.change(cx, |m| m.event(&event))
             }
@@ -1682,6 +2028,11 @@ impl Footplate {
                 self.yard_removed(&yard, cx);
                 return;
             }
+        }
+        // The Agents view is for a yard that answers: where the yard is
+        // away it is shut, and stands no more when the yard is back.
+        if self.down.is_some() {
+            self.agents_open = false;
         }
         // The follower asks a yard that is away every few seconds: the
         // switch is read where that changed what answers, and not again
@@ -1741,15 +2092,38 @@ impl Footplate {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Model) -> Vec<Effect>,
     ) {
+        self.change_in_window(None, cx, f);
+    }
+
+    /// Like [`Self::change`], passing `window` through to the composer line so
+    /// row and mode switches update text and placeholder immediately instead of
+    /// deferring behind a borrowed window.
+    pub(crate) fn change_in_window(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Model) -> Vec<Effect>,
+    ) {
         let Some(model) = self.model.as_mut() else {
             return;
         };
         let before_sel = model.selected().cloned();
+        // The row the line is typed in: the open row, or the yardmaster's
+        // conversation where it stands beside Build.
+        let before_row = Self::line_row(model);
         let before_span = model.span();
         let before_notices = model.notices().len() + model.yard_mail().len();
         let before_files = model.delivered_count();
+        let before_codes = model.codes_read();
         let effects = f(model);
+        // What was selected over a sign-in code is a copy of it, and goes
+        // with the code: it is let go of with its card.
+        if model.codes_read() < before_codes {
+            self.selection
+                .update(cx, |selection, cx| selection.clear(cx));
+        }
         let after_sel = model.selected().cloned();
+        let after_row = Self::line_row(model);
         if let (Some(Selected::Conversation(name)), Some(Selected::Decision(_))) =
             (&before_sel, &after_sel)
         {
@@ -1801,7 +2175,6 @@ impl Footplate {
             // and the bar would be over that letter when the row is open
             // again. Its emoji's mark goes with it, for the same reason.
             self.react_hover = None;
-            self.emoji_hover = None;
             match &after_sel {
                 Some(Selected::Decision(_))
                 | Some(Selected::Decided(_, _))
@@ -1821,9 +2194,14 @@ impl Footplate {
                     self.scroll_to_newest();
                 }
             }
+        } else if before_row != after_row && model.thread().is_some() {
+            // The yardmaster's conversation came to stand beside Build, or
+            // another took its place: it shows its newest, as it opens.
+            self.new_below = 0;
+            self.scroll_to_newest();
         } else {
             match &after_sel {
-                Some(Selected::Conversation(_)) => {
+                _ if model.thread().is_some() => {
                     // What is older than the oldest shown before was put in
                     // above it, what is newer than the newest below.
                     let (above, below) = match before_span {
@@ -1875,17 +2253,17 @@ impl Footplate {
                 Some(Selected::Decision(_) | Selected::Decided(_, _)),
                 Some(Selected::Conversation(_)),
             )
-        ) && !self.settings_open
+        ) && !self.sheet_open()
         {
             let (handle, focus) = (self.handle, self.line.focus_handle(cx));
             // Afterwards: the window is not to be had while a key or click
             // that came through it is still on its way.
             cx.defer(move |cx| {
                 // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
         }
-        self.turned(before_sel.clone(), cx);
+        self.turned(before_row, window.as_deref_mut(), cx);
         // The selection leads and the mode follows: a row of another mode
         // opens its mode, and the yard remembers it. The row left is the
         // old mode's again when the person steps back.
@@ -1902,21 +2280,18 @@ impl Footplate {
                 }
             }
         }
-        self.shown(cx);
+        self.shown_in_window(window, cx);
         self.pictures(cx);
         self.run(effects, cx);
         self.news(cx);
         cx.notify();
     }
 
-    /// Whether the open row is a conversation of mail, whose view is the
-    /// list's. The yard row's notices are a column that scrolls, and a card
-    /// scrolls as it did.
+    /// Whether the window shows a conversation of mail, whose view is the
+    /// list's: the open row, or the yardmaster's beside Build. The yard row's
+    /// notices are a column that scrolls, and a card scrolls as it did.
     pub(crate) fn mail_open(&self) -> bool {
-        self.model
-            .as_ref()
-            .and_then(|m| m.selected_conversation())
-            .is_some()
+        self.model.as_ref().and_then(|m| m.thread_name()).is_some()
     }
 
     /// Whether the conversation stands at its newest: the list was told to,
@@ -1936,7 +2311,7 @@ impl Footplate {
         }
         let offset = self.conversation.offset();
         let max = self.conversation.max_offset();
-        offset.y + max.height <= px(1.)
+        offset.y + max.y <= px(1.)
     }
 
     /// How far the view of the open conversation stands above its newest,
@@ -1945,7 +2320,7 @@ impl Footplate {
     /// view moved over above it is measured a view and more ahead, so the
     /// distance is exact over the ground a view has covered.
     pub(crate) fn mail_above_newest(&self) -> Pixels {
-        (self.mail.max_offset_for_scrollbar().height + self.mail.scroll_px_offset_for_scrollbar().y)
+        (self.mail.max_offset_for_scrollbar().y + self.mail.scroll_px_offset_for_scrollbar().y)
             .max(px(0.))
     }
 
@@ -1953,14 +2328,7 @@ impl Footplate {
     /// is open, the settings are not over it, and its view is above its
     /// newest.
     pub(crate) fn shows_jump(&self) -> bool {
-        !self.bottom_pending
-            && !self.settings_open
-            && self
-                .model
-                .as_ref()
-                .and_then(|m| m.selected_conversation())
-                .is_some()
-            && !self.at_bottom()
+        !self.bottom_pending && !self.sheet_open() && self.mail_open() && !self.at_bottom()
     }
 
     /// Puts the conversation at its newest: the list is told to stand past
@@ -2123,17 +2491,16 @@ impl Footplate {
             self.mail.scroll_by(px(0.) - off);
         }
         self.come_back(window);
-        self.react_place
-            .set(self.react_row_place(window.rem_size()));
         // A resize keeps a conversation that stood at its newest there:
         // the view is counted from the top, so a smaller one ends above
         // it. One scrolled up is not moved. A jump the layout has not
         // put there yet counts as standing there. What a card shows is no
         // part of it: the conversation stands as it stood, behind the card.
-        let shown = matches!(
-            self.model.as_ref().and_then(|m| m.selected()),
-            Some(Selected::Conversation(_) | Selected::Yard)
-        );
+        let shown = self.mail_open()
+            || matches!(
+                self.model.as_ref().and_then(|m| m.selected()),
+                Some(Selected::Yard)
+            );
         if shown {
             let size = match self.mail_open() {
                 true => self.mail.viewport_bounds().size,
@@ -2170,7 +2537,7 @@ impl Footplate {
             std::env::var("FOOTPLATE_SHOT").as_deref(),
             Ok("yardmaster") | Ok("arrivals") | Ok("arrival") | Ok("decisions-more")
         ) {
-            let max = self.rows.max_offset().height;
+            let max = self.rows.max_offset().y;
             if max > px(0.) && self.rows.offset().y == px(0.) {
                 let mut at = self.rows.offset();
                 at.y = px(0.) - max;
@@ -2185,7 +2552,7 @@ impl Footplate {
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("column-top")
             && self.at_bottom()
-            && self.mail.max_offset_for_scrollbar().height > px(0.)
+            && self.mail.max_offset_for_scrollbar().y > px(0.)
             && let Some(row) = self
                 .mail_seen
                 .borrow()
@@ -2197,35 +2564,6 @@ impl Footplate {
                 offset_in_item: px(0.),
             });
         }
-    }
-
-    /// Where the row stands that draws the bar of reactions of the mail the
-    /// pointer is on: its head, or its body where it has none. Asked of the
-    /// list before the frame draws the rows, which it cannot be then.
-    fn react_row_place(&self, rem: Pixels) -> Option<(usize, gpui::Bounds<Pixels>, Pixels)> {
-        let (seq, _) = self.react_hover?;
-        let (item, headed) = {
-            let seen = self.mail_seen.borrow();
-            let rows = &seen.as_ref()?.rows;
-            match rows
-                .row_of_key((seq, MailPart::Head))
-                .filter(|row| rows.key(*row) == Some((seq, MailPart::Head)))
-            {
-                Some(row) => (ROWS_BEFORE_MAIL + row, true),
-                None => (
-                    ROWS_BEFORE_MAIL + rows.row_of_key((seq, MailPart::Body))?,
-                    false,
-                ),
-            }
-        };
-        let mut row = self.mail.bounds_for_item(item)?;
-        // A head stands under a margin that is part of its item: the bar
-        // is raised from the head itself (`reading_row`: half a rem).
-        if headed {
-            row.origin.y += rem * 0.5;
-            row.size.height -= rem * 0.5;
-        }
-        Some((item, row, self.mail.viewport_bounds().top()))
     }
 
     /// Where the open yard stands, on `row`: what is kept of it when
@@ -2240,7 +2578,7 @@ impl Footplate {
             // is where it stands all the same.
             Selected::Conversation(_) | Selected::Yard if self.bottom_pending => px(0.),
             Selected::Conversation(_) => self.mail_above_newest(),
-            Selected::Yard => self.conversation.max_offset().height + self.conversation.offset().y,
+            Selected::Yard => self.conversation.max_offset().y + self.conversation.offset().y,
             // The board, the lines, the flows, No line, the grants,
             // the teammates, the pairing and the bead read from the top,
             // as a card does.
@@ -2253,7 +2591,6 @@ impl Footplate {
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine
             | Selected::Bead(_) => px(0.) - self.decision.offset().y,
         };
@@ -2264,14 +2601,11 @@ impl Footplate {
         kept.expanded = model.map(|m| m.expanded().clone()).unwrap_or_default();
         kept.texts = model.map(|m| m.texts().clone()).unwrap_or_default();
         kept.decided_expanded = model.is_some_and(Model::decided_expanded);
-        kept.waiting_folded = model.is_some_and(Model::waiting_folded);
         kept.quiet_expanded = model.is_some_and(Model::quiet_expanded);
         kept.departures = model.is_some_and(Model::departures);
-        kept.flow_board = model.is_some_and(Model::flow_board);
-        kept.quiet_flows = model
-            .map(|m| m.quiet_flows_open().clone())
-            .unwrap_or_default();
+        kept.flow_view = model.map(Model::flow_view).unwrap_or_default();
         kept.empty_open = model.map(|m| m.empty_open().clone()).unwrap_or_default();
+        kept.folded_stages = model.map(|m| m.folded_stages().clone()).unwrap_or_default();
         kept.decided_chip = model.and_then(|m| m.decided_chip());
         kept.decided_folds = model.map(|m| m.decided_folds().clone()).unwrap_or_default();
         kept
@@ -2302,14 +2636,13 @@ impl Footplate {
             Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine
             | Selected::Grants
             | Selected::Teammates
             | Selected::Pairing => true,
         };
-        // Under the settings nothing of the row is laid out.
-        if !here || self.settings_open {
+        // Under a sheet nothing of the row is laid out.
+        if !here || self.sheet_open() {
             self.returning = Some(((row, off), false));
             return;
         }
@@ -2348,7 +2681,7 @@ impl Footplate {
             }
             Selected::Yard => {
                 let mut at = self.conversation.offset();
-                at.y = (off - self.conversation.max_offset().height).min(px(0.));
+                at.y = (off - self.conversation.max_offset().y).min(px(0.));
                 self.conversation.set_offset(at);
             }
             // Where the card is shorter now, the layout stops at its end.
@@ -2361,7 +2694,6 @@ impl Footplate {
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine
             | Selected::Bead(_) => {
                 let mut at = self.decision.offset();
@@ -2376,14 +2708,14 @@ impl Footplate {
     /// before the top is reached, so that reading upwards rarely waits
     /// there.
     pub(crate) fn reach_top(&mut self, cx: &mut Context<Self>) {
-        if self.settings_open {
+        if self.sheet_open() {
             return;
         }
         let Some(model) = self.model.as_mut() else {
             return;
         };
         let (Some(name), Some((oldest, _)), Top::Older) =
-            (model.selected_conversation(), model.span(), model.top())
+            (model.thread_name(), model.span(), model.top())
         else {
             return;
         };
@@ -2411,7 +2743,7 @@ impl Footplate {
     pub(crate) fn to_newest(shown: &ScrollHandle) {
         let max = shown.max_offset();
         let mut at = shown.offset();
-        at.y = px(0.) - max.height;
+        at.y = px(0.) - max.y;
         shown.set_offset(at);
     }
 
@@ -2426,16 +2758,31 @@ impl Footplate {
         self.new_below = 0;
         // The reader chose a place since the yard was opened.
         self.returning = None;
-        window.focus(&self.line.focus_handle(cx));
+        window.focus(&self.line.focus_handle(cx), cx);
         cx.notify();
     }
 
+    /// Whether the keys that move a view (the page keys, the ends, the jump)
+    /// move the mail: no sheet covers it, and a conversation is the open row,
+    /// or the yardmaster's stands beside Build and its line has the focus.
+    /// With the focus elsewhere they move the flow's pane, as they did before
+    /// the column.
+    pub(crate) fn keys_move_mail(&self, window: &Window, cx: &App) -> bool {
+        let open = self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.selected_conversation().is_some());
+        !self.sheet_open()
+            && self.mail_open()
+            && (open || self.line.focus_handle(cx).is_focused(window))
+    }
+
     /// The scroll of what is shown, where it is a scroll handle's: the open
-    /// card's, the board's or the bead's, or the yard row's. None under the
-    /// settings, where none of those is shown, with nothing open, and for a
+    /// card's, the board's or the bead's, or the yard row's. A history list
+    /// shares the pane's handle; none is shown under settings or for a
     /// conversation of mail, whose view is the list's.
     pub(crate) fn scrolled(&self) -> Option<&ScrollHandle> {
-        if self.settings_open {
+        if self.sheet_open() {
             return None;
         }
         match self.model.as_ref()?.selected() {
@@ -2450,10 +2797,10 @@ impl Footplate {
                 | Selected::Arrivals
                 | Selected::Line(_)
                 | Selected::Flow(_, _, _)
-                | Selected::LineWindow(_)
                 | Selected::NoLine
                 | Selected::Bead(_),
             ) => Some(&self.decision),
+            None if self.decide_history_list() => Some(&self.decision),
             Some(Selected::Conversation(_)) | None => None,
         }
     }
@@ -2463,7 +2810,7 @@ impl Footplate {
     /// lines, so the eye keeps its place; at an end the view stops.
     pub(crate) fn page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let line = window.line_height();
-        if self.mail_open() && !self.settings_open {
+        if self.keys_move_mail(window, cx) {
             let step = (self.mail.viewport_bounds().size.height - line - line).max(px(0.));
             self.mail.scroll_by(if down { step } else { px(0.) - step });
             // The reader chose a place since the yard was opened.
@@ -2482,7 +2829,7 @@ impl Footplate {
         } else {
             at.y += step;
         }
-        at.y = at.y.clamp(px(0.) - max.height, px(0.));
+        at.y = at.y.clamp(px(0.) - max.y, px(0.));
         shown.set_offset(at);
         // The reader chose a place since the yard was opened.
         self.returning = None;
@@ -2493,8 +2840,13 @@ impl Footplate {
     /// card's top, the yard row's first notice. The focus stays where
     /// it is: unlike the jump to the newest, this is no return to
     /// writing.
-    pub(crate) fn jump_oldest(&mut self, _: &JumpOldest, _: &mut Window, cx: &mut Context<Self>) {
-        if self.mail_open() && !self.settings_open {
+    pub(crate) fn jump_oldest(
+        &mut self,
+        _: &JumpOldest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.keys_move_mail(window, cx) {
             self.mail.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
@@ -2520,7 +2872,7 @@ impl Footplate {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.mail_open() {
+        if self.keys_move_mail(window, cx) {
             self.jump(window, cx);
         } else if let Some(shown) = self.scrolled() {
             Self::to_newest(shown);
@@ -2777,15 +3129,29 @@ impl Footplate {
 
     /// What `from` was open. When another is now, what is typed stays
     /// with the conversation or the ask it was typed in, and the line has
-    /// what was typed in the one that is open, if one is.
-    pub(crate) fn turned(&mut self, from: Option<Selected>, cx: &mut Context<Self>) {
-        let to = self.model.as_ref().and_then(|m| m.selected().cloned());
+    /// what was typed in the one that is open, if one is. Where none was
+    /// open (decisions with nothing to decide), nothing is left to keep,
+    /// and the line has what was kept for the one that is open now before
+    /// whatever it holds.
+    pub(crate) fn turned(
+        &mut self,
+        from: Option<Selected>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let to = self.model.as_ref().and_then(Self::line_row);
         // A voice session belongs to the conversation it was started in.
         if !self.voice_is_here() {
             self.end_voice(cx);
         }
-        let Some(from) = from.filter(|from| Some(from) != to.as_ref()) else {
-            return;
+        let from = match from {
+            Some(from) if Some(&from) != to.as_ref() => from,
+            // The same row is open still: the line is as it was.
+            Some(_) => return,
+            None => {
+                self.typed_back(to.as_ref(), window, cx);
+                return;
+            }
         };
         // What the head said of a session that could not be made was of the
         // row that is left.
@@ -2796,13 +3162,21 @@ impl Footplate {
         self.declining = None;
         self.keep_typed(&from, cx);
         let text = self.typed_for(to.as_ref());
-        self.line.update(cx, |line, cx| line.set_text(&text, cx));
+        self.set_line_in_window(text, window, cx);
+    }
+
+    /// The row the line is typed in: the open row, or the conversation the
+    /// window shows beside Build, whose draft the line holds while it
+    /// stands. The line is one, and what is typed in it is kept with this
+    /// row when another takes it.
+    pub(crate) fn line_row(model: &Model) -> Option<Selected> {
+        model.thread().or_else(|| model.selected().cloned())
     }
 
     /// What is typed in the line stays with `from`, the row it was typed
     /// in: the conversation's draft, or the ask's words.
     pub(crate) fn keep_typed(&mut self, from: &Selected, cx: &mut Context<Self>) {
-        let typed = self.line.read(cx).text().to_string();
+        let typed = self.line.read(cx).value().to_string();
         match from {
             Selected::Conversation(name) => self.drafts.put_text(name, typed),
             Selected::Decision(bead) => {
@@ -2818,11 +3192,11 @@ impl Footplate {
             Selected::Waiting(bead) => {
                 self.ask_words.insert((bead.clone(), 0), typed);
             }
-            // The Lines details of a parked bead end with the same line:
-            // its note is the card's, kept the same way. A bead that is
-            // not parked draws no line to type in.
+            // The Lines details of a bead with moves end with the same
+            // line: its note is the card's, kept the same way. A bead with
+            // no moves draws no line to type in.
             Selected::Bead(bead) => {
-                if self.model.as_ref().is_some_and(|m| m.is_parked(bead)) {
+                if self.model.as_ref().is_some_and(|m| m.has_moves(bead)) {
                     self.ask_words.insert((bead.clone(), 0), typed);
                 }
             }
@@ -2836,9 +3210,28 @@ impl Footplate {
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine => {}
         }
+    }
+
+    /// What was typed in the row `to` goes back in the line, before what
+    /// the line holds. It is for a row opened with none left for it, where
+    /// the line has no text of a row to keep: the yard's first answer, and
+    /// the rail's return from a mode with no open row. `typed_for` takes it
+    /// out of what is kept, so a second call for the same row finds none
+    /// and leaves the line as it is.
+    pub(crate) fn typed_back(
+        &mut self,
+        to: Option<&Selected>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let kept = self.typed_for(to);
+        if kept.is_empty() {
+            return;
+        }
+        let all = draft::rejoin(kept, self.line.read(cx).value().to_string());
+        self.set_line_in_window(all, window, cx);
     }
 
     /// What was typed in the row `to`, for the line: the row is open.
@@ -2859,9 +3252,9 @@ impl Footplate {
                 .ask_words
                 .remove(&(bead.clone(), 0))
                 .unwrap_or_default(),
-            // The note of a parked bead is the same on its Lines details.
+            // The note of a bead with moves is the same on its Lines details.
             Some(Selected::Bead(bead))
-                if self.model.as_ref().is_some_and(|m| m.is_parked(bead)) =>
+                if self.model.as_ref().is_some_and(|m| m.has_moves(bead)) =>
             {
                 self.ask_words
                     .remove(&(bead.clone(), 0))
@@ -2874,9 +3267,12 @@ impl Footplate {
     /// The card's toggle is pressed: what is typed is drawn as typed,
     /// for a look, or as marks again. The value is unchanged: it goes
     /// in its call as ever.
-    pub(crate) fn toggle_secret(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = !self.secret_shown;
-        self.set_secret_shown(shown, cx);
+        self.secret_shown = shown;
+        self.secret
+            .update(cx, |field, cx| field.set_masked(!shown, window, cx));
+        cx.notify();
     }
 
     /// Makes a call off the window's thread, as the user the window is for,
@@ -3018,7 +3414,38 @@ impl Footplate {
             false => self.settled(session, Vec::new(), cx),
         }
         self.schedule_return_in(session, cx);
+        self.step_card_in(session, cx);
         true
+    }
+
+    /// Opens in Decide the card a Providers row's step asked for, once the
+    /// open asks of the yard of the following `session` hold it, as a press
+    /// on its row would. Only while the view still shows: a person who
+    /// went elsewhere while the yard filed it is not taken from there, and
+    /// the row says "in Decide" for it.
+    pub(crate) fn step_card_in(&mut self, session: u64, cx: &mut Context<Self>) {
+        if session != self.session {
+            return;
+        }
+        let shown = self.agents_shown();
+        let Some(model) = self.model.as_mut() else {
+            return;
+        };
+        if !shown {
+            model.drop_provider_card();
+            return;
+        }
+        if let Some((bead, ask)) = model.provider_card_ready() {
+            self.open_card(bead, ask, cx);
+        }
+    }
+
+    /// Opens an open ask's card in Decide, with the ask current, as a press
+    /// on its row does: the sheet shuts, and the window keeps the keys.
+    pub(crate) fn open_card(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+        self.shut_sheets();
+        self.change(cx, |m| m.select(Selected::Decision(bead.clone())));
+        self.select_ask(bead, ask, cx);
     }
 
     /// The read of `read` stamped `stamp` failed, in the yard of the
@@ -3531,6 +3958,40 @@ impl Footplate {
                         },
                     )
                 }
+                // Made only when a bead detail opens or changes for a bead
+                // not already in `Waiting`. A yard too old for it has no
+                // call to make again.
+                Effect::BeadMoves { bead, generation } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let bead = bead.clone();
+                        move |client, me| client.bead_moves(&bead, me)
+                    },
+                    move |this, answered, cx| match answered {
+                        Ok(row) => {
+                            let had_row = row.is_some();
+                            this.change_in(session, cx, |m| {
+                                m.bead_moves(&bead, generation, row);
+                                Vec::new()
+                            });
+                            if had_row
+                                && session == this.session
+                                && this.line.read(cx).value().is_empty()
+                                && this.model.as_ref().is_some_and(|m| {
+                                    m.selected() == Some(&Selected::Bead(bead.clone()))
+                                })
+                                && let Some(kept) = this.ask_words.remove(&(bead.clone(), 0))
+                            {
+                                this.set_line(kept, cx);
+                            }
+                        }
+                        Err(err) => this.change_in(session, cx, |m| {
+                            m.bead_moves_failed(&bead, generation, &err);
+                            Vec::new()
+                        }),
+                    },
+                ),
                 // The trailing read of a gated kind, once its interval is
                 // over: waited out, then made where the kind is still
                 // wanted and none is out.
@@ -3544,13 +4005,9 @@ impl Footplate {
                     })
                     .detach();
                 }
-                // Made only when the Line window opens or its depot
-                // changes. A new read folds every text until it is
-                // explicitly read again.
+                // Made when the drawer or Build stands on a depot anew,
+                // and again after a save or a copy.
                 Effect::Line { depot, generation } => {
-                    if session == self.session {
-                        self.line_reads.clear();
-                    }
                     self.ask_in(
                         session,
                         cx,
@@ -3564,19 +4021,220 @@ impl Footplate {
                                     m.line_read(&depot, generation, line);
                                     Vec::new()
                                 });
-                                // The editor's and the hand-off's shots
-                                // open once the line is read: a debug
-                                // build's alone.
+                                if session == this.session {
+                                    this.copies_read(&depot);
+                                    this.stage_line_read(&depot, cx);
+                                }
+                                // The editor's shots open once the line
+                                // is read: a debug build's alone.
                                 #[cfg(debug_assertions)]
                                 this.shot_line_window(cx);
                             }
-                            Err(err) => this.change_in(session, cx, |m| {
-                                m.line_failed(&depot, generation, &err);
-                                Vec::new()
-                            }),
+                            Err(err) => {
+                                this.change_in(session, cx, |m| {
+                                    m.line_failed(&depot, generation, &err);
+                                    Vec::new()
+                                });
+                                if session == this.session {
+                                    this.stage_line_failed(&depot, cx);
+                                }
+                            }
                         },
                     )
                 }
+                // Made each time a "+" of Build picks a type. A yard too
+                // old for it has no call to make again.
+                Effect::ReadyStages { kind, generation } => self.ask_in(
+                    session,
+                    cx,
+                    move |client, _| client.ready_stages(kind.wire()),
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            match answered {
+                                Ok(rows) => m.ready_read(kind, generation, rows),
+                                Err(err) => m.ready_failed(generation, &err),
+                            }
+                            Vec::new()
+                        })
+                    },
+                ),
+                // Made only when a crew drawer opens, and never at a yard
+                // at an address: the yard serves the call on its socket
+                // alone. A yard too old for it has no call to make again.
+                Effect::Prime { crew, generation } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let crew = crew.clone();
+                        move |client, _| client.prime(&crew)
+                    },
+                    move |this, answered, cx| match answered {
+                        Ok(prime) => this.change_in(session, cx, |m| {
+                            m.prime_read(&crew, generation, prime);
+                            Vec::new()
+                        }),
+                        Err(err) => this.change_in(session, cx, |m| {
+                            m.prime_failed(&crew, generation, &err);
+                            Vec::new()
+                        }),
+                    },
+                ),
+                // Made when the window becomes the operator's, when the yard
+                // is read whole and when the Agents view opens, and never
+                // on an event, by the clock or to refresh: the yard runs its
+                // agents to answer, which takes up to 20 seconds. An answer
+                // of an older ask than the newest is dropped by its
+                // generation, and a read of no stamp is made again by no
+                // gate.
+                Effect::Providers { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.providers(),
+                    move |this, answered, cx| match answered {
+                        Ok(providers) => this.change_in(session, cx, |m| {
+                            m.providers_read(generation, providers);
+                            Vec::new()
+                        }),
+                        Err(err) => this.change_in(session, cx, |m| {
+                            m.providers_failed(generation, &err);
+                            Vec::new()
+                        }),
+                    },
+                ),
+                // Made with `Providers`, and again on the events that change
+                // what it says: the yard answers from its store, so it is
+                // cheap. What an answer asks for is the one more read that
+                // events made while it was out are owed.
+                Effect::ProviderStatus { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.provider_status(),
+                    move |this, answered, cx| match answered {
+                        Ok(status) => this
+                            .change_in(session, cx, |m| m.provider_status_read(generation, status)),
+                        Err(err) => this
+                            .change_in(session, cx, |m| m.provider_status_failed(generation, &err)),
+                    },
+                ),
+                // Made wherever `Providers` is, and again on the events that
+                // change a group or a route: the yard answers from its store,
+                // so they are cheap. What an answer asks for is the one more
+                // read that events made while it was out are owed.
+                Effect::Groups { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.groups(),
+                    move |this, answered, cx| match answered {
+                        Ok(groups) => {
+                            this.change_in(session, cx, |m| m.groups_read(generation, groups));
+                            // The undo of the last save stands while the group
+                            // reads as the save left it.
+                            if session == this.session {
+                                this.drop_stale_undo();
+                                #[cfg(debug_assertions)]
+                                this.shot_group_edit(cx);
+                            }
+                        }
+                        Err(err) => {
+                            this.change_in(session, cx, |m| m.groups_failed(generation, &err))
+                        }
+                    },
+                ),
+                Effect::Routes { generation } => self.ask_in(
+                    session,
+                    cx,
+                    |client, _| client.routes(),
+                    move |this, answered, cx| match answered {
+                        Ok(routes) => {
+                            this.change_in(session, cx, |m| m.routes_read(generation, routes));
+                            // The undo of the last change of a route stands
+                            // while the routes read as it left them.
+                            if session == this.session {
+                                this.drop_stale_route_undo();
+                                #[cfg(debug_assertions)]
+                                {
+                                    let handle = this.handle;
+                                    let entity = cx.entity();
+                                    cx.defer(move |cx| {
+                                        let _ = handle.update(cx, |_, window, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                this.shot_route_edit(window, cx)
+                                            })
+                                        });
+                                    });
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            this.change_in(session, cx, |m| m.routes_failed(generation, &err))
+                        }
+                    },
+                ),
+                // A press on a Providers row's button, or a pull of its
+                // switch. A card it names is opened in Decide once the open
+                // asks hold it, which the model reads again where they do
+                // not; off, on and remove act at once and name none. Remove
+                // goes weighed: the person confirmed it in its popover.
+                Effect::ProviderStep { kind, step } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let kind = kind.clone();
+                        move |client, me| {
+                            client.provider_step(
+                                &kind,
+                                step.word(),
+                                me,
+                                step == crate::model::ProviderStep::Remove,
+                            )
+                        }
+                    },
+                    move |this, answered, cx| {
+                        let refused = answered
+                            .as_ref()
+                            .err()
+                            .filter(|err| {
+                                !matches!(
+                                    step,
+                                    crate::model::ProviderStep::Off
+                                        | crate::model::ProviderStep::On
+                                        | crate::model::ProviderStep::Remove
+                                ) || !crate::model::answer_lost(err)
+                            })
+                            .map(ToString::to_string);
+                        this.change_in(session, cx, |m| {
+                            m.provider_step_read(&kind, step, answered)
+                        });
+                        this.provider_stepped(session, &kind, step, refused.is_some(), cx);
+                        this.step_card_in(session, cx);
+                    },
+                ),
+                Effect::PutGroupLimit {
+                    group,
+                    limit,
+                    expect,
+                } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let group = group.clone();
+                        move |client, me| {
+                            client.put_group_settings(
+                                &group,
+                                &[],
+                                &[],
+                                Some(limit),
+                                serde_json::json!({ "limit": expect }),
+                                me,
+                                false,
+                            )
+                        }
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| m.group_settings_read(&answered));
+                        this.group_pulled(session, &group, answered.err(), cx);
+                    },
+                ),
                 Effect::Bead { bead } => {
                     // Stamped as the queue's reads are: the notes of a
                     // read made before a note's call ended cannot say the
@@ -3680,14 +4338,83 @@ impl Footplate {
                         },
                     )
                 }
+                // A card's own bodies, asked as the person it asks: the yard
+                // says the card is no one else's to read.
+                Effect::HeldPayloads { bead, ask, held } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let bead = bead.clone();
+                        move |client, me| client.identity_held_payloads(&bead, ask, me)
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            m.held_read(&bead, ask, held, answered);
+                            Vec::new()
+                        })
+                    },
+                ),
+                // A code card's sign-in code, asked as the person the card
+                // is to. Drawn from the model as it stands and kept nowhere
+                // else: nothing of the answer is logged or said.
+                Effect::LoginCode {
+                    bead,
+                    ask,
+                    generation,
+                } => self.ask_in(
+                    session,
+                    cx,
+                    {
+                        let bead = bead.clone();
+                        move |client, me| client.login_code(&bead, ask, me)
+                    },
+                    move |this, answered, cx| {
+                        this.change_in(session, cx, |m| {
+                            m.login_code_read(&bead, ask, generation, answered);
+                            Vec::new()
+                        })
+                    },
+                ),
+                // One connection at a time, as the files above. A body the
+                // yard pruned is no reason to stop: the others may be held.
+                // The first failure that is no missing body ends the batch,
+                // since a yard that fails one fails the rest, each after its
+                // own wait.
+                Effect::HookPayloads { seqs } => {
+                    let asked = seqs.clone();
+                    self.ask_in(
+                        session,
+                        cx,
+                        move |client, _| {
+                            let mut answers = Vec::new();
+                            for seq in seqs {
+                                let answer = client.hook_payload(seq);
+                                let ended = matches!(&answer, Err(err) if !err.not_found());
+                                answers.push((seq, answer));
+                                if ended {
+                                    break;
+                                }
+                            }
+                            answers
+                        },
+                        move |this, answers, cx| {
+                            this.change_in(session, cx, |m| {
+                                m.payloads_read(&asked, answers);
+                                Vec::new()
+                            })
+                        },
+                    )
+                }
             }
         }
     }
 
-    /// Whom the open conversation is with, and where what is typed goes.
+    /// Whom the open conversation is with, and where what is typed goes: the
+    /// conversation the window shows, which beside Build is the
+    /// yardmaster's.
     pub(crate) fn open(&self) -> Option<(String, Target)> {
         let model = self.model.as_ref()?;
-        Some((model.selected_conversation()?.to_string(), model.target()?))
+        Some((model.thread_name()?.to_string(), model.target()?))
     }
 
     /// Nothing of a draft is lost to a failed send: what did not go is back
@@ -3710,12 +4437,10 @@ impl Footplate {
         if let Some(id) = unsent.at {
             self.drafts.refuse(id, &unsent.why);
         }
-        let shown = self.model.as_ref().and_then(|m| m.selected_conversation()) == Some(to);
+        let shown = self.model.as_ref().and_then(|m| m.thread_name()) == Some(to);
         if here && shown {
-            self.line.update(cx, |line, cx| {
-                let back = draft::rejoin(unsent.text, line.text().to_string());
-                line.set_text(&back, cx);
-            });
+            let back = draft::rejoin(unsent.text, self.line.read(cx).value().to_string());
+            self.set_line(back, cx);
         } else {
             self.drafts.unsend(to, unsent.text);
         }
@@ -3728,15 +4453,15 @@ impl Footplate {
     }
 
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_open = false;
-        self.change(cx, |m| m.select(sel));
+        self.shut_sheets();
+        self.change_in_window(Some(window), cx, |m| m.select(sel));
         // What is typed goes to a conversation; elsewhere the window holds
         // the keys, and `x` marks a notice read.
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     /// Opens what an ask or bead id in mail names: an open ask's card in
@@ -3775,36 +4500,52 @@ impl Footplate {
         }
     }
 
-    /// Copies what is selected of the messages and the ask cards. The
-    /// line copies its own selection while the focus is in it.
-    pub(crate) fn copy(&mut self, _: &input::Copy, _: &mut Window, cx: &mut Context<Self>) {
+    /// Copies what is selected of the messages and the ask cards. A field
+    /// copies its own selection while the focus is in it.
+    pub(crate) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        // On the Agent groups entry the band walked to has its command
+        // copied, as its menu's Copy command does.
+        if self.copy_walked(cx) {
+            return;
+        }
+        // With a Decide card's ⋯ menu open, Copy is its Copy its id.
+        if let Some(card) = self.decide_menu_card() {
+            return self.decide_menu_act(&card, "copy", cx);
+        }
         if let Some(text) = self.selection.read(cx).text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
         }
     }
 
     pub(crate) fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        // The Feedback form's keys are its own: Tab moves between its fields.
-        if self.feedback.is_some() {
-            return self.feedback_step(window, cx);
-        }
-        // So are the Line window's prompt editor's: a prompt is no list to
-        // step, and Tab in its field does nothing.
-        if self
-            .line_edit
-            .as_ref()
-            .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
-        {
+        // The editor's keys are its own, a stage file's or a prompt's: a text
+        // is no list to step, and Tab in its field does nothing. Nor is
+        // Build's command field's.
+        if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
             return;
         }
-        self.settings_open = false;
+        // The Agents view has a list of its own, three entries, which a step
+        // moves between as it moves between a mode's rows: it goes to the
+        // next or the previous, around the ends, and the view stays open. Ahead of Build's
+        // check below, since what stands under the view is not stepped.
+        // On the Agent groups entry a step walks its bands first, whose
+        // switches space pulls (look.md's key hint bar: `tab switch`).
+        if self.agents_shown() {
+            return self.step_agents(by, cx);
+        }
+        // The list is not drawn while Build is open: there are no rows to
+        // step, and a step would leave Build for a row nobody can see.
+        if self.model.as_ref().is_some_and(Model::building) {
+            return;
+        }
+        self.shut_sheets();
         let mode = self.mode();
-        self.change(cx, |m| m.step_in(mode, by));
+        self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
         let focus = match self.model.as_ref().and_then(|m| m.selected_conversation()) {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     /// Steps the rail to the mode `by` on from the open one, around the
@@ -3841,8 +4582,8 @@ impl Footplate {
         }
         self.set(settings, cx);
         let row = self.places.get(&yard).and_then(|kept| kept.row(mode));
-        self.settings_open = false;
-        self.change(cx, |m| m.show(mode, row));
+        self.shut_sheets();
+        self.change_in_window(Some(window), cx, |m| m.show(mode, row));
         let mut at = self.rows.offset();
         at.y = px(0.)
             - self
@@ -3855,12 +4596,16 @@ impl Footplate {
             Some(_) => self.line.focus_handle(cx),
             None => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     /// One key marks one notice read, on the open yard row; on a card `x`
     /// puts the ask aside.
     pub(crate) fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        // With a Decide card's ⋯ menu open, x is its Put aside.
+        if let Some(card) = self.decide_menu_card() {
+            return self.decide_menu_act(&card, "aside", cx);
+        }
         if self.model.as_ref().and_then(|m| m.selected()) == Some(&Selected::Yard) {
             self.change(cx, |m| m.dismiss());
             return;
@@ -3875,9 +4620,10 @@ impl Footplate {
     }
 
     /// Esc leaves what it can: the cheatsheet, the About card, the Feedback
-    /// form, a picture's menu, the image over the window, a decline asked for words, the
-    /// Line window's prompt editor (its field, with the text kept), the
-    /// words for the card's keys, the pick, then the words.
+    /// form, a picture's menu, the image over the window, a decline asked
+    /// for words, the field of a stage file's or a prompt's editor (with
+    /// the text kept), the words for the card's keys, the pick, then the
+    /// words.
     pub(crate) fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_keys {
             self.show_keys = false;
@@ -3905,13 +4651,50 @@ impl Footplate {
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
         }
-        if self.yard_menu.is_some() || self.voice_menu || self.voice_input_menu {
+        // A group's Edit panel shuts first, with nothing saved, and the view
+        // stays.
+        if self.agents_editing.is_some() && self.agents_shown() {
+            return self.shut_group_edit(Some(window), cx);
+        }
+        // So does a route's, and its Delete popover, sending nothing.
+        if self.agents_route_editing.is_some() && self.agents_shown() {
+            return self.shut_route_edit(Some(window), cx);
+        }
+        if self.agents_route_confirm.is_some() && self.agents_shown() {
+            return self.cancel_delete_route(cx);
+        }
+        // A refused pull's popover shuts first, and the view stays; so
+        // does a confirm's.
+        if (self.agents_failed.is_some()
+            || self.agents_undo_failed.is_some()
+            || self.agents_route_failed.is_some()
+            || self.providers_failed.is_some()
+            || self.providers_confirm.is_some())
+            && self.agents_shown()
+        {
+            self.agents_failed = None;
+            self.agents_undo_failed = None;
+            self.agents_route_failed = None;
+            self.providers_failed = None;
+            self.providers_confirm = None;
+            cx.notify();
+            return;
+        }
+        // A Providers row's menu counts while the view stands, and a yard
+        // card's while the settings do: a mode that shut the view leaves
+        // its state behind, and an esc is not its.
+        if (self.providers_menu.is_some() && (self.agents_shown() || self.settings_open))
+            || self.decide_menu_card().is_some()
+        {
             self.shut_menu();
             cx.notify();
             return;
         }
         if self.settings_open {
             return self.toggle_settings(window, cx);
+        }
+        if self.agents_shown() {
+            return self.toggle_agents(window, cx);
         }
         if let Some(first_run) = self.first_run.clone() {
             return first_run.update(cx, |first_run, cx| first_run.leave(cx));
@@ -3927,32 +4710,35 @@ impl Footplate {
             if answers {
                 self.down = None;
                 self.refresh_switch(cx);
-                window.focus(&self.line.focus_handle(cx));
+                window.focus(&self.line.focus_handle(cx), cx);
             } else {
-                window.focus(&self.focus.clone());
+                window.focus(&self.focus.clone(), cx);
             }
             cx.notify();
             return;
         }
         if self.declining.take().is_some() {
             self.shown(cx);
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             cx.notify();
             return;
         }
         // Esc in the history's filter leaves it, and what is typed stays.
         if self.filter.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
-        // Esc in the Line window's prompt editor leaves its field, and what
-        // is typed stays: Cancel is what drops it.
-        if self
-            .line_edit
-            .as_ref()
-            .is_some_and(|edit| edit.field.focus_handle(cx).is_focused(window))
-        {
-            window.focus(&self.focus.clone());
+        // Esc in the editor of a stage file or a prompt leaves its field, and
+        // what is typed stays: Cancel is what drops it. So it does in the
+        // name its review takes back and in Build's command field.
+        if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
+            window.focus(&self.focus.clone(), cx);
+            return;
+        }
+        // Esc shuts Build's view of the cards a Save laid out: it holds no
+        // text, and nothing in it was mailed.
+        if self.build_cards.take().is_some() {
+            cx.notify();
             return;
         }
         // Esc shuts the bead drawer: the focus is in it or the reading
@@ -3969,6 +4755,11 @@ impl Footplate {
             self.shut_context(cx);
             return;
         }
+        // A history list has no waiting card under the pointer. Escape
+        // returns to the waiting cards; it must not act on the hidden row.
+        if self.decide_history_list() {
+            return self.show_decide(super::decide::DecideSection::Waiting, cx);
+        }
         // A parked bead's card leaves its line, then the pick, then the
         // words.
         if let Some(bead) = self.waiting_card() {
@@ -3979,19 +4770,21 @@ impl Footplate {
         };
         // Esc in a secret's field leaves it, and nothing of it stays.
         if self.secret.focus_handle(cx).is_focused(window) {
-            self.forget_secret(cx);
+            self.secret_typed.clear();
+            self.secret
+                .update(cx, |field, cx| field.set_value("", window, cx));
             self.shown(cx);
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         // Esc in a weighty card's number field leaves it, and what is
         // typed stays: the number is no secret.
         if self.typeback.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         if self.line.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone());
+            window.focus(&self.focus.clone(), cx);
             return;
         }
         // The window holds the keys: first the pick, then the words.
@@ -4017,18 +4810,15 @@ impl Footplate {
                 m.clear_choice(&bead, ask);
                 Vec::new()
             });
-        } else if !self.line.read(cx).text().is_empty() {
-            self.line.update(cx, |line, cx| line.set_text("", cx));
+        } else if !self.line.read(cx).value().is_empty() {
+            self.set_line_in_window(String::new(), Some(window), cx);
             self.ask_words.remove(&(bead, ask));
         }
     }
 
-    /// Shows the settings where the conversation is, or what was open
-    /// again. While they show, the window holds the keys: nothing typed
-    /// goes to a line that is not in view.
-    pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.shut_menu();
-        self.settings_open = !self.settings_open;
+    /// What a sheet that stands where the conversation is, the settings or
+    /// the Agents view, does to the window as it opens or shuts.
+    pub(crate) fn sheet_changed(&mut self, cx: &mut Context<Self>) {
         // The sheet takes the whole window: no letter is drawn under it, and
         // a pointer that leaves one is told of no leave. The mark goes with
         // the sheet, or the bar would wait over that letter when the
@@ -4037,13 +4827,38 @@ impl Footplate {
         // stands in place of the reading pane it stands beside. The
         // context drawer shuts with it, here and in the model.
         self.react_hover = None;
-        self.emoji_hover = None;
         self.drawer = None;
         self.shut_context(cx);
-        // A card under the settings is not in view, and neither is its
-        // field: nothing typed of a secret waits there.
+        // A card under a sheet is not in view, and neither is its field:
+        // nothing typed of a secret waits there.
         self.forget_secret(cx);
         self.shown(cx);
+    }
+
+    /// Whether a sheet stands where the conversation is: the settings, or
+    /// the Agents view. The keys are the window's while one does, and
+    /// nothing of the row it covers is laid out, scrolled, answered or
+    /// told of as seen.
+    pub(crate) fn sheet_open(&self) -> bool {
+        self.settings_open || self.agents_shown()
+    }
+
+    /// Shuts the sheet that stands where the conversation is, whichever:
+    /// what opens a row or a mode shows it.
+    pub(crate) fn shut_sheets(&mut self) {
+        self.settings_open = false;
+        self.agents_open = false;
+    }
+
+    /// Shows the settings where the conversation is, or what was open
+    /// again. While they show, the window holds the keys: nothing typed
+    /// goes to a line that is not in view.
+    pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_menu();
+        self.settings_open = !self.settings_open;
+        // One sheet stands at a time.
+        self.agents_open = false;
+        self.sheet_changed(cx);
         // "Agents and you" reads once the settings show.
         self.read_agents(cx);
         // Telemetry opens onto its section: its read-only sentence
@@ -4061,7 +4876,7 @@ impl Footplate {
             Some(_) if !self.settings_open => self.line.focus_handle(cx),
             _ => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -4124,24 +4939,21 @@ impl Footplate {
                 .yard(&shown)
                 .map(|yard| yard.web_view.clone())
                 .unwrap_or_default();
-            self.view.update(cx, |line, cx| line.set_text(&base, cx));
+            set_input_value(self.handle, &self.view, base, cx);
             let effect = self
                 .settings
                 .yard(&shown)
                 .and_then(|yard| yard.view(&self.env.socket))
                 .unwrap_or("")
                 .to_string();
-            self.view
-                .update(cx, |line, cx| line.set_placeholder(&effect, cx));
+            set_input_placeholder(self.handle, &self.view, effect, cx);
             self.view_probe(cx);
         }
         if run_moved {
             let base = self.run_set();
             let usual = self.run_usual();
-            self.run.update(cx, |line, cx| {
-                line.set_text(&base, cx);
-                line.set_placeholder(&usual, cx);
-            });
+            set_input_value(self.handle, &self.run, base, cx);
+            set_input_placeholder(self.handle, &self.run, usual, cx);
             self.run_probe(cx);
         }
         cx.notify();
@@ -4225,7 +5037,6 @@ impl Footplate {
     /// when it starts, so the choice reaches the next session: a session that
     /// stands is sent nothing and speaks as it did.
     pub(crate) fn pick_voice(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.voice_menu = false;
         self.set(
             Settings {
                 voice_name: name.to_string(),
@@ -4233,17 +5044,14 @@ impl Footplate {
             },
             cx,
         );
-        // Picking the voice that is chosen already changes no setting, and
-        // the list shuts all the same, which `set` draws nothing for.
         cx.notify();
     }
 
     /// The microphone a voice session hears through is the one with host id
-    /// `id`, or the system's default where `id` is empty, and the list
-    /// shuts. Devices open as a session starts, so the choice reaches the
-    /// next session: one that stands is left as it was.
+    /// `id`, or the system's default where `id` is empty. Devices open as a
+    /// session starts, so the choice reaches the next session: one that
+    /// stands is left as it was.
     pub(crate) fn pick_voice_input(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.voice_input_menu = false;
         self.set(
             Settings {
                 voice_microphone: id.to_string(),
@@ -4251,8 +5059,6 @@ impl Footplate {
             },
             cx,
         );
-        // As the list of voices: a pick that is the choice already changes
-        // no setting, and the list shuts all the same.
         cx.notify();
     }
 
@@ -4297,8 +5103,8 @@ impl Footplate {
     /// Keeps the web view's base address that is typed, on the yard
     /// the window shows: its pages open in the browser through it. What
     /// is no address is said, and nothing changed.
-    pub(crate) fn submit_view(&mut self, cx: &mut Context<Self>) {
-        let address = self.view.read(cx).text().to_string();
+    pub(crate) fn submit_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let address = self.view.read(cx).value().to_string();
         cx.notify();
         match self.settings.clone().with_yard_view(&self.yard, &address) {
             Ok(settings) => {
@@ -4310,9 +5116,10 @@ impl Footplate {
     }
 
     /// The shown yard's web view is unset again: its usual.
-    pub(crate) fn usual_view(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn usual_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.view_said = None;
-        self.view.update(cx, |line, cx| line.set_text("", cx));
+        self.view
+            .update(cx, |input, cx| input.set_value("", window, cx));
         let yard = self.yard.clone();
         if let Ok(settings) = self.settings.clone().with_yard_view(&yard, "") {
             self.set(settings, cx);
@@ -4323,8 +5130,8 @@ impl Footplate {
     /// its pages run in the browser through it. What is no address is
     /// said, and nothing changed; empty is the yard's view, where it has
     /// one, on the sandbox port again.
-    pub(crate) fn submit_run(&mut self, cx: &mut Context<Self>) {
-        let address = self.run.read(cx).text().to_string();
+    pub(crate) fn submit_run(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let address = self.run.read(cx).value().to_string();
         cx.notify();
         match self.settings.clone().with_yard_run(&self.yard, &address) {
             Ok(settings) => {
@@ -4340,8 +5147,10 @@ impl Footplate {
     /// with it. Enter keeps it and clears the field. What is no key is
     /// said, and nothing changed; the key itself is never in the
     /// settings file.
-    pub(crate) fn submit_voice_key(&mut self, cx: &mut Context<Self>) {
-        let key = self.voice_key.update(cx, |line, cx| line.take_text(cx));
+    pub(crate) fn submit_voice_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.voice_key.read(cx).value().to_string();
+        self.voice_key
+            .update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
         if key.trim().is_empty() {
             self.voice_said = Some("A key is wanted: your OpenAI project's.".to_string());
@@ -4362,9 +5171,10 @@ impl Footplate {
 
     /// The shown yard's run base is empty again: its view, where it has
     /// one, on the sandbox port.
-    pub(crate) fn usual_run(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn usual_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.run_said = None;
-        self.run.update(cx, |line, cx| line.set_text("", cx));
+        self.run
+            .update(cx, |input, cx| input.set_value("", window, cx));
         let yard = self.yard.clone();
         if let Ok(settings) = self.settings.clone().with_yard_run(&yard, "") {
             self.set(settings, cx);
@@ -4426,6 +5236,9 @@ impl Footplate {
         if self.settings_open {
             return KeysView::Settings;
         }
+        if self.agents_shown() {
+            return KeysView::Agents;
+        }
         if self.image_open.is_some()
             || self.screen_open.is_some()
             || self.first_run.is_some()
@@ -4435,6 +5248,9 @@ impl Footplate {
         }
         if self.down.is_some() && !self.reconnecting() {
             return KeysView::Away;
+        }
+        if self.decide_history_list() {
+            return KeysView::DecideHistory;
         }
         match self.model.as_ref().and_then(|m| m.selected().cloned()) {
             Some(Selected::Conversation(_)) => KeysView::Conversation,
@@ -4447,6 +5263,9 @@ impl Footplate {
             Some(Selected::Teammates) => KeysView::Teammates,
             Some(Selected::Pairing) => KeysView::Pairing,
             Some(Selected::Yard) => KeysView::Yard,
+            Some(Selected::Flow(_, _, _)) if self.model.as_ref().is_some_and(Model::building) => {
+                KeysView::Build
+            }
             Some(_) => KeysView::Timetable,
             None => match self.mode() {
                 Mode::Decisions => KeysView::Card,
@@ -4511,7 +5330,7 @@ impl Footplate {
             self.name.clone(),
         );
         let handle = self.handle;
-        let first_run = cx.new(|cx| FirstRun::new(means, &socket, &name, handle, cx));
+        let first_run = cx.new(|cx| FirstRun::new(means, &socket, &name, handle, window, cx));
         cx.subscribe(&first_run, |this, _, ended: &Ended, cx| {
             this.first_run = None;
             // The switch stood aside while the first run owned fetching:
@@ -4520,7 +5339,7 @@ impl Footplate {
             // The line has the keys, as when a yard is switched to.
             let (handle, focus) = (this.handle, this.line.focus_handle(cx));
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
             if let Ended::Talking { yardmaster } = ended {
                 this.wanted_row = Some(Selected::Conversation(yardmaster.clone()));
@@ -4529,7 +5348,7 @@ impl Footplate {
             cx.notify();
         })
         .detach();
-        window.focus(&first_run.focus_handle(cx));
+        window.focus(&first_run.focus_handle(cx), cx);
         self.first_run = Some(first_run);
         cx.notify();
     }
@@ -4546,7 +5365,7 @@ impl Footplate {
             return;
         }
         self.wanted_row = None;
-        self.settings_open = false;
+        self.shut_sheets();
         self.change(cx, |m| m.select(row));
     }
 
@@ -4631,7 +5450,6 @@ impl Footplate {
                         // leaves one is told of no leave. The mark goes
                         // with it, as with the settings, and its emoji's.
                         this.react_hover = None;
-                        this.emoji_hover = None;
                         this.switch_question = Some(down);
                     }
                     Ok(down) => {
@@ -4738,53 +5556,136 @@ impl Footplate {
             &self.email,
             &self.password,
         ] {
-            field.update(cx, |line, cx| line.set_text("", cx));
+            field.update(cx, |input, cx| input.set_value("", window, cx));
         }
         if near {
             let socket = self.env.socket.to_string_lossy().into_owned();
             self.socket
-                .update(cx, |line, cx| line.set_text(&socket, cx));
+                .update(cx, |input, cx| input.set_value(&socket, window, cx));
         }
-        window.focus(&self.yard_name.focus_handle(cx));
+        window.focus(&self.yard_name.focus_handle(cx), cx);
         cx.notify();
     }
 
     /// The ⋯ menu of the yard called `name` stands open on its card, or
     /// shuts again: one menu at a time.
     pub(crate) fn toggle_menu(&mut self, name: &str, cx: &mut Context<Self>) {
-        match self.yard_menu.as_deref() == Some(name) {
-            true => self.yard_menu = None,
-            false => self.yard_menu = Some(name.to_string()),
+        let key = format!("yard {name}");
+        match self.providers_menu.as_deref() == Some(key.as_str()) {
+            true => self.providers_menu = None,
+            false => self.providers_menu = Some(key),
         }
         cx.notify();
     }
 
-    /// No menu of the settings stands open: no yard's ⋯ menu, and neither
-    /// list of the Voice section.
+    /// No menu stands open: no ⋯ menu of a yard's card, of the Agents
+    /// view or of Decide.
     pub(crate) fn shut_menu(&mut self) {
-        self.yard_menu = None;
-        self.voice_menu = false;
-        self.voice_input_menu = false;
+        self.providers_menu = None;
+        self.menu_select_first = false;
     }
 
-    /// The list of voices stands open under its field, or shuts again. One
-    /// list stands open at a time.
-    pub(crate) fn toggle_voice_menu(&mut self, cx: &mut Context<Self>) {
-        self.voice_input_menu = false;
-        self.voice_menu = !self.voice_menu;
-        cx.notify();
-    }
-
-    /// The list of microphones stands open under its field, or shuts again.
-    /// Opened, it reads the machine's again: the headset plugged in since
-    /// the section showed is in it.
-    pub(crate) fn toggle_voice_input_menu(&mut self, cx: &mut Context<Self>) {
-        self.voice_menu = false;
-        self.voice_input_menu = !self.voice_input_menu;
-        if self.voice_input_menu {
-            self.read_inputs(cx);
+    /// At the start of each frame where the Voice settings stand with voice
+    /// on: the Voice and Microphone kit Selects made where missing, given
+    /// their choices and chosen values where changed, and any list asked
+    /// open by a shot opened once drawn.
+    pub(crate) fn sync_voice_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_open || self.settings.section != Section::Voice || !self.settings.voice {
+            return;
         }
-        cx.notify();
+        let voice_items: Vec<Choice> =
+            std::iter::once(Choice::new("", "default", "voice pick default").note(DEFAULT_VOICE))
+                .chain(VOICES.iter().map(|(name, note)| {
+                    Choice::new(*name, *name, format!("voice pick {name}")).note(*note)
+                }))
+                .collect();
+        let mic_items: Vec<Choice> = std::iter::once(
+            Choice::new("", "System default", "voice microphone default")
+                .note("")
+                .part_selectors("voice microphone name ", "voice microphone note "),
+        )
+        .chain(self.voice_inputs.iter().flatten().map(|input| {
+            Choice::new(
+                input.id.clone(),
+                input.description.clone(),
+                format!("voice microphone {}", input.id),
+            )
+            .note(input.id.clone())
+            .part_selectors(
+                format!("voice microphone name {}", input.id),
+                format!("voice microphone note {}", input.id),
+            )
+        }))
+        .collect();
+        let make_voice = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+            Picker::new(
+                searchable,
+                |this, value, window, cx| {
+                    this.pick_voice(&value, cx);
+                    window.focus(&this.focus, cx);
+                },
+                window,
+                cx,
+            )
+        };
+        let make_mic = |searchable: bool, window: &mut Window, cx: &mut Context<Self>| {
+            let picker = Picker::new(
+                searchable,
+                |this, value, window, cx| {
+                    this.pick_voice_input(&value, cx);
+                    window.focus(&this.focus, cx);
+                },
+                window,
+                cx,
+            );
+            // Opened, the Microphone list reads the machine's devices again
+            // so a headset plugged in since the section showed is in it.
+            picker.on_open(|this, cx| this.read_inputs(cx), cx);
+            picker
+        };
+        let voice_chosen = self.settings.voice_name.clone();
+        let mic_chosen = self.settings.voice_microphone.clone();
+        let mut fields = self.voice_fields.take().unwrap_or_else(|| VoiceFields {
+            voice: make_voice(voice_items.len() > SEARCH_AT, window, cx),
+            microphone: make_mic(mic_items.len() > SEARCH_AT, window, cx),
+        });
+        fields
+            .voice
+            .sync(voice_items, &voice_chosen, make_voice, window, cx);
+        fields
+            .microphone
+            .sync(mic_items, &mic_chosen, make_mic, window, cx);
+        #[cfg(debug_assertions)]
+        match self.voice_open_asked {
+            Some(VoicePick::Voice) => {
+                self.voice_open_asked = None;
+                fields.voice.open_later(window, cx);
+            }
+            Some(VoicePick::Microphone) if self.voice_inputs.is_some() => {
+                self.voice_open_asked = None;
+                fields.microphone.open_later(window, cx);
+            }
+            _ => {}
+        }
+        self.voice_fields = Some(fields);
+    }
+
+    /// Whether the Voice settings' voice list stands open and in view.
+    #[cfg(test)]
+    pub(crate) fn voice_list_open(&self, cx: &App) -> bool {
+        self.settings_open
+            && self.settings.section == Section::Voice
+            && self.settings.voice
+            && (self.voice_fields.as_ref()).is_some_and(|fields| fields.voice.is_open(cx))
+    }
+
+    /// Whether the Voice settings' microphone list stands open and in view.
+    #[cfg(test)]
+    pub(crate) fn voice_input_list_open(&self, cx: &App) -> bool {
+        self.settings_open
+            && self.settings.section == Section::Voice
+            && self.settings.voice
+            && (self.voice_fields.as_ref()).is_some_and(|fields| fields.microphone.is_open(cx))
     }
 
     /// Reads the microphones the machine lists, off the window's thread: a
@@ -4814,19 +5715,19 @@ impl Footplate {
         self.adding = Some(Adding::Rename(name.to_string()));
         self.yard_said = None;
         self.yard_name
-            .update(cx, |line, cx| line.set_text(name, cx));
-        window.focus(&self.yard_name.focus_handle(cx));
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        window.focus(&self.yard_name.focus_handle(cx), cx);
         cx.notify();
     }
 
     /// Enter in a field of a yard, and the button under them: the yard of
     /// this machine is added, the code goes to the yard at the address, or
     /// the Kratos account is signed in at the edge's origin.
-    pub(crate) fn submit_yard(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit_yard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.adding.clone() {
             Some(Adding::Near) => self.add_near(cx),
             Some(Adding::Far) | Some(Adding::Again(_)) => self.pair(cx),
-            Some(Adding::Hosted) | Some(Adding::SignInAgain(_)) => self.sign_in(cx),
+            Some(Adding::Hosted) | Some(Adding::SignInAgain(_)) => self.sign_in(window, cx),
             Some(Adding::Rename(_)) => self.rename_yard(cx),
             None => {}
         }
@@ -4838,8 +5739,9 @@ impl Footplate {
         if self.pairing || self.signing_in {
             return;
         }
-        let name = self.yard_name.read(cx).text().trim().to_string();
-        let yard = settings::Yard::near(&name, self.socket.read(cx).text());
+        let name = self.yard_name.read(cx).value().trim().to_string();
+        let socket = self.socket.read(cx).value().to_string();
+        let yard = settings::Yard::near(&name, &socket);
         cx.notify();
         match self.settings.clone().with_yard(None, yard, None) {
             Ok(settings) => {
@@ -4863,7 +5765,7 @@ impl Footplate {
         let Some(Adding::Rename(from)) = self.adding.clone() else {
             return;
         };
-        let name = self.yard_name.read(cx).text().trim().to_string();
+        let name = self.yard_name.read(cx).value().trim().to_string();
         cx.notify();
         let Some(mut yard) = self.settings.yard(&from).cloned() else {
             self.yard_said = Some(format!("The yard {from} is no longer one of the list."));
@@ -4936,7 +5838,7 @@ impl Footplate {
         // Afterwards: the window is not to be had while a key or click
         // that came through it is still on its way.
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.focus(&focus));
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
         });
         cx.notify();
     }
@@ -5055,8 +5957,9 @@ impl Footplate {
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Settings"))
             .child(
-                small_button("back (esc)".to_string(), palette)
-                    .id("settings back")
+                Button::new("settings back")
+                    .outline()
+                    .label("back (esc)")
                     .debug_selector(|| "settings back".to_string())
                     .flex_none()
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
@@ -5082,10 +5985,11 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .child(
-                    small_button("smaller".to_string(), palette)
-                        .id("text smaller")
+                    Button::new("text smaller")
+                        .outline()
+                        .label("smaller")
                         .debug_selector(|| "text smaller".to_string())
-                        .when(text == settings::TEXT_MIN, |el| el.opacity(0.5))
+                        .disabled(text == settings::TEXT_MIN)
                         .on_click(cx.listener(|this, _, _, cx| this.resize(-1, cx))),
                 )
                 .child(div().debug_selector(|| "text size".to_string()).child(
@@ -5096,17 +6000,19 @@ impl Footplate {
                     },
                 ))
                 .child(
-                    small_button("larger".to_string(), palette)
-                        .id("text larger")
+                    Button::new("text larger")
+                        .outline()
+                        .label("larger")
                         .debug_selector(|| "text larger".to_string())
-                        .when(text == settings::TEXT_MAX, |el| el.opacity(0.5))
+                        .disabled(text == settings::TEXT_MAX)
                         .on_click(cx.listener(|this, _, _, cx| this.resize(1, cx))),
                 )
                 .child(
-                    small_button("the usual size".to_string(), palette)
-                        .id("text usual")
+                    Button::new("text usual")
+                        .outline()
+                        .label("the usual size")
                         .debug_selector(|| "text usual".to_string())
-                        .when(text == settings::TEXT, |el| el.opacity(0.5))
+                        .disabled(text == settings::TEXT)
                         .on_click(cx.listener(|this, _, _, cx| this.usual_size(cx))),
                 ),
         );
@@ -5116,18 +6022,18 @@ impl Footplate {
             format!("{SECONDARY}+shift+l the next of auto, light, dark · auto is the desktop's"),
         )
         .child(
-            div().flex().child(segmented(
-                Look::ALL
-                    .into_iter()
-                    .map(|look| {
-                        segment(look.name().to_string(), look == picked, palette)
-                            .id(SharedString::from(format!("look {}", look.name())))
+            div()
+                .flex()
+                .child(ButtonGroup::new("look").outline().small().children(
+                    Look::ALL.into_iter().map(|look| {
+                        Button::new(SharedString::from(format!("look {}", look.name())))
+                            .label(look.name())
+                            .selected(look == picked)
+                            .tab_stop(false)
                             .debug_selector(move || format!("look {}", look.name()))
                             .on_click(cx.listener(move |this, _, _, cx| this.look(look, cx)))
-                    })
-                    .collect(),
-                palette,
-            )),
+                    }),
+                )),
         );
         let yard = self.talk_yards(setting, palette, cx);
         let view = self.view_setting(setting, palette, cx);
@@ -5138,24 +6044,23 @@ impl Footplate {
         // What the system tells of: nothing, or the kinds that are chosen,
         // and what the system said if it does not let footplate notify.
         let notify = self.settings.notifications;
-        let mut notifications = setting(
-            "notifications".to_string(),
-            "Notify me about things I can't see right now.".to_string(),
-        )
-        .child(
-            div().flex().child(segmented(
-                [("off", false), ("on", true)]
-                    .map(|(name, on)| {
-                        segment(name.to_string(), on == notify.on, palette)
-                            .id(SharedString::from(format!("notify {name}")))
+        let mut notifications =
+            setting(
+                "notifications".to_string(),
+                "Notify me about things I can't see right now.".to_string(),
+            )
+            .child(div().flex().child(
+                ButtonGroup::new("notify").outline().small().children(
+                    [("off", false), ("on", true)].map(|(name, on)| {
+                        Button::new(SharedString::from(format!("notify {name}")))
+                            .label(name)
+                            .selected(on == notify.on)
+                            .tab_stop(false)
                             .debug_selector(move || format!("notify {name}"))
                             .on_click(cx.listener(move |this, _, _, cx| this.notify_on(on, cx)))
-                    })
-                    .into_iter()
-                    .collect(),
-                palette,
-            )),
-        );
+                    }),
+                ),
+            ));
         if notify.on {
             notifications = notifications.child(
                 div().flex().flex_col().gap_2().children(
@@ -5165,10 +6070,14 @@ impl Footplate {
                         ("the yard's notices", Kind::Notice),
                     ]
                     .map(|(name, kind)| {
-                        checkbox(name.to_string(), notify.chosen(kind), palette)
-                            .id(SharedString::from(format!("notify {name}")))
+                        Checkbox::new(SharedString::from(format!("notify {name}")))
+                            .label(name)
+                            .checked(notify.chosen(kind))
+                            .tab_stop(false)
                             .debug_selector(move || format!("notify {name}"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.notify_of(kind, cx)))
+                            .on_click(
+                                cx.listener(move |this, _: &bool, _, cx| this.notify_of(kind, cx)),
+                            )
                     }),
                 ),
             );
@@ -5194,18 +6103,22 @@ impl Footplate {
                     false => "while it is on, footplate has an item in the desktop's tray, where a bar or a panel draws one: its icon says how many things wait, a click on it shows the window, and its menu lists the yards · off, there is no item".to_string(),
                 },
             )
-            .child(div().flex().child(segmented(
-                [("off", false), ("on", true)]
-                    .map(|(name, on)| {
-                        segment(name.to_string(), on == self.settings.menu_bar, palette)
-                            .id(SharedString::from(format!("menu bar {name}")))
-                            .debug_selector(move || format!("menu bar {name}"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.menu_bar_on(on, cx)))
-                    })
-                    .into_iter()
-                    .collect(),
-                palette,
-            )))
+            .child(
+                div().flex().child(
+                    ButtonGroup::new("menu bar").outline().small().children(
+                        [("off", false), ("on", true)].map(|(name, on)| {
+                            Button::new(SharedString::from(format!("menu bar {name}")))
+                                .label(name)
+                                .selected(on == self.settings.menu_bar)
+                                .tab_stop(false)
+                                .debug_selector(move || format!("menu bar {name}"))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.menu_bar_on(on, cx)),
+                                )
+                        }),
+                    ),
+                ),
+            )
         };
         // The item's mark, beside its switch: white, black, or as the
         // system draws it.
@@ -5215,18 +6128,18 @@ impl Footplate {
             "Auto matches the menu bar (Mac) or uses black (Linux tray).".to_string(),
         )
         .child(
-            div().flex().child(segmented(
-                Look::ALL
-                    .into_iter()
-                    .map(|mark| {
-                        segment(mark.name().to_string(), mark == picked, palette)
-                            .id(SharedString::from(format!("tray {}", mark.name())))
+            div()
+                .flex()
+                .child(ButtonGroup::new("tray").outline().small().children(
+                    Look::ALL.into_iter().map(|mark| {
+                        Button::new(SharedString::from(format!("tray {}", mark.name())))
+                            .label(mark.name())
+                            .selected(mark == picked)
+                            .tab_stop(false)
                             .debug_selector(move || format!("tray {}", mark.name()))
                             .on_click(cx.listener(move |this, _, _, cx| this.tray_mark(mark, cx)))
-                    })
-                    .collect(),
-                palette,
-            )),
+                    }),
+                )),
         );
         // The About card's second door: the application's menu has the
         // first, where a desktop shows one, and a Linux desktop shows none.
@@ -5236,8 +6149,9 @@ impl Footplate {
         )
         .child(
             div().flex().child(
-                small_button("show".to_string(), palette)
-                    .id("about show")
+                Button::new("about show")
+                    .outline()
+                    .label("show")
                     .debug_selector(|| "about show".to_string())
                     .on_click(cx.listener(|this, _, window, cx| this.show_about(window, cx))),
             ),
@@ -5333,14 +6247,8 @@ impl Footplate {
                             .gap_1()
                             .child(div().text_sm().text_color(palette.faint).child("·"))
                             .child(
-                                div()
-                                    .id("settings reveal")
-                                    .debug_selector(|| "settings reveal".to_string())
-                                    .text_sm()
-                                    .text_color(palette.link)
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, cx| (open)(&url, cx))
-                                    .child("reveal"),
+                                kit_link("settings reveal".to_string(), "reveal")
+                                    .on_click(move |_, _, cx| (open)(&url, cx)),
                             )
                     })),
             )
@@ -5355,7 +6263,7 @@ impl Footplate {
                     .text_color(palette.faint)
                     .child(format!("{SECONDARY}+, or esc goes back"))
                     .child("·")
-                    .child(keys_hint("keys hint settings", palette, cx)),
+                    .child(keys_hint("keys hint settings", cx)),
             );
         // The sheet stands centred in the window, over whatever stood
         // open: its own sections, not the timetable's rows beside them.
@@ -5451,7 +6359,7 @@ impl Footplate {
                 .debug_selector(|| "yard rename for".to_string())
                 .child(format!("another name for {name}"))
                 .into_any_element(),
-            yard_field("name", &self.yard_name, palette, cx).into_any_element(),
+            yard_field("name", &self.yard_name).into_any_element(),
             yard_submit("rename (enter)", "yard rename save", busy, palette, cx).into_any_element(),
         ];
         if let Some(said) = &self.yard_said {
@@ -5496,10 +6404,9 @@ impl Footplate {
         let help = match entry.usual_view(&self.env.socket) {
             Some(_) => "Where a note's pages open. Default: the usual address.",
             None => {
-                "Where a note's pages open. A yard behind the edge takes its browser address, with ?yard=<name>. Empty means no web view."
+                "Where a note's pages open. A yard behind the edge takes its browser address, https://<edge>/y/<name>/. Empty means no web view."
             }
         };
-        let focus = self.view.focus_handle(cx);
         let overridden = !entry.web_view.trim().is_empty();
         let effect = match entry.view(&self.env.socket) {
             Some(base) => format!("in effect: {base}"),
@@ -5521,18 +6428,8 @@ impl Footplate {
                             .flex_1()
                             .min_w_0()
                             .max_w(rems(28.))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(palette.line)
-                            .bg(palette.side)
                             .debug_selector(|| "view address".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                window.focus(&focus);
-                                window.prevent_default();
-                            })
-                            .child(self.view.clone()),
+                            .child(kit_input(&self.view)),
                     ),
             )
             .child(
@@ -5549,22 +6446,18 @@ impl Footplate {
                     .items_center()
                     .gap_2()
                     .child(
-                        small_button("save (enter)".to_string(), palette)
-                            .id("view save")
+                        Button::new("view save")
+                            .outline()
+                            .label("save (enter)")
                             .debug_selector(|| "view save".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.submit_view(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.submit_view(window, cx)),
+                            ),
                     )
                     .when_some(overridden.then_some(()), |el, _| {
-                        el.child(
-                            div()
-                                .id("view reset")
-                                .debug_selector(|| "view reset".to_string())
-                                .text_sm()
-                                .text_color(palette.link)
-                                .cursor_pointer()
-                                .child("reset")
-                                .on_click(cx.listener(|this, _, _, cx| this.usual_view(cx))),
-                        )
+                        el.child(kit_link("view reset".to_string(), "reset").on_click(
+                            cx.listener(|this, _, window, cx| this.usual_view(window, cx)),
+                        ))
                     }),
             );
         if let Some(said) = &self.view_said {
@@ -5595,7 +6488,6 @@ impl Footplate {
                     .child("FOOTPLATE_YARD is set, and this window is of the one yard it names: its run base is not kept"),
             );
         };
-        let focus = self.run.focus_handle(cx);
         let overridden = !entry.run_base.trim().is_empty();
         let usual = self.run_usual();
         let base = match overridden {
@@ -5625,18 +6517,8 @@ impl Footplate {
                         .flex_1()
                         .min_w_0()
                         .max_w(rems(28.))
-                        .px_3()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(palette.line)
-                        .bg(palette.side)
                         .debug_selector(|| "run address".to_string())
-                        .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                            window.focus(&focus);
-                            window.prevent_default();
-                        })
-                        .child(self.run.clone()),
+                        .child(kit_input(&self.run)),
                 ),
         )
         .child(
@@ -5653,21 +6535,17 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .child(
-                    small_button("save (enter)".to_string(), palette)
-                        .id("run save")
+                    Button::new("run save")
+                        .outline()
+                        .label("save (enter)")
                         .debug_selector(|| "run save".to_string())
-                        .on_click(cx.listener(|this, _, _, cx| this.submit_run(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.submit_run(window, cx))),
                 )
                 .when_some(overridden.then_some(()), |el, _| {
                     el.child(
-                        div()
-                            .id("run reset")
-                            .debug_selector(|| "run reset".to_string())
-                            .text_sm()
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .child("reset")
-                            .on_click(cx.listener(|this, _, _, cx| this.usual_run(cx))),
+                        kit_link("run reset".to_string(), "reset").on_click(
+                            cx.listener(|this, _, window, cx| this.usual_run(window, cx)),
+                        ),
                     )
                 }),
         );
@@ -5694,25 +6572,23 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let on = self.settings.voice;
-        let focus = self.voice_key.focus_handle(cx);
-        let mut section = setting(
-            "voice".to_string(),
-            "Talk with the yard by voice, in the open conversation".to_string(),
-        )
-        .child(
-            div().flex().child(segmented(
-                [("off", false), ("on", true)]
-                    .map(|(name, voiced)| {
-                        segment(name.to_string(), voiced == on, palette)
-                            .id(SharedString::from(format!("voice {name}")))
+        let mut section =
+            setting(
+                "voice".to_string(),
+                "Talk with the yard by voice, in the open conversation".to_string(),
+            )
+            .child(div().flex().child(
+                ButtonGroup::new("voice").outline().small().children(
+                    [("off", false), ("on", true)].map(|(name, voiced)| {
+                        Button::new(SharedString::from(format!("voice {name}")))
+                            .label(name)
+                            .selected(voiced == on)
+                            .tab_stop(false)
                             .debug_selector(move || format!("voice {name}"))
                             .on_click(cx.listener(move |this, _, _, cx| this.voice_on(voiced, cx)))
-                    })
-                    .into_iter()
-                    .collect(),
-                palette,
-            )),
-        );
+                    }),
+                ),
+            ));
         if on {
             section = section.child(
                 div()
@@ -5738,26 +6614,19 @@ impl Footplate {
                             .flex_1()
                             .min_w_0()
                             .max_w(rems(28.))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(palette.line)
-                            .bg(palette.side)
                             .debug_selector(|| "voice key".to_string())
-                            .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                                window.focus(&focus);
-                                window.prevent_default();
-                            })
-                            .child(self.voice_key.clone()),
+                            .child(kit_input(&self.voice_key)),
                     ),
             )
             .child(
                 div().flex().flex_wrap().items_center().gap_2().child(
-                    small_button("save (enter)".to_string(), palette)
-                        .id("voice save")
+                    Button::new("voice save")
+                        .outline()
+                        .label("save (enter)")
                         .debug_selector(|| "voice save".to_string())
-                        .on_click(cx.listener(|this, _, _, cx| this.submit_voice_key(cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.submit_voice_key(window, cx)),
+                        ),
                 ),
             );
         if let Some(said) = &self.voice_said {
@@ -5770,7 +6639,7 @@ impl Footplate {
         // Which voice speaks, and the one thing to know of the choice: the
         // provider fixes a session's voice when it starts. It stands before
         // the idle limit, so that its list opens with room under it.
-        section = section.child(self.voice_picker(palette, cx)).child(
+        section = section.child(self.voice_picker()).child(
             div()
                 .debug_selector(|| "voice pick line".to_string())
                 .text_sm()
@@ -5779,7 +6648,7 @@ impl Footplate {
         );
         // Which microphone hears, and the same thing to know: the devices
         // open as a session starts.
-        section = section.child(self.voice_input_picker(palette, cx)).child(
+        section = section.child(self.voice_input_picker()).child(
             div()
                 .debug_selector(|| "voice microphone line".to_string())
                 .text_sm()
@@ -5796,20 +6665,22 @@ impl Footplate {
                     .items_center()
                     .gap_2()
                     .child(voice_label("ends after"))
-                    .child(div().flex().child(segmented(
-                        [2u8, 5, 10, 30]
-                            .map(|minutes| {
-                                segment(format!("{minutes} min"), minutes == idle, palette)
-                                    .id(SharedString::from(format!("voice idle {minutes}")))
-                                    .debug_selector(move || format!("voice idle {minutes}"))
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.voice_idle(minutes, cx)),
-                                    )
-                            })
-                            .into_iter()
-                            .collect(),
-                        palette,
-                    ))),
+                    .child(
+                        div().flex().child(
+                            ButtonGroup::new("voice idle").outline().small().children(
+                                [2u8, 5, 10, 30].map(|minutes| {
+                                    Button::new(SharedString::from(format!("voice idle {minutes}")))
+                                        .label(format!("{minutes} min"))
+                                        .selected(minutes == idle)
+                                        .tab_stop(false)
+                                        .debug_selector(move || format!("voice idle {minutes}"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.voice_idle(minutes, cx)
+                                        }))
+                                }),
+                            ),
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -5828,61 +6699,25 @@ impl Footplate {
         )
     }
 
-    /// The voice that speaks, as the design system's Select has it: a field
-    /// with the choice and a chevron, and under it, while it stands open, the
-    /// list of the voices OpenAI offers ([`VOICES`]) after `default`, which
-    /// is the provider's own and keeps the choice out of the settings file.
-    /// The field says the voice by its name as the file keeps it, so that a
-    /// name the list does not have, from a hand-edited file, is seen and not
-    /// hidden behind `default`. A voice's note, where OpenAI's guide has one,
-    /// stands quiet at the right of its row: its language and accent, ended
-    /// by an ellipsis past [`VOICE_NOTE`] chars.
-    pub(crate) fn voice_picker(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+    /// The voice that speaks, as the kit's Select: `default` (the provider's
+    /// own, kept out of the settings file) and the voices OpenAI offers
+    /// ([`VOICES`]), each with its quiet note at the right of its row. A name
+    /// the list does not have, from a hand-edited file, stands in the field
+    /// as its placeholder so it is seen and not hidden behind `default`.
+    pub(crate) fn voice_picker(&self) -> Div {
         let chosen = self.settings.voice_name.as_str();
-        let field = select_field(
-            "voice pick",
-            match chosen.is_empty() {
-                true => "default".to_string(),
-                false => chosen.to_string(),
-            },
-            palette,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_menu(cx)));
-        let mut picker = div()
-            .flex()
-            .flex_col()
-            .gap_1()
+        let placeholder = match chosen.is_empty() {
+            true => "default".to_string(),
+            false => chosen.to_string(),
+        };
+        let picker = div()
             .flex_1()
             .min_w_0()
             .max_w(rems(22.))
-            .child(field);
-        if self.voice_menu {
-            // One row of the list: `name` as the file keeps it, empty for
-            // the provider's own, with what is quiet beside it.
-            let row = |name: &'static str, shown: &'static str, note: &'static str| {
-                let at = match name.is_empty() {
-                    true => "voice pick default".to_string(),
-                    false => format!("voice pick {name}"),
-                };
-                select_option(at, name == chosen, palette)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_voice(name, cx)))
-                    .child(div().flex_none().child(shown))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(shorten(note, VOICE_NOTE)),
-                    )
-            };
-            let mut list =
-                select_list("voice list", palette).child(row("", "default", DEFAULT_VOICE));
-            for (name, note) in VOICES {
-                list = list.child(row(name, name, note));
-            }
-            picker = picker.child(list);
-        }
+            .debug_selector(|| "voice pick".to_string())
+            .when_some(self.voice_fields.as_ref(), |el, fields| {
+                el.child(kit_select(&fields.voice).placeholder(placeholder))
+            });
         div()
             .flex()
             .items_start()
@@ -5891,70 +6726,23 @@ impl Footplate {
             .child(picker)
     }
 
-    /// The microphone a voice session hears through, as the voice's picker
-    /// is drawn: a field with the choice and a chevron, and under it, while
-    /// it stands open, `System default` and then each microphone the machine
-    /// lists ([`Footplate::read_inputs`]) by what it is called, ended by an
-    /// ellipsis past [`INPUT_NAME`] chars, with the host's id quiet at the
-    /// right of its row, ended by one past [`INPUT_NOTE`] chars.
-    /// `System default` keeps the choice out of the settings file.
-    pub(crate) fn voice_input_picker(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let kept = self.settings.voice_microphone.as_str();
-        let field = select_field("voice microphone", self.voice_microphone_shown(), palette)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_voice_input_menu(cx)));
-        let mut picker = div()
-            .flex()
-            .flex_col()
-            .gap_1()
+    /// The microphone a voice session hears through, as the kit's Select:
+    /// `System default` and each microphone the machine lists
+    /// ([`Footplate::read_inputs`]) by what it is called, with the host's id
+    /// quiet at the right of its row; gpui's `truncate()` ends either in an
+    /// ellipsis where the row narrows. `System default` keeps the choice out
+    /// of the settings file; a kept microphone the machine no longer lists
+    /// stands in the field via its placeholder.
+    pub(crate) fn voice_input_picker(&self) -> Div {
+        let placeholder = self.voice_microphone_shown();
+        let picker = div()
             .flex_1()
             .min_w_0()
             .max_w(rems(28.))
-            .child(field);
-        if self.voice_input_menu {
-            // One row of the list: the microphone's id as the file keeps it,
-            // empty for the system's default, and what is quiet beside it.
-            let row = |id: String, shown: String, note: String| {
-                let at = match id.is_empty() {
-                    true => "voice microphone default".to_string(),
-                    false => format!("voice microphone {id}"),
-                };
-                let pick = id.clone();
-                let name_at = format!("voice microphone name {id}");
-                let note_at = format!("voice microphone note {id}");
-                select_option(at, id == kept, palette)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_voice_input(&pick, cx)))
-                    .child(
-                        div()
-                            .debug_selector(move || name_at.clone())
-                            .flex_none()
-                            .max_w(rems(16.))
-                            .truncate()
-                            .child(shorten(&shown, INPUT_NAME)),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(move || note_at.clone())
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child(shorten(&note, INPUT_NOTE)),
-                    )
-            };
-            let mut list = select_list("voice microphone list", palette).child(row(
-                String::new(),
-                "System default".to_string(),
-                String::new(),
-            ));
-            for input in self.voice_inputs.iter().flatten() {
-                list = list.child(row(
-                    input.id.clone(),
-                    input.description.clone(),
-                    input.id.clone(),
-                ));
-            }
-            picker = picker.child(list);
-        }
+            .debug_selector(|| "voice microphone".to_string())
+            .when_some(self.voice_fields.as_ref(), |el, fields| {
+                el.child(kit_select(&fields.microphone).placeholder(placeholder))
+            });
         div()
             .flex()
             .items_start()
@@ -5973,10 +6761,7 @@ impl Footplate {
     /// (unplugged since it was chosen) stands by its id as the file keeps it,
     /// so that it is seen and not hidden behind `System default`, with the
     /// words that it was not found: a session opens the system's default
-    /// meanwhile. The words come last and the id gives way to them, ended by
-    /// an ellipsis past [`INPUT_KEPT`] chars: the field cuts what is longer
-    /// than it shows at the end, and the words are what it is there to say.
-    /// Before the list is read it is the id alone.
+    /// meanwhile. Before the list is read it is the id alone.
     pub(crate) fn voice_microphone_shown(&self) -> String {
         let kept = self.settings.voice_microphone.as_str();
         if kept.is_empty() {
@@ -5985,7 +6770,7 @@ impl Footplate {
         match self.voice_inputs.as_deref() {
             Some(listed) => match listed.iter().find(|input| input.id == kept) {
                 Some(input) => input.description.clone(),
-                None => format!("{} (not found)", shorten(kept, INPUT_KEPT)),
+                None => format!("{kept} (not found)"),
             },
             None => kept.to_string(),
         }
@@ -6055,8 +6840,9 @@ impl Footplate {
                 )
                 .child(
                     div().flex().child(
-                        small_button("try again".to_string(), palette)
-                            .id("telemetry again")
+                        Button::new("telemetry again")
+                            .outline()
+                            .label("try again")
                             .debug_selector(|| "telemetry again".to_string())
                             .on_click(cx.listener(|this, _, _, cx| this.telemetry_retry(cx))),
                     ),
@@ -6097,16 +6883,14 @@ impl Footplate {
                                 .child(preview.install_id.clone()),
                         )
                         .child(
-                            small_button(
-                                match copied {
+                            Button::new("telemetry copy")
+                                .outline()
+                                .label(match copied {
                                     true => "copied".to_string(),
                                     false => "copy".to_string(),
-                                },
-                                palette,
-                            )
-                            .id("telemetry copy")
-                            .debug_selector(|| "telemetry copy".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.telemetry_copy(cx))),
+                                })
+                                .debug_selector(|| "telemetry copy".to_string())
+                                .on_click(cx.listener(|this, _, _, cx| this.telemetry_copy(cx))),
                         ),
                 );
             }
@@ -6151,14 +6935,8 @@ impl Footplate {
                 if let Some(url) = self.telemetry_page_url() {
                     let open = self.means.open.clone();
                     row = row.child(
-                        div()
-                            .id("telemetry open")
-                            .debug_selector(|| "telemetry open".to_string())
-                            .text_sm()
-                            .text_color(palette.link)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| (open)(&url, cx))
-                            .child("Open"),
+                        kit_link("telemetry open".to_string(), "Open")
+                            .on_click(move |_, _, cx| (open)(&url, cx)),
                     );
                 }
                 section = section.child(row);
@@ -6182,8 +6960,9 @@ impl Footplate {
                 };
                 section = section.child(
                     div().flex().child(
-                        small_button(label.to_string(), palette)
-                            .id(id)
+                        Button::new(id)
+                            .outline()
+                            .label(label.to_string())
                             .debug_selector(move || id.to_string())
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.telemetry_turn(turns, cx)),
@@ -6291,7 +7070,7 @@ impl Footplate {
     pub(crate) fn stop_question(
         &self,
         down: &setup::Down,
-        palette: Palette,
+        _palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let named = down.named();
@@ -6349,14 +7128,12 @@ impl Footplate {
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                small_button("Stop them".to_string(), palette)
-                                    .id("stop them")
+                                Button::new("stop them").outline().label("Stop them")
                                     .debug_selector(|| "stop them".to_string())
                                     .on_click(cx.listener(|this, _, _, cx| this.stop_confirmed(cx))),
                             )
                             .child(
-                                small_button("Leave running".to_string(), palette)
-                                    .id("leave running")
+                                Button::new("leave running").outline().label("Leave running")
                                     .debug_selector(|| "leave running".to_string())
                                     .on_click(cx.listener(|this, _, _, cx| this.stop_left(cx))),
                             ),
@@ -6439,33 +7216,29 @@ impl Footplate {
                     ),
             )
             .child(
-                div()
-                    .id("keys close")
+                Button::new("keys close")
+                    .ghost()
+                    .small()
+                    .label("×")
                     .debug_selector(|| "keys close".to_string())
                     .absolute()
                     .top(rems(0.75))
                     .right(rems(1.))
-                    .text_xl()
-                    .text_color(palette.faint)
-                    .cursor_pointer()
-                    .child("×")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_keys(cx))),
             )
     }
 
-    /// The About card over the window: which footplate this is, and which
+    /// The About card as the kit's Dialog: which footplate this is, and which
     /// yardr is on this machine, with its version and path, beside the icon. A
-    /// click outside it shuts it, as esc and its button do. Where the
-    /// content reaches up into the title bar (`top` pixels) the overlay
-    /// starts under that strip, which stays the window's handle: a drag
-    /// there still moves it.
-    pub(crate) fn about_layer(
+    /// click outside it shuts it, as esc and its button do.
+    pub(crate) fn about_dialog(
         &self,
+        dialog: Dialog,
         about: &About,
-        top: f32,
+        weak: WeakEntity<Self>,
         palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        window: &Window,
+    ) -> Dialog {
         // The yardr's line is the colour of what it says: the program's own
         // words are text, there being none is quiet, and its not saying
         // warns.
@@ -6495,63 +7268,78 @@ impl Footplate {
                         .child(words),
                 )
         };
-        card_layer(
-            "about",
-            top,
-            palette,
-            cx.listener(|this, _, _, cx| this.shut_about(cx)),
-            vec![
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .child(img(self.icon.clone()).size(rems(4.5)).flex_none())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("About footplate"),
-                            )
-                            .child(row(
-                                "footplate",
-                                "about footplate",
-                                footplate_words(),
-                                palette.text,
-                            ))
-                            // Windows has no yardr of its own, so "not
-                            // installed" would promise one.
-                            .when(!cfg!(windows), |lines| {
-                                lines.child(row(
-                                    "yardr",
-                                    "about yardr",
-                                    yardr_words(about.seen.as_ref()),
-                                    seen_color,
+        let icon = self.icon.clone();
+        let seen = about.seen.clone();
+        let close_weak = weak.clone();
+        let button_weak = weak;
+        dialog
+            .w(rems(28.).to_pixels(window.rem_size()))
+            .close_button(false)
+            .overlay_closable(true)
+            .keyboard(true)
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, _, cx| {
+                let _ = close_weak.update(cx, |this, cx| this.shut_about(cx));
+            })
+            .content(move |content, _, _| {
+                content.child(
+                    div()
+                        .debug_selector(|| "about card".to_string())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .child(img(icon.clone()).size(rems(4.5)).flex_none())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("About footplate"),
+                                )
+                                .child(row(
+                                    "footplate",
+                                    "about footplate",
+                                    footplate_words(),
+                                    palette.text,
                                 ))
-                            })
-                            .when_some(yardr_place(about.seen.as_ref()), |lines, place| {
-                                lines.child(row("path", "about yardr path", place, palette.faint))
-                            }),
-                    )
-                    .into_any_element(),
-                div()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        small_button("close (esc)".to_string(), palette)
-                            .id("about close")
-                            .debug_selector(|| "about close".to_string())
-                            .on_click(cx.listener(|this, _, _, cx| this.shut_about(cx))),
-                    )
-                    .into_any_element(),
-            ],
-        )
+                                // Windows has no yardr of its own, so "not
+                                // installed" would promise one.
+                                .when(!cfg!(windows), |lines| {
+                                    lines.child(row(
+                                        "yardr",
+                                        "about yardr",
+                                        yardr_words(seen.as_ref()),
+                                        seen_color,
+                                    ))
+                                })
+                                .when_some(yardr_place(seen.as_ref()), |lines, place| {
+                                    lines.child(row(
+                                        "path",
+                                        "about yardr path",
+                                        place,
+                                        palette.faint,
+                                    ))
+                                }),
+                        ),
+                )
+            })
+            .footer(
+                DialogFooter::new().child(
+                    Button::new("about close")
+                        .outline()
+                        .label("close (esc)")
+                        .debug_selector(|| "about close".to_string())
+                        .on_click(move |_, _, cx| {
+                            let _ = button_weak.update(cx, |this, cx| this.shut_about(cx));
+                        }),
+                ),
+            )
     }
 
     /// Opens the away screen's details, or shuts them again.
@@ -6600,10 +7388,18 @@ impl Footplate {
         )
     }
 
+    /// Whether the rail's tile of `m` is lit: it is the mode the window
+    /// shows, of a yard whose rows are there. The Agents view stands where
+    /// the modes' panes do and is no mode's: while it shows, only its own
+    /// tile is lit.
+    pub(crate) fn tile_lit(&self, m: Mode) -> bool {
+        self.model.is_some() && m == self.mode() && !self.agents_shown()
+    }
+
     /// The rail on the window's far left: the open yard's chip on top,
-    /// the three mode icons with their labels, and at the foot, where
-    /// feedback is offered, Feedback, then the settings' gear with its
-    /// label. Where the content reaches up into the
+    /// the three mode icons with their labels, and at the foot Providers,
+    /// where the yard serves it, Feedback, where it is offered, then the
+    /// settings' gear with its label. Where the content reaches up into the
     /// title bar it starts with the band, `top` pixels of nothing for the
     /// traffic lights to stand over, with its hairline at the foot; the
     /// rail's own line down its right edge starts under the band, where
@@ -6623,7 +7419,6 @@ impl Footplate {
         top: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mode = self.mode();
         // The modes answer where a yard's rows are there to show.
         let live = self.model.is_some();
         // What waits in the open yard, for the tiles' badges. A
@@ -6696,11 +7491,11 @@ impl Footplate {
                         cx.listener(|this, _, window, cx| this.toggle_switcher(window, cx)),
                     )
                 })
-                .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(letters),
         );
         for (n, m) in Mode::ALL.into_iter().enumerate() {
-            let open = live && m == mode;
+            let open = self.tile_lit(m);
             // The open tile reads in the text colour on the open
             // ground: the accent is kept for what waits on the person
             // reading, and the open mode is not that.
@@ -6764,7 +7559,7 @@ impl Footplate {
                                     this.set_mode(m, window, cx)
                                 }))
                         })
-                        .tooltip(move |_, cx| cx.new(|_| RailTip(tip.clone())).into())
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                         .child(glyph)
                         .child(
                             div()
@@ -6810,9 +7605,15 @@ impl Footplate {
                 );
         }
         rail = rail.child(div().flex_1().min_h_0());
-        // The foot: Feedback where it is offered, then the settings' gear
-        // with its label. The yards are switched from the chip at the
-        // rail's head.
+        // The foot: Providers where the yard serves it to this window,
+        // Feedback where it is offered, then the settings' gear with its
+        // label. The yards are switched from the chip at the rail's head.
+        let providers = self
+            .model
+            .as_ref()
+            .filter(|model| model.providers_offered())
+            .map(|model| model.providers_needing(&chrono::Utc::now()).len());
+        let rail = rail.children(providers.map(|needing| self.agents_tile(needing, palette, cx)));
         rail.children(
             self.means
                 .feedback
@@ -6836,9 +7637,8 @@ impl Footplate {
                 .hover(|style| style.bg(palette.hover))
                 .when(self.settings_open, |el| el.bg(palette.open))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
-                .tooltip(|_, cx| {
-                    cx.new(|_| RailTip(format!("Settings ({SECONDARY}+,)")))
-                        .into()
+                .tooltip(|window, cx| {
+                    Tooltip::new(format!("Settings ({SECONDARY}+,)")).build(window, cx)
                 })
                 .child(gear_glyph(palette.faint))
                 .child(
@@ -6868,18 +7668,44 @@ impl Footplate {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let status = self.switch_rows(palette, cx);
-        let banded = top > 0.;
-        // The list is LIST wide, capped so the pane beside it keeps
-        // its 290 at the usual size (grown with the text as the list
-        // is): at the usual 960 the cap is 606 and the list stands at
-        // its full 352; at the floor it narrows to 270 to keep the
-        // pane. metrics::LIST says why 352.
+        self.column_sized(LIST, body, palette, top, window, cx)
+    }
+
+    /// The left column at `list` pixels wide at the usual text size, which
+    /// is [`LIST`] for every view but the Agents view's. The list is that
+    /// wide, capped so the pane beside it keeps its 290 at the usual size
+    /// (grown with the text as the list is): at the usual 960 the cap is 606
+    /// and the list stands at its full 288; at the floor it narrows to 270 to
+    /// keep the pane. metrics::LIST says why 288.
+    pub(crate) fn column_sized(
+        &self,
+        list: f32,
+        body: impl IntoElement,
+        palette: Palette,
+        top: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let rem = f32::from(window.rem_size());
         let cap = list_cap(window.viewport_size().width, rem);
-        div()
-            .w(rems(LIST / 16.))
-            .max_w(px(cap))
+        let width = div().w(rems(list / 16.)).max_w(px(cap));
+        self.column_of(width, body, palette, top, cx)
+    }
+
+    /// The left column's shell at `width`: the status row at its head and
+    /// `body` beneath it, as [`Footplate::column`] says. Build's column of
+    /// the yardmaster's conversation stands in it at its own width.
+    pub(crate) fn column_of(
+        &self,
+        width: Div,
+        body: impl IntoElement,
+        palette: Palette,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let status = self.switch_rows(palette, cx);
+        let banded = top > 0.;
+        width
             .flex_none()
             .h_full()
             .flex()
@@ -6929,9 +7755,57 @@ impl Footplate {
             Mode::Decisions => self
                 .list_decisions(model, palette, top, window, cx)
                 .into_any_element(),
+            // While Build is open the list of lines gives way: to the
+            // yardmaster's conversation where the window has the room for
+            // it, to the pane where it has not.
+            Mode::Timetable if model.building() => self
+                .list_building(model, palette, top, cx)
+                .into_any_element(),
             Mode::Timetable => self
                 .list_timetable(model, palette, top, window, cx)
                 .into_any_element(),
+        }
+    }
+
+    /// What stands in the list's place while Build is open: the yardmaster's
+    /// conversation in a column of its own, the one the Crew view draws with
+    /// the composer asking what to change, or nothing where the window is
+    /// too narrow for it and the line has the width instead.
+    pub(crate) fn list_building(
+        &self,
+        model: &Model,
+        palette: Palette,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if !model.beside() {
+            return div();
+        }
+        let thread = self
+            .talk_conversation(model, model::YARDMASTER, Thread::Column, palette, cx)
+            .into_any_element();
+        self.column_of(grown(BUILD_COLUMN), thread, palette, top, cx)
+            .debug_selector(|| "build column".to_string())
+    }
+
+    /// The window says whether it is wide enough for the yardmaster's column
+    /// beside a flow in Build, whenever it draws: a resize, a yard found
+    /// again with a model that does not know yet.
+    pub(crate) fn sync_room(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let room = build_column_fits(window.viewport_size().width, f32::from(window.rem_size()));
+        if self.model.as_ref().is_some_and(|m| m.room() != room) {
+            self.change(cx, |m| m.set_room(room));
+        }
+    }
+
+    /// The width of a flow's pane in the window `window` draws: what the
+    /// list leaves it, and in Build what the column does, since the list is
+    /// not beside it then.
+    pub(crate) fn flow_pane(model: &Model, window: &Window) -> f32 {
+        let (wide, rem) = (window.viewport_size().width, f32::from(window.rem_size()));
+        match model.flow_view() == FlowView::Build {
+            true => build_pane(wide, rem, model.beside()),
+            false => pane_width(wide, rem),
         }
     }
 
@@ -6979,16 +7853,57 @@ impl Footplate {
                 if rows.is_empty() {
                     continue;
                 }
-                body = body.child(group_head(title));
+                // A press on the head folds the group to it, and opens it
+                // again; folded, the open row still stands under it.
+                let folded = self.groups_folded.contains(title);
+                body = body.child(
+                    group_head(title, Some(rows.len()), Some(!folded), palette)
+                        .id(SharedString::from(format!("group fold {title}")))
+                        .debug_selector(move || format!("group fold {title}"))
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(palette.text))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.groups_folded.remove(title) {
+                                this.groups_folded.insert(title);
+                            }
+                            cx.notify();
+                        })),
+                );
                 for row in rows {
+                    if folded && !row.selected {
+                        continue;
+                    }
                     let sel = Selected::Conversation(row.name.clone());
                     body = body.child(self.row(row, sel, palette, cx));
                 }
             }
         }
-        body = body.child(group_head("Yard"));
+        // The person's own notes and the yard's log at the column's foot,
+        // outside the list's scroll, on the side ground under a hairline
+        // across the column: neither is a conversation with someone else,
+        // and they stay in view however long the list. They are last in the
+        // list's order, so that the list opens on the first conversation.
         let yard = model.yard_row();
-        body = body.child(self.row(yard, Selected::Yard, palette, cx));
+        let notes = model.notes_row().map(|row| {
+            let sel = Selected::Conversation(row.name.clone());
+            self.row(row, sel, palette, cx)
+        });
+        let foot = div()
+            .debug_selector(|| "yard log foot".to_string())
+            .flex_none()
+            .border_t_1()
+            .border_color(palette.line)
+            .bg(palette.side)
+            .py_1()
+            .children(notes)
+            .child(self.row(yard, Selected::Yard, palette, cx));
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(foot);
         self.column(body, palette, top, window, cx)
     }
 
@@ -7006,6 +7921,25 @@ impl Footplate {
         palette: Palette,
         what: &str,
     ) -> impl IntoElement + use<> {
+        let names: Vec<&str> = route
+            .stages
+            .iter()
+            .map(|stage| stage.name.as_str())
+            .collect();
+        Self::stage_strip(&names, Some(route.current), bead, palette, what)
+    }
+
+    /// A strip of stages as [`Footplate::route_strip`] draws a bead's
+    /// route, with `current` the one the bead stands at, or none for a
+    /// strip no bead is on, which reads every stage ahead: Build's other
+    /// flows. `id` names the strip in its selectors beside `what`.
+    pub(crate) fn stage_strip(
+        stages: &[&str],
+        current: Option<usize>,
+        id: &str,
+        palette: Palette,
+        what: &str,
+    ) -> impl IntoElement + use<> {
         let mut strip = div()
             .flex()
             .flex_row()
@@ -7013,17 +7947,19 @@ impl Footplate {
             .items_center()
             .gap_1()
             .debug_selector({
-                let (what, bead) = (what.to_string(), bead.to_string());
-                move || format!("{what} strip {bead}")
+                let (what, id) = (what.to_string(), id.to_string());
+                move || format!("{what} strip {id}")
             });
-        for (n, stage) in route.stages.iter().enumerate() {
+        for (n, stage) in stages.iter().enumerate() {
             if n > 0 {
                 strip = strip.child(div().h_px().w_3().flex_none().bg(palette.line));
             }
-            let (fill, edge, label) = match n == route.current {
-                true => (palette.text, palette.text, palette.text),
-                false if n < route.current => (palette.faint, palette.faint, palette.faint),
-                false => (rgba(0x00000000), palette.faint, palette.faint),
+            let here = current == Some(n);
+            let behind = current.is_some_and(|current| n < current);
+            let (fill, edge, label) = match (here, behind) {
+                (true, _) => (palette.text, palette.text, palette.text),
+                (false, true) => (palette.faint, palette.faint, palette.faint),
+                (false, false) => (rgba(0x00000000), palette.faint, palette.faint),
             };
             strip = strip.child(
                 div()
@@ -7034,9 +7970,9 @@ impl Footplate {
                     .child(
                         div()
                             .debug_selector({
-                                let (what, bead, stage) =
-                                    (what.to_string(), bead.to_string(), stage.name.clone());
-                                move || format!("{what} stop {bead} {stage}")
+                                let (what, id, stage) =
+                                    (what.to_string(), id.to_string(), stage.to_string());
+                                move || format!("{what} stop {id} {stage}")
                             })
                             .size(rems(0.5))
                             .rounded_full()
@@ -7049,10 +7985,8 @@ impl Footplate {
                         div()
                             .text_xs()
                             .text_color(label)
-                            .when(n == route.current, |el| {
-                                el.font_weight(FontWeight::SEMIBOLD)
-                            })
-                            .child(stage.name.clone()),
+                            .when(here, |el| el.font_weight(FontWeight::SEMIBOLD))
+                            .child(stage.to_string()),
                     ),
             );
         }
@@ -7060,8 +7994,8 @@ impl Footplate {
     }
 
     /// One conversation's row, or the yard's: the name with its state
-    /// as a dot beside it where it has one, the words under it, the
-    /// unread at the right. A linked name's peer suffix stands in its
+    /// as a lamp before it where it has one (every row keeps the lamp's
+    /// room), the words under it, the unread at the right. A linked name's peer suffix stands in its
     /// own colour, past a name that still ends in an ellipsis before it.
     /// The yard's notices are FYI, not waiting, so their count is a grey
     /// badge; every other count is quiet words, never a numeral badge.
@@ -7086,37 +8020,38 @@ impl Footplate {
         // A linked name's peer suffix, past the name: `@airy` in its own
         // colour, always shown whole, while the name ends in an ellipsis
         // before it.
+        let mine = !is_yard && self.model.as_ref().is_some_and(|m| m.me() == name);
         let (who, peer) = match name.split_once('@') {
+            _ if is_yard => (YARD_LOG.to_string(), None),
+            _ if mine => (YOUR_NOTES.to_string(), None),
             Some((who, peer)) => (who.to_string(), Some(format!("@{peer}"))),
             None => (name.clone(), None),
         };
+        // The lamp: a crew member's state, filled where its session runs
+        // and a hollow ring where none does, in the room every row keeps
+        // for one, so that all the names stand in one line.
         let dot = row.dot.map(|state| {
-            div()
+            let dot = div()
                 .debug_selector(|| format!("row dot {}", name))
-                .size(px(8.))
+                .size(px(ROW_LAMP))
                 .rounded_full()
-                .flex_none()
-                .bg(crew_dot(state, palette))
+                .flex_none();
+            match state {
+                Dot::Stopped => dot.border_1().border_color(crew_dot(state, palette)),
+                _ => dot.bg(crew_dot(state, palette)),
+            }
         });
-        div()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .mx_1()
-            .px_2()
-            .py_1p5()
-            .rounded_md()
+        let lamp = div()
+            .flex_none()
+            .w(px(ROW_LAMP + ROW_LAMP_GAP))
+            .h(rems(TYPE_LABEL * 1.5))
             .flex()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .when(row.selected, |el| el.bg(palette.open))
-            .when(!row.selected, |el| {
-                el.hover(|style| style.border_color(palette.line))
-            })
+            .children(dot);
+        row_shell(id, row.selected, palette)
+            .items_start()
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
+            .child(lamp)
             .child(
                 div()
                     .flex()
@@ -7129,10 +8064,8 @@ impl Footplate {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
                             .min_w_0()
                             .text_size(rems(TYPE_LABEL))
-                            .children(dot)
                             .child(
                                 div()
                                     .flex()
@@ -7155,8 +8088,6 @@ impl Footplate {
                             .text_xs()
                             .text_color(palette.faint)
                             .truncate()
-                            // Under the name, past the dot and its gap.
-                            .when(row.dot.is_some(), |el| el.ml(px(16.)))
                             .child(row.line),
                     ),
             )
@@ -7204,7 +8135,7 @@ impl Footplate {
     ) -> impl IntoElement {
         match model.selected() {
             Some(Selected::Conversation(with)) => self
-                .talk_conversation(model, with, palette, cx)
+                .talk_conversation(model, with, Thread::Pane, palette, cx)
                 .into_any_element(),
             Some(Selected::Yard) => self.talk_yard(model, palette, cx).into_any_element(),
             Some(Selected::Arrivals) => self
@@ -7216,26 +8147,23 @@ impl Footplate {
                     cx,
                 )
                 .into_any_element(),
-            Some(Selected::Line(line)) => {
-                self.talk_flow(model, line, palette, cx).into_any_element()
-            }
-            Some(Selected::Flow(depot, name, flow_type)) => self
-                .talk_flow_list(
+            Some(Selected::Line(line)) => self
+                .talk_flow(
                     model,
-                    depot,
-                    name,
-                    flow_type,
+                    line,
                     pane_width(window.viewport_size().width, f32::from(window.rem_size())),
                     f32::from(window.rem_size()),
                     palette,
                     cx,
                 )
                 .into_any_element(),
-            Some(Selected::LineWindow(depot)) => self
-                .talk_line_window(
+            Some(Selected::Flow(depot, name, flow_type)) => self
+                .talk_flow_list(
                     model,
                     depot,
-                    pane_width(window.viewport_size().width, f32::from(window.rem_size())),
+                    name,
+                    flow_type,
+                    Self::flow_pane(model, window),
                     f32::from(window.rem_size()),
                     palette,
                     cx,
@@ -7245,11 +8173,8 @@ impl Footplate {
             Some(Selected::Bead(bead)) => self
                 .talk_bead(model, bead, &self.decision, true, palette, cx)
                 .into_any_element(),
-            Some(Selected::Decision(bead)) => self
-                .talk_decision(model, bead, palette, cx)
-                .into_any_element(),
-            Some(Selected::Waiting(bead)) => self
-                .talk_waiting(model, bead, palette, cx)
+            Some(Selected::Decision(_) | Selected::Waiting(_)) => self
+                .talk_decide(model, window, palette, cx)
                 .into_any_element(),
             Some(Selected::Decided(bead, ask)) => self
                 .talk_decided(model, bead, *ask, palette, cx)
@@ -7257,8 +8182,13 @@ impl Footplate {
             Some(Selected::Grants) => self.talk_grants(model, palette, cx).into_any_element(),
             Some(Selected::Teammates) => self.talk_teammates(model, palette, cx).into_any_element(),
             Some(Selected::Pairing) => self.talk_pairing(model, palette, cx).into_any_element(),
-            // A mode with no row open: decisions with nothing to decide.
-            // Chat always has the yard row, and timetable the arrivals.
+            // Decide with no card open: its pane says so, or shows the
+            // section of the column that is open.
+            None if self.mode() == Mode::Decisions => self
+                .talk_decide(model, window, palette, cx)
+                .into_any_element(),
+            // A mode with no row open. Chat always has the yard row, and
+            // timetable the arrivals.
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -7280,32 +8210,23 @@ impl Footplate {
     /// The control that jumps to the newest message: an arrow over the
     /// mail, with how many mails arrived below while the view stood
     /// scrolled up, marked in the accent when there are any.
-    pub(crate) fn jump_button(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn jump_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let marked = self.new_below > 0;
         let label = match marked {
             true => format!("↓ {}", self.new_below),
             false => "↓".to_string(),
         };
-        div()
-            .id("jump newest")
+        Button::new("jump newest")
             .debug_selector(|| "jump newest".to_string())
             .absolute()
             .bottom(rems(0.75))
             .right(rems(0.75))
-            .px_3()
-            .py_1()
-            .rounded_full()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .when(marked, |el| {
-                el.bg(palette.accent)
-                    .text_color(palette.on_accent)
-                    .border_color(palette.accent)
-                    .font_weight(FontWeight::SEMIBOLD)
+            .rounded(ButtonRounded::Large)
+            .small()
+            .map(|button| match marked {
+                true => button.primary(),
+                false => button.outline(),
             })
-            .when(!marked, |el| el.hover(|style| style.bg(palette.hover)))
-            .cursor_pointer()
             .child(
                 div()
                     .when(marked, |el| {
@@ -7359,8 +8280,9 @@ impl Footplate {
                                 .child(bead.clone()),
                         )
                         .child(
-                            small_button("Open".to_string(), palette)
-                                .id("drawer open")
+                            Button::new("drawer open")
+                                .outline()
+                                .label("Open")
                                 .debug_selector(|| "drawer open".to_string())
                                 .text_color(palette.text_accent)
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -7368,13 +8290,11 @@ impl Footplate {
                                 })),
                         )
                         .child(
-                            div()
-                                .id("drawer close")
+                            Button::new("drawer close")
+                                .ghost()
+                                .small()
+                                .label("×")
                                 .debug_selector(|| "drawer close".to_string())
-                                .text_xl()
-                                .text_color(palette.faint)
-                                .cursor_pointer()
-                                .child("×")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.drawer = None;
                                     cx.notify();
@@ -7400,7 +8320,7 @@ impl Footplate {
                         .flex_row()
                         .justify_end()
                         .text_xs()
-                        .child(keys_hint("keys hint drawer", palette, cx)),
+                        .child(keys_hint("keys hint drawer", cx)),
                 ),
         )
     }
@@ -7462,14 +8382,15 @@ fn shot_section() -> Option<Section> {
 
 /// The row a screenshot state opens on instead of the yard's own: the
 /// refused mail's conversation for the undelivered shot, the open card
-/// for the plain, plain-select, page, run, frame, teammates, weighty-mapping,
-/// secret, secret-harness, secret-harness-empty, setup-host and pair-ask
-/// shots (the refused shot's with its refusal), the decided pairing card
-/// for the pair-qr and pair-ended shots, the board for the arrivals and
-/// departures shots, one arrival's bead for the arrival shot, yardr's line
+/// for the plain, plain-select, page, run, run-texts, frame, teammates,
+/// weighty-mapping, secret, secret-harness, secret-harness-empty, code-card
+/// and pair-ask shots (the refused shot's with its refusal), the decided
+/// pairing card for the pair-qr and pair-ended shots, the board for the arrivals
+/// and departures shots, one arrival's bead for the arrival shot, yardr's line
 /// for the flow shot, the first parked bead's card for the waiting shots,
 /// the open ask's card for the old-waiting shot, whose yard parks none,
-/// the arrivals pane for the lines-panel and lines-departures shots, the
+/// the arrivals pane for the lines-panel and lines-departures shots,
+/// plantime's default flow for the lines-siding shot, the
 /// many-move bead's card for the waiting-many shots and the yard row for
 /// the delivery shot, else none. A debug build's alone.
 fn shot_selected() -> Option<Selected> {
@@ -7490,7 +8411,7 @@ fn shot_selected() -> Option<Selected> {
         Ok("decisions") | Ok("decisions-filtered") | Ok("decisions-more") | Ok("old-waiting") => {
             return Some(Selected::Decision("bead-a".into()));
         }
-        Ok("waiting") | Ok("waiting-folded") | Ok("waiting-end") => {
+        Ok("waiting") | Ok("waiting-end") => {
             return Some(Selected::Waiting("plantime-4f2a".into()));
         }
         Ok("waiting-many") | Ok("waiting-many-open") => {
@@ -7500,7 +8421,24 @@ fn shot_selected() -> Option<Selected> {
         Ok("lines-waiting") | Ok("lines-waiting-end") | Ok("lines-help") => {
             return Some(Selected::Bead("plantime-4f2a".into()));
         }
+        // A first-stage bead detail with its moves from `BeadMoves`, and a
+        // bead detail with an open ask and its "Answer in Decide" button.
+        Ok("lines-first-stage") => {
+            return Some(Selected::Bead("plantime-2b09".into()));
+        }
+        Ok("lines-asked") => {
+            return Some(Selected::Bead("plantime-4f2a".into()));
+        }
+        // The same yard's default flow, where the stages' heads stand.
+        Ok("lines-siding") => {
+            return Some(Selected::Flow(
+                "plantime".into(),
+                "default".into(),
+                "".into(),
+            ));
+        }
         Ok("run")
+        | Ok("run-texts")
         | Ok("teammates")
         | Ok("weighty")
         | Ok("weighty-mapping")
@@ -7510,14 +8448,29 @@ fn shot_selected() -> Option<Selected> {
         | Ok("secret-refused")
         | Ok("secret-harness")
         | Ok("secret-harness-empty")
-        | Ok("setup-host")
+        | Ok("code-card")
         | Ok("pair-ask") => {
             return Some(Selected::Decision("bead-s".into()));
         }
         Ok("frame") | Ok("decide") => {
             return Some(Selected::Decision("footplate-q2rd".into()));
         }
-        Ok("pair-qr") | Ok("pair-ended") => {
+        Ok("decide-triage") => {
+            return Some(Selected::Waiting("yardr-26fw".into()));
+        }
+        Ok("decide-menu") => {
+            return Some(Selected::Waiting("footplate-s5b9".into()));
+        }
+        Ok("decide-ask") | Ok("decide-unfolded") | Ok("decide-ask-long") => {
+            return Some(Selected::Decision("yd-p1js".into()));
+        }
+        Ok("decide-many") => return Some(Selected::Decision("yardr-55a8".into())),
+        Ok("decide-run") => return Some(Selected::Decision("yardr-qbhp".into())),
+        Ok("held-message") | Ok("decide-several") => {
+            return Some(Selected::Decision("bead-s".into()));
+        }
+        Ok("decide-several-decided") => return Some(Selected::Decided("bead-s".into(), 68)),
+        Ok("pair-qr") | Ok("pair-ended") | Ok("delivered-message") => {
             return Some(Selected::Decided("bead-s".into(), 7));
         }
         Ok("arrivals")
@@ -7531,18 +8484,41 @@ fn shot_selected() -> Option<Selected> {
         Ok("arrival") => return Some(Selected::Bead("yd-zulu".into())),
         Ok("flow") => return Some(Selected::Line("yardr".into())),
         Ok("lines-board") => return Some(Selected::Line("footplate".into())),
-        Ok("lines-flow") => {
+        Ok("lines-flow") | Ok("lines-folded") => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
-        Ok("line-window") | Ok("line-edit") | Ok("line-sent") | Ok("line-picker")
-        | Ok("line-refused") | Ok("line-pack") => {
-            return Some(Selected::LineWindow("yardr".into()));
+        // The typed Build shots stand on the design flow, a flow of a bead
+        // type, as the others stand on yardr's default.
+        Ok("build-typed") | Ok("build-typed-added") => {
+            return Some(Selected::Flow(
+                "yardr".into(),
+                "design.design".into(),
+                "design".into(),
+            ));
+        }
+        #[cfg(unix)]
+        Ok(shot) if crate::shot::builds(shot) => {
+            return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
+        }
+        // The drawer's stage file shots stand over yardr's depot page.
+        Ok("line-stage-edit") | Ok("line-stage-review") | Ok("line-stage-drift-drawer") => {
+            return Some(Selected::Line("yardr".into()));
         }
         Ok("grants") => return Some(Selected::Grants),
         Ok("teammates-list") => return Some(Selected::Teammates),
         Ok("pairing") => return Some(Selected::Pairing),
-        Ok("delivery") => return Some(Selected::Yard),
+        Ok("delivery") | Ok("hook-message") => return Some(Selected::Yard),
         _ => {}
+    }
+    None
+}
+
+/// The empty Decide shot still opens its mode, though no selected card can
+/// name it. This has no effect in release builds, which have no shots.
+fn shot_mode() -> Option<Mode> {
+    #[cfg(debug_assertions)]
+    if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("decide-none") {
+        return Some(Mode::Decisions);
     }
     None
 }

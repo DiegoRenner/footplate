@@ -463,10 +463,16 @@ pub struct Item {
     /// command with one.
     #[serde(default)]
     pub get: Option<String>,
+    /// The command alone that `get` names, where it starts with one a
+    /// person pastes into a terminal (herdr's): what the window copies
+    /// whole. Absent from an older yardr, and from a program whose `get`
+    /// is a page.
+    #[serde(default)]
+    pub command: Option<String>,
     /// Where the login shell finds it, when the PATH does not.
     #[serde(default)]
     pub login_shell_path: Option<PathBuf>,
-    /// On a Mac: how a program fetches it.
+    /// Where yardr pins a file for this machine: how a program fetches it.
     #[serde(default)]
     pub fetch: Option<Wanted>,
     /// On the item that says no harness is installed: the ones that can be
@@ -643,11 +649,18 @@ impl Item {
         self.offers.iter().find(|offer| offer.for_yardmaster())
     }
 
-    /// The page its maker has for it, where doctor's hint names one: the
-    /// first `https://` address of it.
+    /// The page its maker has for it, where doctor's hint names one. A hint
+    /// that starts with a command ends in the page, as `(more: <page>)`
+    /// (herdr's `curl … | sh (more: https://herdr.dev)`), and the command's
+    /// own address is the installer script, which is no page to open: the
+    /// page is the first `https://` address from that tail on, and none if
+    /// the tail names none. Any other hint's page is the first `https://`
+    /// address in it. Either ends at whitespace, `)`, `,` or a quote.
     pub fn page(&self) -> Option<&str> {
+        const MORE: &str = "(more: ";
         let get = self.get.as_deref()?;
-        let page = &get[get.find("https://")?..];
+        let hint = get.find(MORE).map_or(get, |at| &get[at + MORE.len()..]);
+        let page = &hint[hint.find("https://")?..];
         let end = page
             .find(|c: char| c.is_whitespace() || matches!(c, ')' | ',' | '"' | '\''))
             .unwrap_or(page.len());
@@ -820,13 +833,15 @@ pub fn path_line(shell: Option<Shell>) -> &'static str {
 /// files that is there and no other, so a `.bash_profile` made beside a
 /// `.profile` would hide the `.profile`: the first that is there is the
 /// file, and `.bash_profile` where none is, the one Terminal's login shells
-/// read.
+/// read. Off macOS a terminal's bash is not a login shell and reads
+/// `.bashrc`.
 pub fn startup_file(shell: Shell, home: &Path, zdotdir: Option<&Path>) -> PathBuf {
     match shell {
         Shell::Zsh => zdotdir
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(home)
             .join(".zshrc"),
+        Shell::Bash if !cfg!(target_os = "macos") => home.join(".bashrc"),
         Shell::Bash => [".bash_profile", ".bash_login", ".profile"]
             .map(|name| home.join(name))
             .into_iter()
@@ -947,11 +962,18 @@ impl Reach {
 /// What setup can do so that a terminal finds the programs setup knows
 /// that are in `~/.local/bin`: where fetching puts them, and where a
 /// terminal does not look. None where there is nothing to do: no such
-/// program is there, or the shell's file or the PATH of its login shell
-/// names the directory already. The file is asked first, which costs no
-/// shell; a login shell started to read its PATH does not read zsh's
-/// `.zshrc`, so only the file knows of a line that was added.
-pub fn reach(machine: &Machine, yardr: &Path, doctor: &Doctor) -> Option<Reach> {
+/// program is there, or the shell's file names the directory already, or,
+/// on a Mac (`apple`), the PATH of its login shell does. The file is asked
+/// first, which costs no shell; a login shell started to read its PATH does
+/// not read zsh's `.zshrc`, so only the file knows of a line that was added.
+/// Off a Mac the login shell is not asked and the file alone decides: a
+/// Linux desktop's terminal is no login shell, and Debian's stock
+/// `~/.profile` puts `~/.local/bin` on a login shell's PATH as soon as the
+/// directory exists, so that shell says "found" where a terminal opened now
+/// does not find it. The cost is that a person whose PATH carries the
+/// directory some other way is offered the step once, and the line it
+/// writes does no harm there.
+pub fn reach(machine: &Machine, yardr: &Path, doctor: &Doctor, apple: bool) -> Option<Reach> {
     let home = machine.home.as_deref()?;
     let dir = home.join(".local/bin");
     let programs = programs_in(&dir, yardr, doctor);
@@ -964,9 +986,10 @@ pub fn reach(machine: &Machine, yardr: &Path, doctor: &Doctor) -> Option<Reach> 
     if text.is_some_and(|text| names_local_bin(&String::from_utf8_lossy(&text))) {
         return None;
     }
-    if machine
-        .login_path()
-        .is_some_and(|path| on_path(&path, &dir))
+    if apple
+        && machine
+            .login_path()
+            .is_some_and(|path| on_path(&path, &dir))
     {
         return None;
     }
@@ -1730,14 +1753,18 @@ exit 0
     }
 
     /// Doctor's answer on a Mac with git and nothing else: herdr and two
-    /// harnesses can be fetched to `home`, one harness is by hand.
+    /// harnesses can be fetched to `home`, one harness is by hand. herdr's
+    /// `get` and `command` are yardr's words for them (docs/doctor.md of the
+    /// yardr repository, "A program fetched"): the command first, then
+    /// herdr's page.
     pub fn doctor_bare(home: &Path) -> serde_json::Value {
         let bin = home.join(".local/bin");
         serde_json::json!({
             "home": home.join(".yardr"), "yard": false, "tried": false,
             "machine": [
                 {"program": "herdr", "for": "it starts every agent in a pane of its own", "found": false,
-                 "get": "https://herdr.dev",
+                 "get": "curl -fsSL https://herdr.dev/install.sh | sh (more: https://herdr.dev)",
+                 "command": "curl -fsSL https://herdr.dev/install.sh | sh",
                  "fetch": {"version": "0.9.4", "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.4/herdr-macos-aarch64",
                            "sha256": "00", "size": 1, "path": bin.join("herdr"),
                            "verified": {"from": "https://herdr.dev/docs/install/", "on": "2026-10-13"}}},
@@ -1944,6 +1971,33 @@ mod tests {
         let claude = doctor.item("claude").unwrap();
         assert_eq!(claude.page(), Some("https://claude.com/claude-code"));
         assert!(claude.harness_login);
+
+        // These hints name pages the same way as the rows above, or name
+        // none; keep the edge cases beside the real doctor answers.
+        for (get, page) in [
+            // git: its page, then a note.
+            (
+                Some("https://git-scm.com/downloads (on macOS: xcode-select --install)"),
+                Some("https://git-scm.com/downloads"),
+            ),
+            // The line that stands for the harnesses, and a hint that is none.
+            (
+                Some("install one of the agents herdr starts (claude, codex, ...)"),
+                None,
+            ),
+            (None, None),
+            // A tail with no address leaves none, not the installer's.
+            (
+                Some("curl -fsSL https://herdr.dev/install.sh | sh (more: its site)"),
+                None,
+            ),
+        ] {
+            let item = Item {
+                get: get.map(str::to_string),
+                ..Item::default()
+            };
+            assert_eq!(item.page(), page, "{get:?}");
+        }
 
         // A PATH that has them already is left as it is, and doctor asked
         // once. Nor does it lose what it has once doctor finds the
@@ -2633,12 +2687,12 @@ mod tests {
             "depot-init",
             2,
             &json!({
-            "error": "depot init cannot ask without a terminal", "missing": ["--pack <name>"]}),
+            "error": "depot init cannot ask without a terminal", "missing": ["--line <name>"]}),
         );
         let refused = yardr.depot("essays", dir.path(), None, "claude", "jo");
         assert_eq!(
             refused.unwrap_err(),
-            "yardr asks for something footplate has no answer to: --pack <name>"
+            "yardr asks for something footplate has no answer to: --line <name>"
         );
         // A dir depot has no base.
         assert!(standin::calls(&yardr.program)[1].starts_with("[depot] [add] [--json]"));
@@ -2845,9 +2899,9 @@ mod tests {
 
     /// A shell is known by its program's name, and has the file a terminal
     /// reads it from and the line its syntax wants. zsh's file follows
-    /// `ZDOTDIR`; a login bash reads the first of three files, so the
-    /// first that is there is its file; any other shell has none, and is
-    /// never given one by a guess.
+    /// `ZDOTDIR`; a Mac's login bash reads the first of three files, so the
+    /// first that is there is its file, and off a Mac bash's is `.bashrc`;
+    /// any other shell has none, and is never given one by a guess.
     #[test]
     fn a_shell_has_the_file_and_the_line_that_are_its_own() {
         let dir = tempfile::tempdir().unwrap();
@@ -2891,17 +2945,32 @@ mod tests {
             home.join(".config/fish/config.fish")
         );
 
-        assert_eq!(
-            startup_file(Shell::Bash, home, None),
-            home.join(".bash_profile")
-        );
-        for (made, file) in [
-            (".profile", ".profile"),
-            (".bash_login", ".bash_login"),
-            (".bash_profile", ".bash_profile"),
-        ] {
-            fs::write(home.join(made), "").unwrap();
-            assert_eq!(startup_file(Shell::Bash, home, None), home.join(file));
+        // A Mac's Terminal opens login shells: the first of three files that
+        // is there.
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                startup_file(Shell::Bash, home, None),
+                home.join(".bash_profile")
+            );
+            for (made, file) in [
+                (".profile", ".profile"),
+                (".bash_login", ".bash_login"),
+                (".bash_profile", ".bash_profile"),
+            ] {
+                fs::write(home.join(made), "").unwrap();
+                assert_eq!(startup_file(Shell::Bash, home, None), home.join(file));
+            }
+        }
+        // Any other terminal's bash is no login shell: it reads `.bashrc`,
+        // whether or not that file or the three a login bash reads are there.
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(startup_file(Shell::Bash, home, None), home.join(".bashrc"));
+            for made in [".profile", ".bash_login", ".bash_profile", ".bashrc"] {
+                fs::write(home.join(made), "").unwrap();
+                assert_eq!(startup_file(Shell::Bash, home, None), home.join(".bashrc"));
+            }
         }
     }
 
@@ -3085,7 +3154,7 @@ mod tests {
         };
 
         let tcsh = login_shell(dir.path(), "tcsh", "echo /usr/bin:/bin");
-        let reach_tcsh = reach(&machine(&tcsh), &yardr, &doctor).unwrap();
+        let reach_tcsh = reach(&machine(&tcsh), &yardr, &doctor, true).unwrap();
         assert_eq!(reach_tcsh.file, None);
         assert_eq!(reach_tcsh.shell.as_deref(), Some("tcsh"));
         assert_eq!(reach_tcsh.line, r#"export PATH="$HOME/.local/bin:$PATH""#);
@@ -3104,6 +3173,7 @@ mod tests {
             },
             &yardr,
             &doctor,
+            true,
         )
         .unwrap();
         assert_eq!((none.file.clone(), none.shell.clone()), (None, None));
@@ -3123,7 +3193,8 @@ mod tests {
     /// PATH its login shell reports names the directory. The file is asked
     /// first, and is what stops a second step after a yes: a login shell
     /// started to answer `-l -c` does not read zsh's `.zshrc`, so it says
-    /// what it said before.
+    /// what it said before. Off a Mac the login shell is not asked and the
+    /// file alone decides.
     #[test]
     fn a_terminal_is_given_a_step_only_where_nothing_names_the_directory() {
         let dir = tempfile::tempdir().unwrap();
@@ -3142,7 +3213,7 @@ mod tests {
 
         // yardr, herdr and claude are there, and a terminal does not look
         // in the directory: the step, with the file and the line.
-        let step = reach(&machine(&zsh), &yardr, &doctor).unwrap();
+        let step = reach(&machine(&zsh), &yardr, &doctor, true).unwrap();
         assert_eq!(step.programs, ["yardr", "herdr", "claude"]);
         assert_eq!(step.named(), "yardr, herdr and claude");
         assert_eq!(step.file, Some(zshrc.clone()));
@@ -3154,7 +3225,7 @@ mod tests {
         // Yes. A second run has no step, though the login shell still says
         // what it said: the file does, and the shell is not even asked.
         assert_eq!(step.add(), Ok(Added::Written));
-        assert_eq!(reach(&machine(&zsh), &yardr, &doctor), None);
+        assert_eq!(reach(&machine(&zsh), &yardr, &doctor, true), None);
         assert_eq!(asks(dir.path(), "zsh"), 1);
         assert_eq!(
             fs::read_to_string(&zshrc).unwrap(),
@@ -3168,16 +3239,16 @@ mod tests {
             "zsh",
             &format!("echo /usr/bin:{}", bin.display()),
         );
-        assert_eq!(reach(&machine(&on), &yardr, &doctor), None);
+        assert_eq!(reach(&machine(&on), &yardr, &doctor, true), None);
         assert!(!zshrc.exists());
 
         // A shell that fails or takes too long has not said it is there.
         let failing = login_shell(dir.path(), "zsh", "exit 1");
-        assert!(reach(&machine(&failing), &yardr, &doctor).is_some());
+        assert!(reach(&machine(&failing), &yardr, &doctor, true).is_some());
 
         // A comment is no entry.
         fs::write(&zshrc, "# export PATH=$HOME/bin:$HOME/.local/bin:$PATH\n").unwrap();
-        assert!(reach(&machine(&zsh), &yardr, &doctor).is_some());
+        assert!(reach(&machine(&zsh), &yardr, &doctor, true).is_some());
         fs::remove_file(&zshrc).unwrap();
 
         // No program of setup's is in the directory: nothing to do, and the
@@ -3193,13 +3264,14 @@ mod tests {
             reach(
                 &machine(&zsh),
                 Path::new("/opt/yardr/bin/yardr"),
-                &elsewhere
+                &elsewhere,
+                true
             ),
             None
         );
         assert_eq!(asks(dir.path(), "zsh"), before);
         // Only the yardr is: it is the step's one program.
-        let alone = reach(&machine(&zsh), &yardr, &elsewhere).unwrap();
+        let alone = reach(&machine(&zsh), &yardr, &elsewhere, true).unwrap();
         assert_eq!(alone.named(), "yardr");
 
         // Doctor can name a found harness under its "a harness" item.
@@ -3211,25 +3283,28 @@ mod tests {
             ]}
         ]}))
         .unwrap();
-        let nested = reach(&machine(&zsh), &yardr, &nested).unwrap();
+        let nested = reach(&machine(&zsh), &yardr, &nested, true).unwrap();
         assert_eq!(nested.programs, ["yardr", "codex"]);
 
-        // bash writes the file a login bash reads: a `.profile` that names
-        // it makes no step, and no `.bash_profile` is made to hide it.
+        // bash writes the file its terminal reads: on a Mac the first of a
+        // login bash's three that is there (`.profile`, here), anywhere else
+        // `.bashrc`. A line in it makes no step, and no `.bash_profile` is
+        // made to hide it.
         let bash = login_shell(dir.path(), "bash", "echo /usr/bin:/bin");
-        fs::write(
-            home.join(".profile"),
-            "export PATH=\"$HOME/.local/bin:$PATH\"\n",
-        )
-        .unwrap();
-        assert_eq!(reach(&machine(&bash), &yardr, &doctor), None);
+        let bash_file = home.join(if cfg!(target_os = "macos") {
+            ".profile"
+        } else {
+            ".bashrc"
+        });
+        fs::write(&bash_file, "export PATH=\"$HOME/.local/bin:$PATH\"\n").unwrap();
+        assert_eq!(reach(&machine(&bash), &yardr, &doctor, true), None);
         assert!(!home.join(".bash_profile").exists());
-        fs::write(home.join(".profile"), "alias ll='ls -l'\n").unwrap();
-        let step = reach(&machine(&bash), &yardr, &doctor).unwrap();
-        assert_eq!(step.file, Some(home.join(".profile")));
+        fs::write(&bash_file, "alias ll='ls -l'\n").unwrap();
+        let step = reach(&machine(&bash), &yardr, &doctor, true).unwrap();
+        assert_eq!(step.file, Some(bash_file));
         assert_eq!(step.add(), Ok(Added::Written));
         assert!(!home.join(".bash_profile").exists());
-        assert_eq!(reach(&machine(&bash), &yardr, &doctor), None);
+        assert_eq!(reach(&machine(&bash), &yardr, &doctor, true), None);
 
         // zsh keeps its files in ZDOTDIR where the environment says so.
         let moved = dir.path().join("dotfiles/zsh");
@@ -3240,11 +3315,35 @@ mod tests {
             },
             &yardr,
             &doctor,
+            true,
         )
         .unwrap();
         assert_eq!(step.file, Some(moved.join(".zshrc")));
         assert_eq!(step.add(), Ok(Added::Written));
         assert!(moved.join(".zshrc").exists() && !zshrc.exists());
+
+        // Off a Mac the login shell is not asked, and the file alone
+        // decides. Its PATH names the directory, as Debian's `~/.profile`
+        // makes a login shell's do while a terminal opened now has no such
+        // entry: the step is there, and nothing asked the shell. A line in
+        // the file ends it, as it does on a Mac. The shell has a folder of
+        // its own, since a shell's name is its kind and every zsh of this
+        // test would otherwise be the one script. (zsh, too: bash's file
+        // follows the system the test is built for, which it cannot change.)
+        let debian = dir.path().join("debian");
+        let named = login_shell(&debian, "zsh", &format!("echo /usr/bin:{}", bin.display()));
+        let step = reach(&machine(&named), &yardr, &doctor, false).unwrap();
+        assert_eq!(step.programs, ["yardr", "herdr", "claude"]);
+        assert_eq!(step.file, Some(zshrc.clone()));
+        assert_eq!(asks(&debian, "zsh"), 0);
+        assert_eq!(step.add(), Ok(Added::Written));
+        assert_eq!(reach(&machine(&named), &yardr, &doctor, false), None);
+        assert_eq!(asks(&debian, "zsh"), 0);
+        // On a Mac the same shell is believed: where the file names
+        // nothing there is no step either, and the shell was asked.
+        fs::remove_file(&zshrc).unwrap();
+        assert_eq!(reach(&machine(&named), &yardr, &doctor, true), None);
+        assert_eq!(asks(&debian, "zsh"), 1);
     }
 
     /// Only a page on the web is handed to the system's opener.

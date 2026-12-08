@@ -59,11 +59,12 @@ make_footplate "$tmp/bin/footplate-shoot" "exec /bin/sleep 30"
 
 # swiftc answers with a window lookup that names window 7, onscreen, and
 # logs what it was asked: "winid <pid>" to list the windows, "winid <pid>
-# front" to bring the process forward, which fails where MOCK_FRONT_FAILS
-# is set, as it does on a locked screen. It answers once the stand-in has
-# reported ($MOCK_UP) and the display is held ($MOCK_AWAKE), so a shot is
-# never stopped before its stand-in has said what it saw, and the log has the
-# hold before anything the window does. An absolute sleep: PATH's is stubbed.
+# park" to move the pointer beside the window, and "winid <pid> front" to
+# bring the process forward, which fails where MOCK_FRONT_FAILS is set, as it
+# does on a locked screen. It answers once the stand-in has reported
+# ($MOCK_UP) and the display is held ($MOCK_AWAKE), so a shot is never stopped
+# before its stand-in has said what it saw, and the log has the hold before
+# anything the window does. An absolute sleep: PATH's is stubbed.
 cat > "$tmp/bin/swiftc" <<'MOCK_SWIFTC'
 #!/bin/sh
 out=""
@@ -77,11 +78,21 @@ done
 cat > "$out" <<'MOCK_WINID'
 #!/bin/sh
 n=0
-while { [ ! -e "$MOCK_AWAKE" ] || { [ -n "${MOCK_UP:-}" ] && [ ! -e "$MOCK_UP" ]; }; } && [ "$n" -lt 100 ]; do
+while [ ! -e "$MOCK_AWAKE" ] && [ "$n" -lt 100 ]; do
     /bin/sleep 0.05
     n=$((n + 1))
 done
+if [ "${1:-}" != 0 ]; then
+    n=0
+    while [ -n "${MOCK_UP:-}" ] && [ ! -e "$MOCK_UP" ] && [ "$n" -lt 100 ]; do
+        /bin/sleep 0.05
+        n=$((n + 1))
+    done
+fi
 printf 'winid %s\n' "$*" >> "$MOCK_LOG"
+if [ "${2:-}" = park ]; then
+    exit 0
+fi
 if [ "${2:-}" = front ]; then
     [ -z "${MOCK_FRONT_FAILS:-}" ] || exit 1
     exit 0
@@ -328,11 +339,18 @@ fi
 expect_display_held "a shot"
 [ "$(grep -n '^caffeinate ' "$MOCK_LOG" | cut -d: -f1)" = 1 ] \
     || fail "a shot did something before it held the display awake: $(cat "$MOCK_LOG")"
+[ "$(grep -c -E '^winid 0 park [0-9]+x[0-9]+$' "$MOCK_LOG")" = 1 ] \
+    || fail "a shot did not park the pointer before opening footplate: $(cat "$MOCK_LOG")"
+[ "$(grep -c -E '^winid [1-9][0-9]* park$' "$MOCK_LOG")" = 1 ] \
+    || fail "a shot did not park the pointer beside the window once: $(cat "$MOCK_LOG")"
 [ "$(grep -c -E '^winid [0-9]+ front$' "$MOCK_LOG")" = 1 ] \
     || fail "a shot did not bring its window forward once: $(cat "$MOCK_LOG")"
 [ "$(grep -n -E '^winid [0-9]+$' "$MOCK_LOG" | head -n 1 | cut -d: -f1)" -lt \
+    "$(grep -n -E '^winid [1-9][0-9]* park$' "$MOCK_LOG" | cut -d: -f1)" ] \
+    || fail "a shot parked the pointer before it found the window: $(cat "$MOCK_LOG")"
+[ "$(grep -n -E '^winid [1-9][0-9]* park$' "$MOCK_LOG" | cut -d: -f1)" -lt \
     "$(grep -n ' front$' "$MOCK_LOG" | cut -d: -f1)" ] \
-    || fail "a shot brought its window forward before it found it: $(cat "$MOCK_LOG")"
+    || fail "a shot parked the pointer after bringing the window forward: $(cat "$MOCK_LOG")"
 [ "$(grep -n ' front$' "$MOCK_LOG" | cut -d: -f1)" -lt "$(grep -n '^sleep ' "$MOCK_LOG" | cut -d: -f1)" ] \
     || fail "a shot brought its window forward after the wait: $(cat "$MOCK_LOG")"
 [ "$(grep -n '^sleep ' "$MOCK_LOG" | cut -d: -f1)" -lt "$(grep -n '^screencapture ' "$MOCK_LOG" | cut -d: -f1)" ] \

@@ -1,0 +1,173 @@
+#!/bin/sh
+# hand-back: takes back what a person pushed to a bead's branch after
+# scripts/hand-out took it to the remote. Run it as the cmd of an exec group
+# routed for the stage after the person's own; review and landing follow as
+# for any bead.
+#
+#   scripts/hand-back
+#
+# It reads the bead from the environment the exec runner gives it (YARDR_BEAD,
+# YARDR_BRANCH, YARDR_BASE, YARDR_DEPOT_PATH, YARDR_BIN), and the remote from
+# HAND_REMOTE, set in the group's cmd (cmd='HAND_REMOTE=upstream
+# scripts/hand-back'; origin where it is not).
+#
+# It fetches yard/<bead> from the remote and takes it only as a fast-forward:
+# the fetched head must have the branch here as an ancestor. Anything else
+# (the person rebased, amended or reset, or this branch has commits the
+# remote lacks) is failed, with both heads, and nothing moves: it never
+# resets and never forces. A head equal to the one handed out is no failure:
+# the person added nothing, and the outcome is done saying so. Otherwise the
+# branch moves to the fetched head and the bead gets the old head, the new
+# one and the commits between.
+#
+# Where the branch is checked out it moves there, with git merge --ff-only,
+# so that the tree goes with it; a checkout with uncommitted or untracked
+# files fails the script before anything moves. Where it is checked out
+# nowhere, its ref moves, with the old head as the ref's expected value. The
+# checkout is asked of git (worktree list), not taken from YARDR_WORKTREE:
+# that is the path the yard would use, which another group's worktrees root
+# may not have used, and a branch moved under a tree that stands elsewhere
+# leaves that tree behind it.
+#
+# Every path ends in an outcome or a hold, never a bare exit, as
+# release-stage's do: has_outcome asks prime before moving, so only moves the
+# flow allows are tried, and a flow that names no done (or no failed) holds
+# the bead instead, with the note.
+#
+# Needs on PATH: git, and sed and grep for has_outcome.
+set -u
+# What git says is read in English, and has_outcome's patterns are ASCII's.
+export LC_ALL=C
+# Nobody is at this script's terminal: a remote that asks for a password
+# fails at once instead of waiting for one.
+export GIT_TERMINAL_PROMPT=0
+NAME=hand-back
+: "${YARDR_BEAD:?not run by an exec group}"
+Y=${YARDR_BIN:-yardr}
+BEAD=$YARDR_BEAD
+REPO=${YARDR_DEPOT_PATH:-}
+BR=${YARDR_BRANCH:-yard/$BEAD}
+BASE=${YARDR_BASE:-}
+REMOTE=${HAND_REMOTE:-origin}
+
+# has_outcome <name>: whether the flow offers outcome <name> from here, asked
+# of prime before moving, as release-stage asks (no jq: only sh, git and yardr
+# are promised for the asking), so that only moves the flow allows are tried.
+has_outcome() {
+  "$Y" prime --bead "$BEAD" --json |
+    sed -n '/^  "next": {/,/^  }/p' |
+    sed -n '/^    "outcomes": \[/,/^    \]/p' |
+    grep -q "^        \"name\": \"$1\""
+}
+# Each outcome is one move with its note. Moving ends this session (the
+# daemon stops the script), so it is always the last thing done.
+# done_with <note>: the flow's done outcome. Unlike release-stage's, this
+# script knows no stage to advance to, so a flow that names no done holds
+# the bead.
+done_with() {
+  echo "== $BEAD: $1"
+  if has_outcome done; then
+    printf '%s\n' "$NAME: $1" | "$Y" bead done "$BEAD" --note - && exit 0
+  fi
+  hold "$1, but the bead could not be moved with outcome done (the stage may name none); unhold it to run this stage again, or move it by hand"
+}
+hold() {
+  echo "== hold $BEAD: $1"
+  "$Y" bead note "$BEAD" "$NAME: $1"
+  "$Y" bead hold "$BEAD"
+  exit 0
+}
+# fail <outcome> <one line> [<more>]: the flow's outcome with the whole
+# note; a flow that names none holds the bead instead.
+fail() {
+  outcome=$1
+  text=$2
+  if [ $# -gt 2 ]; then
+    text="$text
+$3"
+  fi
+  echo "== $BEAD $outcome: $2"
+  if has_outcome "$outcome"; then
+    printf '%s\n' "$NAME: $text" | "$Y" bead done "$BEAD" --outcome "$outcome" --note - && exit 0
+  fi
+  hold "$text"
+}
+
+echo "== $NAME $BEAD: $BR from $REMOTE"
+# A dir depot has no branches to take back; a route that hands one over is a
+# mistake in the depot's flow, as it is for release-stage.
+if [ "${YARDR_DEPOT_KIND:-git}" = dir ]; then
+  hold "depot ${YARDR_DEPOT:-?} is a dir depot, with no branch to take back; route its stages to other groups"
+fi
+[ -n "$REPO" ] || hold "the bead has no depot (YARDR_DEPOT_PATH is empty); run this as the cmd of an exec group routed for a git depot"
+# Only ever this bead's branch: never a different bead's, or the base.
+[ "$BR" = "yard/$BEAD" ] ||
+  hold "$BR is not this bead's branch (yard/$BEAD); nothing was moved"
+[ "$BR" != "$BASE" ] || hold "$BR is the bead's base; nothing was moved"
+# A name that begins with a dash would be read by git as an option.
+case $REMOTE in
+-*) hold "the remote's name ($REMOTE) begins with a dash; nothing was moved" ;;
+esac
+command -v git >/dev/null 2>&1 || fail failed "git is not on PATH; the group runs where git is"
+url=$(git -C "$REPO" remote get-url "$REMOTE" 2>&1) ||
+  fail failed "the depot has no remote $REMOTE, so nothing was fetched or moved; name another in the group's cmd (HAND_REMOTE=<remote> scripts/hand-back)" "$url"
+old=$(git -C "$REPO" rev-parse --verify -q "refs/heads/$BR^{commit}") ||
+  fail failed "$BR does not exist in $REPO: nothing was handed out from here, so there is nothing to take back"
+
+# Into the remote-tracking ref by an explicit refspec, and read from it: not
+# from FETCH_HEAD, which any other fetch in this depot (the yard's own, for
+# its bases) writes over. Tags stay where they are.
+out=$(git -C "$REPO" fetch --quiet --no-tags "$REMOTE" "+refs/heads/$BR:refs/remotes/$REMOTE/$BR" 2>&1) ||
+  fail failed "fetching $BR from $REMOTE failed; nothing was moved" "$out"
+new=$(git -C "$REPO" rev-parse --verify -q "refs/remotes/$REMOTE/$BR^{commit}") ||
+  fail failed "fetching $BR from $REMOTE left no head to read; nothing was moved"
+
+if [ "$new" = "$old" ]; then
+  done_with "nothing was added: $BR on $REMOTE is at $new, where the branch here already stands, so nothing was moved"
+fi
+# Fast-forward only. The fetched head may also be behind this one, which is
+# no fast-forward either; both heads are in the note, and git log shows which.
+if ! git -C "$REPO" merge-base --is-ancestor "$old" "$new" 2>/dev/null; then
+  fail failed "$BR on $REMOTE is at $new, which does not have the branch here ($old) as an ancestor, so it is no fast-forward and nothing was moved (hand-back never resets or forces); git log --oneline --graph $old $new in $REPO shows how they differ"
+fi
+
+# Where git has the branch checked out, if anywhere: the worktree list's
+# blocks, each a "worktree <path>" line and, for a branch, a "branch <ref>"
+# line.
+list=$(git -C "$REPO" worktree list --porcelain 2>&1) ||
+  fail failed "listing the worktrees of $REPO failed; nothing was moved" "$list"
+at=
+path=
+while IFS= read -r line; do
+  case $line in
+  "worktree "*) path=${line#worktree } ;;
+  "branch refs/heads/$BR") at=$path ;;
+  esac
+done <<EOF
+$list
+EOF
+
+if [ -n "$at" ] && [ -d "$at" ]; then
+  dirty=$(git -C "$at" status --porcelain 2>&1) ||
+    fail failed "reading the status of $at failed; nothing was moved" "$dirty"
+  [ -z "$dirty" ] ||
+    fail failed "$BR is checked out at $at, which has uncommitted or untracked files, so nothing was moved; commit or clean them, then run this stage again" "$dirty"
+  out=$(git -C "$at" merge --ff-only "$new" 2>&1) ||
+    fail failed "fast-forwarding $BR at $at to $new failed; nothing was moved" "$out"
+  how="in the worktree at $at"
+else
+  # The old head as the expected value: a branch that moved meanwhile is not
+  # overwritten.
+  out=$(git -C "$REPO" update-ref -m "$NAME: fast-forward $BR to $new" "refs/heads/$BR" "$new" "$old" 2>&1) ||
+    fail failed "moving $BR from $old to $new failed; nothing was moved" "$out"
+  how="by moving the branch, which is checked out nowhere"
+fi
+printf '%s\n' "$out"
+
+count=$(git -C "$REPO" rev-list --count "$old..$new")
+if [ "$count" -eq 1 ]; then commits="1 commit"; else commits="$count commits"; fi
+printf '%s\n' "$NAME: $BR moved $how, from $old to $new, taken from $REMOTE:
+
+$(git -C "$REPO" log --oneline "$old..$new")" | "$Y" bead note "$BEAD" - ||
+  hold "$BR moved from $old to $new, but could not write that on the bead; unhold to run this stage again (it will find nothing added)"
+done_with "took $commits of $BR from $REMOTE, from $(git -C "$REPO" rev-parse --short "$old") to $(git -C "$REPO" rev-parse --short "$new"); the note above has them"

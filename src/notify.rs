@@ -236,7 +236,6 @@ pub fn name(yard: &str, target: &Selected) -> String {
         // A flow's notification opens its depot: no name stands for
         // the flow alone, and the depot's board holds it.
         Selected::Flow(depot, _, _) => format!("line:{depot}"),
-        Selected::LineWindow(depot) => format!("line window:{depot}"),
         Selected::NoLine => "no line".to_string(),
         Selected::Bead(bead) => format!("bead:{bead}"),
     };
@@ -280,7 +279,9 @@ fn row_in_yard(name: &str) -> Option<Selected> {
         "decision" => Some(Selected::Decision(of.to_string())),
         "waiting" => Some(Selected::Waiting(of.to_string())),
         "line" => Some(Selected::Line(of.to_string())),
-        "line window" => Some(Selected::LineWindow(of.to_string())),
+        // A name an older footplate gave a notification of a depot's line:
+        // its depot's page.
+        "line window" => Some(Selected::Line(of.to_string())),
         "bead" => Some(Selected::Bead(of.to_string())),
         _ => None,
     }

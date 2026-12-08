@@ -17,16 +17,15 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use gpui::{
-    AnyTooltip, AnyView, App, AppContext, Bounds, ClipboardItem, Context, CursorStyle,
-    DispatchPhase, Display, Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, SharedString, Style, Styled, StyledText, TextAlign, TextLayout, TextRun, TextStyle,
-    TextStyleRefinement, UnderlineStyle, Window, div, fill, point, px, rems, size,
+    AnyTooltip, AnyView, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Display,
+    Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, SharedString, Style, Styled, StyledText, TextAlign, TextLayout,
+    TextRun, TextStyle, TextStyleRefinement, UnderlineStyle, Window, fill, point, px, rems, size,
 };
+use gpui_kit::component::tooltip::Tooltip;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::input::next_boundary;
 use crate::markdown::{self, Align, Block, Cell, Kind, Marks, NamedLink};
 use crate::theme::{Palette, TYPE_CODE};
 
@@ -146,7 +145,8 @@ impl Selection {
 
     /// A press on the text `key` at `at`: what was selected is dropped,
     /// wherever it was. A second press selects the word there, or the
-    /// named link's shape whole where it was on one's words.
+    /// named link's shape whole where it was on one's words; a third the
+    /// whole line there.
     fn press(
         &mut self,
         key: u64,
@@ -155,12 +155,12 @@ impl Selection {
         clicks: usize,
         cx: &mut Context<Self>,
     ) {
-        let word = clicks == 2;
-        // The word after the marks that stand there.
-        let anchor = if word {
-            at.shape.unwrap_or_else(|| word_at(&text, at.place.end))
-        } else {
-            at.place
+        let word = clicks >= 2;
+        // The word after the marks that stand there, or the line.
+        let anchor = match clicks {
+            2 => at.shape.unwrap_or_else(|| word_at(&text, at.place.end)),
+            n if n >= 3 => line_at(&text, at.place.end),
+            _ => at.place,
         };
         self.at = Some(Selected {
             key,
@@ -288,6 +288,15 @@ impl Selection {
 }
 
 /// The word of `text` that `index` is in.
+/// The line of `text` that `index` stands in, without its line break: what
+/// a third press selects.
+pub fn line_at(text: &str, index: usize) -> Range<usize> {
+    let index = index.min(text.len());
+    let start = text[..index].rfind('\n').map_or(0, |at| at + 1);
+    let end = text[index..].find('\n').map_or(text.len(), |at| index + at);
+    start..end
+}
+
 pub fn word_at(text: &str, index: usize) -> Range<usize> {
     text.split_word_bound_indices()
         .map(|(start, word)| start..start + word.len())
@@ -757,6 +766,13 @@ pub fn block_refs(block: &Block) -> Vec<(Option<(usize, usize)>, Ref)> {
                 .collect()
         }
     }
+}
+
+/// Where the character that starts at or before `offset` ends.
+fn next_boundary(text: &str, offset: usize) -> usize {
+    text.grapheme_indices(true)
+        .find_map(|(idx, _)| (idx > offset).then_some(idx))
+        .unwrap_or(text.len())
 }
 
 /// Where in `text` a pointer at `position` is: the boundary between two
@@ -1577,28 +1593,6 @@ impl Drawn {
     }
 }
 
-/// The full link under the pointer, where it draws shortened: one
-/// line in the tooltip's own style, wrapped where it runs longer than
-/// the tooltip may.
-struct LinkTip(SharedString);
-
-impl Render for LinkTip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::now(window, cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.ground)
-            .text_sm()
-            .text_color(palette.text)
-            .max_w(rems(30.))
-            .child(self.0.clone())
-    }
-}
-
 pub struct Text {
     key: u64,
     /// The text as it was written: what is selected is a stretch of this.
@@ -1648,14 +1642,6 @@ struct CellLaid {
     /// Where the cell's frame is drawn, its room included.
     frame_bounds: Bounds<Pixels>,
     align: TextAlign,
-}
-
-impl IntoElement for Text {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Text {
@@ -1740,8 +1726,8 @@ impl Element for Text {
                 let natural: Vec<f32> = (0..align.len())
                     .map(|col| {
                         let mut widest = 0f32;
-                        for row in 0..shown.cells.len() {
-                            let display = &shown.cells[row][col].display;
+                        for (row, cells) in shown.cells.iter().enumerate() {
+                            let display = &cells[col].display;
                             if display.is_empty() {
                                 continue;
                             }
@@ -1925,7 +1911,7 @@ impl Element for Text {
             let view = match &self.tip {
                 Some((at, view)) if at == &url => view.clone(),
                 _ => {
-                    let view: AnyView = cx.new(|_| LinkTip(url.clone())).into();
+                    let view = Tooltip::new(url.clone()).max_w(rems(30.)).build(window, cx);
                     self.tip = Some((url.clone(), view.clone()));
                     view
                 }
@@ -2014,7 +2000,14 @@ impl Element for Text {
                                 let left = text.left() - (rem * CODE_LEFT + mark.width) / 2.;
                                 for row in rows {
                                     let at = point(left, row.y);
-                                    let _ = mark.paint(at, layout.line_height(), window, cx);
+                                    let _ = mark.paint(
+                                        at,
+                                        layout.line_height(),
+                                        TextAlign::Left,
+                                        None,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             }
                         }
@@ -2029,7 +2022,14 @@ impl Element for Text {
                             );
                             let at =
                                 point(text.left() - rem * MARKER_GAP - marker.width, text.top());
-                            let _ = marker.paint(at, layout.line_height(), window, cx);
+                            let _ = marker.paint(
+                                at,
+                                layout.line_height(),
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
                         }
                         Kind::Quote => {
                             let bar = Bounds::new(
@@ -2091,7 +2091,7 @@ impl Element for Text {
                 chip.left() + (chip.size.width - shaped.width) / 2.,
                 chip.top() + (chip.size.height - height) / 2.,
             );
-            let _ = shaped.paint(at, height, window, cx);
+            let _ = shaped.paint(at, height, TextAlign::Left, None, window, cx);
         }
 
         // The link or reference under the pointer, where the text is
@@ -2235,6 +2235,17 @@ mod tests {
         assert_eq!(&text[word_at(text, 16)], "José");
         // Past the end there is none.
         assert_eq!(word_at(text, text.len()), text.len()..text.len());
+    }
+
+    #[test]
+    fn a_third_press_selects_the_line_under_it() {
+        let text = "first line\nsecond line\nthird";
+        assert_eq!(&text[line_at(text, 3)], "first line");
+        assert_eq!(&text[line_at(text, 14)], "second line");
+        assert_eq!(&text[line_at(text, text.len())], "third");
+        // At a line's break: the line it ends.
+        assert_eq!(&text[line_at(text, 10)], "first line");
+        assert_eq!(line_at("", 0), 0..0);
     }
 
     /// The one block `text` is drawn as.

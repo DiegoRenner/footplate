@@ -201,6 +201,11 @@ struct State {
     /// The live channel sessions, by their tag: the session and the
     /// token of the device whose handshake founded it.
     sessions: HashMap<Vec<u8>, (Arc<e2e::Session>, String)>,
+    /// How many channel handshakes the yard has answered with a session.
+    handshakes: usize,
+    /// The yard founds sessions and holds none: every sealed call is
+    /// refused bare, as by a yard that forgets each session at once.
+    forgetful: bool,
     /// The one live PAKE run of a typed code's redemption: a new start
     /// replaces it, and a finish, a failed confirmation or the pairing's
     /// end spends it.
@@ -396,6 +401,26 @@ impl Yard {
         self.shared.changed.notify_all();
     }
 
+    /// The yard forgets every channel session it holds, as its server
+    /// does when it restarts, and cuts the sealed streams that ride
+    /// them: the devices stay paired, and a new handshake is let in.
+    pub fn forget_sessions(&self) {
+        self.shared.state.lock().unwrap().sessions.clear();
+        self.shared.changed.notify_all();
+    }
+
+    /// From now on (`true`) the yard holds no session it founds: each
+    /// handshake is let in, and every sealed call refused bare.
+    pub fn forget_every_session(&self, forgetful: bool) {
+        self.shared.state.lock().unwrap().forgetful = forgetful;
+        self.forget_sessions();
+    }
+
+    /// How many channel handshakes the yard has let in.
+    pub fn handshakes(&self) -> usize {
+        self.shared.state.lock().unwrap().handshakes
+    }
+
     /// The yard's channel public key, as a pairing QR's fourth field
     /// prints it: the yard's pair is made where it has none.
     pub fn channel_public(&self) -> String {
@@ -440,7 +465,8 @@ impl Yard {
     }
 
     /// What it answers from now on to a call of the method whose argument
-    /// `arg` is `is`: the conversation with one party, mail to one peer.
+    /// `arg` is `is`: the conversation with one party, mail to one peer. A
+    /// number argument is `is` by its digits.
     pub fn answer_for(&self, method: &str, arg: &str, is: &str, body: &str) {
         let reply = Reply {
             status: 200,
@@ -453,6 +479,73 @@ impl Yard {
             .unwrap()
             .answers_for
             .insert((method.into(), arg.into(), is.into()), reply);
+    }
+
+    /// What the yard answers to a file of `size` bytes put in parts of
+    /// `part` bytes, as `PutBlobPart` answers: each part by its offset, with
+    /// how many bytes the yard then holds, and the last with the file as
+    /// `PutBlob` answers it, `blob` (the JSON of that answer). A part at
+    /// any other offset is unscripted, and says no such method.
+    pub fn answer_parts(&self, size: usize, part: usize, blob: &str) {
+        for at in (0..size).step_by(part) {
+            let held = size.min(at + part);
+            let mut result = serde_json::json!({ "received": held });
+            if held == size {
+                result["blob"] = serde_json::from_str(blob).unwrap();
+            }
+            let body = serde_json::json!({ "result": result }).to_string();
+            self.answer_for("PutBlobPart", "offset", &at.to_string(), &body);
+        }
+    }
+
+    /// The held messages of a mapping card, as `IdentityHeldPayloads`
+    /// serves them: to `actor` alone, the person the card asks. Any other
+    /// caller is told what the listener tells one that is not the operator,
+    /// that it has no such method, and so is a call before this is made.
+    pub fn hold(&self, actor: &str, bodies: &[&str]) {
+        let result = serde_json::json!({ "result": bodies }).to_string();
+        self.answer_for("IdentityHeldPayloads", "actor", actor, &result);
+    }
+
+    /// The card a `ProviderStep` of `kind` files: the ask `ask` of the bead
+    /// `bead`, which the yard answers for any step of the kind. What the
+    /// card is, the queue says: a test puts it there with its open asks.
+    pub fn file_step(&self, kind: &str, bead: &str, ask: u64) {
+        let result = serde_json::json!({ "result": { "bead": bead, "ask": ask } }).to_string();
+        self.answer_for("ProviderStep", "kind", kind, &result);
+    }
+
+    /// The sign-in code of the code card `ask`, as `LoginCode` serves it. A
+    /// test's own, made up for it: a fake yard holds what it is told, and
+    /// the real code of a real login is in none of this tree.
+    pub fn code(&self, ask: u64, code: &str) {
+        let result = serde_json::json!({ "result": { "code": code } }).to_string();
+        self.answer_for("LoginCode", "ask", &ask.to_string(), &result);
+    }
+
+    /// The yard holds the code of the card `ask` no longer: it refuses the
+    /// read in the one line it says for a card answered, declined or taken
+    /// back and for a code let go of.
+    pub fn lose_code(&self, ask: u64) {
+        let gone = serde_json::json!({"error": {"code": "error", "message": CODE_GONE}});
+        self.answer_for("LoginCode", "ask", &ask.to_string(), &gone.to_string());
+    }
+
+    /// What the yard stored of the hook event `seq`, as `HookPayload` serves
+    /// it: the bytes as one base64 string, as Go writes a `[]byte`. A seq
+    /// nothing was stored for is unscripted, and says no such method.
+    pub fn deliver(&self, seq: u64, body: &[u8]) {
+        let sent = base64::engine::general_purpose::STANDARD.encode(body);
+        let result = serde_json::json!({ "result": sent }).to_string();
+        self.answer_for("HookPayload", "seq", &seq.to_string(), &result);
+    }
+
+    /// The body of the hook event `seq` was pruned: not found, as the yard
+    /// says it.
+    pub fn prune(&self, seq: u64) {
+        let why = format!("hook payload for event {seq}: not found");
+        let result = serde_json::json!({"error": {"code": "not-found", "message": why}});
+        self.answer_for("HookPayload", "seq", &seq.to_string(), &result.to_string());
     }
 
     /// What it answers to the next call of the method only.
@@ -1017,12 +1110,12 @@ fn e2e_call(
             Ok(answer) => answer,
             Err(_) => return plain(conn, "400 Bad Request", "text/plain", "Bad Request\n"),
         };
-        shared
-            .state
-            .lock()
-            .unwrap()
-            .sessions
-            .insert(tag.to_vec(), (session, token));
+        let mut state = shared.state.lock().unwrap();
+        state.handshakes += 1;
+        if !state.forgetful {
+            state.sessions.insert(tag.to_vec(), (session, token));
+        }
+        drop(state);
         write!(
             conn,
             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
@@ -1220,7 +1313,12 @@ fn sealed_stream(
             }
         }
         let removed = !state.devices.contains(&token.to_string());
-        if state.stopped || removed || opened < state.ended {
+        // A session the yard forgot takes the stream it carried with it.
+        let forgotten = !state
+            .sessions
+            .values()
+            .any(|(held, _)| Arc::ptr_eq(held, session));
+        if state.stopped || removed || forgotten || opened < state.ended {
             return Ok(());
         }
         state = shared.changed.wait_timeout(state, LOOK).unwrap().0;
@@ -1484,7 +1582,15 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     let by_arg = state
         .answers_for
         .iter()
-        .find(|((m, arg, is), _)| m == method && args[arg.as_str()] == is.as_str())
+        .find(|((m, arg, is), _)| {
+            // A string argument is matched by its value, and a number by
+            // its digits.
+            m == method
+                && (args[arg.as_str()] == is.as_str()
+                    || args[arg.as_str()]
+                        .as_u64()
+                        .is_some_and(|n| n.to_string() == *is))
+        })
         .map(|(_, reply)| reply.clone());
     if state.silent.contains(&method.to_string()) {
         return None;
@@ -1512,20 +1618,611 @@ fn call_reply(shared: &Shared, method: &str, body: &[u8], listener: bool) -> Opt
     let held = (method == "Conversation")
         .then(|| conversation(&state, &args))
         .flatten();
-    Some(
-        refused
-            .or(once)
-            .or(by_arg)
-            .or(held)
-            .or_else(|| state.answers.get(method).cloned())
-            .unwrap_or_else(|| Reply {
-                status: 200,
-                body: format!(
-                    r#"{{"error":{{"code":"error","message":"no such method {method}"}}}}"#
-                ),
-                chunk: None,
-            }),
-    )
+    let scripted = refused
+        .or(once)
+        .or(by_arg)
+        .or(held)
+        .or_else(|| state.answers.get(method).cloned());
+    // A write to the line a test left unscripted is the yard's own to
+    // answer, from the line the test scripted.
+    let written = match scripted {
+        Some(_) => None,
+        None => line_write(&mut state, method, &args)
+            .or_else(|| group_write(&mut state, method, &args))
+            .or_else(|| route_write(&mut state, method, &args)),
+    };
+    Some(scripted.or(written).unwrap_or_else(|| Reply {
+        status: 200,
+        body: format!(r#"{{"error":{{"code":"error","message":"no such method {method}"}}}}"#),
+        chunk: None,
+    }))
+}
+
+/// What the yard answers to `PutGroupSettings` where a test scripted no
+/// answer to it: the `Groups` answer it did script is the yard's groups, and
+/// a save changes it, so that the next read shows the group as it now
+/// stands. The yard's checks are the ones the window must meet: a change of
+/// more than an effort alone or a limit alone is refused without `weighed`;
+/// each key set or unset, and the limit, is held to the value read
+/// (`expect`, where a key left out was not set), unless the group already
+/// holds the one given; a limit given clears the one `provider off`
+/// remembered. Nothing is written where any check fails. None where no
+/// scripted `Groups` has the group, or the call is another: a yard from
+/// before the call, which says there is no such method.
+fn group_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
+    if method != "PutGroupSettings" {
+        return None;
+    }
+    let reply = state.answers.get_mut("Groups")?;
+    let mut groups: Value = serde_json::from_str(&reply.body).ok()?;
+    let name = args["group"].as_str()?;
+    let group = groups["result"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|group| group["name"] == name)?;
+    let refuse = |message: String| {
+        Some(Reply {
+            status: 200,
+            body: serde_json::json!({"error": {"code": "error", "message": message}}).to_string(),
+            chunk: None,
+        })
+    };
+    // Each config key the call changes, with the value it gives (none for
+    // a key unset).
+    let mut keys: Vec<(String, Option<Value>)> = Vec::new();
+    if let Some(set) = args["set"].as_object() {
+        keys.extend(
+            set.iter()
+                .map(|(key, value)| (key.clone(), Some(value.clone()))),
+        );
+    }
+    if let Some(unset) = args["unset"].as_array() {
+        keys.extend(
+            unset
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|key| (key.to_string(), None)),
+        );
+    }
+    let limit = args["limit"].as_i64();
+    let changed: Vec<&str> = (keys.iter().map(|(key, _)| key.as_str()))
+        .chain(limit.map(|_| "limit"))
+        .collect();
+    let weighty = !matches!(changed.as_slice(), ["effort"] | ["limit"] | []);
+    if weighty && args["weighed"] != serde_json::json!(true) {
+        return refuse(NOT_WEIGHED.to_string());
+    }
+    for (key, given) in &keys {
+        let now = group["config"].get(key.as_str()).cloned();
+        let read = args["expect"].get(key.as_str()).cloned();
+        if now != *given && now != read {
+            let words = |value: &Option<Value>| match value {
+                Some(value) => value.to_string(),
+                None => "none".to_string(),
+            };
+            return refuse(format!(
+                "group {name} has {key} {}, not {}: it changed since it was read. Nothing was written.",
+                words(&now),
+                words(&read)
+            ));
+        }
+    }
+    if let Some(limit) = limit {
+        let read = &args["expect"]["limit"];
+        let now = group["limit"].as_i64().unwrap_or(0);
+        if now != limit && read.as_i64() != Some(now) {
+            return refuse(format!(
+                "group {name} has limit {now}, not {read}: it changed since it was read. Nothing was written."
+            ));
+        }
+    }
+    let was = group.clone();
+    for (key, given) in keys {
+        if !group["config"].is_object() {
+            group["config"] = serde_json::json!({});
+        }
+        let config = group["config"].as_object_mut()?;
+        match given {
+            Some(value) => config.insert(key, value),
+            None => config.remove(&key),
+        };
+    }
+    if let Some(limit) = limit {
+        group["limit"] = serde_json::json!(limit);
+        if let Some(group) = group.as_object_mut() {
+            group.remove("paused_limit");
+        }
+    }
+    let is = group.clone();
+    reply.body = groups.to_string();
+    Some(Reply {
+        status: 200,
+        body: serde_json::json!({"result": {"was": was, "is": is}}).to_string(),
+        chunk: None,
+    })
+}
+
+/// What the yard answers to `PutRoute` where a test scripted no answer to
+/// it: the `Routes` answer it did script is the yard's routes, and each op
+/// changes it, so that the next read shows the route as it now stands. The
+/// yard's checks are the ones the window must meet: every op is refused
+/// without `weighed`; a `set` and an `rm` without `expect`, or with one
+/// whose chain (group, condition, the groups after it, note) is not the
+/// route's, are refused naming both; an `add` of a route that takes the
+/// same beads as one that stands (its stage and filters) is refused naming
+/// that one; an `add` of a depot route, or a `set` or `rm` of one, is
+/// refused. A `set` changes the chain alone, a part of `edit` left out
+/// staying; an `add` stands after the last route of its stage with the id
+/// `r-put-<n>`, `n` counting the
+/// routes. The answer is the route as it was and as it is, an empty route
+/// for an `add`'s `was` and an `rm`'s `is`. None where no `Routes` was
+/// scripted, or the call is another.
+fn route_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
+    if method != "PutRoute" {
+        return None;
+    }
+    let reply = state.answers.get_mut("Routes")?;
+    let mut routes: Value = serde_json::from_str(&reply.body).ok()?;
+    let rows = routes["result"].as_array_mut()?;
+    let answer = |body: Value| {
+        Some(Reply {
+            status: 200,
+            body: body.to_string(),
+            chunk: None,
+        })
+    };
+    let refuse = |message: String| {
+        answer(serde_json::json!({"error": {"code": "error", "message": message}}))
+    };
+    if args["weighed"] != serde_json::json!(true) {
+        return refuse(NOT_WEIGHED.to_string());
+    }
+    let empty = serde_json::json!({"id": "", "stage": "", "group": ""});
+    // A route's chain as `expect` names it: each part, absent where empty.
+    let chain = |route: &Value| {
+        let mut chain = serde_json::json!({"group": route["group"]});
+        for key in ["when", "note"] {
+            if route[key].as_str().is_some_and(|value| !value.is_empty()) {
+                chain[key] = route[key].clone();
+            }
+        }
+        if route["else"]
+            .as_array()
+            .is_some_and(|links| !links.is_empty())
+        {
+            chain["else"] = route["else"].clone();
+        }
+        chain
+    };
+    // What a route takes: its stage and its filters.
+    let takes = |route: &Value| {
+        [
+            "stage",
+            "type",
+            "label",
+            "and_labels",
+            "bead_priority",
+            "originator",
+            "depot",
+        ]
+        .map(|key| route[key].clone())
+    };
+    let op = args["op"].as_str().unwrap_or("");
+    if op == "add" {
+        let route = &args["route"];
+        if route["depot"]
+            .as_str()
+            .is_some_and(|depot| !depot.is_empty())
+        {
+            return refuse("a depot's own route is set in its Line window".to_string());
+        }
+        if let Some(standing) = rows.iter().find(|row| takes(row) == takes(route)) {
+            return refuse(format!(
+                "route {} already takes these beads. Nothing was written.",
+                standing["id"].as_str().unwrap_or("")
+            ));
+        }
+        let mut is = route.clone();
+        is["id"] = serde_json::json!(format!("r-put-{}", rows.len() + 1));
+        let after = rows
+            .iter()
+            .rposition(|row| row["stage"] == route["stage"])
+            .map_or(rows.len(), |at| at + 1);
+        rows.insert(after, is.clone());
+        reply.body = routes.to_string();
+        return answer(serde_json::json!({"result": {"was": empty, "is": is}}));
+    }
+    let id = args["id"].as_str().unwrap_or("");
+    let Some(at) = rows.iter().position(|row| row["id"] == id) else {
+        return refuse(format!("no route {id}"));
+    };
+    if rows[at]["depot"]
+        .as_str()
+        .is_some_and(|depot| !depot.is_empty())
+    {
+        return refuse("a depot's own route is set in its Line window".to_string());
+    }
+    if args["expect"].is_null() {
+        return refuse(format!("route {id}: the call says no route it was read as"));
+    }
+    let now = chain(&rows[at]);
+    let read = chain(&args["expect"]);
+    if now != read {
+        return refuse(format!(
+            "route {id} is {now}, not {read}: it changed since it was read. Nothing was written."
+        ));
+    }
+    let was = rows[at].clone();
+    let is = match op {
+        "rm" => {
+            rows.remove(at);
+            empty
+        }
+        "set" => {
+            let route = &mut rows[at];
+            let edit = &args["edit"];
+            if let Some(group) = edit.get("group") {
+                route["group"] = group["name"].clone();
+                match group["when"].as_str().filter(|when| !when.is_empty()) {
+                    Some(when) => route["when"] = serde_json::json!(when),
+                    None => {
+                        route.as_object_mut()?.remove("when");
+                    }
+                }
+            }
+            if let Some(links) = edit.get("else") {
+                route["else"] = links.clone();
+            }
+            if let Some(note) = edit.get("note") {
+                route["note"] = note.clone();
+            }
+            // What the yard says each link would do now is its own to
+            // judge again: a changed chain has none until it is read.
+            if was != *route {
+                route.as_object_mut()?.remove("now");
+            }
+            route.clone()
+        }
+        _ => return refuse(format!("no op {op}")),
+    };
+    reply.body = routes.to_string();
+    answer(serde_json::json!({"result": {"was": was, "is": is}}))
+}
+
+/// The digest the yard holds a stage file under: its text's sha256, in
+/// 64 lowercase hex digits. What a test names a file by in the line it
+/// scripts, and what `PutStageFile` answers for the text it wrote.
+pub fn digest(text: &str) -> String {
+    crate::fetch::sha256(text.as_bytes())
+}
+
+/// The line the yard refuses `LoginCode` with where it has no code to give
+/// (docs/api.md): the card shows it in the code's place.
+pub const CODE_GONE: &str = "This code is gone: the login it was for has ended.";
+
+/// The refusal the yard says to a call that is weighty and was not made
+/// by a person who passed the gate.
+const NOT_WEIGHED: &str =
+    "this change is weighty: the call says it was weighed, and this one did not";
+
+/// What the yard answers to `PutStageFile`, `PutPrompt` and `CopyRepoFlows`
+/// where a test scripted no answer to them: the answers to `Line` it did
+/// script are the yard's flows, stage files and prompts, and the write
+/// changes those, so that the next read of the line shows what was written,
+/// as a yard's does: each flow a copy makes then stands in front of the
+/// repository file it came from, as `shadows`. None where the call is none
+/// of these, or no scripted line has what it names: a yard from before the
+/// calls, which says there is no such method. The yard's checks are the ones
+/// the window must meet — `weighed`, the digest of the file or prompt as it
+/// was read, a store flow and not a repository's, a prompt a card can carry
+/// — and its warning is its own rule for the `## Ask` heading, nothing of
+/// the yard's real grammar. A test of a yard from before `shadows` scripts
+/// the reads that follow a copy itself.
+fn line_write(state: &mut State, method: &str, args: &Value) -> Option<Reply> {
+    let mut lines: Vec<(&mut Reply, Value)> = state
+        .answers_for
+        .iter_mut()
+        .filter(|((method, ..), _)| method == "Line")
+        .map(|(_, reply)| reply)
+        .chain(state.answers.get_mut("Line"))
+        .filter_map(|reply| {
+            let line = serde_json::from_str(&reply.body).ok()?;
+            Some((reply, line))
+        })
+        .collect();
+    let refusal = |why: &str| Reply {
+        status: 200,
+        body: serde_json::json!({"error": {"code": "error", "message": why}}).to_string(),
+        chunk: None,
+    };
+    let answer = |result: Value| Reply {
+        status: 200,
+        body: serde_json::json!({"result": result}).to_string(),
+        chunk: None,
+    };
+    match method {
+        "PutStageFile" => {
+            let (flow, stage) = (args["flow"].as_str()?, args["stage"].as_str()?);
+            let at = lines
+                .iter_mut()
+                .position(|(_, line)| stage_in(line, flow, stage).is_some())?;
+            if args["weighed"] != true {
+                return Some(refusal(NOT_WEIGHED));
+            }
+            let (source, standing) = {
+                let (source, stage) = stage_in(&mut lines[at].1, flow, stage)?;
+                (source, stage["stage_file"].clone())
+            };
+            if source.starts_with("repo") {
+                return Some(refusal(&format!(
+                    "flow {flow} is a repository flow: copy it into the yard before editing its stages"
+                )));
+            }
+            let text = args["text"].as_str().unwrap_or_default();
+            let now = standing["text"].as_str().map(|text| {
+                match standing["digest"]
+                    .as_str()
+                    .filter(|digest| !digest.is_empty())
+                {
+                    Some(digest) => digest.to_string(),
+                    None => digest(text),
+                }
+            });
+            // The digest the call names: none where no file stands, empty
+            // for the file that stands, whatever it is.
+            let over = args["expect_digest"].as_str().unwrap_or_default();
+            let moved = match (over, &now) {
+                ("", _) => false,
+                ("none", now) => now.is_some(),
+                (over, now) => now.as_deref() != Some(over),
+            };
+            if moved {
+                let short = |digest: &str| digest.get(..12).unwrap_or(digest).to_string();
+                return Some(refusal(&format!(
+                    "stage file {flow}/{stage} changed since it was read: it is now {}, not {}. Nothing was written.",
+                    now.as_deref().map_or("none".to_string(), short),
+                    short(over)
+                )));
+            }
+            let path = standing["path"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("/home/jo/.yardr/flows/{flow}/{stage}.md"));
+            let mut file = serde_json::json!({"path": path, "text": text, "digest": digest(text)});
+            if let (Some(prior), Some(prior_digest)) = (standing["text"].as_str(), &now) {
+                file["prior_text"] = prior.into();
+                file["prior_digest"] = prior_digest.as_str().into();
+            }
+            if let Some(why) = ask_warning(text) {
+                file["warning"] = format!("{path}: {why}").into();
+            }
+            for (reply, line) in &mut lines {
+                if let Some((source, stage)) = stage_in(line, flow, stage)
+                    && !source.starts_with("repo")
+                {
+                    stage["stage_file"] = file.clone();
+                    reply.body = line.to_string();
+                }
+            }
+            Some(answer(file))
+        }
+        "PutPrompt" => {
+            let (kind, name) = match (args["group"].as_str(), args["crew"].as_str()) {
+                (Some(group), None) => ("group", group),
+                (None, Some(crew)) => ("crew", crew),
+                _ => return None,
+            };
+            // A group's prompt is read for a depot, a crew member's for none.
+            let depot = args["depot"].as_str().filter(|_| kind == "group");
+            let at = lines.iter_mut().position(|(_, line)| {
+                depot.is_none_or(|depot| line["result"]["depot"] == depot)
+                    && !prompts_in(line, kind, name).is_empty()
+            })?;
+            if args["weighed"] != true {
+                return Some(refusal(NOT_WEIGHED));
+            }
+            let standing = prompts_in(&mut lines[at].1, kind, name)[0].clone();
+            let subject = format!("{} {name}", kind.replace("crew", "crew member"));
+            if standing["carriable"] != true {
+                return Some(refusal(&format!(
+                    "{subject}: its prompt {} is not saved from a device: {}",
+                    standing["path"].as_str().unwrap_or_default(),
+                    standing["why"].as_str().unwrap_or_default()
+                )));
+            }
+            let text = args["text"].as_str().unwrap_or_default();
+            let stands = standing["text"].as_str().unwrap_or_default();
+            let now = match standing["digest"]
+                .as_str()
+                .filter(|digest| !digest.is_empty())
+            {
+                Some(digest) => digest.to_string(),
+                None => digest(stands),
+            };
+            // The digest the call names, as the yard holds it: a prompt that
+            // moved is refused unless it already reads as the text sent.
+            let over = args["expect_digest"].as_str().unwrap_or_default();
+            if now != over && stands != text {
+                return Some(refusal(&format!(
+                    "{subject}: its prompt {} holds sha256 {now}, not the {over} it was read as: it changed since it was read",
+                    standing["found"].as_str().unwrap_or_default()
+                )));
+            }
+            // A relative group role found in the yard's home is written in
+            // place: its config path and the file the Line reads stay put,
+            // while the old text is kept in a digest-named file. Every other
+            // carriable prompt is pointed at a new digest-named file.
+            let in_place = kind == "group"
+                && standing["source"] == "home"
+                && standing["path"]
+                    .as_str()
+                    .is_some_and(|path| !path.starts_with('/'));
+            let path = match in_place {
+                true => standing["path"].clone(),
+                false => format!("/home/jo/.yardr/roles/{name}.{}.md", digest(text)).into(),
+            };
+            let found = match in_place {
+                true => standing["found"].clone(),
+                false => path.clone(),
+            };
+            let source = match in_place {
+                true => standing["source"].clone(),
+                false => "file".into(),
+            };
+            let prompt = serde_json::json!({
+                "path": path, "source": source, "found": found, "text": text,
+                "digest": digest(text), "carriable": true,
+            });
+            // Every reading of the prompt moves to the new file, as the yard's
+            // next read of the line would say it.
+            for (reply, line) in &mut lines {
+                let mut changed = false;
+                for read in prompts_in(line, kind, name) {
+                    if read["source"] == standing["source"] && read["found"] == standing["found"] {
+                        *read = prompt.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    reply.body = line.to_string();
+                }
+            }
+            let mut saved = prompt;
+            if stands != text {
+                saved["prior_path"] = match in_place {
+                    true => format!("/home/jo/.yardr/roles/{name}.{now}.md").into(),
+                    false => standing["found"].clone(),
+                };
+                saved["prior_digest"] = now.into();
+            }
+            Some(answer(saved))
+        }
+        "CopyRepoFlows" => {
+            let depot = args["depot"].as_str()?;
+            let at = lines
+                .iter()
+                .position(|(_, line)| line["result"]["depot"] == depot)?;
+            if args["weighed"] != true {
+                return Some(refusal(NOT_WEIGHED));
+            }
+            let (reply, line) = &mut lines[at];
+            let mut copied = Vec::new();
+            let mut from = String::new();
+            for flow in line["result"]["flows"].as_array_mut()? {
+                let source = flow["source"].as_str().unwrap_or_default().to_string();
+                if !source.starts_with("repo@") && source != "repo (directory)" {
+                    continue;
+                }
+                let name = flow["name"].as_str().unwrap_or_default().to_string();
+                let flow_type = flow["type"].as_str().unwrap_or_default().to_string();
+                // The depot's own flow takes the depot's name, a typed one
+                // `.local` after its own. The file it stands in front of and
+                // the command back are the yard's: `docs/api.md`'s `shadows`.
+                let (to, file, back) = match flow_type.is_empty() {
+                    true => (
+                        format!("{depot}.{name}"),
+                        ".yardr/flows/default.flow".to_string(),
+                        format!("yardr depot source {depot} flow depot"),
+                    ),
+                    false => (
+                        format!("{name}.local"),
+                        format!(".yardr/flows/type/{flow_type}.flow"),
+                        format!("yardr depot source {depot} flow --type {flow_type} depot"),
+                    ),
+                };
+                let mut stage_files = 0;
+                for stage in flow["stages"].as_array_mut().into_iter().flatten() {
+                    if let Some(file) = stage.get_mut("stage_file").filter(|file| file.is_object())
+                    {
+                        stage_files += 1;
+                        let text = file["text"].as_str().unwrap_or_default().to_string();
+                        file["digest"] = digest(&text).into();
+                    }
+                }
+                // The next read of the line says what the flow stands in
+                // front of, whether or not anything differs.
+                flow["shadows"] = serde_json::json!({"file": file, "source": source, "back": back});
+                copied.push(serde_json::json!({
+                    "type": flow_type, "from": file,
+                    "flow": to, "stage_files": stage_files, "replaced": false, "back": back,
+                }));
+                flow["name"] = to.into();
+                flow["source"] = "store".into();
+                if let Some(flow) = flow.as_object_mut() {
+                    flow.remove("directory");
+                }
+                if from.is_empty() {
+                    from = source;
+                }
+            }
+            if copied.is_empty() {
+                return Some(refusal(&format!(
+                    "depot {depot} has no repository flows to copy"
+                )));
+            }
+            reply.body = line.to_string();
+            Some(answer(serde_json::json!({
+                "depot": depot, "source": from, "flows": copied, "kept": [],
+            })))
+        }
+        _ => None,
+    }
+}
+
+/// The stage `stage` of the flow `flow` in a scripted answer to `Line`,
+/// with the source its flow is read from.
+fn stage_in<'a>(line: &'a mut Value, flow: &str, stage: &str) -> Option<(String, &'a mut Value)> {
+    let flow = line["result"]["flows"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|read| read["name"] == flow)?;
+    let source = flow["source"].as_str().unwrap_or_default().to_string();
+    let stage = flow["stages"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|read| read["stage"] == stage)?;
+    Some((source, stage))
+}
+
+/// Every prompt in a scripted answer to `Line` that is `name`'s: a group's,
+/// which every stage in every flow that names the group in its chain reads
+/// as one, or a crew member's.
+fn prompts_in<'a>(line: &'a mut Value, kind: &str, name: &str) -> Vec<&'a mut Value> {
+    let result = &mut line["result"];
+    let mut found = Vec::new();
+    match kind {
+        "crew" => {
+            for member in result["crew"].as_array_mut().into_iter().flatten() {
+                if member["name"] == name && member["prompt"].is_object() {
+                    found.push(&mut member["prompt"]);
+                }
+            }
+        }
+        _ => {
+            for flow in result["flows"].as_array_mut().into_iter().flatten() {
+                for stage in flow["stages"].as_array_mut().into_iter().flatten() {
+                    let chain = stage["route"]["chain"].as_array_mut();
+                    for group in chain.into_iter().flatten() {
+                        if group["name"] == name && group["prompt"].is_object() {
+                            found.push(&mut group["prompt"]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What the stand-in yard finds wrong with a stage file's `## Ask`: the
+/// heading with nothing under it before the next one.
+fn ask_warning(text: &str) -> Option<&'static str> {
+    let mut lines = text.lines();
+    lines.find(|line| line.trim_end() == "## Ask")?;
+    let filled = lines
+        .take_while(|line| !line.starts_with("## "))
+        .any(|line| !line.trim().is_empty());
+    (!filled).then_some("the ## Ask section is empty")
 }
 
 /// The answer to `Conversation` from a conversation the yard holds, none
@@ -1640,6 +2337,10 @@ pub const KRATOS_HANDLE: &str = "jo";
 #[cfg(any(test, debug_assertions))]
 const KRATOS_FLOW: &str = "test-flow-id";
 
+/// The most of a call's body the edge reads: the router's `maxDeviceBody`.
+#[cfg(any(test, debug_assertions))]
+const EDGE_CALL_MAX: usize = 1 << 20;
+
 /// What the edge answers a session it does not know: its own 401, naming
 /// the edge, carrying `X-Edge-Refusal: session`. The yard's own 401 it
 /// passes through byte for byte, adding nothing.
@@ -1725,7 +2426,8 @@ const GATEWAY_REFUSAL: &str =
 /// A stand-in for the hosted edge in front of a yard at its listener: it
 /// checks `X-Edge-Token` as the router checks the Kratos session, proxies
 /// a known session to the yard with the credential stripped, and refuses
-/// any other with the edge's own 401, reaching no yard. Where the edge
+/// any other with the edge's own 401, reaching no yard. A body past 1 MiB it
+/// answers 413 as the router does, reaching no yard either. Where the edge
 /// refuses every request it answers its own 403, 503, 504 or 429 past the
 /// session check, and a path
 /// it is told to turn away it answers with the web gateway's 401 (a hosted
@@ -2074,6 +2776,20 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
         .is_some_and(|token| shared.sessions.lock().unwrap().contains(token));
     if !known {
         return refuse_session(&mut conn);
+    }
+    // The router reads a call to 1 MiB and no further (its readBody): a
+    // larger one is answered 413 in the edge's words and reaches no yard, so
+    // a file that a whole `PutBlob` would carry past it must go in parts.
+    // The body was read whole above, as a client that is still writing it
+    // would otherwise be cut off mid-write.
+    if body.len() > EDGE_CALL_MAX {
+        let body = "{\"error\":\"edge: the call is larger than 1 MiB\"}\n";
+        write!(
+            conn,
+            "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )?;
+        return conn.flush();
     }
     // Past the session check, the edge's own refusal where one stands
     // in: 403 with no header, 503 with away, 504 with none, 429 with
@@ -3038,6 +3754,35 @@ impl Live {
 mod tests {
     use super::*;
     use std::net::Shutdown;
+
+    /// `PutRoute` only changes yard defaults; a depot route stays in the
+    /// Line window, for both `set` and `rm`.
+    #[test]
+    fn a_depot_route_is_not_changed_by_put_route() {
+        let yard = Yard::start();
+        yard.answer(
+            "Routes",
+            r#"{"result":[{"id":"r-own","stage":"new","depot":"web","group":"builders"}]}"#,
+        );
+        let client = yard.client();
+        for op in [crate::api::RouteOp::Set, crate::api::RouteOp::Rm] {
+            let err = client
+                .put_route(
+                    op,
+                    "r-own",
+                    None,
+                    (op == crate::api::RouteOp::Set).then(|| serde_json::json!({"else": []})),
+                    Some(serde_json::json!({"group": "builders"})),
+                    "jo",
+                    true,
+                )
+                .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "a depot's own route is set in its Line window"
+            );
+        }
+    }
 
     /// Opens the stream of `yard` as a client does, reads its head, hangs
     /// up on the client's side only (it still reads) and gives what the

@@ -449,6 +449,7 @@ suffix=$(basename "$root")
 suffix=$(printf '%s' "$suffix" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
 path_hash=$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 cargo_vol=footplate-shot-cargo
+cpus=""
 extra_bins=""
 extra_pkgs=""
 for arch in arm64 amd64; do
