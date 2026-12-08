@@ -461,6 +461,11 @@ pub struct AskPreview {
     pub waits: String,
     /// What the head calls it: `ask`, `run ask` or `secret ask`.
     pub kind: String,
+    /// The card's line of the default the yard will take where no one
+    /// answers (`No answer by 15:04: takes 2`), in numbers alone, since an
+    /// open ask carries no options; empty for an ask that waits on the
+    /// person, whose head says so instead.
+    pub default: String,
 }
 
 /// What a number for the mails the conversations hold is drawn from: no two
@@ -8190,6 +8195,7 @@ impl Model {
                 (_, Some(_)) => "secret ask".to_string(),
                 _ => "ask".to_string(),
             },
+            default: default_line(&open.default, &open.default_at, &[], now),
         })
     }
 
@@ -17869,12 +17875,19 @@ mod tests {
                 "I put the grant to you as a card (ask 3).",
                 "The turn (yd-zulu) waits, and re-ask 4 stands plain.",
                 "First.\n\n- See ask 3 again.",
+                "Ask 5 waits on no one.",
             ],
-            vec![refs_open("yardr-n8ta", 3)],
+            vec![refs_open("yardr-n8ta", 3), {
+                // An ask the yard takes the default of at a time to come.
+                let mut ask = refs_open("yardr-n8ta", 5);
+                ask.default = vec![2];
+                ask.default_at = (chrono::Utc::now() + chrono::TimeDelta::hours(2)).to_rfc3339();
+                ask
+            }],
             vec![],
         );
         let entries = m.entries();
-        assert_eq!(entries.len(), 3);
+        assert_eq!(entries.len(), 4);
         // The ask's chip opens its card in Decide.
         let ask = select::RefTarget::Ask {
             bead: "yardr-n8ta".into(),
@@ -17900,6 +17913,7 @@ mod tests {
                 asker: "yardmaster".into(),
                 waits: "7m".into(),
                 kind: "ask".into(),
+                default: String::new(),
             }]
         );
         // The travelling bead's chip opens the bead; `re-ask` is shaped
@@ -17927,6 +17941,15 @@ mod tests {
             }]
         );
         assert_eq!(entries[2].asks.len(), 1);
+        // An ask with a default carries the card's line, in numbers alone
+        // (an open ask has no options), for the preview to say in the
+        // place of `Waiting on you`; the ask that waits carries none.
+        assert_eq!(entries[0].asks[0].default, "");
+        let default = &entries[3].asks[0].default;
+        assert!(
+            default.starts_with("No answer by ") && default.ends_with(": takes 2"),
+            "{default}"
+        );
     }
 
     #[test]

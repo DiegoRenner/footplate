@@ -311,10 +311,16 @@ pub(crate) fn asked_age(waits: &str) -> String {
 }
 
 /// What an inline ask's preview says over its question: that it waits on
-/// the person reading, which ask, and how long it waits.
-pub(crate) fn ask_preview_head(kind: &str, ask: u64, waits: &str) -> String {
+/// the person reading, which ask, and how long it waits. An ask the yard
+/// will take the default of (`defaults`) waits on no one, as Decide and the
+/// badge count it, so its head leaves the first out and the default's line
+/// stands under it.
+pub(crate) fn ask_preview_head(kind: &str, ask: u64, waits: &str, defaults: bool) -> String {
     [
-        "Waiting on you".to_string(),
+        match defaults {
+            true => String::new(),
+            false => "Waiting on you".to_string(),
+        },
         format!("{kind} {ask}"),
         asked_age(waits),
     ]
@@ -837,6 +843,18 @@ pub(crate) fn words_send(ask: &DecisionAsk, foreign: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An ask that waits says so first; one the yard will take the default
+    /// of waits on no one, so its head leaves that out.
+    #[test]
+    fn a_preview_head_waits_on_you_unless_the_yard_takes_a_default() {
+        assert_eq!(
+            ask_preview_head("ask", 12, "2h", false),
+            "Waiting on you · ask 12 · asked 2h"
+        );
+        assert_eq!(ask_preview_head("ask", 12, "2h", true), "ask 12 · asked 2h");
+        assert_eq!(ask_preview_head("run ask", 3, "", true), "run ask 3");
+    }
 
     /// A run proposing `command`, as the yard serves it.
     fn run_of(command: &str) -> api::Run {

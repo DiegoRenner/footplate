@@ -283,6 +283,7 @@ pub const STATES: &[&str] = &[
     "switcher-member",
     "member-pair",
     "refs",
+    "refs-default",
     "decisions",
     "decisions-filtered",
     "decisions-more",
@@ -3479,12 +3480,15 @@ fn populate(yard: &Yard, state: &str) {
                 &bead_zulu("The turn the yard waits on: its tests are green, and the landing waits for the review."),
             );
         }
-        "refs" => {
+        "refs" | "refs-default" => {
             // The yardmaster's conversation naming an ask and two bead
             // ids: the ask's chip with its preview under the mail, and
             // the beads' chips. The ask is a run ask's, as the grant in
             // the review is; yardr-e9f0 is its own bead, and yd-zulu
-            // travels on the board every state serves.
+            // travels on the board every state serves. In refs-default
+            // the yard takes the ask's second option where no one answers,
+            // so the preview's head waits on no one and the default's line
+            // stands under it.
             yard.answer(
                 "UserInbox",
                 &json!({"result": {"mail": [
@@ -3515,7 +3519,15 @@ fn populate(yard: &Yard, state: &str) {
                     {"bead": "yardr-e9f0", "bead_title": "Docs grant",
                      "ask": 6926, "question": "Grant yardmaster \"replace\" on google-docs?",
                      "asker": "yardmaster", "since": "2026-10-14T07:55:00Z",
-                     "run": run_of()},
+                     "run": run_of(),
+                     "default": match state {
+                         "refs-default" => json!([2]),
+                         _ => json!([]),
+                     },
+                     "default_at": match state {
+                         "refs-default" => "2026-12-09T15:04:00Z",
+                         _ => "",
+                     }},
                 ], "decided": []}})
                 .to_string(),
             );
@@ -7775,7 +7787,7 @@ mod tests {
                     let bead = yard.client().bead("yd-zulu").unwrap();
                     assert_eq!(bead.title, "Zulu's late turn", "{state}");
                 }
-                "refs" => {
+                "refs" | "refs-default" => {
                     // The run ask the first mail names, and the two bead
                     // ids the mails name: the ask's own, and yd-zulu's
                     // from the board.
@@ -7783,6 +7795,11 @@ mod tests {
                     assert_eq!(loaded.asks.open[0].ask, 6926, "{state}");
                     assert_eq!(loaded.asks.open[0].bead, "yardr-e9f0", "{state}");
                     assert!(loaded.asks.open[0].run.is_some(), "{state}");
+                    assert_eq!(
+                        loaded.asks.open[0].default.is_empty(),
+                        *state == "refs",
+                        "{state}"
+                    );
                     let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
                     assert_eq!(letters.len(), 3, "{state}");
                     assert!(letters[0].text.contains("ask 6926"), "{state}");

@@ -119,7 +119,9 @@
 # `member-pair` (the settings' yards, with a member yard's pair this device
 # form open, asking for the operator-opened QR from the yard's own screen),
 # `refs` (the conversation naming an ask and two bead ids, the ask's
-# chip with its preview under the mail), `decisions` (the decisions
+# chip with its preview under the mail), `refs-default` (that conversation
+# with the ask taking its default where no one answers: the preview's head
+# waits on no one and the default's line stands under it), `decisions` (the decisions
 # list with one open ask and the 156-item history open: day groups
 # and a folded look-alike row, its first page of fifty and a row for
 # the rest), `decisions-filtered` (that history with `docs` in its

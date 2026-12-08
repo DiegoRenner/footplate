@@ -2616,8 +2616,21 @@ impl Footplate {
                 div()
                     .text_sm()
                     .text_color(palette.faint)
-                    .child(ask_preview_head(&ask.kind, ask.ask, &ask.waits)),
+                    .child(ask_preview_head(
+                        &ask.kind,
+                        ask.ask,
+                        &ask.waits,
+                        !ask.default.is_empty(),
+                    )),
             )
+            .when(!ask.default.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .child(ask.default.clone()),
+                )
+            })
             .child(div().child(ask.question.clone()))
             .child(
                 div().flex().flex_row().child(
