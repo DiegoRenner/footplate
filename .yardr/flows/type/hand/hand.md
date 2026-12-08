@@ -11,8 +11,8 @@ The card has two answers. Done, once the person's commits are pushed:
 `scripts/hand-back` fetches them next, and review and landing follow. Shelve,
 when the person does not want to polish yet: the bead goes back to `backlog`,
 and when it is handed out again, `scripts/hand-out` moves a branch with no
-commits of the person's up to the base as it is then. Later is not yet; the ask
-comes back.
+commits of the person's up to the base as it is then. Not yet is Put aside; the
+ask comes back.
 
 ## Ask
 kind: choice

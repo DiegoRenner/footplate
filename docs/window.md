@@ -327,7 +327,7 @@ Touch ID, a paired watch or the login password — with `weighed` sent where
 the person passes it; its cancel sends nothing and keeps the words for
 another try. Where no system unlock is offered, the card asks for the ask's
 number in a separate field and picks only when it matches. Words alone,
-later and decline stay ungated.
+put aside and decline stay ungated.
 
 **A mapping card's held messages** ("Who is this?"): the card holds what an
 unmapped sender wrote, kept on it until its answer. The operator's window shows it before a pick, on
