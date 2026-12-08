@@ -50,9 +50,14 @@ For whoever holds the AUR account: add the account's SSH key to the AUR, and
 the private half as the secret `AUR_SSH_PRIVATE_KEY` of a GitHub environment
 named `aur` (not a repository secret), whose deployment branches and tags are
 limited to `main` and `v*`: the job runs in that environment, so the key
-reaches no other ref. Without the secret the workflow validates and ends green
-without pushing. The AUR's host keys are `aur_known_hosts`, checked against
-the fingerprints on https://aur.archlinux.org; the push trusts no others.
+reaches no other ref. That limit is by the ref's name alone, and a `v*` tag can
+point at any commit, whose own workflow file the run then uses, so turn on
+"Required reviewers" for the environment as well: every AUR publish then waits
+for a maintainer's approval before the key is released. (A tag ruleset limiting
+who may create `v*` tags does the same.) Without the secret the workflow
+validates and ends green without pushing. The AUR's host keys are
+`aur_known_hosts`, checked against the fingerprints on
+https://aur.archlinux.org; the push trusts no others.
 
 A package not yet on the AUR needs nothing by hand: the workflow's clone of a
 new name is an empty repository, and its first push creates the package.

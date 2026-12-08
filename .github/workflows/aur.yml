@@ -29,9 +29,11 @@ jobs:
     if: >-
       (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch')
       || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-'))
-    # The environment holds AUR_SSH_PRIVATE_KEY and is the real control over
-    # which refs may reach it (deployment branches: main and v* tags). The
-    # ref guard above is only an accident guard.
+    # The environment holds AUR_SSH_PRIVATE_KEY. Its deployment branches (main
+    # and v* tags) limit refs by name only, and a tag's run uses the workflow
+    # file of the commit it points at, so what stops an unreviewed commit is
+    # the environment's required reviewers (packaging/arch/README.md, AUR
+    # setup). The ref guard above is only an accident guard.
     environment: aur
     runs-on: ubuntu-latest
     container: archlinux:base-devel
