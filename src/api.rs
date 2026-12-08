@@ -2401,6 +2401,10 @@ pub struct AskOption {
     pub label: String,
     #[serde(default)]
     pub consequence: String,
+    /// The one file the option stands for, a picture or a text to pick
+    /// between; none on `You decide`, and on an ask with no files.
+    #[serde(default)]
+    pub file: Option<BlobRef>,
 }
 
 /// One bead an ask is about, a step away from the card.
@@ -2429,6 +2433,11 @@ pub struct BeadAsk {
     pub question: String,
     #[serde(default, deserialize_with = "or_default")]
     pub context: Vec<String>,
+    /// The files of the whole question, a before and an after, which its
+    /// card draws above the options; empty on an ask with none, and on an
+    /// ask from another yard, which carries none.
+    #[serde(default, deserialize_with = "or_default")]
+    pub files: Vec<BlobRef>,
     #[serde(default, deserialize_with = "or_default")]
     pub options: Vec<AskOption>,
     /// The recommended option's number; 0 when nothing is recommended.
@@ -12573,8 +12582,13 @@ mod tests {
                     {"ask": 68, "to": "jo", "asker": "yardmaster",
                      "since": "2026-10-08T09:30:00Z",
                      "question": "Which of the findings get fixed in this change?",
+                     "files": [
+                        {"hash": "bb", "type": "image/png", "bytes": 90, "name": "before.png"},
+                        {"hash": "cc", "type": "text/plain; charset=utf-8", "bytes": 12}
+                     ],
                      "options": [
-                        {"label": "The race in the queue", "consequence": "fixed here"},
+                        {"label": "The race in the queue", "consequence": "fixed here",
+                         "file": {"hash": "dd", "type": "image/jpeg", "bytes": 80, "name": "race.jpg"}},
                         {"label": "The stale comment", "consequence": "left"},
                         {"label": "The slow test", "consequence": "fixed here"},
                         {"label": "You decide", "consequence": "leave it to yardmaster"}
@@ -12645,6 +12659,39 @@ mod tests {
         assert!(!ask.several);
         assert_eq!(ask.recommended, Vec::<u64>::new());
         assert_eq!(ask.picks, Vec::<u64>::new());
+        // An ask's files: the context's, then one an option; a ref may
+        // come without a name. A reply without them reads as none.
+        assert_eq!(
+            several.files,
+            [
+                BlobRef {
+                    hash: "bb".into(),
+                    kind: "image/png".into(),
+                    bytes: 90,
+                    name: "before.png".into(),
+                    ..BlobRef::default()
+                },
+                BlobRef {
+                    hash: "cc".into(),
+                    kind: "text/plain; charset=utf-8".into(),
+                    bytes: 12,
+                    ..BlobRef::default()
+                }
+            ]
+        );
+        assert_eq!(
+            several.options[0].file,
+            Some(BlobRef {
+                hash: "dd".into(),
+                kind: "image/jpeg".into(),
+                bytes: 80,
+                name: "race.jpg".into(),
+                ..BlobRef::default()
+            })
+        );
+        assert!(several.options[1..].iter().all(|o| o.file.is_none()));
+        assert_eq!(ask.files, []);
+        assert!(ask.options.iter().all(|o| o.file.is_none()));
     }
 
     #[test]

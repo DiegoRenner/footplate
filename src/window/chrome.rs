@@ -1034,6 +1034,7 @@ impl Footplate {
         self.switching = None;
         self.away_details = false;
         self.images.clear();
+        self.ask_texts.clear();
         // An open editor names a stage file or a prompt of the yard that is
         // left.
         self.build_cmd = None;
@@ -8470,6 +8471,9 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Decision("bead-s".into()));
         }
         Ok("decide-several-decided") => return Some(Selected::Decided("bead-s".into(), 68)),
+        Ok("decide-files") | Ok("decide-files-texts") => {
+            return Some(Selected::Decision("bead-f".into()));
+        }
         Ok("pair-qr") | Ok("pair-ended") | Ok("delivered-message") => {
             return Some(Selected::Decided("bead-s".into(), 7));
         }

@@ -21,23 +21,24 @@ use super::Expanded;
 use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
-    ANSWER_WORDS, APPROVE_ELSEWHERE, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
+    ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
     DECLINE_IS_NO_PICK, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
     TEAMMATE_CORRECTION, Teammate, answer_label, approval, approve_button, approve_move_label,
-    ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label, give_label,
-    give_unlock_label, is_device_pair_run, lever_plate, lever_words, move_button, pair_door,
-    read_label, recommended_line, run_keys, run_runs, run_texts, secret_goes, secret_keys,
-    send_button, several_label, show_button, teammate_email, teammate_kind, teammate_of,
-    teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
+    ask_file_name, ask_line, card_head, decided_keys, description_line, fenced, fold_head,
+    fold_label, give_label, give_unlock_label, is_device_pair_run, lever_plate, lever_words,
+    move_button, pair_door, read_label, recommended_line, run_keys, run_runs, run_texts,
+    secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
+    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
+    typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
 use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
 use super::metrics::{
-    ASK_QUESTION_MIN, LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP,
-    ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
+    ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN, LAMP_LINE_OFFSET, LEVER_H, RADIUS_CARD,
+    RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP, ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
-use super::rail::{Picture, UnsentNote, post_note};
+use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     input as kit_input, keys_row, kit_link, outcome_glyph, send_held, set_input_masked,
@@ -45,11 +46,12 @@ use super::ui::{
 };
 use super::words::{decided_words, left_words};
 use super::{AskAbout, Decline, Expand, FocusFilter, FocusWords};
-use crate::api::{self};
+use crate::api::{self, BlobRef};
 use crate::draft::{self, Attachment};
 use crate::model::{
-    self, AnswerAction, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk, DecisionDetail, Effect,
-    Mode, Model, Outcome, Selected, Sending, Taken, Width, Write,
+    self, AnswerAction, AskFileKind, DecidedEntry, DecidedFold, DecidedRow, DecisionAsk,
+    DecisionDetail, Effect, Mode, Model, OptionLayout, Outcome, Selected, Sending, Taken, Width,
+    Write,
 };
 use crate::select::{self};
 use crate::theme::{
@@ -3346,6 +3348,196 @@ impl Footplate {
         }
     }
 
+    /// An ask's context files, above its options: pictures and texts side
+    /// by side, each its share of the card and no narrower than
+    /// [`ASK_TILE_MIN`], and any other file a row of its own.
+    fn ask_context_files(
+        &self,
+        bead: &str,
+        ask: u64,
+        files: &[BlobRef],
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut block = div()
+            .debug_selector({
+                let at = format!("ask files {bead} {ask}");
+                move || at.clone()
+            })
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        for file in files {
+            let shown = self.ask_file(file, true, palette, cx);
+            block = block.child(match model::ask_file_kind(file) {
+                AskFileKind::Link => div().w_full().child(shown),
+                _ => div()
+                    .flex_1()
+                    .min_w(px(ASK_TILE_MIN))
+                    .flex()
+                    .flex_col()
+                    .child(shown),
+            });
+        }
+        block
+    }
+
+    /// One file of an ask, by what it is ([`model::ask_file_kind`]): a
+    /// picture in its frame, the full width of a tile where `wide` and
+    /// the thread's size under a row's label where not; a text as
+    /// letters, with a row to open the whole where it was cut; any other
+    /// file the row that opens it, and one whose hash names no blob only
+    /// its name, which opens nothing.
+    pub(crate) fn ask_file(
+        &self,
+        file: &BlobRef,
+        wide: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hash = file.hash.clone();
+        let name = ask_file_name(file);
+        match model::ask_file_kind(file) {
+            AskFileKind::Picture => self.ask_picture(file, wide, palette, cx),
+            AskFileKind::Text => match self.ask_texts.get(&file.hash) {
+                Some(AskText::Here { text, cut }) => div()
+                    .debug_selector(move || format!("ask text {hash}"))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(rems(TYPE_META))
+                            .text_color(palette.faint)
+                            .truncate()
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("ask text box {}", file.hash)))
+                            .max_h(px(ASK_TEXT_H))
+                            .overflow_y_scroll()
+                            .rounded(px(RADIUS_CONTROL))
+                            .border_1()
+                            .border_color(palette.line)
+                            .bg(palette.side)
+                            .p_2()
+                            .text_size(rems(TYPE_META))
+                            .when_some(select::mono(cx), |el, mono| el.font_family(mono))
+                            .child(text.clone()),
+                    )
+                    .when(*cut, |el| {
+                        let hash = file.hash.clone();
+                        el.child(
+                            div()
+                                .debug_selector(move || format!("ask text cut {hash}"))
+                                .flex()
+                                .flex_col()
+                                .text_size(rems(TYPE_META))
+                                .text_color(palette.faint)
+                                .child(ASK_TEXT_CUT)
+                                .child(self.picture(file, false, false, palette, cx)),
+                        )
+                    })
+                    .into_any_element(),
+                Some(AskText::Not) => self
+                    .picture(file, false, false, palette, cx)
+                    .into_any_element(),
+                Some(AskText::Asked) | None => div()
+                    .debug_selector(move || format!("ask text reading {hash}"))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(format!("{name}, {}…", model::size(file.bytes)))
+                    .into_any_element(),
+            },
+            // A hash that names no blob is asked for nothing, and opened
+            // nowhere: its name alone.
+            AskFileKind::Link if !model::blob_hash_ok(&file.hash) => div()
+                .debug_selector(move || format!("ask file unnamed {hash}"))
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(format!("{name}, {}", model::size(file.bytes)))
+                .into_any_element(),
+            AskFileKind::Link => self
+                .picture(file, false, false, palette, cx)
+                .into_any_element(),
+        }
+    }
+
+    /// An ask's picture in its frame with its name under it. A click opens
+    /// it full size and goes no further: inside a lever it picks nothing,
+    /// and the lever's own click around it still does.
+    fn ask_picture(
+        &self,
+        file: &BlobRef,
+        wide: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (hash, bytes, name) = (file.hash.clone(), file.bytes, file.name.clone());
+        let frame = div()
+            .id(SharedString::from(format!("ask image {hash}")))
+            .debug_selector({
+                let hash = hash.clone();
+                move || format!("ask image {hash}")
+            })
+            .map(|el| match wide {
+                true => el.w_full().h(px(ASK_PIC_H)),
+                false => el.w(px(THREAD_PIC_W)).h(px(THREAD_PIC_H)),
+            })
+            .flex_none()
+            .rounded(px(RADIUS_CONTROL))
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.side)
+            .p_2()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.open_image(hash.clone(), bytes, name.clone(), window, cx)
+            }));
+        let line = |text: String| {
+            div()
+                .text_size(rems(TYPE_META))
+                .text_color(palette.faint)
+                .child(text)
+        };
+        let frame = match self.images.get(&file.hash) {
+            Some(Picture::Here(image)) => frame
+                .on_mouse_down(MouseButton::Right, {
+                    let (hash, name) = (file.hash.clone(), file.name.clone());
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.open_picture_menu(hash.clone(), name.clone(), event.position, cx)
+                    })
+                })
+                .child(
+                    img(image.clone())
+                        .max_w_full()
+                        .max_h_full()
+                        .object_fit(ObjectFit::ScaleDown),
+                ),
+            Some(Picture::Not(why)) => frame.child(line(why.clone())),
+            Some(Picture::Asked) | None => {
+                frame.child(line(format!("image, {}…", model::size(file.bytes))))
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w_0()
+            .child(frame)
+            .child(line(ask_file_name(file)).truncate())
+            .into_any_element()
+    }
+
     /// One card of an open bead: the question, the largest text; the asker
     /// and how long it waits; the context with the bead whole one
     /// disclosure away; the numbered options, the recommended one
@@ -3506,6 +3698,11 @@ impl Footplate {
                     )),
             );
         }
+        // The ask's own files, a before and an after, under its context
+        // and above the options: what every option is weighed against.
+        if !ask.files.is_empty() {
+            card = card.child(self.ask_context_files(&bead_id, ask_seq, &ask.files, palette, cx));
+        }
         // A mapping card's held messages, a stranger's words, between the
         // context and the options: the operator reads who wrote them
         // before a pick.
@@ -3546,6 +3743,10 @@ impl Footplate {
                             .child(PICK_SEVERAL),
                     );
                 }
+                // Each lever with whether it has a file: laid out after
+                // the loop, by the layout their files choose.
+                let layout = model::option_layout(&ask.options);
+                let mut levers: Vec<(bool, AnyElement)> = Vec::new();
                 for option in &ask.options {
                     // A lever: its key plate, its label and its
                     // consequence. The chosen lever alone is outlined in
@@ -3576,7 +3777,13 @@ impl Footplate {
                     let why = (recommended && n == ask.recommend && !ask.why.is_empty())
                         .then(|| ask.why.clone());
                     marked |= recommended;
-                    card = card.child(
+                    // The option's file, inside the lever under its label:
+                    // a tile's picture takes the lever's width.
+                    let file = option.file.as_ref().map(|file| {
+                        self.ask_file(file, layout == OptionLayout::Tiles, palette, cx)
+                    });
+                    levers.push((
+                        file.is_some(),
                         div()
                             .id(SharedString::from(format!("pick {bead_id} {ask_seq} {n}")))
                             .debug_selector(|| format!("pick {bead_id} {ask_seq} {n}"))
@@ -3697,9 +3904,45 @@ impl Footplate {
                                             })
                                             .text_size(rems(TYPE_META))
                                             .child(why_text(&why, palette))
-                                    })),
-                            ),
-                    );
+                                    }))
+                                    .children(file),
+                            )
+                            .into_any_element(),
+                    ));
+                }
+                // Rows stand one under another as ever. Tiles and texts
+                // stand side by side, each its share of the card and no
+                // narrower than a tile, so a narrow pane stacks them; a
+                // lever with no file (`you decide`) takes the whole width.
+                match layout {
+                    OptionLayout::Rows => {
+                        for (_, lever) in levers {
+                            card = card.child(lever);
+                        }
+                    }
+                    OptionLayout::Tiles | OptionLayout::Texts => {
+                        let named = match layout {
+                            OptionLayout::Tiles => "tiles",
+                            _ => "texts",
+                        };
+                        let mut grid = div()
+                            .debug_selector(|| format!("options {named} {bead_id} {ask_seq}"))
+                            .flex()
+                            .flex_wrap()
+                            .gap_2();
+                        for (filed, lever) in levers {
+                            grid = grid.child(match filed {
+                                true => div()
+                                    .flex_1()
+                                    .min_w(px(ASK_TILE_MIN))
+                                    .flex()
+                                    .flex_col()
+                                    .child(lever),
+                                false => div().w_full().child(lever),
+                            });
+                        }
+                        card = card.child(grid);
+                    }
                 }
                 // A recommendation the options do not hold stands past them, as
                 // nothing else names it.

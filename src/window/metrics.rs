@@ -626,6 +626,16 @@ pub(crate) const LETTER_ACTIONS: f32 = 26.;
 pub(crate) const THREAD_PIC_W: f32 = 156.;
 pub(crate) const THREAD_PIC_H: f32 = 96.;
 
+/// An ask's file side by side with others (a context picture or text, an
+/// option's tile), in pixels: each takes its share of the card's width and
+/// no less than `ASK_TILE_MIN`, so that a pane too narrow for two stands
+/// them one to a row. A picture stands in a frame `ASK_PIC_H` high, the
+/// image scaled inside it, and a text in a box no higher than
+/// `ASK_TEXT_H`, which scrolls past it.
+pub(crate) const ASK_TILE_MIN: f32 = 200.;
+pub(crate) const ASK_PIC_H: f32 = 160.;
+pub(crate) const ASK_TEXT_H: f32 = 240.;
+
 #[cfg(test)]
 mod tests {
     use super::*;

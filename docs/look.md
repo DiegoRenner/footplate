@@ -107,6 +107,11 @@ and the frame stay in pixels.
 - A thread picture stands in a 156 by 96 frame (`THREAD_PIC_W`,
   `THREAD_PIC_H`), the control's radius, the strong border, the side
   ground, the image scaled inside it.
+- An ask's file side by side with others (a context picture or text, an
+  option's tile) takes its share of the card and no less than 200
+  (`ASK_TILE_MIN`); a picture stands in a frame 160 high (`ASK_PIC_H`)
+  as a thread picture's is drawn, a text in the side ground no higher
+  than 240 (`ASK_TEXT_H`), which scrolls past it.
 - Controls stand at least 32 high; a row's padding is 8 by 6, with 2
   above and below it, so that neighbouring rows' fills stand apart; a
   section head stands at least 32 high.

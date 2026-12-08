@@ -40,6 +40,30 @@ impl Picture {
     }
 }
 
+/// A text an ask's card shows in place, by its hash.
+pub(crate) enum AskText {
+    /// The yard is asked for it.
+    Asked,
+    /// Its first [`model::ASK_TEXT_MAX`] bytes as letters, and whether
+    /// the file has more.
+    Here { text: String, cut: bool },
+    /// The yard answered no text: the card offers the file as a link.
+    Not,
+}
+
+impl AskText {
+    /// What the yard answered for a text.
+    pub(crate) fn of(answer: api::Result<Option<Vec<u8>>>) -> AskText {
+        match answer {
+            Ok(Some(bytes)) => {
+                let (text, cut) = model::ask_text(&bytes);
+                AskText::Here { text, cut }
+            }
+            _ => AskText::Not,
+        }
+    }
+}
+
 /// The image shown full size over the window: its hash, its bytes for
 /// the line while they are not there yet, the name its file was sent with
 /// (empty where it had none) for a save, what a save from this view last

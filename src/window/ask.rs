@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 
 use super::{APPROVE_KEY, Footplate};
-use crate::api;
+use crate::api::{self, BlobRef};
 use crate::model::{self, DecidedDetail, DecisionAsk};
 use crate::theme::{Palette, TYPE_META};
 
@@ -160,6 +160,19 @@ pub(crate) fn several_label(ticked: &[u64]) -> String {
 /// What stands over the options of an ask that takes several: one or more
 /// of them, never all of them.
 pub(crate) const PICK_SEVERAL: &str = "Pick one or more";
+
+/// What stands under a text an ask's card cut at its first 64 KiB, over
+/// the row that opens the file whole.
+pub(crate) const ASK_TEXT_CUT: &str = "Only the first 64 KiB is shown: open the whole file";
+
+/// The name an ask's file stands under: the sender's, else the first 8 of
+/// its hash, as the yard's own card names it.
+pub(crate) fn ask_file_name(file: &BlobRef) -> String {
+    match file.name.is_empty() {
+        false => file.name.clone(),
+        true => file.hash.chars().take(8).collect(),
+    }
+}
 
 /// What the card's button reads where words alone go: `Answer` where
 /// they are the answer, `Send` where they go as a note and the ask stays

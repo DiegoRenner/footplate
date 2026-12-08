@@ -66,7 +66,7 @@ use keys::{
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
-use rail::{ImageOpen, Picture, PictureMenu, ViewUp};
+use rail::{AskText, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
     About, Adding, AgentsBusy, Anchor, ApprovalPairing, Away, Held, MailSeen, Piece, Place,
@@ -424,6 +424,9 @@ pub struct Footplate {
     /// The images of the conversations and cards that were open, by hash:
     /// an image never changes under its hash, so each is asked for once.
     images: HashMap<String, Picture>,
+    /// The texts of the open cards' asks, by hash, as [`Self::images`]:
+    /// each asked for once.
+    ask_texts: HashMap<String, AskText>,
     /// The image shown full size over the window, while one is: a click
     /// on a thumbnail opens it, and Esc, a click outside or its × shuts
     /// it again.
@@ -1284,6 +1287,7 @@ impl Footplate {
             rows: ScrollHandle::new(),
             selection,
             images: HashMap::new(),
+            ask_texts: HashMap::new(),
             image_open: None,
             picture_menu: None,
             screen_open: None,
@@ -2213,11 +2217,13 @@ mod tests {
                 "Move them now".to_string()
             },
             context: Vec::new(),
+            files: Vec::new(),
             options: (1..=options as u64)
                 .map(|n| model::CardOption {
                     number: n,
                     label: format!("option {n}"),
                     consequence: "it happens".to_string(),
+                    file: None,
                 })
                 .collect(),
             recommend,
@@ -6883,19 +6889,39 @@ yardr.dev
         assert_eq!(typed(&view, cx), "tonight?");
     }
 
+    /// The blob `several_ask`'s option `n` shows: a picture each.
+    fn several_picture(n: u64) -> String {
+        n.to_string().repeat(64)
+    }
+
+    /// `several_ask`'s context files: a picture, a text past 64 KiB, a
+    /// PDF, and a picture under a hash that is no blob's name.
+    const SEVERAL_SHOT: &str = "5555555555555555555555555555555555555555555555555555555555555555";
+    const SEVERAL_TEXT: &str = "6666666666666666666666666666666666666666666666666666666666666666";
+    const SEVERAL_PDF: &str = "7777777777777777777777777777777777777777777777777777777777777777";
+    const SEVERAL_BAD: &str = "ABCDEF";
+
     /// One open ask that takes several: four findings and `you decide`,
-    /// the first and the third recommended, as the yard serves it.
+    /// the first and the third recommended, as the yard serves it, each
+    /// finding with its picture and the question with its files.
     fn several_ask() -> Value {
+        let picture = |n: u64| json!({"hash": several_picture(n), "type": "image/png", "bytes": 70, "name": format!("finding-{n}.png")});
         json!({
             "ask": 68, "to": "jo", "asker": "yardmaster",
             "since": "2026-10-10T10:00:00Z",
             "question": "Which of the findings get fixed in this change?",
             "context": ["The review found four."],
+            "files": [
+                {"hash": SEVERAL_SHOT, "type": "image/png", "bytes": 70, "name": "before.png"},
+                {"hash": SEVERAL_TEXT, "type": "text/plain; charset=utf-8", "bytes": 70000, "name": "review.txt"},
+                {"hash": SEVERAL_PDF, "type": "application/pdf", "bytes": 900, "name": "review.pdf"},
+                {"hash": SEVERAL_BAD, "type": "image/png", "bytes": 70, "name": "odd.png"}
+            ],
             "options": [
-                {"label": "The race in the queue", "consequence": "fixed here, with a test"},
-                {"label": "The stale comment", "consequence": "left for its own change"},
-                {"label": "The slow test", "consequence": "fixed here"},
-                {"label": "The flaky retry", "consequence": "filed for later"},
+                {"label": "The race in the queue", "consequence": "fixed here, with a test", "file": picture(1)},
+                {"label": "The stale comment", "consequence": "left for its own change", "file": picture(2)},
+                {"label": "The slow test", "consequence": "fixed here", "file": picture(3)},
+                {"label": "The flaky retry", "consequence": "filed for later", "file": picture(4)},
                 {"label": "You decide", "consequence": "leave it to yardmaster"}
             ],
             "recommend": 1, "recommended": [1, 3], "several": true,
@@ -6924,6 +6950,13 @@ yardr.dev
                 "asks": [several_ask()]}})
             .to_string(),
         );
+        for n in 1..=4 {
+            yard.blob(&several_picture(n), &png());
+        }
+        yard.blob(SEVERAL_SHOT, &png());
+        let mut text = "the race, ".repeat(7000).into_bytes();
+        text.extend(b"and the end");
+        yard.blob(SEVERAL_TEXT, &text);
         yard.answer("AnswerAsk", "{}");
         cx.update(|cx| {
             bind_keys(cx);
@@ -6967,8 +7000,37 @@ yardr.dev
         // no click of its own.
         click_on(cx, "tick bead-s 68 4");
         assert_eq!(ticked(&view, cx), [1, 3, 4]);
-        click_on(cx, "pick bead-s 68 4");
+        // The lever's words: its middle is its picture now.
+        click_on(cx, "pick words bead-s 68 4");
         assert_eq!(ticked(&view, cx), [1, 3]);
+        // Every finding has a picture, so they stand as tiles, each read
+        // from the yard; the question's own files stand above them: its
+        // picture, its text cut at 64 KiB with the whole a row away, the
+        // PDF as a row, and the picture whose hash is no blob's name as
+        // its name alone, never asked for.
+        assert!(drawn(cx, "options tiles bead-s 68"));
+        assert!(drawn(cx, "ask files bead-s 68"));
+        wait(cx, "the pictures and the text", |cx| {
+            cx.update(|window, _| window.refresh());
+            (1..=4).all(|n| picture(&view, cx, &several_picture(n)) == "here")
+                && picture(&view, cx, SEVERAL_SHOT) == "here"
+                && drawn(cx, &format!("ask text {SEVERAL_TEXT}"))
+        });
+        assert!(drawn(cx, &format!("ask text cut {SEVERAL_TEXT}")));
+        assert!(drawn(cx, &format!("file row {SEVERAL_PDF}")));
+        assert!(drawn(cx, &format!("ask file unnamed {SEVERAL_BAD}")));
+        assert!(!drawn(cx, &format!("ask image {SEVERAL_BAD}")));
+        assert!(!yard.blobs_asked().iter().any(|hash| hash == SEVERAL_BAD));
+        assert!(!yard.blobs_asked().iter().any(|hash| hash == SEVERAL_PDF));
+        // A press on a lever's picture opens it whole and ticks nothing.
+        click_on(cx, &format!("ask image {}", several_picture(2)));
+        assert_eq!(ticked(&view, cx), [1, 3]);
+        assert_eq!(
+            view.read_with(cx, |v, _| v.image_open.as_ref().map(|o| o.hash.clone())),
+            Some(several_picture(2))
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |v, _| v.image_open.is_none()));
         // Enter answers with every box ticked, as picks alone.
         cx.simulate_keystrokes("enter");
         wait(cx, "the picks", |_| {

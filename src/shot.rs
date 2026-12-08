@@ -207,6 +207,8 @@ pub const STATES: &[&str] = &[
     "decide-none",
     "decide-several",
     "decide-several-decided",
+    "decide-files",
+    "decide-files-texts",
     "teammates",
     "teammates-list",
     "weighty",
@@ -360,6 +362,61 @@ pub const STATES: &[&str] = &[
     "screen-refused",
     "screen-wide",
 ];
+
+/// The two drafts of `decide-files-texts`.
+const WELCOME_SHORT: &str =
+    "Welcome to the yard.\n\nYour first bead waits in Decide.\n\nhttps://yardr.dev/start";
+const WELCOME_LONG: &str = "Welcome to the yard.\n\nThe yard keeps the work: each piece is a bead, and a bead moves along its flow from stage to stage. Agents build and review; a person decides where a card asks.\n\nYour first bead waits in Decide. Answer its card, and the yard takes it from there.\n\nhttps://yardr.dev/start";
+
+/// A picture of a list for `decide-files`, 320 by 200: `look` 0 is the
+/// list before, 1 its rows with a stage each, 2 cards two to a line, 3 the
+/// names alone. Drawn here so that the shot needs no file of its own.
+fn shot_layout(look: u8) -> Vec<u8> {
+    let mut picture = image::RgbImage::from_pixel(320, 200, image::Rgb([246, 244, 239]));
+    let mut fill = |x: u32, y: u32, w: u32, h: u32, colour: [u8; 3]| {
+        for px in x..(x + w).min(320) {
+            for py in y..(y + h).min(200) {
+                picture.put_pixel(px, py, image::Rgb(colour));
+            }
+        }
+    };
+    let ink = [60, 58, 54];
+    let faint = [190, 186, 178];
+    let accent = [196, 98, 45];
+    fill(0, 0, 320, 28, [228, 224, 216]);
+    fill(12, 10, 80, 8, ink);
+    match look {
+        0 | 1 => {
+            for row in 0..5 {
+                let y = 42 + row * 30;
+                fill(12, y, 120, 8, ink);
+                fill(12, y + 12, 180, 5, faint);
+                if look == 1 {
+                    fill(250, y, 56, 12, accent);
+                }
+            }
+        }
+        2 => {
+            for card in 0..4 {
+                let (x, y) = (12 + (card % 2) * 152, 40 + (card / 2) * 78);
+                fill(x, y, 144, 70, [255, 255, 255]);
+                fill(x + 10, y + 12, 90, 8, ink);
+                fill(x + 10, y + 28, 110, 5, faint);
+                fill(x + 10, y + 48, 48, 10, accent);
+            }
+        }
+        _ => {
+            for row in 0..9 {
+                fill(12, 40 + row * 17, 100 + (row % 3) * 20, 7, ink);
+            }
+        }
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, image::ImageFormat::Png)
+        .expect("a picture in memory writes");
+    out.into_inner()
+}
 
 /// The image in the `page`, `mail`, `image` and `image-menu` states, and its
 /// hash: the yard serves the bytes, and the note or the mail names them.
@@ -4187,6 +4244,77 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
+        "decide-files" | "decide-files-texts" => {
+            // An ask that carries files: in `decide-files` a before and an
+            // after over three options with a picture each, as tiles; in
+            // `decide-files-texts` two drafts of a text side by side.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("Waiting", r#"{"result": []}"#);
+            let pictures = state == "decide-files";
+            let question = match pictures {
+                true => "Which layout should the depot list take?",
+                false => "Which welcome goes out to new members?",
+            };
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [{
+                    "bead": "bead-f", "bead_title": "The depot list", "topic": "",
+                    "ask": 9, "question": question,
+                    "asker": "yardmaster", "since": "2026-10-10T10:00:00Z"}],
+                    "decided": []}})
+                .to_string(),
+            );
+            let blob = |n: u64| n.to_string().repeat(64);
+            let picture = |n: u64, name: &str| json!({"hash": blob(n), "type": "image/png", "bytes": 4200, "name": name});
+            let text = |n: u64, name: &str| json!({"hash": blob(n), "type": "text/plain; charset=utf-8", "bytes": 600, "name": name});
+            let decide = json!({"label": "You decide", "consequence": "leave it to yardmaster"});
+            let (context, files, options) = match pictures {
+                true => {
+                    for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
+                        yard.blob(&blob(n), &shot_layout(look));
+                    }
+                    (
+                        "The list today, and the same list once the rows carry their depot's stage.",
+                        json!([picture(1, "before.png"), picture(2, "after.png")]),
+                        json!([
+                            {"label": "Rows", "consequence": "one depot a line, as today", "file": picture(3, "rows.png")},
+                            {"label": "Cards", "consequence": "a card each, two to a line", "file": picture(4, "cards.png")},
+                            {"label": "Compact", "consequence": "names alone, the stage on hover", "file": picture(5, "compact.png")},
+                            decide,
+                        ]),
+                    )
+                }
+                false => {
+                    yard.blob(&blob(6), WELCOME_SHORT.as_bytes());
+                    yard.blob(&blob(7), WELCOME_LONG.as_bytes());
+                    (
+                        "Two drafts of the mail a new member reads first.",
+                        json!([]),
+                        json!([
+                            {"label": "Short", "consequence": "three lines, the link last", "file": text(6, "short.txt")},
+                            {"label": "Long", "consequence": "what the yard does, then the link", "file": text(7, "long.txt")},
+                            decide,
+                        ]),
+                    )
+                }
+            };
+            yard.answer(
+                "Bead",
+                &json!({"result": {"id": "bead-f", "title": "The depot list",
+                    "body": "", "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": 9, "to": "jo", "asker": "yardmaster",
+                        "since": "2026-10-10T10:00:00Z",
+                        "question": question, "context": [context],
+                        "files": files, "options": options,
+                        "recommend": 1, "why": "it changes the least",
+                        "state": "open"}]}})
+                .to_string(),
+            );
+        }
         "held-message" | "delivered-message" | "hook-message" => {
             // A mapping card's stranger's mail, read by the operator: held on
             // the open card before a pick, released by "Let in, once" and read
@@ -6215,6 +6343,7 @@ pub(crate) fn shuts_once() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model;
     use crate::session;
     use std::os::unix::fs::PermissionsExt;
 
@@ -7031,6 +7160,32 @@ mod tests {
                     assert_eq!(bead.asks.len(), 1, "{state}");
                     assert_eq!(bead.asks[0].question.lines().count(), 3, "{state}");
                     assert!(bead.asks[0].run.is_some(), "{state}");
+                }
+                "decide-files" | "decide-files-texts" => {
+                    // The ask carries its files: pictures as tiles, or two
+                    // texts side by side.
+                    let bead = yard.client().bead("bead-f").unwrap();
+                    let ask = &bead.asks[0];
+                    let files = ask.options.iter().filter(|o| o.file.is_some()).count();
+                    match *state {
+                        "decide-files" => assert_eq!((ask.files.len(), files), (2, 3)),
+                        _ => assert_eq!((ask.files.len(), files), (0, 2)),
+                    }
+                    let options: Vec<model::CardOption> = ask
+                        .options
+                        .iter()
+                        .map(|o| model::CardOption {
+                            number: 0,
+                            label: o.label.clone(),
+                            consequence: String::new(),
+                            file: o.file.clone(),
+                        })
+                        .collect();
+                    let layout = model::option_layout(&options);
+                    match *state {
+                        "decide-files" => assert_eq!(layout, model::OptionLayout::Tiles),
+                        _ => assert_eq!(layout, model::OptionLayout::Texts),
+                    }
                 }
                 "decide-several" | "decide-several-decided" => {
                     // The ask takes several, two recommended; dealt with,

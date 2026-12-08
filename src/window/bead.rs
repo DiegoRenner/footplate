@@ -38,7 +38,7 @@ use super::metrics::{
     RADIUS_CONTROL, READING_WIDTH, drawer_fits,
 };
 use super::panel::{day_break, reading_column, reading_row};
-use super::rail::{ImageOpen, Picture, PictureMenu, Unsent, post};
+use super::rail::{AskText, ImageOpen, Picture, PictureMenu, Unsent, post};
 use super::screen::{screen_control, screen_icon};
 use super::state::{Piece, Talk};
 use super::ui::{kit_link, send_held, set_textarea_value_at_end, textarea as kit_textarea};
@@ -180,6 +180,27 @@ impl Footplate {
                 move |this, answer, cx| {
                     let picture = Picture::of(&hash, answer);
                     this.images.insert(hash, picture);
+                    cx.notify();
+                },
+            );
+        }
+        // The texts an open card shows in place, read as its pictures are.
+        let texts: Vec<String> = model
+            .ask_texts()
+            .into_iter()
+            .filter(|hash| !self.ask_texts.contains_key(*hash))
+            .map(str::to_string)
+            .collect();
+        for hash in texts {
+            self.ask_texts.insert(hash.clone(), AskText::Asked);
+            self.ask(
+                cx,
+                {
+                    let hash = hash.clone();
+                    move |client, _| client.blob(&hash)
+                },
+                move |this, answer, cx| {
+                    this.ask_texts.insert(hash, AskText::of(answer));
                     cx.notify();
                 },
             );

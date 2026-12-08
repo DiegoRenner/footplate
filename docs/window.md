@@ -257,6 +257,28 @@ there the boxes start empty, and `Change to: 2, 4` sends the new picks. A
 notification's and a quick action's answer still sends one pick, which an
 ask that takes several takes too.
 
+An ask may carry files: files of the whole question (a before and an
+after), and one file on any option but "You decide". The question's files
+stand under its context, above the options, side by side where there is
+room; an option's stands inside its lever, under its label. A PNG or a
+JPEG is drawn, and a press on it opens it whole over the window and picks
+nothing: the lever around it still picks, or ticks its box. Plain UTF-8
+text (`text/plain; charset=utf-8`) is shown as letters, with no control
+character or mark of direction, in the code face, up to its first 64 KiB;
+past that "Only the first 64 KiB is shown: open the whole file" stands
+over the file's row, with Open and Save. Any other file, a page or a PDF
+or a text in another encoding, is that row alone and never drawn; so is a
+text the yard did not answer. The window reads a picture or a text only
+by a hash of 64 lowercase hex characters, as the yard's own card does; a
+file under any other stands as its name and size, and opens nothing. The
+options lie as their files say: tiles where every option but "You decide"
+has a picture, texts side by side where any option has a text, rows
+otherwise. Tiles and texts take their share of the card and no less than
+200 px each, so a narrow pane stacks them one to a row; "You decide" takes
+the whole width. An ask without files draws as before, the answer is the
+same option or picks, and a decided card draws no files (the yard sends
+none there), nor does an ask from another yard.
+
 While a pick, a note, a put aside or a decline is with the yard the card says so
 ("the answer is with the yard", "the note is with the yard", "putting it
 aside is with the yard", "the decline is with the yard") and takes no second

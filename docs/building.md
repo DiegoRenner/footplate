@@ -385,6 +385,9 @@ queue), `decide-ask-long`
 fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
 decide", the first and the third recommended and ticked),
 `decide-several-decided` (that ask answered with two picks, each named),
+`decide-files` (an ask with a before and an after over three options with
+a picture each, as tiles; `SHOT_SIZE=624x800` stacks them),
+`decide-files-texts` (two drafts of a text side by side),
 `teammates` (an open card of a
 teammate invite), `teammates-list` (the teammates view open on its row,
 with a paired and a waiting teammate), `weighty` (a weighty run ask's

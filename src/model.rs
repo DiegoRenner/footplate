@@ -1133,6 +1133,9 @@ pub struct CardOption {
     pub number: u64,
     pub label: String,
     pub consequence: String,
+    /// The file the option stands for, drawn inside its lever under its
+    /// label; none on `you decide`, and on an ask with no files.
+    pub file: Option<BlobRef>,
 }
 
 /// One note of the bead's body, as the expanded card and the arrival's
@@ -1163,6 +1166,9 @@ pub struct DecisionAsk {
     /// The recommended option's label; empty when nothing is recommended.
     pub recommend_label: String,
     pub context: Vec<String>,
+    /// The files of the whole question, drawn above the options: empty
+    /// on an ask with none.
+    pub files: Vec<BlobRef>,
     pub options: Vec<CardOption>,
     /// The recommended option's number; 0 when none. The first of
     /// `recommended` on an ask that takes several.
@@ -6167,6 +6173,7 @@ impl Model {
                         context: full.map_or(Vec::new(), |f| {
                             card_context(&f.context, &ask.asker, ask.run.is_some())
                         }),
+                        files: full.map_or(Vec::new(), |f| f.files.clone()),
                         options: full.map_or(Vec::new(), card_options),
                         recommend: full.map_or(0, |f| f.recommend),
                         why: full.map_or(String::new(), |f| plain(&f.why)),
@@ -8143,7 +8150,45 @@ impl Model {
                 push_image(&mut out, f);
             }
         }
+        for f in self.card_files() {
+            if ask_file_kind(f) == AskFileKind::Picture && !out.contains(&f.hash.as_str()) {
+                out.push(&f.hash);
+            }
+        }
         out
+    }
+
+    /// The hash of every text an open card shows in place, each once: the
+    /// open decision's asks' files and options' files that are plain text
+    /// under a blob's name. The window reads each once and shows its first
+    /// [`ASK_TEXT_MAX`] bytes.
+    pub fn ask_texts(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for f in self.card_files() {
+            if ask_file_kind(f) == AskFileKind::Text && !out.contains(&f.hash.as_str()) {
+                out.push(&f.hash);
+            }
+        }
+        out
+    }
+
+    /// The files of the open decision's cards: each open ask's own, then
+    /// its options', in card order. Decide draws the bead's open asks with
+    /// them, so every one of its cards counts, expanded or not.
+    fn card_files(&self) -> Vec<&BlobRef> {
+        let Some(Selected::Decision(bead)) = self.selected.as_ref() else {
+            return Vec::new();
+        };
+        self.open
+            .iter()
+            .filter(|ask| &ask.bead == bead)
+            .filter_map(|ask| self.bead_ask(bead, ask.ask))
+            .flat_map(|full| {
+                full.files
+                    .iter()
+                    .chain(full.options.iter().filter_map(|o| o.file.as_ref()))
+            })
+            .collect()
     }
 
     /// The notes whose images the window asks for: the open decision's
@@ -14967,6 +15012,7 @@ fn card_options(ask: &BeadAsk) -> Vec<CardOption> {
             number: i as u64 + 1,
             label: plain(&o.label),
             consequence: plain(&o.consequence),
+            file: o.file.clone(),
         })
         .collect()
 }
@@ -15244,6 +15290,94 @@ pub fn is_page(file: &BlobRef) -> bool {
         .split(';')
         .next()
         .is_some_and(|kind| kind.trim() == "text/html")
+}
+
+/// How much of an ask's text its card shows in place: the first 64 KiB,
+/// as the yard's own card does, with a way to the whole where there is
+/// more.
+pub const ASK_TEXT_MAX: usize = 64 << 10;
+
+/// The type of a text an ask's card shows in place: plain UTF-8, as the
+/// yard told the bytes apart. A text in any other encoding is a file.
+const ASK_TEXT_TYPE: &str = "text/plain; charset=utf-8";
+
+/// What an ask's card makes of one of its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskFileKind {
+    /// A PNG or a JPEG, drawn.
+    Picture,
+    /// Plain UTF-8, shown as letters up to [`ASK_TEXT_MAX`].
+    Text,
+    /// Anything else, a page included: a row to open it, never drawn.
+    Link,
+}
+
+/// What `file` of an ask is on its card, by its type. One whose hash is
+/// no blob's name ([`blob_hash_ok`]) is a link, whatever its type: the
+/// window asks the yard for nothing by it.
+pub fn ask_file_kind(file: &BlobRef) -> AskFileKind {
+    if !blob_hash_ok(&file.hash) || !file.not_taken.is_empty() {
+        return AskFileKind::Link;
+    }
+    match file.kind.as_str() {
+        _ if is_image(file) => AskFileKind::Picture,
+        ASK_TEXT_TYPE => AskFileKind::Text,
+        _ => AskFileKind::Link,
+    }
+}
+
+/// Whether `hash` is a blob's name as the yard writes one: a SHA-256 in
+/// 64 lowercase hex characters. An ask's card reads a text or a picture
+/// by no other, as the yard's own card does.
+pub fn blob_hash_ok(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// How an ask's card lays its options out, by their files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionLayout {
+    /// One under another, an option's file under its label: an ask with
+    /// no files, or with some that are neither all pictures nor any text.
+    Rows,
+    /// Side by side, a picture each: every option the asker wrote has
+    /// one. `you decide`, which the yard adds, takes the whole width.
+    Tiles,
+    /// Side by side, so the texts read against each other: any option
+    /// has a text.
+    Texts,
+}
+
+/// The layout of `options`, as the yard's own card chooses it: tiles
+/// where every option but a last `You decide` has a picture, texts where
+/// any has a text, rows otherwise.
+pub fn option_layout(options: &[CardOption]) -> OptionLayout {
+    let writers: Vec<&CardOption> = match options.split_last() {
+        Some((last, rest)) if last.label == YOU_DECIDE => rest.iter().collect(),
+        _ => options.iter().collect(),
+    };
+    let kinds: Vec<Option<AskFileKind>> = writers
+        .iter()
+        .map(|o| o.file.as_ref().map(ask_file_kind))
+        .collect();
+    if !kinds.is_empty() && kinds.iter().all(|k| *k == Some(AskFileKind::Picture)) {
+        return OptionLayout::Tiles;
+    }
+    match kinds.contains(&Some(AskFileKind::Text)) {
+        true => OptionLayout::Texts,
+        false => OptionLayout::Rows,
+    }
+}
+
+/// What an ask's card shows of a text whose bytes are `bytes`: its first
+/// [`ASK_TEXT_MAX`] bytes as letters ([`letters`]: no control character
+/// and no mark of direction), the bytes that are no UTF-8 left out, a
+/// character the cut lands inside among them; and whether the text has
+/// more, which the card offers whole.
+pub fn ask_text(bytes: &[u8]) -> (String, bool) {
+    let cut = bytes.len() > ASK_TEXT_MAX;
+    let head = &bytes[..bytes.len().min(ASK_TEXT_MAX)];
+    let valid: String = head.utf8_chunks().map(|chunk| chunk.valid()).collect();
+    (letters(&valid), cut)
 }
 
 /// The hash of `file` among the images to ask for, once: one this yard
@@ -30371,6 +30505,7 @@ mod tests {
         AskOption {
             label: label.into(),
             consequence: consequence.into(),
+            file: None,
         }
     }
 
@@ -30557,6 +30692,188 @@ mod tests {
         assert_eq!(reviewed_by(&notes), "");
         assert_eq!(built_by(&[]), "");
         assert_eq!(reviewed_by(&[]), "");
+    }
+
+    /// A blob's name for the tests of an ask's files: `c` 64 times.
+    fn blob_hash(c: char) -> String {
+        std::iter::repeat_n(c, 64).collect()
+    }
+
+    fn ask_ref(hash: &str, kind: &str) -> BlobRef {
+        BlobRef {
+            hash: hash.into(),
+            kind: kind.into(),
+            bytes: 70,
+            ..BlobRef::default()
+        }
+    }
+
+    /// An ask's files reach its card, its context's and each option's, and
+    /// the window asks the yard for the pictures and texts among them while
+    /// the bead's decision is open; never by a hash that is no blob's name.
+    #[test]
+    fn a_card_carries_its_files_and_the_window_asks_for_them() {
+        let mut m = evening_with_links();
+        let mut bead = links_bead();
+        let ask = &mut bead.asks[0];
+        ask.files = vec![
+            ask_ref(&blob_hash('a'), "image/png"),
+            ask_ref(&blob_hash('b'), ASK_TEXT_TYPE),
+            ask_ref(&blob_hash('c'), "application/pdf"),
+            // Upper case and short hashes are no blob's names.
+            ask_ref(&blob_hash('A'), "image/png"),
+            ask_ref("abcd", ASK_TEXT_TYPE),
+        ];
+        ask.options[0].file = Some(ask_ref(&blob_hash('d'), "image/jpeg"));
+        ask.options[1].file = Some(ask_ref(&blob_hash('a'), "image/png"));
+        m.bead_loaded(bead);
+        // Nothing is asked for before the decision is open.
+        m.select(Selected::Conversation("yardmaster".into()));
+        assert_eq!(m.ask_texts(), Vec::<&str>::new());
+        assert!(!m.images().contains(&blob_hash('a').as_str()));
+        m.select(Selected::Decision("yardr-n8ta".into()));
+        let card = &m.decision_detail("yardr-n8ta", &noon()).unwrap().asks[0];
+        assert_eq!(card.files.len(), 5);
+        assert_eq!(card.options[0].file.as_ref().unwrap().hash, blob_hash('d'));
+        assert_eq!(card.options[2].file, None);
+        assert_eq!(m.images(), [blob_hash('a'), blob_hash('d')]);
+        assert_eq!(m.ask_texts(), [blob_hash('b')]);
+        // A bead whose ask has no files asks for none.
+        m.bead_loaded(links_bead());
+        assert_eq!(m.images(), Vec::<&str>::new());
+        assert_eq!(m.ask_texts(), Vec::<&str>::new());
+        assert!(
+            m.decision_detail("yardr-n8ta", &noon()).unwrap().asks[0]
+                .files
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_ask_s_file_is_a_picture_a_text_or_a_link() {
+        let hash = blob_hash('e');
+        assert_eq!(
+            ask_file_kind(&ask_ref(&hash, "image/png")),
+            AskFileKind::Picture
+        );
+        assert_eq!(
+            ask_file_kind(&ask_ref(&hash, "image/jpeg")),
+            AskFileKind::Picture
+        );
+        assert_eq!(
+            ask_file_kind(&ask_ref(&hash, ASK_TEXT_TYPE)),
+            AskFileKind::Text
+        );
+        // A page, a PDF and a text in another encoding open as links.
+        for kind in [
+            "text/html; charset=utf-8",
+            "application/pdf",
+            "text/plain; charset=utf-16le",
+        ] {
+            assert_eq!(
+                ask_file_kind(&ask_ref(&hash, kind)),
+                AskFileKind::Link,
+                "{kind}"
+            );
+        }
+        // Only 64 lowercase hex characters name a blob.
+        assert!(blob_hash_ok(&hash));
+        for bad in [
+            blob_hash('E'),
+            blob_hash('g'),
+            "e".repeat(63),
+            "e".repeat(65),
+            String::new(),
+            format!("{}/x", "e".repeat(62)),
+        ] {
+            assert!(!blob_hash_ok(&bad), "{bad}");
+            assert_eq!(
+                ask_file_kind(&ask_ref(&bad, "image/png")),
+                AskFileKind::Link
+            );
+            assert_eq!(
+                ask_file_kind(&ask_ref(&bad, ASK_TEXT_TYPE)),
+                AskFileKind::Link
+            );
+        }
+    }
+
+    #[test]
+    fn the_options_files_choose_tiles_texts_or_rows() {
+        let option = |label: &str, kind: Option<&str>| CardOption {
+            number: 0,
+            label: label.into(),
+            consequence: String::new(),
+            file: kind.map(|kind| ask_ref(&blob_hash('f'), kind)),
+        };
+        let png = Some("image/png");
+        let text = Some(ASK_TEXT_TYPE);
+        let pdf = Some("application/pdf");
+        let decide = option(YOU_DECIDE, None);
+        // Every option but a last You decide a picture: tiles.
+        assert_eq!(
+            option_layout(&[
+                option("a", png),
+                option("b", png),
+                option("c", png),
+                decide.clone()
+            ]),
+            OptionLayout::Tiles
+        );
+        assert_eq!(
+            option_layout(&[option("a", png), option("b", png)]),
+            OptionLayout::Tiles
+        );
+        // One text among them: texts, side by side.
+        assert_eq!(
+            option_layout(&[option("a", png), option("b", text), decide.clone()]),
+            OptionLayout::Texts
+        );
+        assert_eq!(
+            option_layout(&[option("a", text), option("b", None)]),
+            OptionLayout::Texts
+        );
+        // Mixed, a link among pictures, or no files: rows.
+        assert_eq!(
+            option_layout(&[option("a", png), option("b", None), decide.clone()]),
+            OptionLayout::Rows
+        );
+        assert_eq!(
+            option_layout(&[option("a", png), option("b", pdf)]),
+            OptionLayout::Rows
+        );
+        assert_eq!(
+            option_layout(&[option("a", None), decide.clone()]),
+            OptionLayout::Rows
+        );
+        assert_eq!(option_layout(&[decide]), OptionLayout::Rows);
+        assert_eq!(option_layout(&[]), OptionLayout::Rows);
+    }
+
+    #[test]
+    fn a_text_past_64_kib_is_cut_and_offers_the_whole() {
+        assert_eq!(
+            ask_text(b"before\nafter"),
+            ("before\nafter".to_string(), false)
+        );
+        // No control character and no mark of direction, no invalid byte.
+        assert_eq!(
+            ask_text("a\u{7}b\u{202e}c\u{2066}d\te".as_bytes()),
+            ("abcd\te".to_string(), false)
+        );
+        assert_eq!(ask_text(b"a\xffb"), ("ab".to_string(), false));
+        // Exactly the cap is whole; a byte past it is cut.
+        let whole = vec![b'x'; ASK_TEXT_MAX];
+        assert_eq!(ask_text(&whole), ("x".repeat(ASK_TEXT_MAX), false));
+        let mut more = whole.clone();
+        more.push(b'y');
+        assert_eq!(ask_text(&more), ("x".repeat(ASK_TEXT_MAX), true));
+        // A cut inside a character drops the part of it.
+        let mut split = vec![b'x'; ASK_TEXT_MAX - 1];
+        split.extend("é and more".as_bytes());
+        let (text, cut) = ask_text(&split);
+        assert!(cut);
+        assert_eq!(text, "x".repeat(ASK_TEXT_MAX - 1));
     }
 
     #[test]
