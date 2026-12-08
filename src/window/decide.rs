@@ -1,5 +1,5 @@
 //! Decide's pane and column. The column lists every card that waits on the
-//! person as a row: the asks under Waiting for you, oldest first, then the
+//! person as a row: the asks under Waits for you, oldest first, then the
 //! parked beads, oldest first, under Parked beads, a section a press on its
 //! head folds and opens; then Put aside and Answered. The pane shows
 //! the one card picked, alone and from its top, whole with its answer row at
@@ -217,7 +217,7 @@ fn quiet_toggle(
 }
 
 /// The head over the asks, which a press folds.
-const WAITING: &str = "Waiting for you";
+const WAITING: &str = "Waits for you";
 /// The head over what was put aside and answered.
 const DONE: &str = "Done";
 
@@ -353,9 +353,9 @@ impl Footplate {
 
     /// The column's rows in Decide, in the one shape every list has: quiet
     /// heads with their counts, each folding the rows under it, and rows
-    /// under them. Waiting for you heads the asks, Parked beads the beads
+    /// under them. Waits for you heads the asks, Parked beads the beads
     /// parked for the person's move, and Done its two rows, Put aside and
-    /// Answered today. A press on Waiting for you from Done's rows goes back
+    /// Answered today. A press on Waits for you from Done's rows goes back
     /// to the waiting cards; on it there, it folds.
     pub(crate) fn decide_column(
         &self,
@@ -374,7 +374,7 @@ impl Footplate {
         let waiting = section == DecideSection::Waiting;
         let asks = decide_asks(&cards);
         let mut rows: Vec<AnyElement> = Vec::new();
-        // Waiting for you: the asks.
+        // Waits for you: the asks.
         let asks_open = !self.groups_folded.contains(WAITING);
         rows.push(
             decide_head(

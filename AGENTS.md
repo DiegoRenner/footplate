@@ -368,7 +368,7 @@ The window, its state and the yard:
     gives a row for each open ask, with beads ordered by their newest ask and
     each bead's asks in yard order, then parked beads newest first;
     `DecideCard::selected` and `open_card` keep each ask distinct while the
-    selected bead holds its current ask. The column's Waiting for you group
+    selected bead holds its current ask. The column's Waits for you group
     (`decide_line`) has one row per ask with its question, kind, depot and age;
     `is_new` and `seen_with` keep the unread mark per yard in settings. Parked
     beads have their own count and rows (`decide_parked_line`), folded past

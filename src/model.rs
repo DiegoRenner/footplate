@@ -858,7 +858,7 @@ pub fn decide_asks(cards: &[DecideCard]) -> usize {
     cards.iter().take_while(|card| card.ask.is_some()).count()
 }
 
-/// The count line under the column's "Waiting for you": the asks that need
+/// The count line under the column's "Waits for you": the asks that need
 /// an answer, and how many of them are `new` where any are (`3 to answer`,
 /// `3 to answer, 1 new`), or `none`.
 pub fn decide_line(cards: &[DecideCard], new: usize) -> String {

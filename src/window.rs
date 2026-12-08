@@ -226,7 +226,7 @@ pub fn bind_keys(cx: &mut App) {
         key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
     ]);
     // A history list has no waiting card beneath its rows. It can scroll,
-    // return to Waiting for you, and show its keys; card actions belong to
+    // return to Waits for you, and show its keys; card actions belong to
     // the history card only after a row opens it.
     cx.bind_keys([
         KeyBinding::new("pageup", PageUp, Some(DECIDE_HISTORY_CONTEXT)),

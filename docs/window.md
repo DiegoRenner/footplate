@@ -9,7 +9,7 @@ Feedback, closing it, and notifications. Part of footplate's manual; the
 Decide is a column of what waits on you and a pane with the one card you
 picked. The column has the list's one shape, as Crew's and Lines' have: quiet
 heads with their counts, each with its fold's chevron at its right, and rows
-under them. "Waiting for you" heads each open question addressed to you, the
+under them. "Waits for you" heads each open question addressed to you, the
 newest bead first and a bead's own questions in the order they were asked,
 with how many and how many are new (`3 to answer, 1 new`); each row has the
 rust lamp, its question, semibold until you have opened it (the window keeps
@@ -25,7 +25,7 @@ serves no time of the answer), each of which shows its asks in the pane as
 bands that open read-only, as the history's rows do. Where the window runs as
 the yard's operator, "Yard" heads its own rows (below). A press on a head
 folds its rows, and the open card's row stands under a folded head; a press
-on "Waiting for you" from Done's rows goes back to the waiting cards.
+on "Waits for you" from Done's rows goes back to the waiting cards.
 The pane shows the card you picked, alone, centred, from its top: an ask's
 card names its bead, its number and who asks on one line over its question;
 a parked bead's says its bead, what it asks and its depot, with how long it
