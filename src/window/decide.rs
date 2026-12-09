@@ -1526,8 +1526,10 @@ impl Footplate {
     }
 
     /// The pane of Put aside or Answered: a band for each, its bead, its
-    /// question and what became of it; a press opens it read-only, as the
-    /// history's row does.
+    /// question and what became of it; a press opens its card among the
+    /// decided, read-only as the history's row is, or answerable early where
+    /// it is put aside and the bead's read, made afresh, still has it so
+    /// ([`Model::aside_open`]).
     fn talk_decided_bands(&self, model: &Model, palette: Palette, cx: &mut Context<Self>) -> Div {
         let now = chrono::Local::now();
         let (title, asks): (&str, Vec<&DecidedAsk>) = match self.decide_section {

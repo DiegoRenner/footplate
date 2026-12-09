@@ -2268,7 +2268,14 @@ impl Footplate {
     /// Declines the open card's current ask: the `d` key and the Decline
     /// button.
     pub(crate) fn decline_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.model.as_ref().and_then(|m| m.current_ask());
+        // The open card's ask, or a put-aside one answering early from
+        // among the decided.
+        let current = self.model.as_ref().and_then(|m| {
+            m.current_ask().or_else(|| {
+                let (bead, ask) = self.card()?;
+                m.aside_open(&bead, ask).then_some((bead, ask))
+            })
+        });
         let Some((bead, ask)) = current else {
             return;
         };
@@ -5435,6 +5442,20 @@ impl Footplate {
                 false => question.into_any_element(),
             })
             .child(match detail.taken_line.is_empty() {
+                // Put aside and still so: until when, quiet under the
+                // question, since the card answers as an open one does.
+                true if detail.answerable => div()
+                    .debug_selector(|| format!("aside until {bead} {ask}"))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(detail.state_line.clone()),
+                // The bead read replaced the stale state in the history:
+                // say that once, under the question.
+                true if detail.no_longer_aside => div()
+                    .debug_selector(|| format!("no longer aside {bead} {ask}"))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(detail.state_line.clone()),
                 true => div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(detail.state_line.clone()),
@@ -5525,6 +5546,9 @@ impl Footplate {
             // on a closed bead the default stands, and there is no Change.
             let taken = !detail.taken_line.is_empty();
             let held_taken = taken && (detail.closed || !detail.changing);
+            // When the history lists it put aside but the bead's read says it
+            // is no longer, it stands read-only: the queue will show its state.
+            let gone_aside = detail.no_longer_aside;
             if taken && detail.closed {
                 body = body.child(
                     div()
@@ -5549,7 +5573,7 @@ impl Footplate {
                     }),
                 )));
             }
-            if !detail.options.is_empty() && !taken_back && !held_taken {
+            if !detail.options.is_empty() && !taken_back && !held_taken && !gone_aside {
                 for option in &detail.options {
                     // The circle marks the pick; a newly chosen option is
                     // the highlighted one, and the button says what it sends.
@@ -5663,6 +5687,7 @@ impl Footplate {
             // that approves while it is only put aside: one approved,
             // declined or taken back takes no approval. A weighty one
             // with no gate takes its number back above the control.
+            let approving = approving && !gone_aside;
             if let Some(run) = &detail.run {
                 body = body.child(self.run_block(bead, ask, run, approving, palette, cx));
                 if !detail.follows.is_empty() {
@@ -5703,7 +5728,11 @@ impl Footplate {
             // draws no field.
             let secret_field = detail.secret.is_some() && sends;
             let words = detail.secret.is_none() && detail.run.is_none();
-            let fielded = !taken_back && !held_taken && sends && (words || giving.is_some());
+            let declining = self.declining.as_ref() == Some(&(bead.to_string(), ask));
+            let fielded = !taken_back
+                && !held_taken
+                && !gone_aside
+                && (declining || sends && (words || giving.is_some()));
             body = body.when(fielded, |body| {
                 if secret_field {
                     // A secret's field stands beside its toggle, as on an open
@@ -5739,8 +5768,14 @@ impl Footplate {
                         .child(format!("! {why}")),
                 );
             }
+            // A put-aside card answering early says Answer, as an open card
+            // does; a dealt-with one changes its pick.
+            let change = |label: String| match detail.answerable {
+                true => label,
+                false => label.replacen(ANSWER_WORDS, "Change to", 1),
+            };
             let send = match (&detail.secret, giving) {
-                _ if taken_back || held_taken => None,
+                _ if taken_back || held_taken || gone_aside => None,
                 (Some(_), Some(secret)) if sends => Some((
                     format!("give {bead} {ask}"),
                     match approval {
@@ -5757,7 +5792,7 @@ impl Footplate {
                 (None, _) if detail.several => (!detail.ticked.is_empty()).then(|| {
                     (
                         format!("send {bead} {ask}"),
-                        several_label(&detail.ticked).replacen(ANSWER_WORDS, "Change to", 1),
+                        change(several_label(&detail.ticked)),
                         true,
                     )
                 }),
@@ -5768,7 +5803,7 @@ impl Footplate {
                     .map(|o| {
                         (
                             format!("send {bead} {ask}"),
-                            format!("Change to: {} · {}", o.number, o.label),
+                            change(answer_label(o.number, &o.label)),
                             true,
                         )
                     })
@@ -5776,7 +5811,10 @@ impl Footplate {
                         detail.options.is_empty().then(|| {
                             (
                                 format!("send {bead} {ask}"),
-                                "Send".to_string(),
+                                match detail.answerable {
+                                    true => ANSWER_WORDS.to_string(),
+                                    false => "Send".to_string(),
+                                },
                                 !self.line.read(cx).value().is_empty(),
                             )
                         })
@@ -5793,6 +5831,24 @@ impl Footplate {
                 body.child(send_button(id, text, enabled && !held && !waiting, cx))
             });
             body = body.when(held && sendable, |body| body.child(send_held(palette)));
+            // Answering early, it can be declined as an open card can: the
+            // same key and call.
+            body = body.when(detail.answerable, |body| {
+                body.child(
+                    div().flex().child(
+                        move_button(
+                            format!("decline {bead} {ask}"),
+                            "Decline".to_string(),
+                            "d".to_string(),
+                            false,
+                            (!waiting).then(|| {
+                                cx.listener(|this, _, window, cx| this.decline_now(window, cx))
+                            }),
+                        )
+                        .when(detail.run.is_none(), |el| el.tooltip(DECLINE_IS_NO_PICK)),
+                    ),
+                )
+            });
             let run_approval = match approving {
                 true => approval,
                 false => Approval::Nowhere,

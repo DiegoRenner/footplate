@@ -1506,7 +1506,19 @@ pub struct DecidedDetail {
     /// Whether the Change of a card taken by default stands open: its
     /// options are drawn to pick again, the standing pick chosen.
     pub changing: bool,
+    /// Whether it is put aside and the bead's own read says so too
+    /// ([`Model::aside_open`]): the card answers early as an open card
+    /// does, its state line `Put aside until <time>`.
+    pub answerable: bool,
+    /// Whether the history lists it put aside while the bead's read says
+    /// otherwise (it came back, or someone answered it): the card stands
+    /// read-only with [`NO_LONGER_ASIDE`] in place of its answers.
+    pub no_longer_aside: bool,
 }
+
+/// What a put-aside card says where the bead's read finds the ask no longer
+/// put aside: the history row is older than the bead.
+pub const NO_LONGER_ASIDE: &str = "No longer put aside: it came back, or was answered.";
 
 /// How much of the person's queue a read of it asks for. The open asks are
 /// what an event, a return and a state read again need, and the decided
@@ -6646,6 +6658,10 @@ impl Model {
             .find(|a| a.bead == bead && a.ask == ask)?;
         let full = self.bead_ask(bead, ask);
         let cached = self.beads.get(bead);
+        let answerable = self.aside_open(bead, ask);
+        let no_longer_aside = a.state == "put aside"
+            && cached.is_some()
+            && !full.is_some_and(|f| f.state == "put aside");
         let (body, notes, doc) = match cached {
             Some(b) => (
                 plain(&b.body),
@@ -6669,7 +6685,11 @@ impl Model {
             question: card_question(&a.question, &a.asker, a.run.is_some()),
             asker: a.asker.clone(),
             state: a.state.clone(),
-            state_line: decided_state(a, zone),
+            state_line: match answerable {
+                true => aside_until(a, zone),
+                false if no_longer_aside => NO_LONGER_ASIDE.to_string(),
+                false => decided_state(a, zone),
+            },
             picked: a.option,
             pick: a.option_label.clone(),
             picks: decided_picks(a),
@@ -6685,11 +6705,15 @@ impl Model {
             options: full.map_or(Vec::new(), card_options),
             recommend: full.map_or(0, |f| f.recommend),
             why: full.map_or(String::new(), |f| plain(&f.why)),
-            chosen: self
-                .chosen
-                .get(&(bead.to_string(), ask))
-                .copied()
-                .unwrap_or(0),
+            // An early answer stands with the recommendation chosen, as an
+            // open card does; a dealt-with card takes only a new pick.
+            chosen: match self.chosen.get(&(bead.to_string(), ask)).copied() {
+                Some(chosen) => chosen,
+                None if answerable && !full.is_some_and(|f| f.several) => {
+                    full.map_or(0, |f| f.recommend)
+                }
+                None => 0,
+            },
             expanded: self.expanded.contains(&(bead.to_string(), ask)),
             about: full.map_or(Vec::new(), |f| f.about.clone()),
             body,
@@ -6717,7 +6741,30 @@ impl Model {
             },
             closed: cached.is_some_and(|b| b.status == "closed"),
             changing: self.changing.contains(&(bead.to_string(), ask)),
+            answerable,
+            no_longer_aside,
         })
+    }
+
+    /// Whether a put-aside ask can be answered early from its card: the
+    /// history lists it put aside and the bead's read, which the card's
+    /// opening asks for afresh, still has it so. One that came back or was
+    /// answered elsewhere is no longer, whatever the history says.
+    pub fn aside_open(&self, bead: &str, ask: u64) -> bool {
+        self.decided
+            .iter()
+            .any(|a| a.bead == bead && a.ask == ask && a.state == "put aside")
+            && self
+                .bead_ask(bead, ask)
+                .is_some_and(|f| f.state == "put aside")
+    }
+
+    /// Whether the ask is dealt with: in the history, and not put aside
+    /// with an early answer open ([`Model::aside_open`]). A dealt-with card
+    /// takes only a new pick; an early answer takes the recommendation, as
+    /// an open card does.
+    fn dealt(&self, bead: &str, ask: u64) -> bool {
+        self.decided.iter().any(|a| a.bead == bead && a.ask == ask) && !self.aside_open(bead, ask)
     }
 
     /// When the yard took the ask by default, where the answer that stands
@@ -6987,7 +7034,7 @@ impl Model {
         // as a note, as on an ask with nothing recommended.
         if full.several {
             let ticks = self.ticks(bead, ask);
-            let dealt = self.decided.iter().any(|a| a.bead == bead && a.ask == ask);
+            let dealt = self.dealt(bead, ask);
             return match ticks.as_slice() {
                 [] if dealt => None,
                 [] => (!words.is_empty()).then_some(AnswerAction::Note { words }),
@@ -7012,7 +7059,7 @@ impl Model {
                 words,
             });
         }
-        if self.decided.iter().any(|a| a.bead == bead && a.ask == ask) {
+        if self.dealt(bead, ask) {
             return None;
         }
         if full.recommend != 0 {
@@ -7628,11 +7675,18 @@ impl Model {
             },
         );
         self.chosen.remove(&(bead.to_string(), ask));
+        // The bead read from the open card predates the yard's successful
+        // defer. Drop it so a selected Put aside card waits for the fresh
+        // Bead read below instead of showing the stale open ask.
+        self.beads.remove(bead);
         let mut effects = self.reselect();
         effects.push(Effect::Asks(Width::Whole));
-        effects.push(Effect::Bead {
+        let read = Effect::Bead {
             bead: bead.to_string(),
-        });
+        };
+        if !effects.contains(&read) {
+            effects.push(read);
+        }
         effects
     }
 
@@ -8881,10 +8935,33 @@ impl Model {
         if !self.has_row(&sel) {
             return Vec::new();
         }
+        // A put-aside card is read afresh as it opens: whether it is still
+        // put aside, and so answers early, is the bead's to say, and a read
+        // kept from before may be of an ask since answered or come back.
+        let afresh = match &sel {
+            Selected::Decided(bead, ask) => self
+                .decided
+                .iter()
+                .any(|a| &a.bead == bead && a.ask == *ask && a.state == "put aside")
+                .then(|| bead.clone()),
+            _ => None,
+        };
+        // Do not leave an old bead read available to answer from while
+        // that fresh read is in flight: the ask may already have returned
+        // or been answered elsewhere.
+        if let Some(bead) = &afresh {
+            self.beads.remove(bead);
+        }
         self.selected = Some(sel);
         self.notice.clear();
         self.opened();
-        self.open()
+        let mut effects = self.open();
+        if let Some(bead) = afresh
+            && !effects.contains(&Effect::Bead { bead: bead.clone() })
+        {
+            effects.push(Effect::Bead { bead });
+        }
+        effects
     }
 
     /// Opens the row `by` after the open one in the mode's list, around
@@ -11705,6 +11782,19 @@ fn taken_back(ask: &DecidedAsk) -> String {
         (true, false) => words,
         (false, true) => format!("taken back by {}", ask.by),
         (false, false) => format!("taken back by {}: {words}", ask.by),
+    }
+}
+
+/// A put-aside card's line under its question while it answers early:
+/// until when, in the reader's zone, or that it is put aside where the
+/// yard gave no time.
+fn aside_until<Tz: TimeZone>(ask: &DecidedAsk, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    match clock(&ask.return_at, zone) {
+        at if at.is_empty() => "Put aside".to_string(),
+        at => format!("Put aside until {at}"),
     }
 }
 
@@ -32414,8 +32504,24 @@ mod tests {
         // So on the decided card, where a put-aside ask can still be
         // approved.
         let mut m = with_a_run_ask_about(question, &context);
-        m.deferred("yd-link", 2710);
+        let effects = m.deferred("yd-link", 2710);
+        assert!(effects.contains(&Effect::Bead {
+            bead: "yd-link".into()
+        }));
+        // The successful defer dropped the open card's stale bead read; the
+        // decided card fills back in from the Bead effect's answer.
+        m.bead_loaded(Bead {
+            id: "yd-link".into(),
+            asks: vec![BeadAsk {
+                run: Some(more_mail()),
+                context: context.iter().map(|line| line.to_string()).collect(),
+                state: "put aside".into(),
+                ..full_ask(2710, Vec::new(), 0)
+            }],
+            ..Bead::default()
+        });
         let decided = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
+        assert!(decided.answerable);
         assert_eq!(
             decided.question,
             "yardmaster says: Take more?\n\
@@ -33487,6 +33593,10 @@ mod tests {
         let mut m = evening_with_links();
         let effects = m.deferred("yardr-n8ta", 3);
         assert!(effects.contains(&Effect::Asks(Width::Whole)));
+        assert!(effects.contains(&Effect::Bead {
+            bead: "yardr-n8ta".into()
+        }));
+        assert!(!m.has_bead("yardr-n8ta"));
         assert_eq!(m.decisions_count(), 3);
         assert_eq!(m.decided_count(), 1);
         assert_eq!(decided_all(&m)[0].outcome, "put aside");

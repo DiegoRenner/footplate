@@ -703,6 +703,16 @@ pub(crate) fn decided_keys(detail: &DecidedDetail) -> String {
     if !detail.taken_line.is_empty() && !detail.changing {
         return "enter change".to_string();
     }
+    // Put aside and answering early: the open card's keys.
+    if detail.answerable {
+        return match detail.options.len() {
+            0 => "i words · enter answers · d declines".to_string(),
+            n => format!("1-{n} pick · enter answers · d declines"),
+        };
+    }
+    if detail.no_longer_aside {
+        return String::new();
+    }
     if detail.options.is_empty() {
         return "i words · enter sends".to_string();
     }

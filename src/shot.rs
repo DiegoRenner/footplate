@@ -207,6 +207,9 @@ pub const STATES: &[&str] = &[
     "decide-none",
     "decide-several",
     "decide-several-decided",
+    "decide-aside",
+    "decide-aside-decline",
+    "decide-aside-gone",
     "decide-default",
     "decide-default-taken",
     "decide-default-change",
@@ -4278,6 +4281,67 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
+        "decide-aside" | "decide-aside-decline" | "decide-aside-gone" => {
+            // A question and a run, both put aside until tomorrow morning:
+            // `decide-aside` opens the question from Put aside, answerable
+            // early, and `decide-aside-decline` the run with Decline pressed,
+            // its words field open, as `d` leaves it.
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            yard.answer("Conversation", r#"{"result": []}"#);
+            yard.answer("Waiting", r#"{"result": []}"#);
+            let back = (Local::now() + Duration::days(1))
+                .date_naive()
+                .and_hms_opt(9, 30, 0)
+                .and_then(|at| at.and_local_timezone(Local).single())
+                .map_or_else(String::new, |at| at.to_rfc3339());
+            let run = frame_run();
+            let mut bead_asks = json!([
+                {"ask": 21, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "question": "Rebuild the index tonight or at the weekend?",
+                 "context": ["A rebuild takes about forty minutes and slows search while it runs."],
+                 "options": [
+                    {"label": "Tonight", "consequence": "rebuilt by morning; search slow after ten"},
+                    {"label": "At the weekend", "consequence": "the missing beads stay unfound until Saturday"},
+                    {"label": "You decide", "consequence": "leave it to yardmaster"}],
+                 "recommend": 1, "why": "nobody searches at night",
+                 "state": "put aside", "return_at": back},
+                {"ask": 22, "to": "jo", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "question": "May I land the index change?",
+                 "context": ["The change passed its tests."],
+                 "options": [], "recommend": 0, "why": "",
+                 "state": "put aside", "return_at": back, "run": run}
+            ]);
+            if state == "decide-aside-gone" {
+                bead_asks.as_array_mut().unwrap().remove(0);
+            }
+            let row = |ask: u64, question: &str| {
+                json!({"bead": "bead-p", "bead_title": "Rebuild the search index",
+                    "topic": "", "ask": ask, "question": question, "asker": "yardmaster",
+                    "since": "2026-10-10T10:00:00Z", "state": "put aside",
+                    "return_at": back})
+            };
+            let mut ran = row(22, "May I land the index change?");
+            ran["run"] = run.clone();
+            yard.answer(
+                "UserAsks",
+                &json!({"result": {"open": [], "decided": [
+                    row(21, "Rebuild the index tonight or at the weekend?"), ran]}})
+                .to_string(),
+            );
+            yard.answer(
+                "Bead",
+                &json!({"result": {"id": "bead-p", "title": "Rebuild the search index",
+                    "body": "The index misses the beads filed since the move.",
+                    "stage": "decide", "labels": [], "notes": [],
+                    "asks": bead_asks}})
+                .to_string(),
+            );
+        }
         "decide-default" | "decide-default-taken" | "decide-default-change" => {
             // Asks that name a default: a plain ask that waits, two the yard
             // will take the default of (one of several picks), and one it
@@ -6700,6 +6764,15 @@ mod tests {
                 | "decide-default-change" => {
                     assert_eq!(history(&loaded).len(), 1, "{state}")
                 }
+                "decide-aside" | "decide-aside-decline" | "decide-aside-gone" => {
+                    // Both rows stay put aside in the history; the gone
+                    // state omits the question from the bead's read.
+                    assert!(
+                        history(&loaded).iter().all(|a| a.state == "put aside"),
+                        "{state}"
+                    );
+                    assert_eq!(history(&loaded).len(), 2, "{state}");
+                }
                 _ => assert_eq!(history(&loaded).len(), 0, "{state}"),
             }
             match *state {
@@ -7436,6 +7509,22 @@ mod tests {
                     assert!(history(&loaded)[0].by_default, "{state}");
                     let bead = yard.client().bead("signalbox-cw5t").unwrap();
                     assert!(bead.asks[0].by_default, "{state}");
+                }
+                "decide-aside-gone" => {
+                    assert!(loaded.asks.open.is_empty(), "{state}");
+                    let bead = yard.client().bead("bead-p").unwrap();
+                    assert_eq!(bead.asks.len(), 1, "{state}");
+                    assert_eq!(bead.asks[0].ask, 22, "{state}");
+                    assert_eq!(bead.asks[0].state, "put aside", "{state}");
+                    assert!(bead.asks[0].run.is_some(), "{state}");
+                }
+                "decide-aside" | "decide-aside-decline" => {
+                    // Nothing open: the bead's read has both still put
+                    // aside, so each answers early, the run with no options.
+                    assert!(loaded.asks.open.is_empty(), "{state}");
+                    let bead = yard.client().bead("bead-p").unwrap();
+                    assert!(bead.asks.iter().all(|a| a.state == "put aside"), "{state}");
+                    assert!(bead.asks[1].run.is_some(), "{state}");
                 }
                 "decide-several" | "decide-several-decided" => {
                     // The ask takes several, two recommended; dealt with,

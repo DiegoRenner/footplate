@@ -1776,6 +1776,16 @@ impl Footplate {
                         // The unfolded queue shot stands with all parked
                         // beads shown, as pressing "N more" leaves it.
                         Ok("decide-unfolded") => self.decide_parked_all = true,
+                        // The put-aside shots stand in Put aside, as a
+                        // press on its row leaves it; the decline shot with
+                        // the run card's Decline pressed, its words asked.
+                        Ok("decide-aside" | "decide-aside-gone") => {
+                            self.decide_section = super::decide::DecideSection::Aside;
+                        }
+                        Ok("decide-aside-decline") => {
+                            self.decide_section = super::decide::DecideSection::Aside;
+                            self.declining = Some(("bead-p".to_string(), 22));
+                        }
                         Ok("agents-routing") => {
                             self.agents_open = true;
                             self.agents_entry = super::agents::AgentsEntry::Routing;
@@ -8500,6 +8510,9 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Decision("bead-s".into()));
         }
         Ok("decide-several-decided") => return Some(Selected::Decided("bead-s".into(), 68)),
+        Ok("decide-aside") => return Some(Selected::Decided("bead-p".into(), 21)),
+        Ok("decide-aside-decline") => return Some(Selected::Decided("bead-p".into(), 22)),
+        Ok("decide-aside-gone") => return Some(Selected::Decided("bead-p".into(), 21)),
         Ok("decide-default") => return Some(Selected::Decision("footplate-q2rd".into())),
         Ok("decide-default-taken") | Ok("decide-default-change") => {
             return Some(Selected::Decided("signalbox-cw5t".into(), 9));

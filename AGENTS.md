@@ -383,7 +383,10 @@ The window, its state and the yard:
     `decide_parked_all`; opening a card past the fold shows all rows. The
     group's head can fold it while leaving the open row visible. Put aside
     (`Model::put_aside`) and Answered (`Model::answered_today`) are its Done
-    rows. The pane (`talk_decide`) draws only the picked card, alone from its
+    rows; a Put aside card answers early, as an open card does, while the
+    bead's read, made afresh as it opens, still has it put aside
+    (`Model::aside_open`), and stands read-only with
+    `model::NO_LONGER_ASIDE` where not. The pane (`talk_decide`) draws only the picked card, alone from its
     top (`open_band`); a parked card's note line appears only after `i` asks
     for it, and its moves are `moves_row` / `waiting.rs`'s moves block. A card
     change (`open_decide`, stepped by ↑↓ through `step_decide`) resets the

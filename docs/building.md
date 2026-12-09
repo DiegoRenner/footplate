@@ -391,6 +391,12 @@ queue), `decide-ask-long`
 fold: the pinned answer row and the next card's line), `decide-several` (an ask that takes several open, four findings and "You
 decide", the first and the third recommended and ticked),
 `decide-several-decided` (that ask answered with two picks, each named),
+`decide-aside` (a question put aside until tomorrow, opened from Put aside:
+its options, the recommendation chosen, "Put aside until" under the question,
+Answer and Decline), `decide-aside-decline` (a run put aside, opened there
+with Decline pressed, its words field asked for), `decide-aside-gone` (the Put
+aside row is still in the history, but the bead read no longer has its ask; the
+card stands read-only with "No longer put aside"),
 `decide-default` (a question the yard will take the default of open, its
 line and its `default` mark, with a plain question beside it, another of
 several picks under "Will take their default" and one under "Taken by

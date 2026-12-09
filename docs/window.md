@@ -33,8 +33,15 @@ triage and at another stage (`30 to triage, 3 to move`). "Done" heads two
 rows: "Put aside" (the asks put aside that have not come back, or `none`)
 and "Answered today" (today's, by the day each was asked, since the yard
 serves no time of the answer), each of which shows its asks in the pane as
-bands that open read-only, as the history's rows do. Where the window runs as
-the yard's operator, "Yard" heads its own rows (below). A press on a head
+bands. An answered band opens read-only, as the history's rows do. A put-aside
+band reads the bead afresh and, while the bead still has the ask put aside,
+opens it answerable as an open card is: its options with the recommendation
+chosen, `Put aside until <time>` under the question, words, Answer and Decline
+(`d`); a pick answers it early, and it leaves "Put aside" for the history's
+answers. If the bead read no longer shows the ask as put aside (it came back,
+or was answered elsewhere), the card opens read-only with a line saying so.
+Where the window runs as the yard's operator, "Yard" heads its own rows
+(below). A press on a head
 folds its rows, and the open card's row stands under a folded head; a press
 on "Waits for you" from Done's rows goes back to the waiting cards.
 The pane shows the card you picked, alone, centred, from its top: an ask's

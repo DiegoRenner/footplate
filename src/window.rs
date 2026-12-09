@@ -1960,13 +1960,13 @@ mod tests {
         your_turn_tip,
     };
     use super::*;
-    use crate::api::{Flow, FlowBead, FlowDepot, FlowStage, Reach};
+    use crate::api::{Bead, Flow, FlowBead, FlowDepot, FlowStage, Reach};
     use crate::audio::{self, Consent};
     use crate::fake::{Live, Posthog, Yard};
     use crate::fetch::{self, Machine, Seen};
     use crate::model::{
-        ArrivalDetail, DecidedDetail, DecidedEntry, DecidedRow, DecisionAsk, FlowView, Outcome,
-        Route, Target, Top, WorkingGroup, WorkingSplit, you_first,
+        ArrivalDetail, DecidedDetail, DecidedEntry, DecidedRow, DecisionAsk, Effect, FlowView,
+        Outcome, Route, Target, Top, WorkingGroup, WorkingSplit, you_first,
     };
     use crate::session::Update;
     use crate::settings::{Notify, Section};
@@ -10919,9 +10919,10 @@ yardr.dev
         assert_eq!(d.words, "go slow");
         assert_eq!(d.state_line, "you picked 2 · Add only the three");
 
+        // Put aside, and the bead's read says so too: it answers early.
         let d = decided_detail_of(&view, cx, "bead-d", 13);
         assert_eq!(d.picked, 0);
-        assert_eq!(d.state_line, "put aside, back 10-13 09:30");
+        assert_eq!(d.state_line, "Put aside until 10-13 09:30");
 
         let d = decided_detail_of(&view, cx, "bead-d", 14);
         assert_eq!(d.state_line, "you declined: not mine");
@@ -11019,6 +11020,159 @@ yardr.dev
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
+    }
+
+    /// A Put aside band opens its card answerable once the bead's read,
+    /// asked afresh on each opening, still has it put aside: its options
+    /// with the recommendation chosen, "Put aside until" under the
+    /// question, Answer and Decline as on an open card, and a pick answers
+    /// it early, which takes it out of Put aside. When the bead's read finds
+    /// the ask no longer put aside, the card stands read-only, saying so.
+    #[gpui::test]
+    fn a_put_aside_band_opens_answerable_and_a_pick_answers_it_early(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = history_view(&yard, cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        let cached: Value = serde_json::from_str(&bead_decided()).unwrap();
+        let cached: Bead = serde_json::from_value(cached["result"].clone()).unwrap();
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.bead_loaded(cached);
+                Vec::new()
+            })
+        });
+        assert!(view.read_with(cx, |v, _| {
+            v.model.as_ref().unwrap().aside_open("bead-d", 13)
+        }));
+        yard.answer("AnswerAsk", "{}");
+        // The bead's read says ask 13 came back.
+        let mut back: Value = serde_json::from_str(&bead_decided()).unwrap();
+        back["result"]["asks"][2]["state"] = json!("open");
+        yard.answer("Bead", &back.to_string());
+        wait(cx, "Decide", |cx| {
+            to_decisions(&view, cx);
+            rail_mode(&view, cx) == Mode::Decisions
+        });
+        wait(cx, "Put aside's row", |cx| drawn(cx, "decide aside"));
+        click_on(cx, "decide aside");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().put_aside().len(), 1);
+            assert_eq!(v.decide_section, super::decide::DecideSection::Aside);
+        });
+        assert!(drawn_untick(cx, "decide done bead-d 13"));
+        let reads = yard.asked("Bead").len();
+        let effects = view.update(cx, |v, _| {
+            let model = v.model.as_mut().unwrap();
+            if !model.decided_expanded() {
+                model.toggle_decided();
+            }
+            model.select(Selected::Decided("bead-d".into(), 13))
+        });
+        assert_eq!(
+            effects,
+            [Effect::Bead {
+                bead: "bead-d".into()
+            }]
+        );
+        assert!(!has_bead(&view, cx, "bead-d"));
+        assert!(!drawn_untick(cx, "pick bead-d 13 1"));
+        assert!(!drawn_untick(cx, "send bead-d 13"));
+        assert!(!drawn_untick(cx, "decline bead-d 13"));
+        view.update(cx, |v, cx| v.run(effects, cx));
+        wait(cx, "the bead read afresh", |_| {
+            yard.asked("Bead").len() > reads
+        });
+        wait(cx, "no longer put aside", |cx| {
+            drawn(cx, "no longer aside bead-d 13")
+        });
+        let d = decided_detail_of(&view, cx, "bead-d", 13);
+        assert!(d.no_longer_aside && !d.answerable);
+        assert_eq!(d.state_line, crate::model::NO_LONGER_ASIDE);
+        assert!(!drawn(cx, "pick bead-d 13 1"));
+        assert!(!drawn(cx, "send bead-d 13"));
+        assert!(!drawn(cx, "decline bead-d 13"));
+
+        // The bead read may omit an ask it no longer carries altogether.
+        let mut missing: Value = serde_json::from_str(&bead_decided()).unwrap();
+        missing["result"]["asks"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|ask| ask["ask"] != json!(13));
+        yard.answer("Bead", &missing.to_string());
+        let reads = yard.asked("Bead").len();
+        open_decided(&view, cx, "bead-d", 13);
+        wait(cx, "the bead read afresh", |_| {
+            yard.asked("Bead").len() > reads
+        });
+        wait(cx, "the missing ask is no longer put aside", |cx| {
+            drawn(cx, "no longer aside bead-d 13")
+        });
+        let d = decided_detail_of(&view, cx, "bead-d", 13);
+        assert!(d.no_longer_aside && !d.answerable);
+        assert_eq!(d.state_line, crate::model::NO_LONGER_ASIDE);
+        assert!(!drawn(cx, "pick bead-d 13 1"));
+        assert!(!drawn(cx, "send bead-d 13"));
+        assert!(!drawn(cx, "decline bead-d 13"));
+
+        // Opened again, the bead's read has it put aside: it answers early.
+        yard.answer("Bead", &bead_decided());
+        let reads = yard.asked("Bead").len();
+        open_decided(&view, cx, "bead-d", 13);
+        wait(cx, "the bead read afresh", |_| {
+            yard.asked("Bead").len() > reads
+        });
+        wait(cx, "the options", |cx| drawn(cx, "pick bead-d 13 1"));
+        let d = decided_detail_of(&view, cx, "bead-d", 13);
+        assert!(d.answerable && !d.no_longer_aside);
+        assert_eq!(d.state_line, "Put aside until 10-13 09:30");
+        assert_eq!(d.chosen, 1, "the recommendation stands chosen");
+        assert_eq!(decided_keys(&d), "1-4 pick · enter answers · d declines");
+        assert!(drawn(cx, "aside until bead-d 13"));
+        assert!(
+            bounds_of(cx, "question bead-d 13").bottom()
+                <= bounds_of(cx, "aside until bead-d 13").top()
+        );
+        assert!(drawn(cx, "send bead-d 13"));
+        assert!(drawn(cx, "decline bead-d 13"));
+        assert!(!drawn(cx, "no longer aside bead-d 13"));
+
+        // `d` with no words asks for them, on this card, as on an open one.
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("d");
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |v, _| v.declining.clone()),
+            Some(("bead-d".to_string(), 13))
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(yard.asked("DeclineAsk").is_empty());
+
+        // A pick answers it early, and the history's read takes it out of
+        // Put aside.
+        let mut answered: Value =
+            serde_json::from_str(&asks_decided(1, "Switch to attention")).unwrap();
+        let row = &mut answered["result"]["decided"][2];
+        row["state"] = json!("answered");
+        row["option"] = json!(2);
+        row["option_label"] = json!("Add only the three");
+        row.as_object_mut().unwrap().remove("return_at");
+        yard.answer("UserAsks", &answered.to_string());
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("2");
+        assert_eq!(decided_detail_of(&view, cx, "bead-d", 13).chosen, 2);
+        click_on(cx, "send bead-d 13");
+        wait(cx, "the early answer", |_| {
+            yard.asked("AnswerAsk")
+                == [json!({"bead": "bead-d", "ask": 13, "option": 2, "actor": "jo"})]
+        });
+        wait(cx, "out of Put aside", |cx| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().put_aside().is_empty())
+        });
+        assert_eq!(
+            decided_detail_of(&view, cx, "bead-d", 13).state_line,
+            "you picked 2 · Add only the three"
+        );
     }
 
     /// The window on `yard`, with six decided on bead-d, once they show.
@@ -41037,7 +41191,10 @@ yardr.dev
             &json!({"result": {"open": [], "decided": [queued_teammate(question, run, "put aside")]}})
                 .to_string(),
         );
-        yard.answer("Bead", &bead_teammate(question, context, run));
+        // The bead's read has it put aside, as the history does.
+        let mut bead: Value = serde_json::from_str(&bead_teammate(question, context, run)).unwrap();
+        bead["result"]["asks"][0]["state"] = json!("put aside");
+        yard.answer("Bead", &bead.to_string());
         let at = env_on(yard, file);
         let (view, cx) = opened_at(at, file, cx);
         wait(cx, "the decided", |cx| {
@@ -42736,7 +42893,8 @@ yardr.dev
             "command": "yardr peer mail airy",
             "argv": ["peer", "mail", "airy"],
             "does": ["airy is told its new limit."]}]);
-        let (view, cx) = opened_on_a_weighty_run_ask_with_follows(&yard, &file, Some(follows), cx);
+        let (view, cx) =
+            opened_on_a_weighty_run_ask_with_follows(&yard, &file, Some(follows.clone()), cx);
         yard.answer(
             "ApproveAsk",
             &json!({"result": {"argv": weighty_run_of()["argv"], "result": WEIGHTY_RUN_RESULT}})
@@ -42777,6 +42935,7 @@ yardr.dev
             "UserAsks",
             &json!({"result": {"open": [], "decided": [put_aside]}}).to_string(),
         );
+        yard.answer("Bead", &weighty_run_bead(Some(follows), "put aside"));
         cx.simulate_keystrokes("x");
         wait(cx, "put aside", |_| yard.asked("DeferAsk").len() == 1);
         open_decided(&view, cx, "bead-s", 7);
@@ -42789,6 +42948,23 @@ yardr.dev
         assert!(drawn(cx, "follow command bead-s 7 1"));
         assert!(bounds_of(cx, "run bead-s 7").bottom() <= bounds_of(cx, "follows bead-s 7").top());
         assert!(drawn(cx, "approve bead-s 7"));
+
+        // A put-aside run ask's decline asks for words in its card, as an
+        // open run ask does; leaving the field cancels it without a write.
+        cx.simulate_keystrokes("d");
+        wait(cx, "the line of a put-aside decline", |cx| {
+            drawn(cx, "words bead-s 7")
+        });
+        cx.simulate_input("not this week");
+        assert_eq!(typed(&view, cx), "not this week");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!drawn(cx, "words bead-s 7"));
+        assert!(yard.asked("DeclineAsk").is_empty());
+        view.update_in(cx, |v, window, cx| {
+            v.set_line_in_window(String::new(), Some(window), cx)
+        });
+
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
@@ -42919,14 +43095,9 @@ yardr.dev
         opened_on_a_weighty_run_ask_with_follows(yard, file, None, cx)
     }
 
-    /// The same card with the follow-ons the yard serves beside its run.
-    fn opened_on_a_weighty_run_ask_with_follows<'a>(
-        yard: &Yard,
-        file: &std::path::Path,
-        follows: Option<Value>,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
-        let question = "May the builder crew send updates from crm?";
+    /// The bead of the weighty run card, its ask in `state`, with the
+    /// follow-ons the yard serves beside its run.
+    fn weighty_run_bead(follows: Option<Value>, state: &str) -> String {
         let fenced = format!(
             "```\n{}\n```\nthe yardmaster asks to grant it to the crew.",
             weighty_long_command()
@@ -42935,6 +43106,27 @@ yardr.dev
             "the builders need the source crm's send call.",
             fenced.as_str(),
         ];
+        let mut bead: Value = serde_json::from_str(&bead_run_weighed(
+            "May the builder crew send updates from crm?",
+            &context,
+            weighed("outside", WEIGHTY_RUN_LINE),
+        ))
+        .unwrap();
+        if let Some(follows) = follows {
+            bead["result"]["asks"][0]["follows"] = follows;
+        }
+        bead["result"]["asks"][0]["state"] = json!(state);
+        bead.to_string()
+    }
+
+    /// The same card with the follow-ons the yard serves beside its run.
+    fn opened_on_a_weighty_run_ask_with_follows<'a>(
+        yard: &Yard,
+        file: &std::path::Path,
+        follows: Option<Value>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        let question = "May the builder crew send updates from crm?";
         a_yard_of_jo(yard);
         let weight = weighed("outside", WEIGHTY_RUN_LINE);
         let mut queued = queued_run_about(question, "", false);
@@ -42948,12 +43140,7 @@ yardr.dev
             "UserAsks",
             &json!({"result": {"open": [queued], "decided": []}}).to_string(),
         );
-        let mut bead: Value =
-            serde_json::from_str(&bead_run_weighed(question, &context, weight)).unwrap();
-        if let Some(follows) = follows {
-            bead["result"]["asks"][0]["follows"] = follows;
-        }
-        yard.answer("Bead", &bead.to_string());
+        yard.answer("Bead", &weighty_run_bead(follows, "open"));
         yard.answer("DeferAsk", "{}");
         yard.answer("DeclineAsk", "{}");
         let at = env_on(yard, file);
@@ -43596,7 +43783,14 @@ yardr.dev
             "UserAsks",
             &json!({"result": {"open": [], "decided": dealt}}).to_string(),
         );
-        yard.answer("Bead", &bead_mapping());
+        // The bead's read has each ask as the history does.
+        let mut bead: Value = serde_json::from_str(&bead_mapping()).unwrap();
+        for ask in bead["result"]["asks"].as_array_mut().unwrap() {
+            if let Some(row) = dealt.iter().find(|d| d["ask"] == ask["ask"]) {
+                ask["state"] = row["state"].clone();
+            }
+        }
+        yard.answer("Bead", &bead.to_string());
         let at = env_on(yard, file);
         let (view, cx) = opened_at(at, file, cx);
         wait(cx, "the history", |cx| {
