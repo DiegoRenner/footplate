@@ -1933,10 +1933,11 @@ mod tests {
     use super::words::{
         LineCounts, ask_words, bead_back_name, bead_sub, bead_words, chip_you, decide_move_words,
         decide_words, decided_words, depot_lamp, flow_path, flow_status, flow_words,
-        footplate_words, headcode_color, lamp_color, line_counts, moving_quiet_words, next_stage,
-        on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
-        station_node, unread_words, waiting_words, waits_for_seat, with_beads_words, worker_words,
-        working_group_words, working_tip, working_words, yardr_place, yardr_words,
+        footplate_words, headcode_color, lamp_color, line_counts, moving_quiet_words, moving_tip,
+        next_stage, on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp,
+        stage_state, station_node, unread_words, waiting_words, waits_for_seat, with_beads_words,
+        worker_words, working_group_words, working_tip, working_words, yardr_place, yardr_words,
+        your_turn_tip,
     };
     use super::*;
     use crate::api::{Flow, FlowBead, FlowDepot, FlowStage, Reach};
@@ -1945,7 +1946,7 @@ mod tests {
     use crate::fetch::{self, Machine, Seen};
     use crate::model::{
         ArrivalDetail, DecidedDetail, DecidedEntry, DecidedRow, DecisionAsk, FlowView, Outcome,
-        Route, Target, Top, WorkingGroup, you_first,
+        Route, Target, Top, WorkingGroup, WorkingSplit, you_first,
     };
     use crate::session::Update;
     use crate::settings::{Notify, Section};
@@ -19489,7 +19490,11 @@ yardr.dev
         // bead's quiet pill alone.
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
-        wait(cx, "the panel's quiet words", |cx| drawn(cx, "stat move"));
+        wait(cx, "the panel's your turn", |cx| {
+            view.read_with(cx, |v, _| {
+                v.model.as_ref().unwrap().overview_stats().your_turn == 1
+            }) && drawn(cx, "stat turn")
+        });
     }
 
     /// In Lines, rust marks only beads waiting on the reader. With no
@@ -20337,6 +20342,35 @@ yardr.dev
             working_group_words(&group("muse-builders", Some(5), None)),
             "muse-builders"
         );
+        // The Overview's "N moving" says the kinds line, then the groups
+        // on the lines after it; nothing where nothing moves.
+        let split = WorkingSplit {
+            kinds: kinds(&[("claude", 3), ("codex", 1)]),
+            groups: vec![
+                group("opus-builders", Some(5), Some(3)),
+                group("codex-builders", None, None),
+            ],
+        };
+        assert_eq!(
+            moving_tip(5, &split).as_deref(),
+            Some("5 working: 3 claude, 1 codex\nopus-builders · 3 of 5 seats\ncodex-builders")
+        );
+        let lone = WorkingSplit {
+            kinds: vec![],
+            groups: vec![],
+        };
+        assert_eq!(moving_tip(2, &lone).as_deref(), Some("2 working"));
+        assert_eq!(moving_tip(0, &lone), None);
+        // "N your turn" says the split, one part where the other is none,
+        // and on a yard from before `Waiting` the one thing it knows.
+        assert_eq!(
+            your_turn_tip(false, 1, 2).as_deref(),
+            Some("1 to decide, 2 to move")
+        );
+        assert_eq!(your_turn_tip(false, 0, 11).as_deref(), Some("11 to move"));
+        assert_eq!(your_turn_tip(false, 3, 0).as_deref(), Some("3 to decide"));
+        assert_eq!(your_turn_tip(false, 0, 0), None);
+        assert_eq!(your_turn_tip(true, 0, 0).as_deref(), Some("waiting on you"));
     }
 
     /// A bead waits for a seat where it is unclaimed, its remark names
@@ -29193,7 +29227,7 @@ yardr.dev
             let model = v.model.as_ref().unwrap();
             assert_eq!(model.selected(), Some(&Selected::Arrivals));
             assert!(!model.departures());
-            assert_eq!(model.working_count(), 1);
+            assert_eq!(model.overview_stats().moving, 1);
             assert_eq!(model.waiting_on_you().len(), 2);
         });
         // One track per moving flow, its head above its stations with
@@ -29277,9 +29311,19 @@ yardr.dev
         // them, and no switch: the list's rows choose the view.
         assert!(drawn(cx, "arrivals head"));
         assert!(drawn(cx, "panel stats"));
-        assert!(drawn(cx, "stat working"));
-        assert!(drawn(cx, "stat decide"));
-        assert!(!drawn(cx, "stat move"));
+        for stat in [
+            "stat transit",
+            "stat moving",
+            "stat turn",
+            "stat held",
+            "stat late",
+        ] {
+            assert!(drawn(cx, stat), "{stat}");
+        }
+        assert!(drawn(cx, "stat moving dot"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().overview_filter(), None);
+        });
         assert!(!drawn(cx, "stat landed"));
         assert!(!drawn(cx, "arrivals panel"));
         assert!(!drawn(cx, "arrivals departures"));
@@ -29589,10 +29633,12 @@ yardr.dev
         wait(cx, "the depot", |cx| drawn(cx, "flow head drafts"));
     }
 
-    /// The panel's waiting words open the decisions mode, counting
-    /// what waits as the board's banner does.
+    /// "N your turn" narrows the panel in place to the flows with a bead
+    /// waiting on the reader, and opens nothing: the mode stays Lines,
+    /// and Decide stays the place to act. Its tooltip says the split, or
+    /// on a yard from before `Waiting` that the beads wait on the reader.
     #[gpui::test]
-    fn the_panel_s_waiting_words_open_decisions(cx: &mut TestAppContext) {
+    fn the_panel_s_your_turn_keeps_the_flows_waiting_on_you(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Arrivals", &arrivals_board());
@@ -29600,14 +29646,137 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
-        wait(cx, "the panel", |cx| drawn(cx, "stat decide"));
+        wait(cx, "the panel", |cx| drawn(cx, "stat turn"));
         view.read_with(cx, |v, _| {
-            assert_eq!(v.model.as_ref().unwrap().waiting_on_you().len(), 2);
+            let model = v.model.as_ref().unwrap();
+            assert_eq!(model.waiting_on_you().len(), 2);
+            assert_eq!(model.overview_stats().your_turn, 2);
         });
-        click_on(cx, "stat decide");
-        wait(cx, "the decisions mode", |cx| {
-            rail_mode(&view, cx) == Mode::Decisions
+        click_on(cx, "stat turn");
+        wait(cx, "the flows waiting on jo", |cx| {
+            drawn(cx, "stat turn picked") && !drawn(cx, "panel track yardr design")
         });
+        assert_eq!(rail_mode(&view, cx), Mode::Timetable);
+        assert!(drawn(cx, "panel track yardr default"));
+        for gone in [
+            "panel track footplate default",
+            "panel depot footplate",
+            "panel elsewhere yardr",
+            "panel loose",
+            "stat transit picked",
+        ] {
+            assert!(!drawn(cx, gone), "{gone}");
+        }
+    }
+
+    /// The Overview's pills narrow the panel in place. "N moving" keeps
+    /// the tracks of flows with a worked bead, whole, and no quiet flow,
+    /// Elsewhere or No flow without one, with the mode left as it is; a
+    /// press on it again, or on "in transit", brings the rest back. A
+    /// depot whose flows could not be read stands whatever is picked. A
+    /// picked filter whose count falls to none on a new read says
+    /// "Nothing held." and stays picked; once unpicked, its pill at none
+    /// takes no press.
+    #[gpui::test]
+    fn the_panel_s_pills_narrow_it_in_place(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Arrivals", &arrivals_board());
+        let mut flows: Value = serde_json::from_str(&flows_panel()).unwrap();
+        // A quiet flow on yardr, and drafts' flows unreadable.
+        flows["result"]["depots"][0]["flows"]
+            .as_array_mut()
+            .unwrap()
+            .push(
+                json!({"name": "release", "type": "", "source": "store", "stages": [
+                {"stage": "backlog", "group": "mckean", "human": true, "lamp": "none",
+                 "beads": [{"bead": "yd-later", "title": "Later", "expected": "—",
+                            "remark": "held", "tone": "red", "working": true}]},
+                {"stage": "ship", "group": "shippers", "human": false, "lamp": "none",
+                 "beads": []}]}),
+            );
+        flows["result"]["depots"][2]["error"] = json!("drafts: flows unreadable");
+        yard.answer("Flows", &flows.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_timetable(&view, cx);
+        click_on(cx, "row arrivals");
+        wait(cx, "the panel", |cx| {
+            drawn(cx, "panel quiet yardr release") && drawn(cx, "stat transit picked")
+        });
+        let filter = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.model.as_ref().unwrap().overview_filter())
+        };
+        let whole = [
+            "panel track yardr default",
+            "panel track yardr design",
+            "panel track footplate default",
+            "panel quiet yardr release",
+            "panel elsewhere yardr",
+            "panel loose",
+        ];
+        for shown in whole {
+            assert!(drawn(cx, shown), "{shown}");
+        }
+
+        click_on(cx, "stat moving");
+        wait(cx, "the worked flows alone", |cx| {
+            drawn(cx, "stat moving picked") && !drawn(cx, "panel track yardr design")
+        });
+        assert_eq!(filter(&view, cx), Some(model::OverviewFilter::Moving));
+        assert_eq!(rail_mode(&view, cx), Mode::Timetable);
+        assert!(drawn(cx, "panel track yardr default"));
+        // The track stands whole: its bead that is not worked too.
+        assert!(drawn(cx, "panel chip yd-zulu"));
+        for gone in &whole[1..] {
+            assert!(!drawn(cx, gone), "{gone}");
+        }
+        assert!(!drawn(cx, "stat transit picked"));
+        assert!(drawn(cx, "panel depot drafts"));
+        assert!(!drawn(cx, "panel filtered empty"));
+
+        // Again, and the rest comes back; picked again, "in transit"
+        // brings it back too.
+        click_on(cx, "stat moving");
+        wait(cx, "every flow again", |cx| {
+            drawn(cx, "panel track yardr design") && drawn(cx, "stat transit picked")
+        });
+        assert_eq!(filter(&view, cx), None);
+        click_on(cx, "stat moving");
+        wait(cx, "the worked flows again", |cx| {
+            !drawn(cx, "panel track yardr design")
+        });
+        click_on(cx, "stat transit");
+        wait(cx, "every flow from in transit", |cx| {
+            whole.iter().all(|shown| drawn(cx, shown))
+        });
+        assert_eq!(filter(&view, cx), None);
+
+        // Held, then the hold lifts on a new read: the panel says so, and
+        // the pill stays picked and takes its press.
+        click_on(cx, "stat held");
+        wait(cx, "the held flow", |cx| {
+            drawn(cx, "stat held picked") && !drawn(cx, "panel track footplate default")
+        });
+        flows["result"]["depots"][0]["flows"][0]["stages"][1]["beads"][0]["remark"] = json!("");
+        flows["result"]["depots"][0]["flows"][0]["stages"][1]["beads"][0]["tone"] = json!("none");
+        yard.answer("Flows", &flows.to_string());
+        yard.emit(r#"{"seq": 21, "kind": "advanced", "actor": "yardmaster", "bead": "footplate-p512", "data": {}}"#);
+        wait(cx, "nothing held", |cx| drawn(cx, "panel filtered empty"));
+        assert!(drawn(cx, "stat held picked"));
+        assert!(!drawn(cx, "panel track yardr default"));
+        assert!(drawn(cx, "panel depot drafts"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().overview_stats().held, 0);
+        });
+        click_on(cx, "stat held");
+        wait(cx, "every flow once unpicked", |cx| {
+            drawn(cx, "panel track yardr default") && drawn(cx, "stat transit picked")
+        });
+        // At none and not picked, it takes no press.
+        click_on(cx, "stat held");
+        cx.run_until_parked();
+        assert_eq!(filter(&view, cx), None);
+        assert!(drawn(cx, "panel track yardr design"));
     }
 
     /// At the narrowest window the panel holds: the tracks stand in
@@ -29664,7 +29833,7 @@ yardr.dev
         // working group's seats, and holds inside the pane.
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
-            assert_eq!(model.working_count(), 2);
+            assert_eq!(model.overview_stats().moving, 2);
             let split = model.working_split();
             assert_eq!(
                 split.kinds,
@@ -47240,7 +47409,7 @@ yardr.dev
         to_timetable(&view, cx);
         click_on(cx, "row arrivals");
         wait(cx, "the panel", |cx| {
-            drawn(cx, "panel chip bead-p") && drawn(cx, "stat decide")
+            drawn(cx, "panel chip bead-p") && drawn(cx, "stat turn")
         });
         // What waits on jo is the question with the two parked beads
         // after it, as the panel's summary and the board's banner count

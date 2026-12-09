@@ -9,8 +9,8 @@ use super::panel::waits_head;
 use crate::api::{Flow, FlowBead, FlowDepot, FlowStage};
 use crate::fetch::Seen;
 use crate::model::{
-    self, ArrivalDetail, Route, Selected, WorkingGroup, backlog_count, held_by_you, is_held,
-    waits_on_you,
+    self, ArrivalDetail, Route, Selected, WorkingGroup, WorkingSplit, backlog_count, held_by_you,
+    is_held, waits_on_you,
 };
 use crate::theme::Palette;
 
@@ -42,6 +42,34 @@ pub(crate) fn decide_move_words(
     let decide = (decisions > 0).then(|| decide_words(decisions));
     let to_move = count_words(parked, "to move", "to move");
     (decide, to_move)
+}
+
+/// What the Overview's "N your turn" says under the pointer: the split
+/// `decide_move_words` words, one part where the other is none ("1 to
+/// decide, 11 to move", "3 to move"). A yard from before `Waiting` says
+/// nothing of the split, so its pill says "waiting on you". None where
+/// nothing waits.
+pub(crate) fn your_turn_tip(too_old: bool, decide: usize, to_move: usize) -> Option<String> {
+    if too_old {
+        return Some("waiting on you".to_string());
+    }
+    let (decide, to_move) = decide_move_words(decide, to_move);
+    let parts: Vec<String> = decide.into_iter().chain(to_move).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// What the Overview's "N moving" says under the pointer: the kinds line
+/// `working_words` makes, then each working group with its seats on the
+/// lines after it, as `working_tip` lists them. None where nothing moves.
+pub(crate) fn moving_tip(moving: usize, split: &WorkingSplit) -> Option<String> {
+    if moving == 0 {
+        return None;
+    }
+    let kinds = working_words(moving, &split.kinds);
+    Some(match working_tip(&split.groups) {
+        Some(groups) => format!("{kinds}\n{groups}"),
+        None => kinds,
+    })
 }
 
 /// What a stage's head says stands on it, and the fold of the beads parked

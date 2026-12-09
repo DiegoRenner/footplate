@@ -9,9 +9,8 @@ use gpui::{
     relative, rems, rgba,
 };
 use gpui_kit::component::{
-    Selectable as _, Sizable as _,
+    Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonRounded},
-    tag::Tag,
     tooltip::Tooltip,
 };
 
@@ -30,13 +29,14 @@ use super::screen::screen_control;
 use super::ui::{fold_chevron, kit_link, outcome_glyph, text_measured};
 use super::words::{
     bead_words, chip_you, decide_move_words, depot_lamp, flow_path, flow_status, flow_words,
-    headcode_color, lamp_dot, landed_age, line_counts, moving_quiet_words, next_stage,
+    headcode_color, lamp_dot, landed_age, line_counts, moving_quiet_words, moving_tip, next_stage,
     on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
-    station_node, waiting_words, waits_for_seat, with_beads_words, worker_words, working_tip,
-    working_words,
+    station_node, waiting_words, waits_for_seat, with_beads_words, worker_words, your_turn_tip,
 };
 use crate::api::{Arrival, Flow, FlowBead, FlowDepot, FlowLanding, FlowStage};
-use crate::model::{self, FlowView, Mode, Model, Selected, short_bead, stage_age, you_first};
+use crate::model::{
+    self, FlowView, Mode, Model, OverviewFilter, Selected, short_bead, stage_age, you_first,
+};
 use crate::select;
 use crate::theme::{
     Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_SECTION, TYPE_TITLE,
@@ -65,17 +65,14 @@ fn lines_waits_words(
     }
 }
 
-/// One head stat's words: the numeral semibold, in the text colour or
-/// rust where the stat waits on the reader (`you`), and the rest of its
-/// words after it in the quiet colour or rust.
-fn stat_words(words: String, you: bool, palette: Palette) -> Vec<Div> {
+/// One head stat's words: the numeral semibold in `strong`, and the rest
+/// of its words after it in `quiet`: the text colour and the quiet one,
+/// rust for both where the stat waits on the reader, faint for both where
+/// it takes no press.
+fn stat_words(words: String, strong: gpui::Rgba, quiet: gpui::Rgba) -> Vec<Div> {
     let (count, rest) = match words.split_once(' ') {
         Some((count, rest)) => (count.to_string(), rest.to_string()),
         None => (words, String::new()),
-    };
-    let (strong, quiet) = match you {
-        true => (palette.text_accent, palette.text_accent),
-        false => (palette.text, palette.faint),
     };
     let mut shown = vec![
         div()
@@ -160,6 +157,19 @@ impl Footplate {
     pub(crate) fn set_departures(&mut self, departures: bool, cx: &mut Context<Self>) {
         self.change(cx, |m| {
             m.set_departures(departures);
+            Vec::new()
+        });
+    }
+
+    /// A head pill on the Overview picks what the panel keeps; `None`
+    /// brings every flow back.
+    pub(crate) fn set_overview_filter(
+        &mut self,
+        filter: Option<OverviewFilter>,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(cx, |m| {
+            m.set_overview_filter(filter);
             Vec::new()
         });
     }
@@ -837,13 +847,14 @@ impl Footplate {
             .children(self.panel_stats(model, palette, cx))
     }
 
-    /// The head's stats over the panel: what is worked and what waits
-    /// on the reader to decide and to move, each a pill where any
-    /// stands. The worked pill splits by served kind
-    /// where two or more kinds work, and hovering it lists each working
-    /// group with its seats; the waiting pills open the decisions mode,
-    /// as the board's banner does. Never on the departures board, whose
-    /// banner counts the waits.
+    /// The head's stats over the panel, as the phone's five: in transit,
+    /// moving, your turn, held and late, each a pill that narrows the
+    /// panel in place to the flows with a matching bead. In transit is
+    /// every flow, picked where no filter is on; a press on the picked
+    /// pill brings every flow back. A pill at none is faint and takes no
+    /// press, unless it is the picked one, so a filter is never on
+    /// unseen. No pill opens anything: Decide stays the place to act.
+    /// Never on the departures board, whose banner counts the waits.
     pub(crate) fn panel_stats(
         &self,
         model: &Model,
@@ -853,67 +864,89 @@ impl Footplate {
         if model.departures() {
             return None;
         }
-        let working = model.working_count();
-        let (accent, quiet) =
-            lines_waits_words(model, |waiting| format!("{waiting} waiting on you"));
-        if working == 0 && accent.is_none() && quiet.is_none() {
-            return None;
-        }
-        let mut stats = div()
+        let stats = model.overview_stats();
+        let picked = model.overview_filter();
+        let split = model.working_split();
+        let pills: [(&'static str, Option<OverviewFilter>, usize, Option<String>); 5] = [
+            ("stat transit", None, stats.in_transit, None),
+            (
+                "stat moving",
+                Some(OverviewFilter::Moving),
+                stats.moving,
+                moving_tip(stats.moving, &split),
+            ),
+            (
+                "stat turn",
+                Some(OverviewFilter::YourTurn),
+                stats.your_turn,
+                match stats.your_turn {
+                    0 => None,
+                    _ => your_turn_tip(model.waiting_too_old(), stats.to_decide, stats.to_move),
+                },
+            ),
+            ("stat held", Some(OverviewFilter::Held), stats.held, None),
+            ("stat late", Some(OverviewFilter::Late), stats.late, None),
+        ];
+        let mut row = div()
             .debug_selector(|| "panel stats".to_string())
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
             .gap_1p5();
-        if working > 0 {
-            let split = model.working_split();
-            let tag = Tag::custom(
-                palette.ground.into(),
-                palette.faint.into(),
-                palette.strong.into(),
-            )
-            .outline()
-            .rounded_full()
-            .text_size(rems(TYPE_META))
-            .gap_1p5()
-            .whitespace_nowrap()
-            .children(stat_words(
-                working_words(working, &split.kinds),
-                false,
-                palette,
-            ))
-            .children(lamp_dot("moving", "stat working dot".to_string(), palette));
-            stats = stats.child(
-                div()
-                    .id("stat working")
-                    .debug_selector(|| "stat working".to_string())
-                    .flex_none()
-                    .child(tag)
-                    .when_some(working_tip(&split.groups), |el, tip| {
-                        el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    }),
-            );
-        }
-        for (id, words, you) in [("stat decide", accent, true), ("stat move", quiet, false)] {
-            let Some(words) = words else {
-                continue;
+        for (id, filter, count, tip) in pills {
+            let words = match filter {
+                None => format!("{count} in transit"),
+                Some(filter) => format!("{count} {}", filter.words()),
             };
-            stats = stats.child(
-                Button::new(id)
-                    .outline()
-                    .small()
-                    .rounded(ButtonRounded::Large)
-                    .gap_1p5()
-                    .when(you, |el| el.border_color(palette.accent))
-                    .debug_selector(move || id.to_string())
-                    .children(stat_words(words, you, palette))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.set_mode(Mode::Decisions, window, cx)
-                    })),
+            let is_picked = picked == filter;
+            let live = count > 0 || is_picked;
+            let you = filter == Some(OverviewFilter::YourTurn) && count > 0;
+            let (strong, quiet) = match (live, you) {
+                (false, _) => (palette.faint, palette.faint),
+                (true, true) => (palette.text_accent, palette.text_accent),
+                (true, false) => (palette.text, palette.faint),
+            };
+            let mut pill = Button::new(id)
+                .outline()
+                .small()
+                .rounded(ButtonRounded::Large)
+                .gap_1p5()
+                .debug_selector(move || id.to_string())
+                // Unpicked pills stand on the ground in a hairline, so
+                // that the picked one's fill and stronger edge read: the
+                // kit's outline fill is the hover colour already.
+                .map(|el| match is_picked {
+                    true => el.bg(palette.hover).border_color(palette.strong),
+                    false => el.bg(palette.ground).border_color(palette.line),
+                })
+                .when(you, |el| el.border_color(palette.accent))
+                .children(stat_words(words, strong, quiet))
+                .when(filter == Some(OverviewFilter::Moving) && count > 0, |el| {
+                    el.children(lamp_dot("moving", "stat moving dot".to_string(), palette))
+                })
+                .when_some(tip, |el, tip| el.tooltip(tip));
+            pill = match live {
+                true => pill.on_click(cx.listener(move |this, _, _, cx| {
+                    let to = match is_picked {
+                        true => None,
+                        false => filter,
+                    };
+                    this.set_overview_filter(to, cx)
+                })),
+                false => pill.disabled(true),
+            };
+            // The picked pill says so to a test as well as to the eye.
+            row = row.child(
+                div()
+                    .flex_none()
+                    .when(is_picked, |el| {
+                        el.debug_selector(move || format!("{id} picked"))
+                    })
+                    .child(pill),
             );
         }
-        Some(stats)
+        Some(row)
     }
 
     /// The departures board under the toggle: the served rows flat
@@ -1023,12 +1056,27 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_4();
+        // A head pill's filter keeps the depots with a matching flow or
+        // Elsewhere bead, and any depot whose flows could not be read, so
+        // that an unreadable depot is never hidden by it.
+        let filter = model.overview_filter();
         let mut empty = true;
+        let mut matched = false;
         for depot in model
             .depots()
             .iter()
             .filter(|depot| depot.travelling > 0 || !depot.error.is_empty())
         {
+            let matches = filter.is_none_or(|filter| {
+                Model::moving_flows(depot)
+                    .into_iter()
+                    .any(|flow| model.flow_matches(flow, filter))
+                    || model.any_matches(&depot.elsewhere, filter)
+            });
+            if !matches && depot.error.is_empty() {
+                continue;
+            }
+            matched |= matches;
             if empty {
                 empty = false;
                 body = body.child(self.panel_legend(palette));
@@ -1037,6 +1085,7 @@ impl Footplate {
                 model,
                 depot,
                 true,
+                filter,
                 mono.clone(),
                 pane_width,
                 rem,
@@ -1044,15 +1093,31 @@ impl Footplate {
                 cx,
             ));
         }
-        if !model.unassigned().is_empty() {
+        if !model.unassigned().is_empty()
+            && filter.is_none_or(|filter| model.any_matches(model.unassigned(), filter))
+        {
             empty = false;
+            matched = true;
             body = body.child(self.panel_loose(model, palette, cx));
         }
-        if empty {
-            body = body.child(match model.flows_too_old() {
-                true => lines_too_old(palette),
-                false => div().text_color(palette.faint).child("None in transit."),
-            });
+        match filter {
+            // Nothing the filter keeps: the phone's words, so that a filter
+            // is never on unseen.
+            Some(filter) if !matched => {
+                body = body.child(
+                    div()
+                        .debug_selector(|| "panel filtered empty".to_string())
+                        .text_color(palette.faint)
+                        .child(format!("Nothing {}.", filter.words())),
+                );
+            }
+            _ if empty => {
+                body = body.child(match model.flows_too_old() {
+                    true => lines_too_old(palette),
+                    false => div().text_color(palette.faint).child("None in transit."),
+                });
+            }
+            _ => {}
         }
         body
     }
@@ -1102,12 +1167,16 @@ impl Footplate {
     /// (`headed` false) the section stands with no head, and its Elsewhere
     /// beads stand each as a card. The rows never shrink: squeezed, their
     /// cards would spill over the next row, so the panel scrolls instead.
+    /// With the Overview's `filter` on, only the tracks with a matching
+    /// bead stand, whole, with no quiet flows, and the Elsewhere line only
+    /// where one of its beads matches; the error line stands whatever.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn panel_depot(
         &self,
         model: &Model,
         depot: &FlowDepot,
         headed: bool,
+        filter: Option<OverviewFilter>,
         mono: Option<SharedString>,
         pane_width: f32,
         rem: f32,
@@ -1172,7 +1241,10 @@ impl Footplate {
                     .child(depot.error.clone()),
             );
         }
-        for flow in Model::moving_flows(depot) {
+        for flow in Model::moving_flows(depot)
+            .into_iter()
+            .filter(|flow| filter.is_none_or(|filter| model.flow_matches(flow, filter)))
+        {
             section = section.child(self.panel_track(
                 model,
                 depot,
@@ -1185,12 +1257,14 @@ impl Footplate {
             ));
         }
         let quiet = Model::quiet_flows(depot);
-        if !quiet.is_empty() {
+        if !quiet.is_empty() && filter.is_none() {
             section = section.child(self.panel_quiet_flows(depot, quiet, palette, cx));
         }
         // Its beads in no stage of its flows: one line that opens the depot
         // on the Overview, and on the depot's own page each a card.
-        if !depot.elsewhere.is_empty() {
+        if !depot.elsewhere.is_empty()
+            && filter.is_none_or(|filter| model.any_matches(&depot.elsewhere, filter))
+        {
             section = section.child(match headed {
                 true => self.panel_elsewhere(depot, palette, cx).into_any_element(),
                 false => self
@@ -2014,8 +2088,9 @@ impl Footplate {
         // one axis on a scroller of the other, so the horizontal moves
         // meant for the flows' columns would scroll the list as well.
         list.style().restrict_scroll_to_axis = Some(true);
-        list =
-            list.child(self.panel_depot(model, depot, false, mono, pane_width, rem, palette, cx));
+        list = list.child(self.panel_depot(
+            model, depot, false, None, mono, pane_width, rem, palette, cx,
+        ));
         if depot.flows.is_empty() && depot.elsewhere.is_empty() {
             list = list.child(div().text_color(palette.faint).child("None in transit."));
         }

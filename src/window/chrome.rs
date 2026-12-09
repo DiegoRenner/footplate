@@ -1382,6 +1382,12 @@ impl Footplate {
                 if fresh && shot_departures() {
                     model.set_departures(true);
                 }
+                // The filtered panel shots pick their head pill before
+                // the shot, as a press on it would.
+                #[cfg(debug_assertions)]
+                if fresh && let Some(filter) = shot_overview_filter() {
+                    model.set_overview_filter(Some(filter));
+                }
                 let notices: Vec<String> = [
                     parked_notice,
                     arrivals_notice,
@@ -8396,7 +8402,8 @@ fn shot_section() -> Option<Section> {
 /// and departures shots, one arrival's bead for the arrival shot, yardr's line
 /// for the flow shot, the first parked bead's card for the waiting shots,
 /// the open ask's card for the old-waiting shot, whose yard parks none,
-/// the arrivals pane for the lines-panel and lines-departures shots,
+/// the arrivals pane for the lines-panel (and its filtered -moving and
+/// -turn) and lines-departures shots,
 /// plantime's default flow for the lines-siding shot, the
 /// many-move bead's card for the waiting-many shots and the yard row for
 /// the delivery shot, else none. A debug build's alone.
@@ -8491,6 +8498,8 @@ fn shot_selected() -> Option<Selected> {
         | Ok("departures")
         | Ok("old-lines")
         | Ok("lines-panel")
+        | Ok("lines-panel-moving")
+        | Ok("lines-panel-turn")
         | Ok("lines-departures")
         | Ok("lines-arrivals")
         | Ok("lines-context")
@@ -8546,6 +8555,18 @@ fn shot_departures() -> bool {
         std::env::var("FOOTPLATE_SHOT").as_deref(),
         Ok("departures") | Ok("lines-departures")
     )
+}
+
+/// The head pill a filtered panel shot picks before the shot: moving for
+/// lines-panel-moving, your turn for lines-panel-turn. A debug build's
+/// alone.
+#[cfg(debug_assertions)]
+fn shot_overview_filter() -> Option<model::OverviewFilter> {
+    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+        Ok("lines-panel-moving") => Some(model::OverviewFilter::Moving),
+        Ok("lines-panel-turn") => Some(model::OverviewFilter::YourTurn),
+        _ => None,
+    }
 }
 
 /// The selection the plain-select shot poses: the open card's first

@@ -371,6 +371,28 @@ it was opened from. The drawer that opens beside a
 conversation shows the bead whole without the moves, since the line there is
 the conversation's; its Open shows the bead full width, with them.
 
+The head of Lines' Overview counts the beads in transit as the phone does,
+in five pills: "N in transit", "N moving", "N your turn", "N held" and "N
+late". Each narrows the panel in place. "In transit" is every flow, and
+stands picked while no other is; each of the other four keeps only the flows
+with a bead outside their backlog that is worked, waits on you (a question of
+yours on it, or parked for your move), is held, or is late, each such track
+drawn whole, with no quiet flow. A depot's Elsewhere line and No flow stand
+only where one of their beads is kept, and a depot whose flows could not be
+read stands whatever is picked, with its error. A press on the picked pill,
+or on "in transit", brings every flow back. A pill at none is faint and
+takes no press, unless it is the picked one: where a new read leaves nothing
+the picked pill keeps, the panel says "Nothing held." (or moving, your turn,
+late) and the pill stays picked, so a filter is never on unseen. "N moving"
+says under the pointer how many work by kind and each working group with its
+seats; "N your turn" says how many are to decide and to move ("1 to decide,
+2 to move"), or "waiting on you" on a yard from before the beads to move. The
+pick is kept for the run of the window, for no yard and in no file. The
+rail's tree, the board and the head's counts are not narrowed. No pill opens
+anything: the filter only narrows what the panel draws, and Decide stays the
+place to act on what waits on you, reached by the rail's Decide, the board's
+banner, the Dock and the tray.
+
 A yard from before the call serves no one's queue, so the details of a bead
 end with no moves there. Where the bead stands in a stage of a served flow
 whose group is a manual one, and no session works it, they end with one line

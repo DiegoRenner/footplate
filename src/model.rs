@@ -253,6 +253,12 @@ pub fn is_held(remark: &str) -> bool {
     remark == "held" || remark.starts_with("held by ")
 }
 
+/// Whether the remark is the yard's late mark: `late`, or `late by <span>`
+/// where it says by how much. The phone reads the same two.
+pub fn is_late(remark: &str) -> bool {
+    remark == "late" || remark.starts_with("late by ")
+}
+
 /// Whether the served holder is the reader: `held_by` names `me`.
 /// Nobody where `me` is empty, and an unknown holder is nobody's.
 pub fn held_by_you(held_by: &str, me: &str) -> bool {
@@ -1199,6 +1205,58 @@ pub struct Route {
 pub struct RouteStage {
     pub name: String,
     pub human: bool,
+}
+
+/// What the Overview's head pills keep of the panel: every flow where
+/// none is picked (`None`, "in transit"), or only the flows with a bead
+/// that is worked, waits on the reader, is held or is late. Kept for the
+/// run of the window and never saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OverviewFilter {
+    Moving,
+    YourTurn,
+    Held,
+    Late,
+}
+
+impl OverviewFilter {
+    /// The pill's word after its count, and the panel's "Nothing …." with
+    /// none to draw: the phone's words.
+    pub fn words(self) -> &'static str {
+        match self {
+            OverviewFilter::Moving => "moving",
+            OverviewFilter::YourTurn => "your turn",
+            OverviewFilter::Held => "held",
+            OverviewFilter::Late => "late",
+        }
+    }
+}
+
+/// The Overview's five head counts, over the beads in transit (every
+/// stage's but the backlog's, each depot's Elsewhere and the beads with
+/// no line), as the phone's head counts them. Your turn splits into the
+/// beads with an ask to decide and those parked to move, which its
+/// tooltip words, so that the two parts add up to the pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OverviewStats {
+    pub in_transit: usize,
+    pub moving: usize,
+    pub your_turn: usize,
+    pub to_decide: usize,
+    pub to_move: usize,
+    pub held: usize,
+    pub late: usize,
+}
+
+/// Whether a bead is one a filter keeps, given the beads waiting on the
+/// reader: read once for a whole panel, since each lookup builds the set.
+fn bead_matches_in(bead: &FlowBead, filter: OverviewFilter, on_you: &HashSet<&str>) -> bool {
+    match filter {
+        OverviewFilter::Moving => bead.working,
+        OverviewFilter::YourTurn => on_you.contains(bead.bead.as_str()),
+        OverviewFilter::Held => is_held(&bead.remark),
+        OverviewFilter::Late => is_late(&bead.remark),
+    }
 }
 
 /// How the panel's worked beads split, as its head line draws them:
@@ -2519,6 +2577,9 @@ pub struct Model {
     /// Whether the arrivals pane shows the departures board instead of
     /// the panel: the head's toggle, the panel where false.
     departures: bool,
+    /// Which of the Overview's head pills narrows the panel, none for
+    /// every flow. Not carried to a yard left and found, nor saved.
+    overview_filter: Option<OverviewFilter>,
     /// Which view a flow's pane shows: the head's segmented, the list at
     /// first.
     flow_view: FlowView,
@@ -4177,6 +4238,86 @@ impl Model {
         self.departures = departures;
     }
 
+    /// Which of the Overview's head pills narrows the panel: none where
+    /// "in transit" stands picked.
+    pub fn overview_filter(&self) -> Option<OverviewFilter> {
+        self.overview_filter
+    }
+
+    /// A head pill picks what the panel keeps; `None` brings every flow
+    /// back.
+    pub fn set_overview_filter(&mut self, filter: Option<OverviewFilter>) {
+        self.overview_filter = filter;
+    }
+
+    /// The beads in transit: every stage's but the backlog's, each
+    /// depot's Elsewhere, and those with no line.
+    fn transit_beads(&self) -> impl Iterator<Item = &FlowBead> {
+        self.flows
+            .depots
+            .iter()
+            .flat_map(|depot| {
+                depot
+                    .flows
+                    .iter()
+                    .flat_map(|flow| flow.stages.iter())
+                    .filter(|stage| stage.stage != "backlog")
+                    .flat_map(|stage| stage.beads.iter())
+                    .chain(depot.elsewhere.iter())
+            })
+            .chain(self.flows.unassigned.iter())
+    }
+
+    /// The Overview's head counts. In transit is the yard's own complete
+    /// total, as the head's sub line says it; the others are counted
+    /// over the beads in transit the Flows view holds.
+    pub fn overview_stats(&self) -> OverviewStats {
+        let on_you = self.on_you_beads();
+        let asked = match self.waiting_too_old() {
+            true => HashSet::new(),
+            false => self.asked_beads(),
+        };
+        let mut stats = OverviewStats {
+            in_transit: self.travelling(),
+            ..OverviewStats::default()
+        };
+        for bead in self.transit_beads() {
+            stats.moving += usize::from(bead.working);
+            stats.held += usize::from(is_held(&bead.remark));
+            stats.late += usize::from(is_late(&bead.remark));
+            if on_you.contains(bead.bead.as_str()) {
+                stats.your_turn += 1;
+                match asked.contains(bead.bead.as_str()) {
+                    true => stats.to_decide += 1,
+                    false => stats.to_move += 1,
+                }
+            }
+        }
+        stats
+    }
+
+    /// Whether the filter keeps the bead.
+    pub fn bead_matches(&self, bead: &FlowBead, filter: OverviewFilter) -> bool {
+        bead_matches_in(bead, filter, &self.on_you_beads())
+    }
+
+    /// Whether the filter keeps the flow: any of its beads outside the
+    /// backlog matches. The track then stands whole.
+    pub fn flow_matches(&self, flow: &Flow, filter: OverviewFilter) -> bool {
+        let on_you = self.on_you_beads();
+        flow.stages
+            .iter()
+            .filter(|stage| stage.stage != "backlog")
+            .flat_map(|stage| stage.beads.iter())
+            .any(|bead| bead_matches_in(bead, filter, &on_you))
+    }
+
+    /// Whether the filter keeps any of the beads: a depot's Elsewhere, or
+    /// those with no line, which stand on the panel only then.
+    pub fn any_matches(&self, beads: &[FlowBead], filter: OverviewFilter) -> bool {
+        beads.iter().any(|bead| self.bead_matches(bead, filter))
+    }
+
     /// Which view a flow's pane shows: the head's segmented.
     pub fn flow_view(&self) -> FlowView {
         self.flow_view
@@ -4473,13 +4614,7 @@ impl Model {
             .chain(self.flows.unassigned.iter())
     }
 
-    /// How many of the Flows beads are being worked: the panel's
-    /// summary, beside what waits on the reader.
-    pub fn working_count(&self) -> usize {
-        self.flow_beads().filter(|bead| bead.working).count()
-    }
-
-    /// How the worked Flows beads split by served kind, and which
+    /// How the worked in-transit Flows beads split by served kind, and which
     /// groups work them with their seats: the panel's head line and
     /// its tooltip. Kinds count the worked beads with a kind served,
     /// most first with ties by name; worked beads with no kind (a
@@ -4493,7 +4628,7 @@ impl Model {
     pub fn working_split(&self) -> WorkingSplit {
         let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
         let mut groups: BTreeMap<&str, usize> = BTreeMap::new();
-        for bead in self.flow_beads().filter(|bead| bead.working) {
+        for bead in self.transit_beads().filter(|bead| bead.working) {
             if !bead.kind.is_empty() {
                 *kinds.entry(bead.kind.as_str()).or_default() += 1;
             }
@@ -19613,6 +19748,11 @@ mod tests {
         assert!(!is_held("stalled · session failed"));
         assert!(!is_held("blocked by yd-x"));
         assert!(!is_held(""));
+        // The late mark, the phone's too: bare or by how much.
+        assert!(is_late("late"));
+        assert!(is_late("late by 2h"));
+        assert!(!is_late("lately"));
+        assert!(!is_late(""));
         assert!(held_by_you("jo", "jo"));
         assert!(!held_by_you("yardmaster", "jo"));
         assert!(!held_by_you("", "jo"));
@@ -19736,17 +19876,101 @@ mod tests {
         let (mut m, _) = Model::new(yard_without_waiting(), Mode::Timetable, None);
         let mut flows = flow_view();
         flows.depots[0].flows[0].stages[0].beads[0].working = true;
+        flows.depots[0].flows[0].stages[0].beads[0].kind = "claude".into();
         flows.depots[0].elsewhere[0].remark = "waits for jo".into();
         flows.depots[0].elsewhere[0].tone = "amber".into();
+        // A backlog whose beads would match every filter: none of them is
+        // in transit, so the head counts none and no flow matches by them.
+        let shaping = |bead: &str, remark: &str, working: bool| crate::api::FlowBead {
+            working,
+            ..flowed(bead, bead, "—", remark, "none")
+        };
+        flows.depots[0].flows[0].stages.insert(
+            0,
+            FlowStage {
+                stage: "backlog".into(),
+                beads: vec![
+                    shaping("yd-held-b", "held by jo", false),
+                    shaping("yd-late-b", "late by 2h", false),
+                    FlowBead {
+                        kind: "codex".into(),
+                        ..shaping("yd-work-b", "", true)
+                    },
+                    shaping("yd-turn-b", "waits for jo", false),
+                ],
+                ..FlowStage::default()
+            },
+        );
+        let quiet = Flow {
+            name: "quiet".into(),
+            stages: vec![flows.depots[0].flows[0].stages[0].clone()],
+            ..Flow::default()
+        };
         m.flows(flows);
-        assert_eq!(m.working_count(), 1);
+        assert_eq!(m.overview_stats().moving, 1);
         assert_eq!(
             m.waiting_on_you()
                 .iter()
                 .map(|(bead, _)| *bead)
                 .collect::<Vec<_>>(),
-            ["yardr-pinned"]
+            ["yd-turn-b", "yardr-pinned"]
         );
+        // The Overview's five count the beads in transit alone: the
+        // yard's own total, the worked new bead, the pinned bead waiting
+        // on jo off its flow (a yard from before `Waiting`, so no split),
+        // review's hold and new's late mark.
+        assert_eq!(
+            m.overview_stats(),
+            OverviewStats {
+                in_transit: 3,
+                moving: 1,
+                your_turn: 1,
+                to_decide: 0,
+                to_move: 1,
+                held: 1,
+                late: 1,
+            }
+        );
+        assert_eq!(m.working_split().kinds, [("claude".to_string(), 1)]);
+        let flow = &m.depots()[0].flows[0];
+        assert!(m.flow_matches(flow, OverviewFilter::Moving));
+        assert!(m.flow_matches(flow, OverviewFilter::Held));
+        assert!(m.flow_matches(flow, OverviewFilter::Late));
+        assert!(!m.flow_matches(flow, OverviewFilter::YourTurn));
+        assert!(m.any_matches(&m.depots()[0].elsewhere, OverviewFilter::YourTurn));
+        assert!(!m.any_matches(&m.depots()[0].elsewhere, OverviewFilter::Held));
+        assert!(m.bead_matches(&m.depots()[0].elsewhere[0], OverviewFilter::YourTurn));
+        for filter in [
+            OverviewFilter::Moving,
+            OverviewFilter::YourTurn,
+            OverviewFilter::Held,
+            OverviewFilter::Late,
+        ] {
+            assert!(!m.flow_matches(&quiet, filter), "{filter:?}");
+        }
+
+        // On a yard that serves `Waiting`, your turn is the asked beads
+        // and the parked ones in transit, split as its tooltip words it:
+        // one ask on review's bead, two beads parked, and a parked one in
+        // the backlog that counts in neither.
+        let mut state = yard(&[]);
+        state.asks.open = vec![refs_open("yd-alpha", 1)];
+        state.parked = vec![
+            parked("yd-zulu", "Zulu's late turn", "2026-10-08T09:00:00Z"),
+            parked("yd-shed", "Paint the shed", "2026-10-08T09:00:00Z"),
+            parked("yd-turn-b", "yd-turn-b", "2026-10-08T09:00:00Z"),
+        ];
+        let (mut m, _) = Model::new(state, Mode::Timetable, None);
+        let mut flows = flow_view();
+        flows.depots[0].flows[0]
+            .stages
+            .insert(0, quiet.stages[0].clone());
+        m.flows(flows);
+        let stats = m.overview_stats();
+        assert_eq!((stats.your_turn, stats.to_decide, stats.to_move), (3, 1, 2));
+        assert!(m.flow_matches(&m.depots()[0].flows[0], OverviewFilter::YourTurn));
+        assert!(m.any_matches(m.unassigned(), OverviewFilter::YourTurn));
+        assert!(!m.any_matches(&m.depots()[0].elsewhere, OverviewFilter::YourTurn));
         let flow = Flow {
             name: "default".into(),
             flow_type: "".into(),
@@ -19817,7 +20041,7 @@ mod tests {
             .beads
             .push(flowed("yd-idle", "Idle", "1h–2h", "", "none"));
         m.flows(flows);
-        assert_eq!(m.working_count(), 7);
+        assert_eq!(m.overview_stats().moving, 7);
         let split = m.working_split();
         assert_eq!(
             split.kinds,

@@ -298,6 +298,8 @@ pub const STATES: &[&str] = &[
     "lines-first-stage",
     "lines-asked",
     "lines-panel",
+    "lines-panel-moving",
+    "lines-panel-turn",
     "lines-departures",
     "lines-siding",
     "lines-arrivals",
@@ -3747,7 +3749,8 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer("Bead", &bead_links());
         }
         "waiting" | "waiting-end" | "old-waiting" | "lines-waiting" | "lines-waiting-end"
-        | "lines-help" | "lines-panel" | "lines-departures" | "lines-siding" => {
+        | "lines-help" | "lines-panel" | "lines-panel-moving" | "lines-panel-turn"
+        | "lines-departures" | "lines-siding" => {
             // The Decide list: one open ask, and under it three beads
             // parked for jo's move, the longest waiting first: a bead with
             // a move forward and a move back that wants a note, one with
@@ -4760,7 +4763,73 @@ fn populate(yard: &Yard, state: &str) {
             .to_string(),
         );
     }
-    if state == "lines-panel" || state == "lines-departures" {
+    if panel_shot(state) {
+        // The panel shots draw a second flow over the shared one, so that
+        // each head pill hides something: plantime's default holds the
+        // three parked beads, its fares flow a worked bead and a held
+        // one, and its hotfix flow nothing past its backlog.
+        yard.answer(
+            "Flows",
+            &json!({"result": {"travelling": 5, "depots": [
+                {"name": "plantime", "kind": "git", "travelling": 5, "flows": [
+                    {"name": "default", "type": "", "source": "store", "stages": [
+                        {"stage": "shape", "group": "people", "human": true,
+                         "lamp": "none", "terminal": false, "beads": []},
+                        {"stage": "build", "group": "builders", "human": false,
+                         "lamp": "none", "terminal": false, "limit": 2, "taken": 0,
+                         "beads": []},
+                        {"stage": "ready", "group": "people", "human": true,
+                         "lamp": "turn", "terminal": false,
+                         "beads": [{"bead": "plantime-4f2a",
+                                    "title": "Release the autumn timetable",
+                                    "expected": "—", "remark": "waits for jo",
+                                    "tone": "amber", "working": false}]},
+                        {"stage": "siding", "group": "people", "human": true,
+                         "lamp": "turn", "terminal": false, "fold": 4,
+                         "beads": [{"bead": "plantime-9c1e",
+                                    "title": "Fold the October small fixes",
+                                    "expected": "—", "remark": "waits for jo",
+                                    "tone": "amber", "working": false}]},
+                        {"stage": "production-approval", "group": "people", "human": true,
+                         "lamp": "turn", "terminal": false,
+                         "beads": [{"bead": "plantime-d3a7",
+                                    "title": "Take the new fares live",
+                                    "expected": "—", "remark": "waits for jo",
+                                    "tone": "amber", "working": false}]},
+                        {"stage": "live", "group": "shippers", "human": false,
+                         "lamp": "none", "terminal": true, "beads": []}
+                    ]},
+                    {"name": "fares", "type": "", "source": "store", "stages": [
+                        {"stage": "build", "group": "builders", "human": false,
+                         "lamp": "none", "terminal": false, "limit": 2, "taken": 1,
+                         "beads": [
+                            {"bead": "plantime-b81c", "title": "Price the weekend returns",
+                             "expected": "1h–2h", "remark": "", "tone": "none",
+                             "working": true, "worker": "herdr plantime-b81c-build",
+                             "group": "builders", "kind": "claude"},
+                            {"bead": "plantime-c40e", "title": "Round the child fares",
+                             "expected": "—", "remark": "held by jo", "tone": "red",
+                             "held_by": "jo", "working": false}]},
+                        {"stage": "review", "group": "reviewers", "human": false,
+                         "lamp": "none", "terminal": false, "beads": []},
+                        {"stage": "live", "group": "shippers", "human": false,
+                         "lamp": "none", "terminal": true, "beads": []}
+                    ]},
+                    {"name": "hotfix", "type": "", "source": "store", "stages": [
+                        {"stage": "backlog", "group": "people", "human": true,
+                         "lamp": "none", "terminal": false,
+                         "beads": [{"bead": "plantime-e9d2", "title": "Patch the old kiosk",
+                                    "expected": "—", "remark": "", "tone": "none",
+                                    "working": false}]},
+                        {"stage": "live", "group": "shippers", "human": false,
+                         "lamp": "none", "terminal": true, "beads": []}
+                    ]}
+                ], "elsewhere": []}
+            ], "unassigned": []}})
+            .to_string(),
+        );
+    }
+    if panel_shot(state) || state == "lines-departures" {
         // The board these states shoot answers over the shared one: the
         // three beads parked for jo's move, remarked as the yard prints
         // them. The window draws the panel on the arrivals row, and the
@@ -4991,6 +5060,16 @@ fn populate(yard: &Yard, state: &str) {
             .to_string(),
         );
     }
+}
+
+/// Whether `state` is one of the Overview panel's shots: the panel with no
+/// filter, and picked to moving and to your turn. They stand over the
+/// waiting shots' yard, with a flow of their own beside its default.
+fn panel_shot(state: &str) -> bool {
+    matches!(
+        state,
+        "lines-panel" | "lines-panel-moving" | "lines-panel-turn"
+    )
 }
 
 /// Whether `state` is one of the Build shots, which read yardr's line and
@@ -6581,8 +6660,8 @@ mod tests {
                     assert_eq!(history(&loaded).len(), 156, "{state}")
                 }
                 "waiting" | "waiting-end" | "old-waiting" | "lines-waiting"
-                | "lines-waiting-end" | "lines-help" | "lines-panel" | "lines-departures"
-                | "lines-siding" | "frame" | "decide" => {
+                | "lines-waiting-end" | "lines-help" | "lines-panel" | "lines-panel-moving"
+                | "lines-panel-turn" | "lines-departures" | "lines-siding" | "frame" | "decide" => {
                     assert_eq!(history(&loaded).len(), 12, "{state}")
                 }
                 "pair-qr"
@@ -7826,7 +7905,8 @@ mod tests {
                     assert!(!telling.text("until").is_empty(), "{state}");
                 }
                 "waiting" | "waiting-end" | "lines-waiting" | "lines-waiting-end"
-                | "lines-panel" | "lines-departures" | "lines-siding" => {
+                | "lines-panel" | "lines-panel-moving" | "lines-panel-turn"
+                | "lines-departures" | "lines-siding" => {
                     // One open ask, and three beads parked for jo's move,
                     // the longest waiting first, with the moves the yard
                     // offers each: the first open on its card, where the
@@ -7855,7 +7935,25 @@ mod tests {
                     // The panel and departures shots draw their own board
                     // over the shared one: the three parked beads, in the
                     // same order.
-                    if *state == "lines-panel" || *state == "lines-departures" {
+                    // The panel shots' fares flow holds the worked bead
+                    // and the held one, apart from the parked beads.
+                    if panel_shot(state) {
+                        let fares = &loaded.flows.depots[0].flows[1];
+                        let beads: Vec<(&str, bool, &str)> = fares.stages[0]
+                            .beads
+                            .iter()
+                            .map(|b| (b.bead.as_str(), b.working, b.remark.as_str()))
+                            .collect();
+                        assert_eq!(
+                            beads,
+                            [
+                                ("plantime-b81c", true, ""),
+                                ("plantime-c40e", false, "held by jo")
+                            ],
+                            "{state}"
+                        );
+                    }
+                    if panel_shot(state) || *state == "lines-departures" {
                         let rows: Vec<&str> = loaded
                             .arrivals
                             .rows

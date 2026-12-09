@@ -520,8 +520,10 @@ flow's first stage, not in `Waiting`, with the moves `BeadMoves` serves under
 its body), `lines-asked` (the details of a bead with an open ask put to the
 viewer, showing the "Answer in Decide" button in place of the plain asks
 words), `lines-panel` (the arrivals panel over that
-yard, its stats counting the open ask with the three parked beads
-after it), `lines-departures` (that yard's board with its banner, counting
+yard with a second flow beside its default, holding a worked bead and a held
+one, its five head pills with "in transit" picked), `lines-panel-moving` and
+`lines-panel-turn` (the same panel with "moving" or "your turn" picked, the
+flows without such a bead gone), `lines-departures` (that yard's board with its banner, counting
 the same), `lines-siding` (that yard's default flow open from its tree: its
 list grouped by stage, the siding's head saying its one waiting bead against
 its fold, `1 · people · 1 of 4 to fold`), `lines-arrivals` (the arrivals
