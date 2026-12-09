@@ -215,3 +215,11 @@ socket2 = { version = "0.6", features = ["all"] }
 # geteuid, and the tests that need one are unix-only.
 [target.'cfg(unix)'.dev-dependencies]
 libc = ">=0.2.170"
+
+# Linux release binaries carry no symbol table: the tables were a third of
+# the v0.12.0 binary and nothing reads them at run time. A panic's backtrace
+# shows addresses instead of names. With those tables, the Linux archives
+# came to 26.8 and 26.5 MB, over the 25 MiB the site's host takes;
+# scripts/release.sh refuses an archive over that.
+[profile.release]
+strip = "symbols"

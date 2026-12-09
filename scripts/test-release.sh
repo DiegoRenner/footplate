@@ -13,6 +13,9 @@
 # cancelled refuses the release, before any build when that is known by then.
 # With FOOTPLATE_RELEASE_WINDOWS=off the Windows zip is left out instead: no
 # run is started or asked about, and the out dir holds the six other archives.
+# An archive over 25 MiB, which the site's host refuses as a file, refuses the
+# release as a yardr in one does, and every one over is named; a file of
+# exactly 25 MiB is not over.
 set -eu
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -115,6 +118,8 @@ esac
 #                         zip and its image: yardr, smuggled in
 #   STANDIN_DMG_STRAY     a member of that path in the image alone
 #   STANDIN_TAR_STRAY     a file of that name in the Linux archive alone
+#   STANDIN_TAR_SIZE      arch=bytes pairs, "arm64=26214401 amd64=26214400": the
+#                         Linux archive of each arch is that many bytes long
 #   STANDIN_ATTACH_FAILS  hdiutil attach fails, as it does for an image a Mac
 #                         cannot open
 #   STANDIN_DETACH_FAILS  hdiutil cannot let go of a mounted image
@@ -225,6 +230,9 @@ done
 EOF
 # The real tar, and with STANDIN_TAR_STRAY the Linux archive (the one made
 # with -czf) is made with a file of that name, made beside the others, too.
+# With STANDIN_TAR_SIZE the Linux archive of an arch it names is a plain tar,
+# as zeros would pack to nothing, whose last byte is written where the size
+# says: the bytes before it are a hole, so no 25 MiB is written.
 REAL_TAR=$(command -v tar)
 export REAL_TAR
 cat >"$bin/tar" <<'EOF'
@@ -232,6 +240,19 @@ cat >"$bin/tar" <<'EOF'
 if [ "$1" = -czf ] && [ -n "${STANDIN_TAR_STRAY:-}" ]; then
     echo stray >"$STANDIN_TAR_STRAY"
     exec "$REAL_TAR" "$@" "$STANDIN_TAR_STRAY"
+fi
+if [ "$1" = -czf ]; then
+    for pair in ${STANDIN_TAR_SIZE:-}; do
+        case "$2" in
+            *"_linux_${pair%=*}.tar.gz")
+                archive=$2
+                shift 2
+                "$REAL_TAR" -cf "$archive" "$@" || exit $?
+                printf '\0' | dd of="$archive" bs=1 seek=$((${pair#*=} - 1)) conv=notrunc 2>/dev/null
+                exit $?
+                ;;
+        esac
+    done
 fi
 exec "$REAL_TAR" "$@"
 EOF
@@ -705,6 +726,20 @@ listed_clean() {
         fail "$name: an image was left mounted: $(cat "$calls")"
 }
 
+# sized_clean: the release said of each archive in the out dir how many bytes
+# it is, the file's own count, and that the site's host takes it.
+sized_clean() {
+    for f in "$out"/*; do
+        f=${f##*/}
+        [ "$f" != checksums.txt ] || continue
+        size=$(wc -c <"$out/$f" | tr -d ' ')
+        case "$text" in
+            *"release.sh: $f: $size bytes, within the site's 25 MiB"*) ;;
+            *) fail "$name: it did not say that $f, $size bytes, is within what the site's host takes: $text" ;;
+        esac
+    done
+}
+
 # linux_archive_holds <tar.gz>: the archive holds the binary, the three texts,
 # the launcher and the icon, and nothing else. The icon is the checkout's. The
 # launcher is an entry for the menu of applications (the program's own is not
@@ -824,6 +859,7 @@ hdiutil detach"
 [ "$(steps)" = "$(printf '%s\n%s' "$one" "$one")" ] ||
     fail "adhoc: the calls were: $(steps | tr '\n' ',')"
 listed_clean
+sized_clean
 for arch in arm64 amd64; do
     zip=$out/Footplate_0.3.0_darwin_$arch.zip
     dmg=$out/Footplate_0.3.0_darwin_$arch.dmg
@@ -985,6 +1021,39 @@ esac
 grep -q '^hdiutil detach -force ' "$calls" || fail "no-detach: cleanup did not retry with force: $(cat "$calls")"
 [ ! -e "$out" ] || fail "no-detach: a release with a mounted image wrote its out dir"
 
+# An archive over 25 MiB is refused, as the site's host refuses a file that big:
+# after the builds the release names each archive that is over, with its size,
+# and none that is not (the Windows zip, last in the list, is measured too),
+# and writes nothing to the out dir. A file of exactly 25 MiB goes, and its
+# size is said with the others'.
+release_run too-big "" "" "STANDIN_TAR_SIZE=arm64=26214401 amd64=26214402"
+[ "$rc" = 1 ] || fail "too-big: a release with two archives over 25 MiB exited $rc: $text"
+for said in "footplate_0.3.0_linux_arm64.tar.gz is 26214401 bytes; the site's host refuses a file over 25 MiB (26214400 bytes)" \
+    "footplate_0.3.0_linux_amd64.tar.gz is 26214402 bytes; the site's host refuses a file over 25 MiB (26214400 bytes)"; do
+    case "$text" in
+        *"$said"*) ;;
+        *) fail "too-big: it did not say [$said]: $text" ;;
+    esac
+done
+[ "$(printf '%s\n' "$text" | grep -c 'refuses a file over')" = 2 ] ||
+    fail "too-big: it named an archive that is not over, or missed one: $text"
+case "$text" in
+    *"darwin_arm64.zip: "*" bytes, within the site's 25 MiB"*"windows_amd64.zip: "*" bytes, within the site's 25 MiB"*) ;;
+    *) fail "too-big: it did not say that the others are within: $text" ;;
+esac
+[ ! -e "$out" ] || fail "too-big: a release with archives over 25 MiB wrote its out dir"
+release_run at-limit "" "" "STANDIN_TAR_SIZE=arm64=26214400 amd64=26214400"
+[ "$rc" = 0 ] || fail "at-limit: a release with archives of exactly 25 MiB failed: $text"
+case "$text" in
+    *"refuses a file over"*) fail "at-limit: it refused a file of exactly 25 MiB: $text" ;;
+esac
+for arch in arm64 amd64; do
+    [ "$(wc -c <"$out/footplate_0.3.0_linux_$arch.tar.gz" | tr -d ' ')" = 26214400 ] ||
+        fail "at-limit: the $arch archive is not 26214400 bytes"
+done
+sized_clean
+archives_in_out
+
 # A commit with no run of the Windows workflow gets one started, on its
 # branch, and the run is taken as one that was going; from a detached HEAD the
 # run starts on main. A gh that cannot start refuses the release before
@@ -1060,6 +1129,7 @@ said=$(printf '%s\n' "$text" | grep -c 'Windows: off' || true)
 [ "$said" = 1 ] || fail "windows-off: it said Windows is off $said times: $text"
 lack_line '^gh '
 listed_clean off
+sized_clean
 archives_in_out off
 [ ! -e "$out/footplate_0.3.0_windows_amd64.zip" ] || fail "windows-off: the out dir holds the Windows zip"
 ! grep -q windows "$out/checksums.txt" || fail "windows-off: checksums.txt names the Windows zip: $(cat "$out/checksums.txt")"

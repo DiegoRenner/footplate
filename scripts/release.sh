@@ -10,7 +10,9 @@
 # No archive holds yardr: footplate uses the one on the machine, or offers
 # yardr's installer where there is none. Each archive is listed as it is
 # made, the disk image mounted read-only, and a member whose path names yardr
-# fails the release.
+# fails the release. So does an archive over 25 MiB, which the site's host
+# refuses as a file: each is measured once all are made, and nothing reaches
+# out-dir unless none is over.
 #
 # The Windows zip is not built here. gpui compiles its shaders for Windows
 # with fxc.exe of the Windows SDK, which a Mac does not have, so the release
@@ -507,6 +509,26 @@ done
 
 if [ -z "$windows_off" ]; then
     windows_fetch
+fi
+
+# The site's host refuses a file over 25 MiB, so an archive that is over fails
+# the site's deploy, long after this script has ended. A file of exactly 25 MiB
+# goes. Every archive is measured and each one over is named before the
+# release fails: the builds took the better part of an hour, and a second
+# archive over should not cost another. wc pads its count on a Mac.
+site_limit=26214400
+too_big=""
+for a in $archives; do
+    size=$(wc -c <"$stage_out/$a" | tr -d ' ')
+    if [ "$size" -gt "$site_limit" ]; then
+        echo "release.sh: $a is $size bytes; the site's host refuses a file over 25 MiB ($site_limit bytes)" >&2
+        too_big=1
+    else
+        echo "release.sh: $a: $size bytes, within the site's 25 MiB" >&2
+    fi
+done
+if [ -n "$too_big" ]; then
+    exit 1
 fi
 
 # The names have no spaces, so the list splits on its lines.

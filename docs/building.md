@@ -98,14 +98,20 @@ below). The archives go to out-dir, else to `dist/`. The disk image is a
 compressed read-only HFS+ volume named Footplate, made with `hdiutil create`.
 It holds the bundle beside a link to `/Applications`, so installing is a
 drag. The zip stays as it was. The Linux binaries link Debian 13's glibc and
-loaders, so they run on distributions as new as that.
+loaders, so they run on distributions as new as that. The release profile
+strips the symbol tables (`strip = "symbols"` in `Cargo.toml`): they were a
+third of the binary and nothing reads them at run time, so a panic's
+backtrace shows addresses where it showed names.
 
 Each archive is listed as it will ship, the zips and the tarballs with
 `tar -tf` and the disk image mounted read-only with `hdiutil attach`. The
 release stops if a member's path has yardr in it, in any case, since
 footplate uses the yardr on the machine
 ([yardr, a dependency](yards.md#yardr-a-dependency)) and carries none. An image that will not
-mount cannot be listed, and stops the release too. Nothing reaches out-dir
+mount cannot be listed, and stops the release too. So does an archive over
+25 MiB, which the site's host refuses as a file: the release measures each,
+names every one over 26214400 bytes with its size, and says the size of the
+rest. A file of exactly 25 MiB goes. Nothing reaches out-dir
 until all seven pass (six with the switch off). yardr.dev's `scripts/sync-release` checks the members of
 a Linux archive and of the Windows zip against lists of its own, so a member
 added here is added there before the release is cut.
