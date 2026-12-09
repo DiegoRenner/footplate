@@ -266,6 +266,9 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ("?".into(), "this list".into()),
         ],
         KeysView::Teammates => vec![
+            ("n".into(), "invites a teammate".into()),
+            ("enter".into(), "in the invite's fields, files it for review".into()),
+            ("esc".into(), "shuts the invite, filing nothing".into()),
             (
                 "tab · shift+tab".into(),
                 "the next, the previous row".into(),

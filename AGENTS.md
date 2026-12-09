@@ -410,6 +410,19 @@ The window, its state and the yard:
   - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
     yard will be; each step is a command of the yardr on this machine, made
     through `src/setup.rs`.
+  - `src/window/invite.rs`: the Teammates pane's Invite form (`n` or the
+    head's Invite), floating from its button by `agents.rs`'s `kit_hang`
+    (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
+    `invite_email` fields): name, address, role (the kit's segmented) and a
+    member's crew-talk (the kit's switch), then the invite card's own
+    sentences, which `InviteTeammate` with `preview` answers once the form
+    stands still for `PREVIEW_PAUSE` (`preview_invite`, `send_preview`; an
+    older answer is dropped by its count), or the card's refusal. Review
+    (`review_invite`) files the card and opens it in Decide once the queue
+    holds it (`Model::invite_filed`, `invite_card_in`), as a Providers
+    step's card is opened. The roster it stands over is `asks.rs`'s
+    `talk_teammates`, every user of `Users` joined to `Teammates` by name
+    (`model::roster`).
   - `src/window/keys.rs`: the contexts the window's key bindings answer in,
     `key` (building a `KeyBinding` whose keys may say `secondary`, re-exported
     by `src/window.rs` for `src/main.rs`), and the tables the cheatsheet names

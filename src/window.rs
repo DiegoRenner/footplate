@@ -39,6 +39,7 @@ mod context;
 mod decide;
 mod feedback;
 mod firstrun;
+mod invite;
 mod keys;
 mod line;
 mod metrics;
@@ -139,6 +140,7 @@ actions!(
         RemoveSignIn,
         EditGroup,
         NewRoute,
+        InviteTeammate,
         Copy
     ]
 );
@@ -224,6 +226,8 @@ pub fn bind_keys(cx: &mut App) {
         // Decide's open card's ⋯ menu, and the last answer opened again.
         KeyBinding::new(".", OpenMenu, Some(NO_LINE_CONTEXT)),
         key("secondary-z", TakeBack, Some(NO_LINE_CONTEXT), cx),
+        // The Teammates pane's Invite form.
+        KeyBinding::new("n", InviteTeammate, Some(NO_LINE_CONTEXT)),
     ]);
     // A history list has no waiting card beneath its rows. It can scroll,
     // return to Waits for you, and show its keys; card actions belong to
@@ -613,6 +617,12 @@ pub struct Footplate {
     /// yet, by following session and user: no second filing goes after
     /// one.
     removing: HashSet<(u64, String)>,
+    /// The Teammates pane's Invite form while it stands open.
+    invite: Option<invite::InviteDraft>,
+    /// The Invite form's name and address fields: what is typed there is
+    /// in no draft, and it is gone when the form shuts.
+    invite_name: Entity<InputState>,
+    invite_email: Entity<InputState>,
     /// The parked beads whose moves are with the yard and not answered
     /// yet, by following session and bead: no second move goes after one.
     moving: HashSet<(u64, String)>,
@@ -1041,6 +1051,7 @@ impl Footplate {
             },
         )
         .detach();
+        let (invite_name, invite_email) = invite::invite_fields(window, cx);
         let agents_route_filters = route_edit::RouteFilters::new(window, cx);
         // Enter in a field of a yard adds it, or sends the pairing's code.
         let field = |hint: &'static str, window: &mut Window, cx: &mut Context<Self>| {
@@ -1342,6 +1353,9 @@ impl Footplate {
             approving: None,
             approval_pairing: None,
             removing: HashSet::new(),
+            invite: None,
+            invite_name,
+            invite_email,
             moving: HashSet::new(),
             device_name,
             pairing_opening: false,
@@ -1622,6 +1636,9 @@ impl Render for Footplate {
             // are text, whatever is open: an `i` or `e` typed there is
             // no card's.
             _ if self.device_name.focus_handle(cx).is_focused(window) => CONTEXT,
+            // So with the Invite form open: its fields take a name and an
+            // address, whatever letters they hold.
+            _ if self.invite.is_some() => CONTEXT,
             Some(Selected::Decision(_))
             | Some(Selected::Waiting(_))
             | Some(Selected::Decided(_, _))
@@ -1731,6 +1748,9 @@ impl Render for Footplate {
                     _ => {}
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &InviteTeammate, window, cx| this.open_invite(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &NewRoute, window, cx| {
                 if this.routes_walked() {
                     this.new_route(window, cx);
@@ -15784,12 +15804,13 @@ yardr.dev
         assert!(far.asked("SourceGrants").is_empty());
     }
 
-    /// The teammates view lists every teammate with their yard name,
-    /// email, role and paired-or-waiting state, for the operator's
-    /// window alone: a waiting row and a paired row with each device's
-    /// last use. Anywhere else the row stands nowhere, and the call is
-    /// never made. A teammate's event reads the list again, and an empty
-    /// yard says none is invited.
+    /// The teammates view lists every user of the yard with their role,
+    /// joined by name to the mapped rows: a mapped row with its email, the
+    /// yard's word of where they stand at the edge (`unknown` from a yard
+    /// that says none), the edge's mail and their devices, and a user with
+    /// no address saying so. It stands for the operator's window alone:
+    /// anywhere else the row stands nowhere, and the call is never made. A
+    /// teammate's event reads the list again, and a user's the users.
     #[gpui::test]
     fn the_teammates_view_lists_each_teammate_with_their_state_for_the_operator_alone(
         cx: &mut TestAppContext,
@@ -15803,7 +15824,8 @@ yardr.dev
                  "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
                  "devices": [
                     {"name": "tablet", "last_used": "2026-10-08T09:30:00Z"},
-                    {"name": "spare"}]},
+                    {"name": "spare"}],
+                 "state": "paired", "mailed": "2026-10-08T09:31:00Z"},
             ]})
             .to_string()
         };
@@ -15819,6 +15841,13 @@ yardr.dev
         // grants', and opens the teammates.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        yard.answer(
+            "Users",
+            r#"{"result": [{"name": "jo", "role": "operator", "cursor": 5, "notification_cursor": 0},
+                           {"name": "ada", "cursor": 0, "notification_cursor": 0},
+                           {"name": "hal", "cursor": 0, "notification_cursor": 0},
+                           {"name": "sam", "role": "member", "cursor": 0, "notification_cursor": 0}]}"#,
+        );
         yard.answer("UserAsks", &asks());
         yard.answer("Bead", &bead_three());
         yard.answer("Teammates", &teammates());
@@ -15833,36 +15862,59 @@ yardr.dev
             assert!(model.is_operator());
             assert_eq!(model.teammate_records().len(), 2);
         });
+        let users = yard.asked("Users").len();
         click_on(cx, "row teammates");
         cx.run_until_parked();
         assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        // Opening the pane reads the users it lists, with the teammates.
+        assert_eq!(yard.asked("Users").len(), users + 1);
         assert_eq!(
             view.read_with(cx, |v, _| v.keys_view()),
             KeysView::Teammates
         );
         assert!(drawn(cx, "teammates head"));
         assert!(drawn(cx, "teammates summary"));
-        assert!(drawn(cx, "teammates row hal"));
-        assert!(drawn(cx, "teammates name hal"));
-        assert!(drawn(cx, "teammates email hal"));
-        assert!(drawn(cx, "teammates role hal"));
+        assert!(drawn(cx, "teammates invite"));
+        for name in ["jo", "ada", "hal", "sam"] {
+            assert!(drawn(cx, &format!("teammates row {name}")), "{name}");
+            assert!(drawn(cx, &format!("teammates role {name}")), "{name}");
+            assert!(drawn(cx, &format!("teammates email {name}")), "{name}");
+        }
         assert!(drawn(cx, "teammates invited hal"));
         assert!(drawn(cx, "teammates state hal"));
-        assert!(drawn(cx, "teammates row sam"));
+        assert!(!drawn(cx, "teammates mailed hal"));
+        assert!(!drawn(cx, "teammates devices hal"));
         assert!(drawn(cx, "teammates state sam"));
+        assert!(drawn(cx, "teammates mailed sam"));
+        assert!(drawn(cx, "teammates devices sam"));
+        // A user with no address has no state and no Remove.
+        assert!(!drawn(cx, "teammates state ada"));
+        assert!(!drawn(cx, "teammates remove ada"));
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
+            let rows = model.roster();
             assert_eq!(
-                crate::model::teammates_summary(model.teammate_records()),
-                "2 teammates: 1 paired, 1 waiting."
+                rows.iter()
+                    .map(|r| (r.name.as_str(), r.role.as_str(), r.teammate.is_some()))
+                    .collect::<Vec<_>>(),
+                [
+                    ("jo", "operator", false),
+                    ("ada", "member", false),
+                    ("hal", "member", true),
+                    ("sam", "member", true),
+                ]
+            );
+            assert_eq!(
+                crate::model::teammates_summary(&rows),
+                "4 people: 2 with an address, 1 paired."
             );
             assert_eq!(
                 crate::model::teammate_state(&model.teammate_records()[0]),
-                "waiting"
+                "unknown"
             );
-            assert!(
-                crate::model::teammate_state(&model.teammate_records()[1])
-                    .starts_with("paired: tablet, last used ")
+            assert_eq!(
+                crate::model::teammate_state(&model.teammate_records()[1]),
+                "paired"
             );
         });
         // A device paired reads the teammates again: hal is paired now.
@@ -15871,7 +15923,7 @@ yardr.dev
             &json!({"result": [
                 {"name": "hal", "role": "member", "email": "hal@example.net",
                  "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                 "devices": [{"name": "phone"}]},
+                 "devices": [{"name": "phone"}], "state": "paired"},
                 {"name": "sam", "role": "member", "email": "sam@example.net",
                  "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
                  "devices": [
@@ -15891,23 +15943,34 @@ yardr.dev
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
             assert_eq!(
-                crate::model::teammates_summary(v.model.as_ref().unwrap().teammate_records()),
-                "2 teammates: 2 paired, 0 waiting."
+                crate::model::teammates_summary(&v.model.as_ref().unwrap().roster()),
+                "4 people: 2 with an address, 2 paired."
             );
         });
-        // A removal reads them again too: nobody is left, and the pane
-        // says none is invited.
+        // A removal reads them again, and the users: sam is gone, and the
+        // rest stand with no address.
         yard.answer("Teammates", &json!({"result": []}).to_string());
+        yard.answer(
+            "Users",
+            r#"{"result": [{"name": "jo", "role": "operator", "cursor": 5, "notification_cursor": 0},
+                           {"name": "ada", "cursor": 0, "notification_cursor": 0},
+                           {"name": "hal", "cursor": 0, "notification_cursor": 0}]}"#,
+        );
         yard.emit(r#"{"seq": 22, "kind": "user_removed", "actor": "jo", "data": {"user": "sam"}}"#);
-        wait(cx, "the teammates read again", |cx| {
+        wait(cx, "the teammates and the users read again", |cx| {
             view.read_with(cx, |v, _| {
                 v.model
                     .as_ref()
-                    .is_some_and(|m| m.teammate_records().is_empty())
+                    .is_some_and(|m| m.teammate_records().is_empty() && m.roster().len() == 3)
             })
         });
         cx.run_until_parked();
-        assert!(drawn(cx, "teammates empty"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                crate::model::teammates_summary(&v.model.as_ref().unwrap().roster()),
+                "3 people: 0 with an address, 0 paired."
+            );
+        });
         // Anywhere else: no row, and no call. The yard's operator is
         // mckean, and the window runs as jo.
         let yard = Yard::start();
@@ -16104,6 +16167,247 @@ yardr.dev
             notice(&view, cx) == "the yard did not answer; read the queue again"
                 && yard.asked("UserAsks").len() == asks + 1
         });
+    }
+
+    /// Invite floats the form from the Teammates pane's head, a member's
+    /// with no crew-talk by default. It asks the yard nothing until a name
+    /// and an address are typed; then each change asks the card's
+    /// sentences again with `preview`, and the newest answer stands under
+    /// the fields, or the card's refusal in the yard's words. Operator
+    /// sends no crew-talk and hides its switch. Esc shuts the form, filing
+    /// nothing. Review files the card without `preview` and opens it in
+    /// Decide once the queue holds it; a refusal stays at the form's foot.
+    #[gpui::test]
+    fn invite_previews_the_card_as_typed_and_review_files_and_opens_it(cx: &mut TestAppContext) {
+        let preview = |does: &[&str]| json!({"result": {"does": does}}).to_string();
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Teammates", r#"{"result": []}"#);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "bead-a", "bead_title": "Move the links", "topic": "",
+                 "ask": 3, "question": "Move them now?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z"}
+            ], "decided": []}})
+            .to_string(),
+        );
+        yard.answer("Bead", &bead_three());
+        yard.answer(
+            "InviteTeammate",
+            &preview(&[
+                "adds the user eve with the role member",
+                "eve can write to no crew member",
+            ]),
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        to_decisions(&view, cx);
+        cx.run_until_parked();
+        click_on(cx, "row teammates");
+        cx.run_until_parked();
+        assert_eq!(open_row(&view, cx), Some(Selected::Teammates));
+        assert!(!drawn(cx, "teammates invite panel"));
+        // `n` opens the form, as the button does, with the focus in the
+        // name; it floats, so the rows under it stay where they stood.
+        let row = bounds_of(cx, "teammates row jo");
+        view.update_in(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(InviteTeammate), cx)
+        });
+        cx.run_until_parked();
+        cx.run_until_parked();
+        assert!(drawn(cx, "teammates invite panel"));
+        assert_eq!(bounds_of(cx, "teammates row jo"), row);
+        assert!(drawn(cx, "teammates invite member"));
+        assert!(drawn(cx, "teammates invite crew talk off"));
+        view.read_with(cx, |v, _| {
+            let draft = v.invite.as_ref().unwrap();
+            assert_eq!((draft.role, draft.crew_talk), ("member", false));
+        });
+        // A name alone asks nothing.
+        cx.simulate_input("eve");
+        cx.run_until_parked();
+        assert!(yard.asked("InviteTeammate").is_empty());
+        assert!(!drawn(cx, "teammates invite does 0"));
+        // With the address, the preview is asked and its sentences stand.
+        click_on(cx, "teammates invite email");
+        cx.simulate_input("eve@example.net");
+        wait_reread(cx, "the preview's sentences", |cx| {
+            view.read_with(cx, |v, _| {
+                v.invite
+                    .as_ref()
+                    .is_some_and(|d| !d.asking && d.does.len() == 2)
+            })
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, "teammates invite does 0"));
+        assert!(drawn(cx, "teammates invite does 1"));
+        // The address typed whole asks once, not once a letter.
+        assert_eq!(yard.asked("InviteTeammate").len(), 1);
+        assert_eq!(
+            yard.asked("InviteTeammate").last().unwrap(),
+            &json!({"name": "eve", "email": "eve@example.net", "role": "member",
+                    "crew_talk": false, "preview": true, "actor": "jo"})
+        );
+        // Crew-talk turned on asks again with it.
+        click_on(cx, "teammates invite crew talk");
+        wait_reread(cx, "the preview asked with crew-talk", |_| {
+            yard.asked("InviteTeammate").last().unwrap()["crew_talk"] == json!(true)
+        });
+        // A switch press leaves the window with the keys, so Esc shuts the
+        // form even before another control is pressed.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.invite.is_none()));
+        // Reopen the form to continue through the operator preview and
+        // filing cases below.
+        yard.answer(
+            "InviteTeammate",
+            &preview(&[
+                "adds the user eve with the role member",
+                "eve can write to no crew member",
+            ]),
+        );
+        click_on(cx, "teammates invite");
+        cx.run_until_parked();
+        cx.run_until_parked();
+        cx.simulate_input("eve");
+        click_on(cx, "teammates invite email");
+        cx.simulate_input("eve@example.net");
+        wait_reread(cx, "the preview after reopening", |cx| {
+            view.read_with(cx, |v, _| {
+                v.invite
+                    .as_ref()
+                    .is_some_and(|d| !d.asking && d.does.len() == 2)
+            })
+        });
+        // Operator sends none, whatever the switch said, and hides it.
+        yard.answer(
+            "InviteTeammate",
+            &preview(&["adds the user eve with the role operator"]),
+        );
+        click_on(cx, "teammates invite operator");
+        wait_reread(cx, "the operator's preview", |cx| {
+            view.read_with(cx, |v, _| {
+                v.invite
+                    .as_ref()
+                    .is_some_and(|d| !d.asking && d.does.len() == 1)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            yard.asked("InviteTeammate").last().unwrap(),
+            &json!({"name": "eve", "email": "eve@example.net", "role": "operator",
+                    "crew_talk": false, "preview": true, "actor": "jo"})
+        );
+        assert!(!drawn(cx, "teammates invite crew talk"));
+        assert!(!drawn(cx, "teammates invite does 1"));
+        // The card's refusal stands in the sentences' place, in the
+        // yard's words.
+        yard.answer(
+            "InviteTeammate",
+            r#"{"error": {"code": "error", "message": "user eve: a user of that name exists"}}"#,
+        );
+        click_on(cx, "teammates invite member");
+        wait_reread(cx, "the card's refusal", |cx| {
+            view.read_with(cx, |v, _| {
+                v.invite.as_ref().is_some_and(|d| {
+                    !d.asking
+                        && d.preview_refused.as_deref()
+                            == Some("user eve: a user of that name exists")
+                })
+            })
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, "teammates invite refused"));
+        // Esc shuts the form and forgets what was typed, filing nothing.
+        let asked = yard.asked("InviteTeammate").len();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            assert!(v.invite.is_none());
+            assert!(v.invite_name.read(cx).value().is_empty());
+            assert!(v.invite_email.read(cx).value().is_empty());
+        });
+        assert_eq!(yard.asked("InviteTeammate").len(), asked);
+        // Review on a filing the yard refuses keeps the form, with the
+        // refusal at its foot.
+        click_on(cx, "teammates invite");
+        cx.run_until_parked();
+        cx.run_until_parked();
+        assert!(drawn(cx, "teammates invite panel"));
+        yard.answer("InviteTeammate", &preview(&["adds the user eve"]));
+        cx.simulate_input("eve");
+        click_on(cx, "teammates invite email");
+        cx.simulate_input("eve@example.net");
+        wait_reread(cx, "the preview again", |cx| {
+            view.read_with(cx, |v, _| {
+                v.invite.as_ref().is_some_and(|d| d.does.len() == 1)
+            })
+        });
+        yard.answer(
+            "InviteTeammate",
+            r#"{"error": {"code": "error", "message": "eve@example.net is mapped already"}}"#,
+        );
+        click_on(cx, "teammates invite review");
+        wait_reread(cx, "the filing refused", |cx| {
+            view.read_with(cx, |v, _| {
+                v.invite.as_ref().is_some_and(|d| {
+                    !d.filing
+                        && d.not_filed.as_deref()
+                            == Some("not filed: eve@example.net is mapped already")
+                })
+            })
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, "teammates invite not filed"));
+        assert_eq!(
+            yard.asked("InviteTeammate").last().unwrap()["preview"],
+            json!(false)
+        );
+        // A filing that ends without an answer reads the queue again and
+        // is never said to be filed or not; the form stays.
+        yard.answer_nothing("InviteTeammate");
+        let asks = yard.asked("UserAsks").len();
+        click_on(cx, "teammates invite review");
+        wait_reread(cx, "the queue read again", |cx| {
+            yard.asked("UserAsks").len() > asks
+                && view.read_with(cx, |v, _| {
+                    v.invite.as_ref().is_some_and(|d| {
+                        d.not_filed.as_deref()
+                            == Some("the yard did not answer; read the queue again")
+                    })
+                })
+        });
+        // Review files the card and opens it in Decide once the queue
+        // holds it; the form shuts.
+        let run = invite_run();
+        yard.answer(
+            "InviteTeammate",
+            r#"{"result": {"bead": "bead-s", "ask": 7}}"#,
+        );
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [queued_teammate("Invite eve?", &run, "")], "decided": []}})
+                .to_string(),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-s",
+            &bead_teammate("Invite eve?", &[], &run),
+        );
+        cx.simulate_keystrokes("enter");
+        wait_reread(cx, "the card open in Decide", |cx| {
+            open_row(&view, cx) == Some(Selected::Decision("bead-s".into()))
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.invite.is_none()));
+        assert_eq!(
+            yard.asked("InviteTeammate").last().unwrap(),
+            &json!({"name": "eve", "email": "eve@example.net", "role": "member",
+                    "crew_talk": false, "preview": false, "actor": "jo"})
+        );
+        assert!(drawn(cx, "teammate kind bead-s 7"));
     }
 
     /// Pair a phone opens a pairing for the name typed, and the pane

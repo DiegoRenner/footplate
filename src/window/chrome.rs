@@ -3428,6 +3428,7 @@ impl Footplate {
         }
         self.schedule_return_in(session, cx);
         self.step_card_in(session, cx);
+        self.invite_card_in(session, cx);
         true
     }
 
@@ -3817,6 +3818,17 @@ impl Footplate {
                                     m.teammates(teammates);
                                     Vec::new()
                                 });
+                                #[cfg(debug_assertions)]
+                                if session == this.session {
+                                    let handle = this.handle;
+                                    let entity = cx.entity();
+                                    cx.defer(move |cx| {
+                                        let _ = handle.update(cx, |_, window, cx| {
+                                            entity
+                                                .update(cx, |this, cx| this.shot_invite(window, cx))
+                                        });
+                                    });
+                                }
                             }
                             Err(err) => {
                                 if this.read_failed_in(
@@ -4663,6 +4675,10 @@ impl Footplate {
         }
         if self.switching.is_some() {
             return self.toggle_switcher(window, cx);
+        }
+        // The Teammates pane's Invite form shuts first, filing nothing.
+        if self.invite.is_some() {
+            return self.shut_invite(Some(window), cx);
         }
         // A group's Edit panel shuts first, with nothing saved, and the view
         // stays.
@@ -8528,7 +8544,7 @@ fn shot_selected() -> Option<Selected> {
             return Some(Selected::Line("yardr".into()));
         }
         Ok("grants") => return Some(Selected::Grants),
-        Ok("teammates-list") => return Some(Selected::Teammates),
+        Ok("teammates-list") | Ok("teammates-invite") => return Some(Selected::Teammates),
         Ok("pairing") => return Some(Selected::Pairing),
         Ok("delivery") | Ok("hook-message") => return Some(Selected::Yard),
         _ => {}

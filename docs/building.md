@@ -400,8 +400,10 @@ Change), `decide-default-change` (that card with Change open on its pick),
 a picture each, as tiles; `SHOT_SIZE=624x800` stacks them),
 `decide-files-texts` (two drafts of a text side by side),
 `teammates` (an open card of a
-teammate invite), `teammates-list` (the teammates view open on its row,
-with a paired and a waiting teammate), `weighty` (a weighty run ask's
+teammate invite), `teammates-list` (the teammates view open on its row:
+every user with their role, a paired, an invited and an unmapped one),
+`teammates-invite` (that view with the Invite form open, eve typed, and
+the card's sentences the preview answered), `weighty` (a weighty run ask's
 card beside a routine one's), `weighty-mapping` (a weighty mapping ask's
 card beside a routine one's), `held-message` (a mapping card that holds a
 stranger's mail, which the operator reads on the card, above its options,

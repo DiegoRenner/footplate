@@ -6248,12 +6248,14 @@ impl Footplate {
         ))
     }
 
-    /// The teammates pane: every teammate of the yard's mapping, with
-    /// their yard name, email, role, who invited them and when, and
-    /// their paired-or-waiting state, and each row's Remove, which files
-    /// the uninvite run ask. The operator's own row has none: the yard
-    /// refuses self-removal. A yard too old for the call says so, in
-    /// plain words.
+    /// The teammates pane: every user of the yard, with their role, joined
+    /// to the mapped address's row where they have one: its email, who
+    /// invited them and when, where the yard says they stand at the edge,
+    /// when the edge last mailed them and their devices, and its Remove,
+    /// which files the uninvite run ask; a user with no address says so.
+    /// The operator's own row has no Remove: the yard refuses
+    /// self-removal. The head's Invite floats the Invite form
+    /// (`invite.rs`). A yard too old for the call says so, in plain words.
     pub(crate) fn talk_teammates(
         &self,
         model: &Model,
@@ -6280,48 +6282,35 @@ impl Footplate {
                     ),
                 );
         }
-        let teammates = model.teammate_records();
-        if teammates.is_empty() {
-            return pane
-                .children(self.reconnect_strip(palette))
-                .child(
-                    div()
-                        .p_3()
-                        .border_b_1()
-                        .border_color(palette.line)
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Teammates")),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(palette.faint)
-                        .debug_selector(|| "teammates empty".to_string())
-                        .child("no teammate is invited yet"),
-                );
-        }
+        let rows = model.roster();
         let head = div()
             .p_3()
             .border_b_1()
             .border_color(palette.line)
             .flex()
-            .flex_col()
+            .items_center()
+            .gap_2()
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .debug_selector(|| "teammates head".to_string())
-                    .child("Teammates"),
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .debug_selector(|| "teammates head".to_string())
+                            .child("Teammates"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(palette.faint)
+                            .debug_selector(|| "teammates summary".to_string())
+                            .child(model::teammates_summary(&rows)),
+                    ),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector(|| "teammates summary".to_string())
-                    .child(model::teammates_summary(teammates)),
-            );
+            .child(self.invite_control(palette, cx));
         let mut body = div()
             .id("teammates")
             .flex_1()
@@ -6332,17 +6321,14 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_4();
-        for teammate in teammates {
-            body = body.child(
-                self.teammate_row(
-                    teammate,
-                    teammate.name == model.me(),
-                    self.removing
-                        .contains(&(self.session, teammate.name.clone())),
-                    palette,
-                    cx,
-                ),
-            );
+        for row in &rows {
+            body = body.child(self.teammate_row(
+                row,
+                row.name == model.me(),
+                self.removing.contains(&(self.session, row.name.clone())),
+                palette,
+                cx,
+            ));
         }
         pane.children(self.reconnect_strip(palette))
             .child(head)
@@ -6359,19 +6345,21 @@ impl Footplate {
             })
     }
 
-    /// One teammate's row: their yard name with Remove beside it, their
-    /// email, their role, who invited them and when, and whether a
-    /// device is paired. The operator's own row has no Remove, and a
+    /// One user's row: their yard name with Remove beside it where an
+    /// address is mapped to them, their role, and then the mapped row's
+    /// email, who invited them and when, where they stand at the edge, when
+    /// the edge last mailed them and their devices; a user with no address
+    /// says so in their place. The operator's own row has no Remove, and a
     /// removal underway says so in its place.
     fn teammate_row(
         &self,
-        teammate: &api::Teammate,
+        row: &model::RosterRow,
         own: bool,
         removing: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let name = teammate.name.clone();
+        let name = row.name.clone();
         let mut head = div().flex().items_center().justify_between().gap_2().child(
             div()
                 .flex_1()
@@ -6381,9 +6369,9 @@ impl Footplate {
                     move || format!("teammates name {name}")
                 })
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(model::plain(&teammate.name)),
+                .child(model::plain(&row.name)),
         );
-        if !own {
+        if !own && row.teammate.is_some() {
             if removing {
                 head = head.child(
                     div()
@@ -6413,6 +6401,30 @@ impl Footplate {
                 );
             }
         }
+        // A quiet line under the head, by what it says.
+        let line = |what: &'static str, words: String, quiet: bool| {
+            let name = name.clone();
+            div()
+                .text_sm()
+                .when(quiet, |el| el.text_color(palette.faint))
+                .debug_selector(move || format!("teammates {what} {name}"))
+                .child(words)
+        };
+        let mut lines = vec![line("role", teammate_role(&row.role), true)];
+        match row.teammate {
+            Some(teammate) => {
+                lines.push(line("email", model::plain(&teammate.email), false));
+                lines.push(line("invited", model::teammate_invited(teammate), true));
+                lines.push(line("state", model::teammate_state(teammate), true));
+                if let Some(mailed) = model::teammate_mailed(teammate) {
+                    lines.push(line("mailed", mailed, true));
+                }
+                if let Some(devices) = model::teammate_devices(teammate) {
+                    lines.push(line("devices", devices, true));
+                }
+            }
+            None => lines.push(line("email", model::NO_ADDRESS.to_string(), true)),
+        }
         div()
             .debug_selector({
                 let name = name.clone();
@@ -6422,42 +6434,7 @@ impl Footplate {
             .flex_col()
             .gap_1()
             .child(head)
-            .child(
-                div()
-                    .text_sm()
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("teammates email {name}")
-                    })
-                    .child(model::plain(&teammate.email)),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("teammates role {name}")
-                    })
-                    .child(teammate_role(&teammate.role)),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("teammates invited {name}")
-                    })
-                    .child(model::teammate_invited(teammate)),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .debug_selector(move || format!("teammates state {name}"))
-                    .child(model::teammate_state(teammate)),
-            )
+            .children(lines)
     }
 
     /// The Pair a phone pane: the device's name with Open where no

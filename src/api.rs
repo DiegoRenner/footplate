@@ -391,6 +391,9 @@ pub struct BlobFile {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct User {
     pub name: String,
+    /// The user's role: `operator` or `member`; absent reads as `member`.
+    #[serde(default)]
+    pub role: String,
     /// The user's mail is read through this seq.
     #[serde(default)]
     pub cursor: u64,
@@ -1066,6 +1069,15 @@ pub struct Teammate {
     /// Their devices, by name; empty while none is paired.
     #[serde(default, deserialize_with = "or_default")]
     pub devices: Vec<TeammateDevice>,
+    /// Where the person stands at the edge, the yard's word: `invited`,
+    /// `accepted`, `paired` or `unknown`. A yard from before the edge's
+    /// read sends none, which reads as `unknown`.
+    #[serde(default)]
+    pub state: String,
+    /// When the edge last mailed them, as an RFC 3339 time; absent where
+    /// the yard does not know of one.
+    #[serde(default)]
+    pub mailed: String,
 }
 
 /// A file a crew member's session reads at prime, as it reads it: where
@@ -1669,6 +1681,29 @@ pub struct Uninvited {
     pub bead: String,
     #[serde(default)]
     pub ask: u64,
+}
+
+/// What `InviteTeammate` answered: a filing's new bead and the ask's seq
+/// on it, or a preview's sentences, the card's own, in `does`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Invited {
+    #[serde(default)]
+    pub bead: String,
+    #[serde(default)]
+    pub ask: u64,
+    #[serde(default, deserialize_with = "or_default")]
+    pub does: Vec<String>,
+}
+
+/// The invite a person fills in: the user it makes, the address they
+/// sign in with at the edge, `member` or `operator`, and whether a member
+/// may write to the crew on the operator's subscription.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Invite {
+    pub name: String,
+    pub email: String,
+    pub role: String,
+    pub crew_talk: bool,
 }
 
 /// The yard's open device pairing: the device, the code as it was shown
@@ -5736,6 +5771,27 @@ impl Client {
     /// own user.
     pub fn uninvite_teammate(&self, user: &str, actor: &str) -> Result<Uninvited> {
         self.answer("UninviteTeammate", json!({ "user": user, "actor": actor }))
+    }
+
+    /// Files the invite of a teammate: the run ask `user invite <name>
+    /// --email <email> --role <role>` on a new bead addressed to the yard's
+    /// operator, and answers the bead and the ask's seq on it; approval is
+    /// the card's path. With `preview` it files nothing and answers the
+    /// card's sentences, or the card's refusal (a name taken, an address
+    /// mapped, a yard with no edge). `actor` is the caller's name on the
+    /// socket; a device calls as its user.
+    pub fn invite_teammate(&self, invite: &Invite, preview: bool, actor: &str) -> Result<Invited> {
+        self.answer(
+            "InviteTeammate",
+            json!({
+                "name": invite.name,
+                "email": invite.email,
+                "role": invite.role,
+                "crew_talk": invite.crew_talk,
+                "preview": preview,
+                "actor": actor,
+            }),
+        )
     }
 
     /// Opens a pairing for the device `name` of `user`: the reply's code
@@ -10170,15 +10226,26 @@ mod tests {
         let yard = Yard::start();
         yard.answer(
             "Users",
-            r#"{"result": [{"name": "jo", "cursor": 7, "notification_cursor": 0}]}"#,
+            r#"{"result": [{"name": "jo", "role": "operator", "cursor": 7, "notification_cursor": 0},
+                           {"name": "sam", "cursor": 2, "notification_cursor": 0}]}"#,
         );
+        // A role left out reads as none, which the window takes as a member.
         assert_eq!(
             yard.client().users().unwrap(),
-            vec![User {
-                name: "jo".into(),
-                cursor: 7,
-                notification_cursor: 0
-            }]
+            vec![
+                User {
+                    name: "jo".into(),
+                    role: "operator".into(),
+                    cursor: 7,
+                    notification_cursor: 0
+                },
+                User {
+                    name: "sam".into(),
+                    role: String::new(),
+                    cursor: 2,
+                    notification_cursor: 0
+                }
+            ]
         );
     }
 
@@ -10571,10 +10638,20 @@ mod tests {
                  "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
                  "devices": [
                     {"name": "tablet", "last_used": "2026-10-08T09:30:00Z"},
-                    {"name": "spare"}]}
+                    {"name": "spare"}],
+                 "state": "paired", "mailed": "2026-10-08T09:31:00Z"}
             ]}"#,
         );
         let teammates = yard.client().teammates().unwrap();
+        // A yard from before the edge's read says no state and no mail.
+        assert_eq!(
+            (teammates[0].state.as_str(), teammates[0].mailed.as_str()),
+            ("", "")
+        );
+        assert_eq!(
+            (teammates[1].state.as_str(), teammates[1].mailed.as_str()),
+            ("paired", "2026-10-08T09:31:00Z")
+        );
         assert_eq!(yard.asked("Teammates"), vec![json!({})]);
         assert_eq!(teammates.len(), 2);
         assert_eq!(teammates[0].name.as_str(), "hal");
@@ -11191,6 +11268,49 @@ mod tests {
         );
         assert_eq!(filed.bead.as_str(), "yd-uninvite");
         assert_eq!(filed.ask, 83);
+    }
+
+    /// An invite is filed with every field the form holds, and a preview
+    /// with the same and `preview` true: the one answers the bead and the
+    /// ask, the other the card's sentences.
+    #[test]
+    fn invite_teammate_files_or_previews_with_every_field() {
+        let yard = Yard::start();
+        let eve = Invite {
+            name: "eve".into(),
+            email: "eve@example.net".into(),
+            role: "member".into(),
+            crew_talk: true,
+        };
+        yard.answer(
+            "InviteTeammate",
+            r#"{"result": {"does": ["adds the user eve with the role member", "eve can write to the crew"]}}"#,
+        );
+        let preview = yard.client().invite_teammate(&eve, true, "jo").unwrap();
+        assert_eq!(
+            preview.does,
+            [
+                "adds the user eve with the role member",
+                "eve can write to the crew"
+            ]
+        );
+        assert!(preview.bead.is_empty());
+        yard.answer(
+            "InviteTeammate",
+            r#"{"result": {"bead": "yd-invite", "ask": 100}}"#,
+        );
+        let filed = yard.client().invite_teammate(&eve, false, "jo").unwrap();
+        assert_eq!((filed.bead.as_str(), filed.ask), ("yd-invite", 100));
+        assert!(filed.does.is_empty());
+        assert_eq!(
+            yard.asked("InviteTeammate"),
+            vec![
+                json!({"name": "eve", "email": "eve@example.net", "role": "member",
+                       "crew_talk": true, "preview": true, "actor": "jo"}),
+                json!({"name": "eve", "email": "eve@example.net", "role": "member",
+                       "crew_talk": true, "preview": false, "actor": "jo"}),
+            ]
+        );
     }
 
     #[test]

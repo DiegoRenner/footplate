@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
     CrewMember, DecidedAsk, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows, Follow,
-    GrantGiven, Group, Identity, Letter, Line, LineFilters, LineFlow, LineOutcome, LinePrompt,
-    LineStage, Me, Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind,
-    ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant, Teammate,
-    TelemetryPreview, Uninvited, User,
+    GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters, LineFlow, LineOutcome,
+    LinePrompt, LineStage, Me, Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs,
+    ProviderKind, ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant,
+    Teammate, TelemetryPreview, Uninvited, User,
 };
 use crate::markdown;
 use crate::select;
@@ -2399,6 +2399,9 @@ pub struct Model {
     /// The card a step's answer named, to be opened in Decide once the
     /// open asks hold it ([`Model::provider_card_ready`]).
     provider_card_wanted: Option<(String, u64)>,
+    /// The invite card the Teammates pane's Review filed, until the open
+    /// asks hold it and the window opens it in Decide.
+    invite_card_wanted: Option<(String, u64)>,
     /// What the crew drawer's Prime tab lists, as `Prime` answered it for
     /// the member it names: none where the drawer was not opened on one,
     /// where the yard serves the call to no such window, and where the
@@ -2489,6 +2492,9 @@ pub struct Model {
     bead_from: Option<Selected>,
     /// The users of the yard by name, the window's own among them.
     users: Vec<String>,
+    /// Each user's role as the yard read it (`operator`, `member`, or
+    /// empty for a member), for the Teammates pane.
+    roles: HashMap<String, String>,
     parties: Vec<Party>,
     /// The names the links trust as a user of this yard, with the user.
     trust: BTreeMap<String, String>,
@@ -4773,6 +4779,12 @@ impl Model {
         &self.teammates
     }
 
+    /// The Teammates pane's rows: every user of the yard joined by name to
+    /// the teammates as read ([`roster`]).
+    pub fn roster(&self) -> Vec<RosterRow<'_>> {
+        roster(&self.users, &self.roles, &self.teammates)
+    }
+
     /// The teammates as read again. The yard has the call, so it is not
     /// too old for it.
     pub fn teammates(&mut self, teammates: Vec<Teammate>) {
@@ -5728,6 +5740,34 @@ impl Model {
     /// the view before it was open.
     pub fn drop_provider_card(&mut self) {
         self.provider_card_wanted = None;
+    }
+
+    /// The invite card Review filed, on `bead` as `ask`: wanted open in
+    /// Decide once the open asks hold it, which are read again where they
+    /// do not yet.
+    pub fn invite_filed(&mut self, bead: &str, ask: u64) -> Vec<Effect> {
+        self.invite_card_wanted = Some((bead.to_string(), ask));
+        match self.open.iter().any(|a| a.bead == bead && a.ask == ask) {
+            true => Vec::new(),
+            false => vec![Effect::Asks(Width::Open)],
+        }
+    }
+
+    /// The invite card Review filed, once the open asks hold it: taken, so
+    /// that the window opens it in Decide once.
+    pub fn invite_card_ready(&mut self) -> Option<(String, u64)> {
+        let (bead, ask) = self.invite_card_wanted.as_ref()?;
+        let open = self.open.iter().any(|a| &a.bead == bead && a.ask == *ask);
+        match open {
+            true => self.invite_card_wanted.take(),
+            false => None,
+        }
+    }
+
+    /// The invite card Review filed is wanted open no more: the person
+    /// left the Teammates pane before the queue held it.
+    pub fn drop_invite_card(&mut self) {
+        self.invite_card_wanted = None;
     }
 
     /// Whether the yard is asked for a member's prime: the window runs as
@@ -9026,8 +9066,10 @@ impl Model {
                 false => Vec::new(),
                 true => Vec::new(),
             },
+            // The pane lists every user, so the users are read with the
+            // teammates they are joined to.
             Some(Selected::Teammates) => match self.is_operator() {
-                true if !self.teammates_too_old => vec![Effect::Teammates],
+                true if !self.teammates_too_old => vec![Effect::Teammates, Effect::Users],
                 false => Vec::new(),
                 true => Vec::new(),
             },
@@ -10266,6 +10308,9 @@ impl Model {
                 if self.is_operator() {
                     effects.push(Effect::Teammates);
                 }
+                if self.selected == Some(Selected::Teammates) {
+                    effects.push(Effect::Users);
+                }
                 effects
             }
             // A teammate added, changed or paired: the event carries less
@@ -10278,6 +10323,12 @@ impl Model {
                 let mut effects = Vec::new();
                 if self.is_operator() {
                     effects.push(Effect::Teammates);
+                }
+                // A user added or their role changed: the Teammates pane
+                // lists every user with their role, so the users are read
+                // again while it shows.
+                if kind.starts_with("user_") && self.selected == Some(Selected::Teammates) {
+                    effects.push(Effect::Users);
                 }
                 if self.pair_offered() {
                     effects.push(Effect::Pairing);
@@ -10324,6 +10375,7 @@ impl Model {
                 self.provider_step_out = None;
                 self.provider_step_refused.clear();
                 self.provider_card_wanted = None;
+                self.invite_card_wanted = None;
                 if self.is_operator() {
                     let mut effects = self.read_grants();
                     effects.push(Effect::Teammates);
@@ -10686,6 +10738,10 @@ impl Model {
     /// The window's own user is one of the yard's whatever was read: their
     /// row is where the mail they wrote themselves is shown.
     fn set_users(&mut self, users: Vec<User>) {
+        self.roles = users
+            .iter()
+            .map(|u| (u.name.clone(), u.role.clone()))
+            .collect();
         self.users = users.into_iter().map(|u| u.name).collect();
         if !self.me.is_empty() && !self.users.contains(&self.me) {
             self.users.push(self.me.clone());
@@ -15156,13 +15212,40 @@ pub fn teammate_time(at: &str) -> String {
     grant_time(at)
 }
 
-/// A teammate's state, as their row says it: `paired` with each
-/// device's name and last use, or `waiting` while none is paired. A
-/// device never used says no last use. Nothing of any web sign-in is
-/// said: nothing at the yard records it.
+/// A teammate's state, as their row says it, from the yard's word of
+/// where they stand at the edge: `invited` (and, where the edge mailed
+/// nothing, that they may have an account already), `accepted, no device
+/// yet`, `paired`, or `unknown` where the yard does not know or says
+/// nothing (a yard from before the edge's read). A word the window does
+/// not know is shown as the yard said it.
 pub fn teammate_state(teammate: &Teammate) -> String {
+    match teammate.state.as_str() {
+        "invited" if teammate.mailed.is_empty() => {
+            "invited, no mail sent: they may have an account already".to_string()
+        }
+        "invited" => "invited".to_string(),
+        "accepted" => "accepted, no device yet".to_string(),
+        "paired" => "paired".to_string(),
+        "" | "unknown" => "unknown".to_string(),
+        other => plain(other),
+    }
+}
+
+/// When the edge last mailed a teammate, as their row says it; none where
+/// the yard knows of no mail.
+pub fn teammate_mailed(teammate: &Teammate) -> Option<String> {
+    match teammate_time(&teammate.mailed) {
+        at if at.is_empty() => None,
+        at => Some(format!("mailed {at}")),
+    }
+}
+
+/// A teammate's devices, as their row says them: each device's name and
+/// last use; none while no device is paired. A device never used says no
+/// last use.
+pub fn teammate_devices(teammate: &Teammate) -> Option<String> {
     if teammate.devices.is_empty() {
-        return "waiting".to_string();
+        return None;
     }
     let devices: Vec<String> = teammate
         .devices
@@ -15172,7 +15255,57 @@ pub fn teammate_state(teammate: &Teammate) -> String {
             used => format!("{}, last used {used}", plain(&device.name)),
         })
         .collect();
-    format!("paired: {}", devices.join(", "))
+    Some(format!("devices: {}", devices.join(", ")))
+}
+
+/// One row of the Teammates pane: a user of the yard, their role, and
+/// the mapped address's row where they have one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RosterRow<'a> {
+    pub name: String,
+    /// `operator` or `member`.
+    pub role: String,
+    pub teammate: Option<&'a Teammate>,
+}
+
+/// What a row with no mapped address says in the place of one.
+pub const NO_ADDRESS: &str = "no address";
+
+/// The Teammates pane's rows: every user of the yard, in the order the
+/// yard read them, with their role, joined by name to the mapped
+/// address's row where one names them. A mapped address makes no row of
+/// its own, but one whose user the last `Users` read did not hold yet (a
+/// user added since) stands after the rest, so that no teammate hides
+/// until the users are read again. A role the yard left out is a member's.
+pub fn roster<'a>(
+    users: &[String],
+    roles: &HashMap<String, String>,
+    teammates: &'a [Teammate],
+) -> Vec<RosterRow<'a>> {
+    let row = |name: &str, teammate: Option<&'a Teammate>| {
+        let role = roles
+            .get(name)
+            .filter(|role| !role.is_empty())
+            .cloned()
+            .or_else(|| teammate.map(|t| t.role.clone()).filter(|r| !r.is_empty()))
+            .unwrap_or_else(|| "member".to_string());
+        RosterRow {
+            name: name.to_string(),
+            role,
+            teammate,
+        }
+    };
+    let mut rows: Vec<RosterRow<'a>> = users
+        .iter()
+        .map(|name| row(name, teammates.iter().find(|t| &t.name == name)))
+        .collect();
+    rows.extend(
+        teammates
+            .iter()
+            .filter(|t| !users.contains(&t.name))
+            .map(|t| row(&t.name, Some(t))),
+    );
+    rows
 }
 
 /// Who invited a teammate and when, as their row says it. A user with
@@ -15189,17 +15322,28 @@ pub fn teammate_invited(teammate: &Teammate) -> String {
     }
 }
 
-/// What the teammates view says is invited: how many teammates, with
-/// how many paired and how many waiting.
-pub fn teammates_summary(teammates: &[Teammate]) -> String {
-    let paired = teammates
+/// What the teammates view says of its rows: how many people, how many
+/// of them have an address, and how many are paired.
+pub fn teammates_summary(rows: &[RosterRow]) -> String {
+    let mapped = rows.iter().filter(|row| row.teammate.is_some()).count();
+    let paired = rows
         .iter()
-        .filter(|teammate| !teammate.devices.is_empty())
+        .filter(|row| row.teammate.is_some_and(|t| !t.devices.is_empty()))
         .count();
-    let waiting = teammates.len() - paired;
     format!(
-        "{}: {paired} paired, {waiting} waiting.",
-        count_phrase(teammates.len(), "teammate", "teammates"),
+        "{}: {mapped} with an address, {paired} paired.",
+        count_phrase(rows.len(), "person", "people"),
+    )
+}
+
+/// What the window says of an invite filed, while its card is on its way
+/// to Decide: the person, the bead the ask stands on and the ask's seq.
+pub fn invited_line(name: &str, filed: &Invited) -> String {
+    format!(
+        "invite of {} filed on {} ask {}",
+        plain(name),
+        plain(&filed.bead),
+        filed.ask
     )
 }
 
@@ -27462,7 +27606,40 @@ mod tests {
         assert!(m.is_operator());
         let order = m.order_in(Mode::Decisions);
         assert!(order.ends_with(&[Selected::Grants, Selected::Teammates]));
-        assert_eq!(m.select(Selected::Teammates), vec![Effect::Teammates]);
+        // The pane lists every user, so the users are read with them.
+        assert_eq!(
+            m.select(Selected::Teammates),
+            vec![Effect::Teammates, Effect::Users]
+        );
+        // While it shows, a user's event reads the users again too, and a
+        // device's does not.
+        for kind in ["user_added", "user_set"] {
+            assert_eq!(
+                m.event(&Event {
+                    seq: 21,
+                    kind: kind.into(),
+                    ..Default::default()
+                }),
+                vec![Effect::Teammates, Effect::Users],
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            m.event(&Event {
+                seq: 22,
+                kind: "device_added".into(),
+                ..Default::default()
+            }),
+            vec![Effect::Teammates]
+        );
+        assert_eq!(
+            m.event(&Event {
+                seq: 23,
+                kind: "user_removed".into(),
+                ..Default::default()
+            }),
+            vec![Effect::Peers, Effect::Teammates, Effect::Users]
+        );
 
         // A teammate's event reads the teammates again for the
         // operator, and nothing for anyone else. A removal reads the
@@ -28223,11 +28400,13 @@ mod tests {
         );
     }
 
-    /// A teammate's row says who invited them and when, and whether a
-    /// device is paired: each device's name with its last use, or
-    /// waiting while none is. A removal filed says the bead and the ask
-    /// it stands on; one refused says why, and one that ended without an
-    /// answer says the queue is read again, never filed or not.
+    /// A teammate's row says who invited them and when, where the yard
+    /// says they stand at the edge, when the edge mailed them and their
+    /// devices; the roster is every user, joined to the mapped rows by
+    /// name, and one with no row says no address. A removal filed says the
+    /// bead and the ask it stands on; one refused says why, and one that
+    /// ended without an answer says the queue is read again, never filed
+    /// or not.
     #[test]
     fn a_teammate_s_row_says_the_invite_and_the_pairing_and_a_filing_says_where_it_stands() {
         use crate::api::TeammateDevice;
@@ -28237,7 +28416,7 @@ mod tests {
             email: "hal@example.net".into(),
             invited_by: "jo".into(),
             invited_at: "2026-10-08T09:30:00Z".into(),
-            devices: Vec::new(),
+            ..Default::default()
         };
         let paired = Teammate {
             name: "sam".into(),
@@ -28255,6 +28434,8 @@ mod tests {
                     last_used: String::new(),
                 },
             ],
+            state: "paired".into(),
+            mailed: "2026-10-08T09:31:00Z".into(),
         };
         // Who invited them and when, in the reader's zone; a user with
         // no invite on record says it was not kept.
@@ -28275,19 +28456,86 @@ mod tests {
             }),
             "invited by jo"
         );
-        // Paired names each device with its last use; waiting names no
-        // web sign-in, which nothing at the yard records.
-        assert_eq!(teammate_state(&waiting), "waiting");
-        let state = teammate_state(&paired);
-        assert!(state.starts_with("paired: tablet, last used "), "{state}");
-        assert!(state.ends_with(", spare"), "{state}");
-        assert!(!state.contains("sign"));
-        // The summary counts teammates, paired and waiting.
+        // The state is the yard's word, in the design's phrases; a yard
+        // that sends none reads unknown, and a word the window does not
+        // know stands as the yard said it.
+        let stated = |state: &str, mailed: &str| {
+            teammate_state(&Teammate {
+                state: state.into(),
+                mailed: mailed.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(teammate_state(&waiting), "unknown");
+        assert_eq!(stated("unknown", ""), "unknown");
+        assert_eq!(stated("invited", "2026-10-08T09:31:00Z"), "invited");
         assert_eq!(
-            teammates_summary(&[waiting, paired]),
-            "2 teammates: 1 paired, 1 waiting."
+            stated("invited", ""),
+            "invited, no mail sent: they may have an account already"
         );
-        assert_eq!(teammates_summary(&[]), "0 teammates: 0 paired, 0 waiting.");
+        assert_eq!(stated("accepted", ""), "accepted, no device yet");
+        assert_eq!(teammate_state(&paired), "paired");
+        assert_eq!(stated("removed", ""), "removed");
+        // The mail line, where the edge mailed them; none where not.
+        assert_eq!(teammate_mailed(&waiting), None);
+        let mailed = teammate_mailed(&paired).unwrap();
+        assert!(mailed.starts_with("mailed "), "{mailed}");
+        // Devices name each with its last use; none while none is paired.
+        assert_eq!(teammate_devices(&waiting), None);
+        let devices = teammate_devices(&paired).unwrap();
+        assert!(
+            devices.starts_with("devices: tablet, last used "),
+            "{devices}"
+        );
+        assert!(devices.ends_with(", spare"), "{devices}");
+        // The roster is every user in the yard's order, with the role
+        // Users read (a member's where it says none), joined to the mapped
+        // rows by name; a mapped row whose user the users do not hold yet
+        // stands last.
+        let users: Vec<String> = ["jo", "sam", "ada"].map(String::from).to_vec();
+        let roles: HashMap<String, String> = [("jo", "operator"), ("sam", "")]
+            .map(|(n, r)| (n.to_string(), r.to_string()))
+            .into_iter()
+            .collect();
+        let teammates = [waiting.clone(), paired.clone()];
+        let rows = roster(&users, &roles, &teammates);
+        assert_eq!(
+            rows.iter()
+                .map(|r| (
+                    r.name.as_str(),
+                    r.role.as_str(),
+                    r.teammate.map(|t| t.email.as_str())
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("jo", "operator", None),
+                ("sam", "member", Some("sam@example.net")),
+                ("ada", "member", None),
+                ("hal", "member", Some("hal@example.net")),
+            ]
+        );
+        assert_eq!(NO_ADDRESS, "no address");
+        // The summary counts the people, the addresses and the paired.
+        assert_eq!(
+            teammates_summary(&rows),
+            "4 people: 2 with an address, 1 paired."
+        );
+        assert_eq!(
+            teammates_summary(&rows[..1]),
+            "1 person: 0 with an address, 0 paired."
+        );
+        // An invite filed names the bead and the ask.
+        assert_eq!(
+            invited_line(
+                "eve",
+                &Invited {
+                    bead: "yd-invite".into(),
+                    ask: 100,
+                    does: Vec::new(),
+                }
+            ),
+            "invite of eve filed on yd-invite ask 100"
+        );
 
         // A removal filed names the bead and the ask.
         assert_eq!(

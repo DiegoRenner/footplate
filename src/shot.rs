@@ -214,6 +214,7 @@ pub const STATES: &[&str] = &[
     "decide-files-texts",
     "teammates",
     "teammates-list",
+    "teammates-invite",
     "weighty",
     "weighty-mapping",
     "held-message",
@@ -2404,7 +2405,7 @@ fn populate(yard: &Yard, state: &str) {
         // The teammates every state loads: none, but for the
         // teammates-list state, which holds a paired and a waiting
         // teammate.
-        if state != "teammates-list" {
+        if !matches!(state, "teammates-list" | "teammates-invite") {
             yard.answer("Teammates", r#"{"result": []}"#);
         }
         // The pairing every state loads: none open, but for the pairing
@@ -2852,11 +2853,13 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
         }
-        "teammates-list" => {
-            // The teammates view open on its row: jo's own operator row
-            // with a paired laptop, hal waiting, and sam paired with a
-            // tablet and a spare never used. No asks, so decisions opens
-            // on the teammates.
+        "teammates-list" | "teammates-invite" => {
+            // The teammates view open on its row: every user of the yard
+            // with their role, jo's own operator row with a paired laptop,
+            // hal invited with no mail sent, sam paired with a tablet and a
+            // spare never used, and ada with no address. No asks, so
+            // decisions opens on the teammates. The invite state opens the
+            // Invite form over it, eve typed, with the card's sentences.
             yard.answer(
                 "UserInbox",
                 r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
@@ -2864,21 +2867,34 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer("Conversation", r#"{"result": []}"#);
             yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
             yard.answer(
+                "Users",
+                r#"{"result": [{"name": "jo", "role": "operator", "cursor": 5, "notification_cursor": 0},
+                               {"name": "ada", "role": "member", "cursor": 0, "notification_cursor": 0},
+                               {"name": "hal", "role": "member", "cursor": 0, "notification_cursor": 0},
+                               {"name": "sam", "role": "member", "cursor": 0, "notification_cursor": 0}]}"#,
+            );
+            yard.answer(
                 "Teammates",
                 &json!({"result": [
                     {"name": "jo", "role": "operator", "email": "jo@example.net",
                      "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                     "devices": [{"name": "laptop", "last_used": "2026-10-08T09:30:00Z"}]},
+                     "devices": [{"name": "laptop", "last_used": "2026-10-08T09:30:00Z"}],
+                     "state": "paired"},
                     {"name": "hal", "role": "member", "email": "hal@example.net",
                      "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                     "devices": []},
+                     "devices": [], "state": "invited"},
                     {"name": "sam", "role": "member", "email": "sam@example.net",
                      "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
                      "devices": [
                         {"name": "tablet", "last_used": "2026-10-08T09:30:00Z"},
-                        {"name": "spare"}]},
+                        {"name": "spare"}],
+                     "state": "paired", "mailed": "2026-10-08T09:31:00Z"},
                 ]})
                 .to_string(),
+            );
+            yard.answer(
+                "InviteTeammate",
+                &json!({"result": {"does": INVITE_DOES}}).to_string(),
             );
         }
         "grants" => {
@@ -6242,6 +6258,17 @@ fn bead_run(question: &str, context: &[&str]) -> String {
     .to_string()
 }
 
+/// The invite card's sentences the teammates-invite shot's preview
+/// answers, as the yard words them for eve as a member.
+const INVITE_DOES: &[&str] = &[
+    "adds the user eve with the role member, and maps eve@example.net to eve in web_jwt_users: signed in at the edge as eve@example.net, they act as eve.",
+    "reports the invite to the edge for the yard jo/edgeyard (member add): until the report lands the card reads as not yet at the edge, and nobody is admitted meanwhile.",
+    "they set a password from the mail the edge sends to this email, then sign in; nothing the operator holds admits them.",
+    "eve can write to no crew member on the operator's subscription. They are marked own-login-only; each crew member serves them only where its for= allows them and their env with it stands.",
+    "eve's beads build on the operator's accounts on the routes that take them.",
+    "eve gets no web view: the edge refuses a member, and they come in by a paired device.",
+];
+
 /// The teammate invite the teammates shot's ask proposes, with the
 /// yard's sentences for it.
 fn invite_run_of() -> serde_json::Value {
@@ -8145,7 +8172,7 @@ mod tests {
                     let image = yard.client().blob(&files[0].hash).unwrap().unwrap();
                     assert_eq!(image.len(), IMAGE.len(), "{state}");
                 }
-                "teammates-list" => {
+                "teammates-list" | "teammates-invite" => {
                     // The teammates the view opens on: jo's own operator
                     // row with a paired laptop, hal waiting, and sam
                     // paired with a tablet and a spare never used. No

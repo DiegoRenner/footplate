@@ -114,13 +114,28 @@ says so in its pane. A hosted yard is not asked: it serves the list to
 no request that comes down the link from its edge, so the row and the
 pane say the grants are read on the yard's machine
 (`yardr source grants`), with no notice. Beside it the Teammates row:
-every teammate of the yard's mapping, each with their yard name, email,
-role, who invited them and when, and paired with each device's name and
-last use, or waiting where none is paired. Each row but your own has its
-Remove, which files the removal as a run ask on a new bead and says the
-bead and the ask; the card in the queue is where approval happens. It
-reads through `Teammates`, and a yard too old for the call says so in
-its pane; a hosted yard answers down the link, as for an approval. Last
+every user of the yard, each with their yard name and role, and where an
+address is mapped to them its email, who invited them and when, where the
+yard says they stand at the edge (`invited`, with `no mail sent: they may
+have an account already` where the edge mailed nothing; `accepted, no
+device yet`; `paired`; or `unknown`, which a yard that does not yet say
+reads), when the edge last mailed them, and each device's name and last
+use; a user with no address says `no address`. Each mapped row but your
+own has its Remove, which files the removal as a run ask on a new bead and
+says the bead and the ask; the card in the queue is where approval
+happens. The pane's head has Invite (`n`), which floats a form: the name,
+the address they sign in with at the edge, Member or Operator, and for a
+member whether they may write to the crew (a member with no crew-talk
+until changed, as the card's defaults are). The form words nothing
+itself: under it stand the invite card's own sentences, which the yard
+answers for what is typed a moment after each change, or the card's
+refusal in the yard's words (a name taken, an address mapped, a yard with
+no edge). Review files the card and opens it in Decide, where its approval
+is the card's own; a refusal stays at the form's foot, esc or a press
+outside shuts it, filing nothing. It reads through `Teammates` and
+`Users`, and files through `InviteTeammate`; a yard too old for the call
+says so in its pane; a hosted yard answers down the link, as for an
+approval. Last
 of them, where the window runs as the yard's operator on the yard's own
 machine, the Pair a phone row: the device's name with Open, and while a
 pairing lives its QR, its code as text, and the minutes the code is good
