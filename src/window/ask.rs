@@ -449,10 +449,33 @@ pub(crate) fn approval(weighty: bool, gate: bool, elsewhere: bool) -> Approval {
     }
 }
 
+/// What the unlock names of an approval: the card's command, and how many
+/// more run after it where it carries follow-ons.
+pub(crate) fn approval_words(run: &api::Run, shown: usize) -> String {
+    match shown {
+        0 => run.line(),
+        1 => format!("{}, then 1 more command", run.line()),
+        n => format!("{}, then {n} more commands", run.line()),
+    }
+}
+
 /// What a run ask's card says over what the command changes: the
 /// command's one line from its help, as a terminal says it.
 pub(crate) fn description_line(description: &str) -> String {
     format!("what the command does: {description}")
+}
+
+/// What a card says over the commands the yard runs after its own, as
+/// yardr's web card says it.
+pub(crate) const FOLLOWS_HEAD: &str = "then, on approval:";
+
+/// The head of one follow-on: its number in the order they run, and the
+/// option whose pick runs it where it waits on one.
+pub(crate) fn follow_head(n: usize, option: u64) -> String {
+    match option {
+        0 => format!("{n}."),
+        option => format!("{n}. When option {option} is picked:"),
+    }
 }
 
 /// What it says over the command of one that takes no approval any more.

@@ -528,6 +528,19 @@ address, the yard user and the role the command was given — an operator
 named as one that can approve and administer the yard — with the note that
 approval runs the command as shown, so a correction goes by declining with
 words that name the corrected invite.
+A card that carries follow-ons (`yardr bead ask --follows <ask>`: commands
+the yard runs after the card's own once it is approved, or once the option
+each names is picked on a question) draws them under its block, or under a
+question's options, in a block of the same look: "then, on approval:", then
+each numbered in the order it runs, with "When option N is picked:" where it
+waits on one, the command whole after its `$` with its own Copy, what it
+does, and its weight line where it has one. A follow-on is no card of its
+own while that card waits. The approval or pick says how many follow-ons the
+card drew when it was pressed (`shown`), and the yard refuses one that drew
+fewer than it holds, in its words, on the card, and runs nothing; a pick on
+a weighty card with follow-ons passes the same gate as an approval. After an
+approval the notice says what they did: `then ran N`, and which asks wait
+with the yard's words for the first refusal.
 Directly under the block is the Approve button, which names the yard and
 its key, "Approve in plantime (⌘↵)": `cmd+enter` (`ctrl+enter` on Linux),
 which no other card answers to. Enter alone approves nothing. Approving

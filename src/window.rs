@@ -2244,6 +2244,7 @@ mod tests {
             run: None,
             identity: None,
             weight: Vec::new(),
+            follows: Vec::new(),
             shows_code: false,
             default: Vec::new(),
             default_line: String::new(),
@@ -42200,7 +42201,7 @@ yardr.dev
         // its client, as the window asks.
         let err = near
             .client()
-            .approve_ask("bead-s", 7, "jo", false)
+            .approve_ask("bead-s", 7, "jo", false, 0)
             .unwrap_err();
         assert!(model::approves_elsewhere(&err), "{err}");
 
@@ -42258,7 +42259,11 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
-        let (view, cx) = opened_on_a_weighty_run_ask(&yard, &file, cx);
+        let follows = json!([{"ask": 8,
+            "command": "yardr peer mail airy",
+            "argv": ["peer", "mail", "airy"],
+            "does": ["airy is told its new limit."]}]);
+        let (view, cx) = opened_on_a_weighty_run_ask_with_follows(&yard, &file, Some(follows), cx);
         yard.answer(
             "ApproveAsk",
             &json!({"result": {"argv": weighty_run_of()["argv"], "result": WEIGHTY_RUN_RESULT}})
@@ -42306,6 +42311,10 @@ yardr.dev
             drawn(cx, "weight bead-s 7 0") && drawn(cx, "typeback bead-s 7")
         });
         assert!(drawn(cx, "run bead-s 7"));
+        assert!(drawn(cx, "follows bead-s 7"));
+        assert!(drawn(cx, "follow bead-s 7 1"));
+        assert!(drawn(cx, "follow command bead-s 7 1"));
+        assert!(bounds_of(cx, "run bead-s 7").bottom() <= bounds_of(cx, "follows bead-s 7").top());
         assert!(drawn(cx, "approve bead-s 7"));
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
@@ -42345,7 +42354,12 @@ yardr.dev
         wait(cx, "approved", |cx| {
             notice(&view, cx).starts_with("approved, ran: yardr source grant crm send")
         });
-        assert_eq!(yard.asked("ApproveAsk"), [weighed_approval(&yard)]);
+        let approval = match yard.at_listener() {
+            true => json!({"bead": "bead-s", "ask": 7, "actor": "jo",
+                "weighed": true, "shown": 1}),
+            false => json!(["bead-s", 7, "jo", true, null, 1]),
+        };
+        assert_eq!(yard.asked("ApproveAsk"), [approval]);
     }
 
     /// A taken-back run ask keeps the proposal for the record but has no
@@ -42429,6 +42443,16 @@ yardr.dev
         file: &std::path::Path,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        opened_on_a_weighty_run_ask_with_follows(yard, file, None, cx)
+    }
+
+    /// The same card with the follow-ons the yard serves beside its run.
+    fn opened_on_a_weighty_run_ask_with_follows<'a>(
+        yard: &Yard,
+        file: &std::path::Path,
+        follows: Option<Value>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
         let question = "May the builder crew send updates from crm?";
         let fenced = format!(
             "```\n{}\n```\nthe yardmaster asks to grant it to the crew.",
@@ -42444,11 +42468,19 @@ yardr.dev
         queued["bead_title"] = json!("CRM messages");
         queued["run"] = weighty_run_of();
         queued["weight"] = weight.clone();
+        if let Some(follows) = &follows {
+            queued["follows"] = follows.clone();
+        }
         yard.answer(
             "UserAsks",
             &json!({"result": {"open": [queued], "decided": []}}).to_string(),
         );
-        yard.answer("Bead", &bead_run_weighed(question, &context, weight));
+        let mut bead: Value =
+            serde_json::from_str(&bead_run_weighed(question, &context, weight)).unwrap();
+        if let Some(follows) = follows {
+            bead["result"]["asks"][0]["follows"] = follows;
+        }
+        yard.answer("Bead", &bead.to_string());
         yard.answer("DeferAsk", "{}");
         yard.answer("DeclineAsk", "{}");
         let at = env_on(yard, file);
@@ -42478,6 +42510,170 @@ yardr.dev
         yard.answer("Bead", &bead.to_string());
         let at = env_on(yard, file);
         opened_on_the_ask(at, file, cx)
+    }
+
+    const FOLLOW_WEIGHT_LINE: &str = "lets the yard change something outside it: crew member yardmaster may call send of airy (an update)";
+    const FOLLOW_SHORT: &str = "this card carries 1 more commands that were not shown here; approve it where they are shown, or update this client";
+    const FOLLOW_REFUSED: &str = "ask 9 on bead-s: the source airy is gone. Nothing ran.";
+
+    /// Two follow-ons of the run ask 7 on bead-s, asks 8 and 9 in the
+    /// order they run, the second weighty.
+    fn follows_of_run() -> Value {
+        json!([
+            {"ask": 8, "command": "yardr peer mail airy --limit 300",
+             "argv": ["peer", "mail", "airy", "--limit", "300"],
+             "does": ["airy is told its new limit."]},
+            {"ask": 9, "command": "yardr source grant airy send --crew yardmaster",
+             "argv": ["source", "grant", "airy", "send", "--crew", "yardmaster"],
+             "does": ["the yardmaster may send to airy."],
+             "weight": [{"class": "outside", "line": FOLLOW_WEIGHT_LINE}]}
+        ])
+    }
+
+    /// A run card carries its follow-ons under its own command: each
+    /// numbered, whole with Copy, with what it does and its weight. Its
+    /// approval says how many it drew, as the card stood at the press; the
+    /// yard's refusal of a short count is on the card in its words, and
+    /// what the follow-ons did after an approval is in the notice line.
+    #[gpui::test]
+    fn a_run_card_draws_its_follow_ons_and_its_approval_says_how_many(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        // The card's weight holds its follow-ons' classes, as the yard's.
+        let weight = weighed("outside", FOLLOW_WEIGHT_LINE);
+        let mut queued = queued_run("", false);
+        queued["follows"] = follows_of_run();
+        queued["weight"] = weight.clone();
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [queued], "decided": []}}).to_string(),
+        );
+        let mut bead: Value = serde_json::from_str(&bead_run_about(
+            "Take more mail from airy?",
+            &["airy's yard was refused 4 mails in the last hour."],
+        ))
+        .unwrap();
+        bead["result"]["asks"][0]["follows"] = follows_of_run();
+        bead["result"]["asks"][0]["weight"] = weight;
+        yard.answer("Bead", &bead.to_string());
+        let at = env_on(&yard, &file);
+        let (view, cx) = opened_on_the_ask(at, &file, cx);
+
+        // Three commands, the follow-ons numbered under "then, on
+        // approval:", each whole, the weighty one with its weight line.
+        assert!(drawn(cx, "run command bead-s 7"));
+        assert!(drawn(cx, "follows bead-s 7"));
+        assert!(drawn(cx, "follow command bead-s 7 1"));
+        assert!(drawn(cx, "follow command bead-s 7 2"));
+        assert!(!drawn(cx, "follow bead-s 7 3"));
+        assert!(!drawn(cx, "follow weight bead-s 7 1 0"));
+        assert!(drawn(cx, "follow weight bead-s 7 2 0"));
+        let run = bounds_of(cx, "run bead-s 7");
+        let first = bounds_of(cx, "follow bead-s 7 1");
+        let second = bounds_of(cx, "follow bead-s 7 2");
+        assert!(run.bottom() <= first.top() && first.bottom() <= second.top());
+        assert!(
+            bounds_of(cx, "follows bead-s 7").bottom() <= bounds_of(cx, "approve bead-s 7").top()
+        );
+        click_on(cx, "follow copy bead-s 7 2");
+        assert_eq!(
+            clipboard(cx).as_deref(),
+            Some("yardr source grant airy send --crew yardmaster")
+        );
+
+        // A yard that holds a third the card never drew refuses the
+        // approval in its words, on the card, and nothing ran.
+        unlock_as(&view, cx, true, true);
+        yard.answer(
+            "ApproveAsk",
+            &json!({"error": {"code": "error", "message": FOLLOW_SHORT}}).to_string(),
+        );
+        view.update_in(cx, |v, _, cx| v.approve(cx));
+        wait(cx, "refused", |cx| {
+            refused_of(&view, cx, "bead-s", 7) == format!("not approved: {FOLLOW_SHORT}")
+        });
+        assert!(drawn(cx, "refused bead-s 7"));
+
+        // Approved: the approval says the two it drew, past the gate, and
+        // the notice says what ran and what waits.
+        yard.answer(
+            "ApproveAsk",
+            &json!({"result": {"bead": "bead-s", "ask": 7, "asker": "yardmaster",
+                "argv": run_of()["argv"], "result": RUN_RESULT,
+                "follows": {"ran": [{"bead": "bead-s", "ask": 8,
+                    "argv": ["peer", "mail", "airy", "--limit", "300"], "result": "told"}],
+                    "wait": [9], "refused": FOLLOW_REFUSED}}})
+            .to_string(),
+        );
+        view.update_in(cx, |v, _, cx| v.approve(cx));
+        let command = long_command();
+        wait(cx, "approved", |cx| {
+            notice(&view, cx)
+                == format!(
+                    "approved, ran: {command} · {RUN_RESULT} · then ran 1; ask 9 waits: {FOLLOW_REFUSED}"
+                )
+        });
+        let shown = match yard.at_listener() {
+            true => json!({"bead": "bead-s", "ask": 7, "actor": "jo", "weighed": true, "shown": 2}),
+            false => json!(["bead-s", 7, "jo", true, null, 2]),
+        };
+        assert_eq!(yard.asked("ApproveAsk"), [shown.clone(), shown]);
+    }
+
+    /// A question whose option carries a follow-on draws it under that
+    /// option's head, and a pick says the one it drew.
+    #[gpui::test]
+    fn a_question_s_follow_on_is_drawn_under_its_option_and_its_pick_says_so(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let follows = json!([{"ask": 8, "option": 1,
+            "command": "yardr peer allow airy --mail-limit 300",
+            "argv": ["peer", "allow", "airy", "--mail-limit", "300"],
+            "does": [RUN_DOES]}]);
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [{
+                "bead": "bead-s", "bead_title": "The link with airy", "topic": "", "ask": 7,
+                "question": "Let airy send more?", "asker": "yardmaster",
+                "since": "2026-10-10T10:00:00Z", "follows": follows}], "decided": []}})
+            .to_string(),
+        );
+        yard.answer(
+            "Bead",
+            &json!({"result": {"id": "bead-s", "title": "The link with airy",
+                "body": "The body.", "stage": "new", "labels": [], "notes": [],
+                "asks": [{"ask": 7, "to": "jo", "asker": "yardmaster",
+                    "since": "2026-10-10T10:00:00Z", "question": "Let airy send more?",
+                    "options": [{"label": "Allow", "consequence": "airy takes 300"},
+                        {"label": "Leave it", "consequence": "nothing changes"}],
+                    "state": "open", "follows": follows}]}})
+            .to_string(),
+        );
+        yard.answer("AnswerAsk", "{}");
+        let at = env_on(&yard, &file);
+        let (view, cx) = opened_on_the_ask(at, &file, cx);
+
+        assert!(drawn(cx, "follow bead-s 7 1"));
+        assert!(drawn(cx, "follow command bead-s 7 1"));
+        assert!(
+            bounds_of(cx, "pick bead-s 7 2").bottom() <= bounds_of(cx, "follows bead-s 7").top()
+        );
+        assert_eq!(super::ask::follow_head(1, 1), "1. When option 1 is picked:");
+        assert_eq!(super::ask::follow_head(2, 0), "2.");
+
+        view.update(cx, |v, cx| v.pick(1, cx));
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the pick", |_| !yard.asked("AnswerAsk").is_empty());
+        assert_eq!(
+            yard.asked("AnswerAsk"),
+            [json!({"bead": "bead-s", "ask": 7, "option": 1, "actor": "jo", "shown": 1})]
+        );
     }
 
     /// A mapping ask's weight line, as the yard weighs it: a pick says

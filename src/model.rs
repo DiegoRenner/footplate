@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
-    CrewMember, DecidedAsk, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows, GrantGiven,
-    Group, Identity, Letter, Line, LineFilters, LineFlow, LineOutcome, LinePrompt, LineStage, Me,
-    Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind, ProviderStatus,
-    Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant, Teammate, TelemetryPreview,
-    Uninvited, User,
+    CrewMember, DecidedAsk, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows, Follow,
+    GrantGiven, Group, Identity, Letter, Line, LineFilters, LineFlow, LineOutcome, LinePrompt,
+    LineStage, Me, Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs, ProviderKind,
+    ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant, Teammate,
+    TelemetryPreview, Uninvited, User,
 };
 use crate::markdown;
 use crate::select;
@@ -1345,6 +1345,10 @@ pub struct DecisionAsk {
     /// card with any passes the Mac's unlock before its approval goes, or
     /// takes the ask's number typed back where this window has no gate.
     pub weight: Vec<AskWeight>,
+    /// The commands the yard runs after this card's, in order: drawn under
+    /// its own, and how many goes with its approval or pick. Empty on a
+    /// card with none.
+    pub follows: Vec<Follow>,
     /// Whether this is a code card: it shows a sign-in code under its
     /// question, which the window reads from [`Model::login_code`] as it
     /// draws and never keeps here.
@@ -1427,6 +1431,9 @@ pub struct DecidedDetail {
     pub identity: Option<Identity>,
     /// The card's weight, one entry a class, as on its open card.
     pub weight: Vec<AskWeight>,
+    /// The card's follow-ons, as on its open card: a put-aside card still
+    /// carries them, and none other does.
+    pub follows: Vec<Follow>,
     /// What the yard ran when the ask was approved; none until it is.
     pub ran: Option<Ran>,
     /// The hook events a mapping pick released, which the operator reads
@@ -6424,6 +6431,7 @@ impl Model {
                         run: ask.run.clone(),
                         identity: ask.identity.clone(),
                         weight: ask.weight.clone(),
+                        follows: ask.follows.clone(),
                         shows_code: ask.shows_code,
                         default: match waits_on_person(ask) {
                             true => Vec::new(),
@@ -6516,6 +6524,7 @@ impl Model {
             run: a.run.clone(),
             identity: a.identity.clone(),
             weight: a.weight.clone(),
+            follows: self.follows(bead, ask).to_vec(),
             ran: a.ran.clone(),
             // Whichever read has them first: the history, or the bead.
             delivered: match a.delivered.is_empty() {
@@ -7064,6 +7073,17 @@ impl Model {
             .chain(decided.map(|a| a.weight.as_slice()))
             .next()
             .unwrap_or(&[])
+    }
+
+    /// The follow-ons the ask's card draws: the queue row's while it is
+    /// open, else the bead's, which a put-aside card still carries. What
+    /// the card drew is what its approval or pick says it showed, so the
+    /// count is read here at the press, never after the call goes.
+    pub fn follows(&self, bead: &str, ask: u64) -> &[Follow] {
+        match self.open.iter().find(|a| a.bead == bead && a.ask == ask) {
+            Some(open) => &open.follows,
+            None => self.bead_ask(bead, ask).map_or(&[], |a| &a.follows[..]),
+        }
     }
 
     /// The command the ask proposes when it is a run ask, open or dealt
@@ -11629,9 +11649,31 @@ pub fn approved_line(approved: &api::Approved) -> String {
     if ran.result == CARRY_PENDING {
         return format!("approved, being carried out: {line}");
     }
-    match plain(&ran.result) {
+    let line = match plain(&ran.result) {
         result if result.is_empty() => format!("approved, ran: {line}"),
         result => format!("approved, ran: {line} · {result}"),
+    };
+    match &approved.follows {
+        Some(follows) => format!("{line} · {}", follows_line(follows)),
+        None => line,
+    }
+}
+
+/// What a card's follow-ons did after its approval, in one clause: how many
+/// ran, and which asks wait with the yard's words for the first refusal.
+pub fn follows_line(follows: &api::FollowsRan) -> String {
+    let ran = format!("then ran {}", follows.ran.len());
+    if follows.wait.is_empty() {
+        return ran;
+    }
+    let asks: Vec<String> = follows.wait.iter().map(|a| a.to_string()).collect();
+    let waits = match asks.len() {
+        1 => format!("ask {} waits", asks[0]),
+        _ => format!("asks {} wait", asks.join(", ")),
+    };
+    match plain(&follows.refused) {
+        refused if refused.is_empty() => format!("{ran}; {waits}"),
+        refused => format!("{ran}; {waits}: {refused}"),
     }
 }
 
@@ -28154,6 +28196,7 @@ mod tests {
             run: None,
             identity: None,
             weight: Vec::new(),
+            follows: Vec::new(),
             shows_code: false,
             default: Vec::new(),
             default_at: String::new(),
@@ -31819,6 +31862,7 @@ mod tests {
             result: "peer airy: takes 300 mails and asks an hour, and 2400 files".into(),
             pairing: None,
             command: String::new(),
+            follows: None,
         }
     }
 
@@ -32027,6 +32071,7 @@ mod tests {
             result: CARRY_PENDING.into(),
             pairing: None,
             command: String::new(),
+            follows: None,
         };
         m.approved("yd-link", 2710, &pending);
         let detail = m.decided_detail("yd-link", 2710, &chrono::Utc).unwrap();
@@ -32049,6 +32094,19 @@ mod tests {
             approved_line(&import),
             "approved, being carried out: yardr connector apply telegram"
         );
+        // What a card's follow-ons did: all ran, or some wait, with the
+        // yard's words for the first refusal where it gave them.
+        let ran = |n, wait: &[u64], refused: &str| api::FollowsRan {
+            ran: vec![api::Approved::default(); n],
+            wait: wait.to_vec(),
+            refused: refused.into(),
+        };
+        assert_eq!(follows_line(&ran(2, &[], "")), "then ran 2");
+        assert_eq!(
+            follows_line(&ran(0, &[8, 9], "ask 8: refused")),
+            "then ran 0; asks 8, 9 wait: ask 8: refused"
+        );
+        assert_eq!(follows_line(&ran(1, &[9], "")), "then ran 1; ask 9 waits");
         // The queue read again once the yard carried it out: ran.
         m.decided[0].ran = Some(Ran {
             argv: more_mail().argv,

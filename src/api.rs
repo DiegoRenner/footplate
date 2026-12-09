@@ -2102,6 +2102,57 @@ pub struct AskPairing {
     pub qr: String,
 }
 
+/// One follow-on of a card: a run ask the yard runs after the card's own
+/// command once it is approved, or once `option` is picked on a question,
+/// in the order the card lists them. While its lead waits it is no card of
+/// its own, and is approved on that card alone.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Follow {
+    /// The follow-on's own ask: what the answer's `wait` names.
+    #[serde(default)]
+    pub ask: u64,
+    /// The option of a question whose pick runs it; 0 under a run ask.
+    #[serde(default)]
+    pub option: u64,
+    /// The command whole, as it is typed in a terminal: shown as it is,
+    /// never cut.
+    #[serde(default)]
+    pub command: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub argv: Vec<String>,
+    /// What the command does, a line each, from the yard's records.
+    #[serde(default, deserialize_with = "or_default")]
+    pub does: Vec<String>,
+    /// Its weight, one entry a class; the card's own weight holds every
+    /// class of these already.
+    #[serde(default, deserialize_with = "or_default")]
+    pub weight: Vec<AskWeight>,
+}
+
+impl Follow {
+    /// The command whole, as [`Run::line`] has it.
+    pub fn line(&self) -> String {
+        if self.command.is_empty() {
+            command_line(&self.argv)
+        } else {
+            self.command.clone()
+        }
+    }
+}
+
+/// What a card's follow-ons did after its command ran: those that ran, the
+/// asks that still wait, and the yard's words for why the first of those
+/// was refused.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FollowsRan {
+    #[serde(default, deserialize_with = "or_default")]
+    pub ran: Vec<Approved>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub wait: Vec<u64>,
+    #[serde(default)]
+    pub refused: String,
+}
+
 /// What `ApproveAsk` answers: the command as it ran, and what it printed.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Approved {
@@ -2116,6 +2167,10 @@ pub struct Approved {
     pub result: String,
     #[serde(default)]
     pub pairing: Option<AskPairing>,
+    /// What the card's follow-ons did after this command; absent on a card
+    /// with none, and on a yard from before follow-ons.
+    #[serde(default)]
+    pub follows: Option<FollowsRan>,
 }
 
 /// What a mapping ask maps: the source hearing by identity, the
@@ -2184,6 +2239,13 @@ pub struct OpenAsk {
     /// The command a run ask proposes; absent on any other ask.
     #[serde(default)]
     pub run: Option<Run>,
+    /// The commands the yard runs after this card's, in order, once it is
+    /// approved or the option each names is picked: drawn on the card, and
+    /// how many were drawn goes with the approval or pick as `shown`.
+    /// Empty on a card with none, on one no longer waiting, and on a yard
+    /// from before follow-ons.
+    #[serde(default, deserialize_with = "or_default")]
+    pub follows: Vec<Follow>,
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
@@ -2519,6 +2581,13 @@ pub struct BeadAsk {
     /// The command a run ask proposes; absent on any other ask.
     #[serde(default)]
     pub run: Option<Run>,
+    /// The commands the yard runs after this card's, in order, once it is
+    /// approved or the option each names is picked: drawn on the card, and
+    /// how many were drawn goes with the approval or pick as `shown`.
+    /// Empty on a card with none, on one no longer waiting, and on a yard
+    /// from before follow-ons.
+    #[serde(default, deserialize_with = "or_default")]
+    pub follows: Vec<Follow>,
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
@@ -5736,7 +5805,10 @@ impl Client {
     /// client's word that its person saw the card's weight and passed its
     /// gate: a mapping pick writes a user's identity and is refused
     /// without it. It goes only where it is said: a yard from before the
-    /// argument takes the call as it always did.
+    /// argument takes the call as it always did. `shown` is how many
+    /// follow-on commands the card the person picked on drew, which the
+    /// yard holds the pick to; it goes only above 0, as `weighed` does.
+    #[allow(clippy::too_many_arguments)]
     pub fn answer_ask(
         &self,
         bead: &str,
@@ -5745,6 +5817,7 @@ impl Client {
         words: &str,
         actor: &str,
         weighed: bool,
+        shown: usize,
     ) -> Result<()> {
         let mut args = json!({ "bead": bead, "ask": ask, "actor": actor });
         match picks {
@@ -5757,6 +5830,9 @@ impl Client {
         }
         if weighed {
             args["weighed"] = json!(true);
+        }
+        if shown > 0 {
+            args["shown"] = json!(shown);
         }
         self.call("AnswerAsk", args).map(drop)
     }
@@ -5830,27 +5906,37 @@ impl Client {
     /// client's word that its person saw the card's weight and passed its
     /// gate: a weighty card is refused without it. It goes only where it
     /// is said: a yard from before the argument takes the call as it
-    /// always did.
+    /// always did. `shown` is how many follow-on commands the card the
+    /// person approved on drew: the yard refuses an approval that drew
+    /// fewer than the card carries, and runs nothing. It goes only above 0.
     pub fn approve_ask(
         &self,
         bead: &str,
         ask: u64,
         actor: &str,
         weighed: bool,
+        shown: usize,
     ) -> Result<Approved> {
         // The one call whose arguments go in two forms. The yard's listener
         // takes every call's by name and no other way. Its socket takes
         // them by name only for the calls its API page names, and this one
         // is on that page only once the listener serves it: until then the
-        // socket takes them in their order, which it takes of every call.
-        // `weighed` is the trailing word in either form, left out where it
-        // is unsaid, as a yard from before the argument takes the call.
+        // socket takes them in their order, which it takes of every call
+        // (`bead, ask, actor, weighed, values, shown`). The trailing words
+        // are left out where they are unsaid, as a yard from before them
+        // takes the call; `shown` stands sixth, after a `values` of null,
+        // since this window gives no values with an approval.
         let args = if self.is_remote() {
             let mut args = json!({ "bead": bead, "ask": ask, "actor": actor });
             if weighed {
                 args["weighed"] = json!(true);
             }
+            if shown > 0 {
+                args["shown"] = json!(shown);
+            }
             args
+        } else if shown > 0 {
+            json!([bead, ask, actor, weighed, null, shown])
         } else if weighed {
             json!([bead, ask, actor, true])
         } else {
@@ -7730,7 +7816,7 @@ mod tests {
         for yard in [Yard::start(), Yard::start_tcp()] {
             let client = yard.client();
             let way = client.place();
-            let approve = || client.approve_ask("yd-link", 2710, "jo", false);
+            let approve = || client.approve_ask("yd-link", 2710, "jo", false, 0);
             // A yard that does not have the call, or does not serve it to
             // this window, says so as of any method.
             let err = approve().unwrap_err();
@@ -7765,7 +7851,7 @@ mod tests {
             }
             // Said, the client's word goes as the trailing word in either
             // form: a weighty card is refused without it.
-            client.approve_ask("yd-link", 2710, "jo", true).unwrap();
+            client.approve_ask("yd-link", 2710, "jo", true, 0).unwrap();
             let sent = yard.asked("ApproveAsk").last().cloned();
             if client.is_remote() {
                 assert_eq!(
@@ -7775,6 +7861,43 @@ mod tests {
                 );
             } else {
                 assert_eq!(sent, Some(json!(["yd-link", 2710, "jo", true])), "{way}");
+            }
+            // The follow-ons the card drew go as `shown`, by name, or sixth
+            // in the order the socket takes, after a `values` of null; the
+            // answer says what they did.
+            yard.answer(
+                "ApproveAsk",
+                r#"{"result": {"bead": "yd-link", "ask": 2710, "argv": ["peer", "allow", "airy"],
+                    "result": "ok", "follows": {"ran": [{"bead": "yd-link", "ask": 2711,
+                    "argv": ["peer", "mail", "airy"], "result": "sent"}], "wait": [2712],
+                    "refused": "ask 2712: the source is gone"}}}"#,
+            );
+            let ran = client.approve_ask("yd-link", 2710, "jo", false, 2).unwrap();
+            let follows = ran.follows.unwrap();
+            assert_eq!(follows.ran[0].argv, ["peer", "mail", "airy"], "{way}");
+            assert_eq!(follows.wait, [2712], "{way}");
+            assert_eq!(follows.refused, "ask 2712: the source is gone", "{way}");
+            client.approve_ask("yd-link", 2710, "jo", true, 2).unwrap();
+            let sent = yard.asked("ApproveAsk");
+            let sent = &sent[sent.len() - 2..];
+            if client.is_remote() {
+                assert_eq!(
+                    sent,
+                    [
+                        json!({"bead": "yd-link", "ask": 2710, "actor": "jo", "shown": 2}),
+                        json!({"bead": "yd-link", "ask": 2710, "actor": "jo", "weighed": true, "shown": 2}),
+                    ],
+                    "{way}"
+                );
+            } else {
+                assert_eq!(
+                    sent,
+                    [
+                        json!(["yd-link", 2710, "jo", false, null, 2]),
+                        json!(["yd-link", 2710, "jo", true, null, 2]),
+                    ],
+                    "{way}"
+                );
             }
             // A pairing approval answers the transient beside the safe
             // sentence: the code, where the device reaches the yard, when
@@ -12240,11 +12363,15 @@ mod tests {
                  "ask": 3, "question": "Move the links now?", "asker": "yardmaster",
                  "since": "2026-10-08T09:30:00Z",
                  "identity": {"source": "talk", "sender": "U999", "held": 2},
-                 "weight": [{"class": "outside", "line": "lets the yard change something outside it: crew member yardmaster may call send of google-mail (an update)"}]},
+                 "weight": [{"class": "outside", "line": "lets the yard change something outside it: crew member yardmaster may call send of google-mail (an update)"}],
+                 "follows": null},
                 {"bead": "yd-greet", "bead_title": "The greeting", "topic": "",
                  "ask": 5, "question": "What tone?", "asker": "yardmaster",
                  "since": "2026-10-09T09:30:00Z",
-                 "default": [2], "default_at": "2026-10-09T13:30:00Z"}
+                 "default": [2], "default_at": "2026-10-09T13:30:00Z",
+                 "follows": [{"ask": 7, "option": 2, "command": "yardr role set greeter warm",
+                   "argv": ["role", "set", "greeter", "warm"], "does": ["sets the greeter's tone"],
+                   "weight": [{"class": "code", "line": "changes what an agent is told"}]}]}
             ], "decided": [
                 {"bead": "yd-links", "bead_title": "Move the links", "topic": "topic:linear-out",
                  "ask": 6, "question": "Send them to build?", "asker": "yardmaster",
@@ -12294,6 +12421,14 @@ mod tests {
                 .starts_with("lets the yard change")
         );
         assert!(asks.open[1].weight.is_empty());
+        // A card's follow-ons, in the order they run, each with the option
+        // whose pick runs it; none where the yard sends none or null.
+        assert!(asks.open[0].follows.is_empty());
+        let follow = &asks.open[1].follows[0];
+        assert_eq!((follow.ask, follow.option), (7, 2));
+        assert_eq!(follow.line(), "yardr role set greeter warm");
+        assert_eq!(follow.does, ["sets the greeter's tone"]);
+        assert_eq!(follow.weight[0].class, "code");
         assert_eq!(asks.decided[0].weight.len(), 1);
         assert_eq!(asks.decided[0].weight[0].class, "trust");
         assert!(asks.decided[1].weight.is_empty());
@@ -12845,26 +12980,30 @@ mod tests {
         let client = yard.client();
         // A pick with words in the one answer.
         client
-            .answer_ask("yd-links", 3, &[1], "move them tonight", "jo", false)
+            .answer_ask("yd-links", 3, &[1], "move them tonight", "jo", false, 0)
             .unwrap();
         // A pick alone sends no words.
         client
-            .answer_ask("yd-links", 3, &[2], "", "jo", false)
+            .answer_ask("yd-links", 3, &[2], "", "jo", false, 0)
             .unwrap();
         // Words answer an ask with no options.
         client
-            .answer_ask("yd-greet", 5, &[], "warmly", "jo", false)
+            .answer_ask("yd-greet", 5, &[], "warmly", "jo", false, 0)
             .unwrap();
         // A mapping pick sends weighed, the client's word its person saw
         // the weight and passed the gate; a yard from before takes the
         // call without it as it always did.
         client
-            .answer_ask("yd-links", 3, &[1], "", "jo", true)
+            .answer_ask("yd-links", 3, &[1], "", "jo", true, 0)
             .unwrap();
         // An ask that takes several: two picks or more go as `picks`
         // alone, which the yard refuses beside `option`.
         client
-            .answer_ask("yd-fixes", 68, &[1, 3], "both today", "jo", false)
+            .answer_ask("yd-fixes", 68, &[1, 3], "both today", "jo", false, 0)
+            .unwrap();
+        // A pick on a card that drew follow-ons says how many.
+        client
+            .answer_ask("yd-links", 3, &[1], "", "jo", false, 1)
             .unwrap();
         assert_eq!(
             yard.asked("AnswerAsk"),
@@ -12874,6 +13013,7 @@ mod tests {
                 json!({"bead": "yd-greet", "ask": 5, "option": 0, "words": "warmly", "actor": "jo"}),
                 json!({"bead": "yd-links", "ask": 3, "option": 1, "actor": "jo", "weighed": true}),
                 json!({"bead": "yd-fixes", "ask": 68, "picks": [1, 3], "words": "both today", "actor": "jo"}),
+                json!({"bead": "yd-links", "ask": 3, "option": 1, "actor": "jo", "shown": 1}),
             ]
         );
         client.defer_ask("yd-links", 4, "jo").unwrap();

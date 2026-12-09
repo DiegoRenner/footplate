@@ -228,7 +228,11 @@ The window, its state and the yard:
     kept in the secret field and `secret_typed` alone (the call hands it
     back, `give_kept`), never the line, and leaving the card forgets it.
     A run ask's block is its command, its help line and, behind one tap,
-    each file the ask carries (`run.files`), under its name.
+    each file the ask carries (`run.files`), under its name. A card's
+    follow-ons (`follows`, commands the yard runs after its own) stand in
+    `follows_block` under it, or under a question's options; the approval
+    or pick sends how many it drew at the press (`follows_drawn`) as
+    `shown`, and the answer's `follows` goes into `approved_line`.
     A mapping card's held messages (`IdentityHeldPayloads`, open or put
     aside, between the card's words and its options) and the hook
     deliveries its pick released (`HookPayload`, behind `Read message`)

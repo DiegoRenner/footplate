@@ -22,14 +22,15 @@ use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
-    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, OutsideKind, PICK_SEVERAL, RECOMMENDED,
-    RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label, approval,
-    approve_button, approve_move_label, ask_file_name, ask_line, card_head, decided_keys,
-    description_line, fenced, fold_head, fold_label, give_label, give_unlock_label,
-    is_device_pair_run, lever_plate, lever_words, move_button, pair_door, read_label,
-    recommended_line, run_keys, run_runs, run_texts, secret_goes, secret_keys, send_button,
-    several_label, show_button, teammate_email, teammate_kind, teammate_of, teammate_role,
-    teammate_user, texts_label, typeback_line, typeback_mismatch, words_send,
+    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, FOLLOWS_HEAD, OutsideKind, PICK_SEVERAL,
+    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label,
+    approval, approval_words, approve_button, approve_move_label, ask_file_name, ask_line,
+    card_head, decided_keys, description_line, fenced, fold_head, fold_label, follow_head,
+    give_label, give_unlock_label, is_device_pair_run, lever_plate, lever_words, move_button,
+    pair_door, read_label, recommended_line, run_keys, run_runs, run_texts, secret_goes,
+    secret_keys, send_button, several_label, show_button, teammate_email, teammate_kind,
+    teammate_of, teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch,
+    words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -860,8 +861,11 @@ impl Footplate {
             return;
         }
         if let Some(run) = self.approvable() {
+            // The follow-ons the card draws as it is pressed: what the
+            // approval says it showed, through the unlock and after.
+            let shown = self.follows_drawn(&bead, ask);
             match self.card_approval(&bead, ask) {
-                Approval::Direct => self.send_approve(bead, ask, cx),
+                Approval::Direct => self.send_approve(bead, ask, shown, cx),
                 // The number field holds the ask's number or the approval
                 // sends nothing: the card stays as it is, and says so.
                 Approval::TypeBack => {
@@ -869,12 +873,12 @@ impl Footplate {
                         return self.notice(typeback_mismatch(ask), cx);
                     }
                     self.clear_typeback(cx);
-                    self.send_approve_in(self.session, bead, ask, true, cx);
+                    self.send_approve_in(self.session, bead, ask, true, shown, cx);
                 }
                 // The system unlock first: its cancel sends nothing, and
                 // the control sends again. Nowhere is turned away above.
                 Approval::Unlock => {
-                    let reason = unlock::approve_reason(&run.line(), &self.yard);
+                    let reason = unlock::approve_reason(&approval_words(&run, shown), &self.yard);
                     let session = self.session;
                     self.declining = None;
                     self.approving = Some(at.clone());
@@ -885,7 +889,9 @@ impl Footplate {
                         session,
                         reason,
                         cx,
-                        move |this, session, cx| this.send_approve_in(session, bead, ask, true, cx),
+                        move |this, session, cx| {
+                            this.send_approve_in(session, bead, ask, true, shown, cx)
+                        },
                         move |this, session, cx| {
                             this.clear_approving_in(session);
                             this.shown(cx);
@@ -905,20 +911,38 @@ impl Footplate {
     /// for what the yard did, and ends as approved, or says the yard has
     /// not recorded it ([`Footplate::write_failed_in`]). A yard without
     /// the call for this window has its card say where to approve.
-    pub(crate) fn send_approve(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+    /// `shown` is how many follow-ons the card drew as it was pressed.
+    pub(crate) fn send_approve(
+        &mut self,
+        bead: String,
+        ask: u64,
+        shown: usize,
+        cx: &mut Context<Self>,
+    ) {
         self.last_answered = Some((bead.clone(), ask));
-        self.send_approve_in(self.session, bead, ask, false, cx);
+        self.send_approve_in(self.session, bead, ask, false, shown, cx);
+    }
+
+    /// How many follow-on commands the ask's card draws now: read at the
+    /// press, and sent as `shown`, so that one the yard filed after the
+    /// card was drawn makes the count short and the yard runs nothing.
+    pub(crate) fn follows_drawn(&self, bead: &str, ask: u64) -> usize {
+        self.model
+            .as_ref()
+            .map_or(0, |m| m.follows(bead, ask).len())
     }
 
     /// Approves a run ask of the following `session`. `weighed` goes
     /// where the person passed the system unlock for a weighty card, or
-    /// typed its number back where no unlock is offered.
+    /// typed its number back where no unlock is offered; `shown` is how
+    /// many follow-ons the card drew when it was pressed.
     fn send_approve_in(
         &mut self,
         session: u64,
         bead: String,
         ask: u64,
         weighed: bool,
+        shown: usize,
         cx: &mut Context<Self>,
     ) {
         let at = (bead.clone(), ask);
@@ -944,7 +968,7 @@ impl Footplate {
         self.ask_in(
             session,
             cx,
-            move |client, me| client.approve_ask(&bead, ask, me, weighed),
+            move |client, me| client.approve_ask(&bead, ask, me, weighed, shown),
             move |this, approved, cx| {
                 let held = this.held.values_mut().find(|h| h.session == session);
                 let (approving, elsewhere) = match held {
@@ -1749,23 +1773,32 @@ impl Footplate {
     ) {
         // What ⌘Z opens again.
         self.last_answered = Some((bead.clone(), ask));
-        // A pick on a mapping ask writes by definition; words alone write
-        // nothing and go straight.
-        let mapping = !picks.is_empty()
-            && self
-                .model
-                .as_ref()
-                .is_some_and(|m| m.identity(&bead, ask).is_some());
+        // A pick on a mapping ask writes by definition, and one on a card
+        // with follow-ons runs their commands; words alone write nothing
+        // and go straight. The follow-ons are counted as the card draws
+        // them at the press: what the pick says it showed.
+        let shown = match picks.is_empty() {
+            true => 0,
+            false => self.follows_drawn(&bead, ask),
+        };
+        let gated = !picks.is_empty()
+            && (shown > 0
+                || self
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m.identity(&bead, ask).is_some()));
         // The yard the pick was pressed in: what came of it is that
         // yard's, and is said there, wherever the window is by then.
         let (yard, opening, session) = (self.yard.clone(), self.opening, self.session);
-        if !mapping {
-            return self.send_answer_in(session, bead, ask, picks, words, false, yard, opening, cx);
+        if !gated {
+            return self.send_answer_in(
+                session, bead, ask, picks, words, false, shown, yard, opening, cx,
+            );
         }
         match self.card_approval(&bead, ask) {
-            Approval::Direct => {
-                self.send_answer_in(session, bead, ask, picks, words, false, yard, opening, cx)
-            }
+            Approval::Direct => self.send_answer_in(
+                session, bead, ask, picks, words, false, shown, yard, opening, cx,
+            ),
             // The number field holds the ask's number or the pick sends
             // nothing: the card stays as it is, and says so.
             Approval::TypeBack => {
@@ -1773,7 +1806,9 @@ impl Footplate {
                     return self.notice(typeback_mismatch(ask), cx);
                 }
                 self.clear_typeback(cx);
-                self.send_answer_in(session, bead, ask, picks, words, true, yard, opening, cx);
+                self.send_answer_in(
+                    session, bead, ask, picks, words, true, shown, yard, opening, cx,
+                );
             }
             // The Mac's unlock first: its cancel sends nothing, and the
             // words stay in the line for another try. Nowhere is no card
@@ -1786,7 +1821,7 @@ impl Footplate {
                     cx,
                     move |this, session, cx| {
                         this.send_answer_in(
-                            session, bead, ask, picks, words, true, yard, opening, cx,
+                            session, bead, ask, picks, words, true, shown, yard, opening, cx,
                         )
                     },
                     move |_, _, _| {},
@@ -1796,24 +1831,32 @@ impl Footplate {
         }
     }
 
-    /// What the Mac's unlock shows with its prompt for a mapping pick: who
-    /// the pick says the sender is, and in which yard. Never empty: the
-    /// call throws on an empty reason.
+    /// What the Mac's unlock shows with its prompt for a gated pick: who
+    /// a mapping pick says the sender is, or the follow-on commands a pick
+    /// may run, and in which yard. Never empty: the call throws on an
+    /// empty reason.
     fn mapping_reason(&self, bead: &str, ask: u64) -> String {
-        let who = self
-            .model
-            .as_ref()
-            .and_then(|m| m.identity(bead, ask))
-            .map(|id| format!("who {} in {} is", id.sender, id.source))
-            .unwrap_or_default();
-        unlock::approve_reason(&who, &self.yard)
+        let Some(model) = self.model.as_ref() else {
+            return unlock::approve_reason("", &self.yard);
+        };
+        let what = match model.identity(bead, ask) {
+            Some(id) => format!("who {} in {} is", id.sender, id.source),
+            None => model
+                .follows(bead, ask)
+                .iter()
+                .map(|f| model::plain(&f.line()))
+                .collect::<Vec<_>>()
+                .join("; "),
+        };
+        unlock::approve_reason(&what, &self.yard)
     }
 
     /// Picks an option of the following `session` with words alongside.
     /// `weighed` goes where the person passed the Mac's unlock for a
     /// weighty mapping pick, or typed its number back where no unlock is
-    /// offered. `yard` with `opening` is where the pick was pressed: what
-    /// the yard refuses is back there.
+    /// offered. `shown` is how many follow-ons the card drew when the pick
+    /// was pressed. `yard` with `opening` is where the pick was pressed:
+    /// what the yard refuses is back there.
     #[allow(clippy::too_many_arguments)]
     fn send_answer_in(
         &mut self,
@@ -1823,6 +1866,7 @@ impl Footplate {
         picks: Vec<u64>,
         words: String,
         weighed: bool,
+        shown: usize,
         yard: String,
         opening: u64,
         cx: &mut Context<Self>,
@@ -1857,7 +1901,7 @@ impl Footplate {
             session,
             cx,
             move |client, me| {
-                client.answer_ask(&call_bead, ask, &call_picks, &call_words, me, weighed)
+                client.answer_ask(&call_bead, ask, &call_picks, &call_words, me, weighed, shown)
             },
             move |this, answered, cx| match answered {
                 // The yard it was answered in has it, wherever the window
@@ -4001,6 +4045,13 @@ impl Footplate {
                 }
             }
         }
+        // The commands the yard runs after the card's own, or after the
+        // option each names is picked: under the run's block or the
+        // options, over the answer row, so that all of what the approval
+        // runs is read before it.
+        if !ask.follows.is_empty() {
+            card = card.child(self.follows_block(&bead_id, ask_seq, &ask.follows, palette, cx));
+        }
         // What the yard takes if nobody answers, and when: under the
         // options, over the answer row, quiet, since the person answers and
         // the yard only stands in.
@@ -4034,10 +4085,10 @@ impl Footplate {
                 card =
                     card.child(self.approve_elsewhere_lines(&bead_id, ask_seq, command, palette));
             } else if matches!(approval, Approval::TypeBack) {
-                let verb = match (&ask.secret, &ask.identity) {
-                    (Some(_), _) => "give",
-                    (None, Some(_)) => "pick",
-                    (None, None) => "approve",
+                let verb = match (&ask.secret, &ask.identity, &ask.run) {
+                    (Some(_), _, _) => "give",
+                    (None, Some(_), _) | (None, None, None) => "pick",
+                    (None, None, Some(_)) => "approve",
                 };
                 card = card.child(self.typeback_lines(&bead_id, ask_seq, verb, palette, cx));
             } else if !sends && ask.secret.is_some() {
@@ -4933,52 +4984,14 @@ impl Footplate {
                 .text_size(rems(TYPE_META))
                 .child(over.clone()),
         );
-        // The command whole, in mono at the code size, after a quiet prompt
-        // that is no part of it, wrapping where the window is narrower and
-        // never cut, with Copy beside it returning the plain command. Drawn
-        // verbatim, not fenced: nothing on a run card draws a copy chip.
-        let mono = select::mono(cx);
-        let command_line = div()
-            .flex_1()
-            .min_w_0()
-            .debug_selector(|| format!("run command {bead} {ask}"))
-            .text_size(rems(TYPE_CODE))
-            .when_some(mono.clone(), |el, mono| el.font_family(mono))
-            .child(select::verbatim(
-                expanded_text_key(card_key, "run", 0, &command),
-                command.clone(),
-                &self.selection,
-            ));
-        let copy_id = format!("run copy {bead} {ask}");
-        block = block.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(TYPE_CODE))
-                        .text_color(palette.faint)
-                        .when_some(mono, |el, mono| el.font_family(mono))
-                        .child("$"),
-                )
-                .child(command_line)
-                .child(
-                    Button::new(SharedString::from(copy_id.clone()))
-                        .ghost()
-                        .xsmall()
-                        .debug_selector(move || copy_id.clone())
-                        .child("Copy")
-                        .on_click({
-                            let command = command.clone();
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
-                            }
-                        }),
-                ),
-        );
+        block = block.child(self.command_row(
+            format!("run command {bead} {ask}"),
+            format!("run copy {bead} {ask}"),
+            expanded_text_key(card_key, "run", 0, &command),
+            command,
+            palette,
+            cx,
+        ));
         let description = model::plain(&run.description);
         if !description.is_empty() {
             let line = description_line(&description);
@@ -4991,6 +5004,133 @@ impl Footplate {
             );
         }
         block = block.child(self.block_end("run", (bead, ask), &run_texts(run), palette, cx));
+        block
+    }
+
+    /// A command of the yard's whole, in mono at the code size, after a
+    /// quiet prompt that is no part of it, wrapping where the window is
+    /// narrower and never cut, with Copy beside it returning the plain
+    /// command. Drawn verbatim, not fenced: nothing on a run card draws a
+    /// copy chip. `selector` names the command, `copy_id` its Copy.
+    fn command_row(
+        &self,
+        selector: String,
+        copy_id: String,
+        key: u64,
+        command: String,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mono = select::mono(cx);
+        let command_line = div()
+            .flex_1()
+            .min_w_0()
+            .debug_selector(move || selector.clone())
+            .text_size(rems(TYPE_CODE))
+            .when_some(mono.clone(), |el, mono| el.font_family(mono))
+            .child(select::verbatim(key, command.clone(), &self.selection));
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(rems(TYPE_CODE))
+                    .text_color(palette.faint)
+                    .when_some(mono, |el, mono| el.font_family(mono))
+                    .child("$"),
+            )
+            .child(command_line)
+            .child(
+                Button::new(SharedString::from(copy_id.clone()))
+                    .ghost()
+                    .xsmall()
+                    .debug_selector(move || copy_id.clone())
+                    .child("Copy")
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
+                    }),
+            )
+    }
+
+    /// The commands the yard runs after the card's own once it is approved,
+    /// or once the option each names is picked: under "then, on approval:",
+    /// each numbered in the order they run, with the option it waits on,
+    /// whole in the code face with Copy as the card's own command, what it
+    /// does, and its weight lines. All of it is the yard's, in a block as
+    /// the run's is. How many stand here is what the approval or pick says
+    /// it showed ([`Footplate::follows_drawn`]).
+    pub(crate) fn follows_block(
+        &self,
+        bead: &str,
+        ask: u64,
+        follows: &[api::Follow],
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let card_key = select::key((bead, ask));
+        let mut block = div()
+            .debug_selector(|| format!("follows {bead} {ask}"))
+            .px_3()
+            .py_2p5()
+            .rounded_md()
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.ground)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_size(rems(TYPE_META)).child(FOLLOWS_HEAD));
+        for (ix, follow) in follows.iter().enumerate() {
+            let n = ix + 1;
+            let command = model::plain(&follow.line());
+            let mut item = div()
+                .debug_selector(|| format!("follow {bead} {ask} {n}"))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(follow_head(n, follow.option)),
+                )
+                .child(self.command_row(
+                    format!("follow command {bead} {ask} {n}"),
+                    format!("follow copy {bead} {ask} {n}"),
+                    expanded_text_key(card_key, "follow", ix, &command),
+                    command,
+                    palette,
+                    cx,
+                ));
+            for (line, does) in follow.does.iter().enumerate() {
+                let does = model::plain(does);
+                item = item.child(div().text_xs().child(select::text(
+                    select::key((card_key, "follow does", ix, line, &does)),
+                    does,
+                    &self.selection,
+                )));
+            }
+            // Its weight as the card's own head says it, in rust, and never
+            // in red.
+            for (w, weight) in follow.weight.iter().enumerate() {
+                let line = model::weight_line(&weight.class, &weight.line);
+                item = item.child(
+                    div()
+                        .debug_selector(|| format!("follow weight {bead} {ask} {n} {w}"))
+                        .text_xs()
+                        .text_color(palette.text_accent)
+                        .child(select::text(
+                            select::key((card_key, "follow weight", ix, w, &line)),
+                            line,
+                            &self.selection,
+                        )),
+                );
+            }
+            block = block.child(item);
+        }
         block
     }
 
@@ -5487,9 +5627,20 @@ impl Footplate {
                     ));
                 }
             }
-            // A mapping pick writes, so a weighty one with no gate takes
-            // its number back before the later pick, as on an open card.
-            if detail.identity.is_some() && !taken_back && matches!(approval, Approval::TypeBack) {
+            // A put-aside question's follow-ons stand under its options,
+            // as on an open card; a run's stand under its block, below.
+            if detail.run.is_none() && !detail.follows.is_empty() {
+                body = body.child(self.follows_block(bead, ask, &detail.follows, palette, cx));
+            }
+            // A mapping pick writes, and one on a card with follow-ons runs
+            // them, so a weighty one with no gate takes its number back
+            // before the later pick, as on an open card.
+            let gated = detail.identity.is_some() || !detail.follows.is_empty();
+            if gated
+                && detail.run.is_none()
+                && !taken_back
+                && matches!(approval, Approval::TypeBack)
+            {
                 body = body.child(self.typeback_lines(bead, ask, "pick", palette, cx));
             }
             // A secret ask says what it asks for in the yard's line. A
@@ -5514,6 +5665,9 @@ impl Footplate {
             // with no gate takes its number back above the control.
             if let Some(run) = &detail.run {
                 body = body.child(self.run_block(bead, ask, run, approving, palette, cx));
+                if !detail.follows.is_empty() {
+                    body = body.child(self.follows_block(bead, ask, &detail.follows, palette, cx));
+                }
                 if approving && elsewhere {
                     body = body.child(self.approve_elsewhere_lines(
                         bead,
