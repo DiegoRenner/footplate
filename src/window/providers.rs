@@ -27,11 +27,12 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{
-    AgentsEntry, MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control,
-    failed_edge, kit_hang, menu_frame, switch_control, why_panel,
+    MenuEntry, PanelSpots, Tone, band_shell, confirm_popover, dots_control, failed_edge, kit_hang,
+    menu_frame, switch_control, why_panel,
 };
 use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
 use super::ui::{kit_link, text_measured};
+use super::yard::YardEntry;
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
@@ -2088,7 +2089,7 @@ impl Footplate {
         match band.groups.first().cloned() {
             Some(group) => self.show_group(&group, cx),
             None => {
-                self.agents_entry = AgentsEntry::Groups;
+                self.agents_entry = YardEntry::Groups;
                 self.agents_band = None;
                 cx.notify();
             }

@@ -124,7 +124,7 @@ const YARD_AWAY: &str = "the yard does not answer";
 /// machine, wants the edge's token. The browser's own address of the yard
 /// is what the settings take instead.
 const VIEW_REFUSED: &str =
-    "the web view is behind a login: save the yard's browser address in the settings";
+    "the web view is behind a login: save the yard's browser address in Yard, Connection";
 
 /// What the composer's one button is, at its bottom right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1872,7 +1872,7 @@ impl Footplate {
                             let hash = hash.clone();
                             move || format!("page unset {hash}")
                         })
-                        .child("this yard's web view is not set: set it in the settings"),
+                        .child("this yard's web view is not set: set it in Yard, Connection"),
                 )
             });
             // A note's page can still run through an explicitly set run
@@ -2049,7 +2049,7 @@ impl Footplate {
                                 let hash = hash.clone();
                                 move || format!("file unset {hash}")
                             })
-                            .child("this yard's web view is not set: set it in the settings"),
+                            .child("this yard's web view is not set: set it in Yard, Connection"),
                     )
                 })
                 .into_any_element();
@@ -2145,11 +2145,11 @@ impl Footplate {
         let refused = !unset && self.view_up_now() == Some(Reach::Refused);
         let words = match (unset, refused) {
             (true, _) => format!(
-                "this yard's web view is not set: set it in Settings, Connection, \"web view of {}\"",
+                "this yard's web view is not set: set it in Yard, Connection, \"web view of {}\"",
                 self.yard
             ),
             (false, true) => format!(
-                "the web view is behind a login: save the yard's browser address in Settings, Connection, \"web view of {}\"",
+                "the web view is behind a login: save the yard's browser address in Yard, Connection, \"web view of {}\"",
                 self.yard
             ),
             (false, false) => {

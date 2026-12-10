@@ -32,16 +32,18 @@ pub(crate) const NO_LINE_CONTEXT: &str = "FootplateNoLine";
 /// no other card's field approves anything.
 pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 
-/// Where the Agents view stands: no field takes text there, so space, `.`
-/// and Copy are the Agent groups and Providers pages' (space pulls the band
-/// walked to, `.` opens its menu, Copy copies a group's command), Enter and ⌘Z an agent group's or a route's (its Edit,
+/// Where the Yard view's operator pages stand: no field takes text there,
+/// so space, `.` and Copy are the Agent groups and Providers pages' (space
+/// pulls the band walked to, `.` opens its menu, Copy copies a group's command),
+/// Enter and ⌘Z an agent group's or a route's (its Edit,
 /// or the Save of the one open, a route's Delete in its popover, and the
 /// undo of the last change), `n` Routing's New route…, and `g`, ⌘R and ⌘⌫ a
 /// Providers band's (its groups, its limits asked again, its sign-in's
 /// Remove…; ⌘⌫ on Routing a route's Delete route…), with the keys every
 /// sheet has besides. The Edit panel's fields (a group's Effort, a route's
 /// conditions and New route…'s filters) take text: with the focus in one
-/// the keys are the window's usual.
+/// the keys are the window's usual. Connection uses `CONTEXT` because its
+/// address fields take text.
 pub(crate) const AGENTS_CONTEXT: &str = "FootplateAgents";
 
 /// Where Decide shows its read-only history lists: only their own keys act
@@ -65,9 +67,10 @@ pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
 pub(crate) enum KeysView {
     Switcher,
     Settings,
-    /// The Yard view (the Agents view of the code), a list column of three entries with the chosen
-    /// one's content beside it: read-only, so its keys are the one that
-    /// goes to the next entry and the one that goes back.
+    /// The Yard view (the Agents view of the code), a list column of the
+    /// entries it lists with the chosen one's content beside it. Its
+    /// operator pages add their own keys; Connection has fields, so its
+    /// key context is the window's usual one.
     Agents,
     Conversation,
     Card,

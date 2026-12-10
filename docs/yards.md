@@ -168,7 +168,7 @@ mail and for anyone who has no row.
 under its text: an image in a space 240 points high, scaled down to fit it,
 never up; a page or any other file as a row with Open and Save. A file's row names
 it, with its size; Open takes it to the browser through the yard's web view, under
-the name the browser saves it as. Each yard has its own, set in the settings.
+the name the browser saves it as. Each yard has its own, set in the Yard view's Connection ([Yard](window.md#yard)).
 Save writes it to your Downloads folder, as an image's Save does (below), with
 the bytes read from the yard then, so it needs no web view and goes on every
 way the window reaches a yard, the edge too. A file with no name goes under

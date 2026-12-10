@@ -69,6 +69,7 @@ use super::ui::{
     track_glyph,
 };
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
+use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
 
 /// Which picker of the Voice settings a screenshot state asks to open once
@@ -1732,7 +1733,7 @@ impl Footplate {
                         }
                         Ok("agents-groups") => {
                             self.agents_open = true;
-                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.agents_entry = super::yard::YardEntry::Groups;
                         }
                         // The held Providers frame's three states: Muse's ⋯
                         // menu open, as a press leaves it; Codex's off
@@ -1766,7 +1767,7 @@ impl Footplate {
                         // shot has no pointer to press with.
                         Ok("agents-groups-menu") => {
                             self.agents_open = true;
-                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.agents_entry = super::yard::YardEntry::Groups;
                             self.providers_menu = Some(super::agents::menu_key("reviewers"));
                         }
                         // The Edit panel's state: builders' panel open
@@ -1774,11 +1775,11 @@ impl Footplate {
                         // are read (`shot_group_edit`).
                         Ok("agents-groups-edit" | "agents-groups-edit-model") => {
                             self.agents_open = true;
-                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.agents_entry = super::yard::YardEntry::Groups;
                         }
                         Ok("agents-groups-failed") => {
                             self.agents_open = true;
-                            self.agents_entry = super::agents::AgentsEntry::Groups;
+                            self.agents_entry = super::yard::YardEntry::Groups;
                             self.agents_failed = Some((
                                 "kimi-builders".to_string(),
                                 "Kimi is not signed in on this machine.".to_string(),
@@ -1803,9 +1804,15 @@ impl Footplate {
                             self.decide_section = super::decide::DecideSection::Aside;
                             self.declining = Some(("bead-p".to_string(), 22));
                         }
+                        // The Yard view's Connection, of this machine's
+                        // yard and of a far one behind the edge.
+                        Ok("yard-connection" | "yard-connection-edge") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::yard::YardEntry::Connection;
+                        }
                         Ok("agents-routing") => {
                             self.agents_open = true;
-                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                            self.agents_entry = super::yard::YardEntry::Routing;
                         }
                         // The Routing frame: stage new, the third band's
                         // ⋯ open, as a press would leave it.
@@ -1817,12 +1824,12 @@ impl Footplate {
                             | "agents-routing-delete",
                         ) => {
                             self.agents_open = true;
-                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                            self.agents_entry = super::yard::YardEntry::Routing;
                             self.agents_stage = Some("new".to_string());
                         }
                         Ok("agents-routing-new") => {
                             self.agents_open = true;
-                            self.agents_entry = super::agents::AgentsEntry::Routing;
+                            self.agents_entry = super::yard::YardEntry::Routing;
                             self.agents_stage = Some("new".to_string());
                             // The shot's yard is a unix one's alone.
                             #[cfg(unix)]
@@ -2068,11 +2075,6 @@ impl Footplate {
                 self.yard_removed(&yard, cx);
                 return;
             }
-        }
-        // The Agents view is for a yard that answers: where the yard is
-        // away it is shut, and stands no more when the yard is back.
-        if self.down.is_some() {
-            self.agents_open = false;
         }
         // The follower asks a yard that is away every few seconds: the
         // switch is read where that changed what answers, and not again
@@ -4576,10 +4578,11 @@ impl Footplate {
         if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
             return;
         }
-        // The Agents view has a list of its own, three entries, which a step
-        // moves between as it moves between a mode's rows: it goes to the
-        // next or the previous, around the ends, and the view stays open. Ahead of Build's
-        // check below, since what stands under the view is not stepped.
+        // The Yard view has a list of its own, the entries the window lists,
+        // which a step moves between as it moves between a mode's rows: it
+        // goes to the next or the previous, around the ends, and the view
+        // stays open. Ahead of Build's check below, since what stands under
+        // the view is not stepped.
         // On the Agent groups entry a step walks its bands first, whose
         // switches space pulls (look.md's key hint bar: `tab switch`).
         if self.agents_shown() {
@@ -6026,14 +6029,7 @@ impl Footplate {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
             );
         // What a setting is called, over its buttons and the keys for it.
-        let setting = |name: String, keys: String| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                .child(div().text_sm().text_color(palette.faint).child(keys))
-        };
+        let setting = |name: String, keys: String| setting_head(name, keys, palette);
         let text = self.settings.text;
         let size = setting(
             "text size".to_string(),
@@ -6097,8 +6093,6 @@ impl Footplate {
                 )),
         );
         let yard = self.talk_yards(setting, palette, cx);
-        let view = self.view_setting(setting, palette, cx);
-        let run = self.run_setting(setting, palette, cx);
         let voice = self.voice_setting(setting, palette, cx);
         let agents = self.agents_setting(setting, palette, cx);
         let telemetry = self.telemetry_setting(setting, palette, cx);
@@ -6371,7 +6365,6 @@ impl Footplate {
                                     Section::Notifications => vec![notifications],
                                     Section::Yards => vec![yard],
                                     Section::Agents => vec![agents],
-                                    Section::Connection => vec![view, run],
                                     Section::Voice => vec![voice],
                                     Section::Telemetry => vec![telemetry],
                                 }),
@@ -6440,184 +6433,6 @@ impl Footplate {
             .into_any_element(),
         );
         asked
-    }
-
-    /// The shown yard's web view in the settings: the field its base
-    /// address is typed in, the address in effect under it, what keeps
-    /// it, and what a typed one that is none says. A yard reached by
-    /// pairing opens its pages once this names the address that yard's
-    /// view is reached by. Of the one yard the environment names no
-    /// address is kept.
-    pub(crate) fn view_setting(
-        &self,
-        setting: impl Fn(String, String) -> Div,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let Some(entry) = self.settings.yard(&self.yard).cloned() else {
-            return setting("web view".to_string(), String::new()).child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child("FOOTPLATE_YARD is set, and this window is of the one yard it names: its web view is not kept"),
-            );
-        };
-        let help = match entry.usual_view(&self.env.socket) {
-            Some(_) => "Where a note's pages open. Default: the usual address.",
-            None => {
-                "Where a note's pages open. A yard behind the edge takes its browser address, https://<edge>/y/<name>/. Empty means no web view."
-            }
-        };
-        let overridden = !entry.web_view.trim().is_empty();
-        let effect = match entry.view(&self.env.socket) {
-            Some(base) => format!("in effect: {base}"),
-            None => "in effect: no web view".to_string(),
-        };
-        let effect = match overridden {
-            true => effect,
-            false => format!("{effect} · default"),
-        };
-        let mut section = setting(format!("web view of {}", entry.name), help.to_string())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(rems(4.)).flex_none().child("address"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .max_w(rems(28.))
-                            .debug_selector(|| "view address".to_string())
-                            .child(kit_input(&self.view)),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "view effect".to_string())
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(effect),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("view save")
-                            .outline()
-                            .label("save (enter)")
-                            .debug_selector(|| "view save".to_string())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.submit_view(window, cx)),
-                            ),
-                    )
-                    .when_some(overridden.then_some(()), |el, _| {
-                        el.child(kit_link("view reset".to_string(), "reset").on_click(
-                            cx.listener(|this, _, window, cx| this.usual_view(window, cx)),
-                        ))
-                    }),
-            );
-        if let Some(said) = &self.view_said {
-            section = section.child(
-                div()
-                    .debug_selector(|| "view said".to_string())
-                    .child(said.clone()),
-            );
-        }
-        section
-    }
-
-    /// The shown yard's run base in the settings: the field it is
-    /// typed in, the address in effect under it, what keeps it, and what
-    /// a typed one that is none says. Of the one yard the environment
-    /// names none is kept.
-    pub(crate) fn run_setting(
-        &self,
-        setting: impl Fn(String, String) -> Div,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let Some(entry) = self.settings.yard(&self.yard).cloned() else {
-            return setting("run base".to_string(), String::new()).child(
-                div()
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child("FOOTPLATE_YARD is set, and this window is of the one yard it names: its run base is not kept"),
-            );
-        };
-        let overridden = !entry.run_base.trim().is_empty();
-        let usual = self.run_usual();
-        let base = match overridden {
-            true => entry.run_base.trim().to_string(),
-            false => usual,
-        };
-        let effect = match base.is_empty() {
-            true => "in effect: no run base".to_string(),
-            false => format!("in effect: {base}"),
-        };
-        let effect = match overridden {
-            true => effect,
-            false => format!("{effect} · default"),
-        };
-        let mut section = setting(
-            format!("run base of {}", entry.name),
-            "Where a note's live pages run. Default: the web view's host.".to_string(),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().w(rems(4.)).flex_none().child("address"))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .max_w(rems(28.))
-                        .debug_selector(|| "run address".to_string())
-                        .child(kit_input(&self.run)),
-                ),
-        )
-        .child(
-            div()
-                .debug_selector(|| "run effect".to_string())
-                .text_sm()
-                .text_color(palette.faint)
-                .child(effect),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    Button::new("run save")
-                        .outline()
-                        .label("save (enter)")
-                        .debug_selector(|| "run save".to_string())
-                        .on_click(cx.listener(|this, _, window, cx| this.submit_run(window, cx))),
-                )
-                .when_some(overridden.then_some(()), |el, _| {
-                    el.child(
-                        kit_link("run reset".to_string(), "reset").on_click(
-                            cx.listener(|this, _, window, cx| this.usual_run(window, cx)),
-                        ),
-                    )
-                }),
-        );
-        if let Some(said) = &self.run_said {
-            section = section.child(
-                div()
-                    .debug_selector(|| "run said".to_string())
-                    .child(said.clone()),
-            );
-        }
-        section
     }
 
     /// Talking with the yard by voice in the settings: the switch,
@@ -7666,16 +7481,18 @@ impl Footplate {
                 );
         }
         rail = rail.child(div().flex_1().min_h_0());
-        // The foot: Feedback where it is offered, then the Yard where the
-        // yard serves it to this window, then the settings' gear with its
+        // The foot: Feedback where it is offered, then the Yard for every
+        // window with a yard open, then the settings' gear with its
         // label. The two places stand together, Yard right above the gear;
         // Feedback opens a form and is no place, so it stands over them.
         // The yards are switched from the chip at the rail's head.
-        let providers = self
-            .model
-            .as_ref()
-            .filter(|model| model.providers_offered())
-            .map(|model| model.providers_needing(&chrono::Utc::now()).len());
+        let providers = self.yard_open().then(|| {
+            (self.model.as_ref())
+                .filter(|model| model.providers_offered())
+                .map_or(0, |model| {
+                    model.providers_needing(&chrono::Utc::now()).len()
+                })
+        });
         rail.children(
             self.means
                 .feedback
@@ -8391,7 +8208,7 @@ impl Footplate {
 
 /// What a screenshot state takes the web view as at its address, in place
 /// of asking: answering for the page, mail, image, image-menu, mail-edge
-/// and settings-connection-edge shots, behind a login for the
+/// and yard-connection-edge shots, behind a login for the
 /// mail-refused one, else none. A debug build's alone.
 #[cfg(debug_assertions)]
 fn shot_view() -> Option<Reach> {
@@ -8401,7 +8218,7 @@ fn shot_view() -> Option<Reach> {
         | Ok("image")
         | Ok("image-menu")
         | Ok("mail-edge")
-        | Ok("settings-connection-edge") => Some(Reach::Up),
+        | Ok("yard-connection-edge") => Some(Reach::Up),
         Ok("mail-refused") => Some(Reach::Refused),
         _ => None,
     }
@@ -8415,7 +8232,7 @@ fn shot_view() -> Option<Reach> {
 fn shot_run() -> Option<Reach> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok("page") => Some(Reach::Up),
-        Ok("mail-edge") | Ok("settings-connection-edge") => Some(Reach::Down),
+        Ok("mail-edge") | Ok("yard-connection-edge") => Some(Reach::Down),
         _ => None,
     }
 }
@@ -8438,7 +8255,6 @@ fn shot_section() -> Option<Section> {
         | Ok("settings-shell-cards-on")
         | Ok("settings-shell-cards-old") => Some(Section::Agents),
         Ok("settings-notifications") => Some(Section::Notifications),
-        Ok("settings-connection") | Ok("settings-connection-edge") => Some(Section::Connection),
         Ok("settings-voice") | Ok("settings-voice-list") | Ok("settings-voice-microphone") => {
             Some(Section::Voice)
         }

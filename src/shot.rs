@@ -173,8 +173,8 @@ use crate::yard::Env;
 /// whose settings the state writes itself with the edge's browser address as
 /// its web view, taken as answering, with no sandbox origin to ask (the
 /// edge serves none, and the shot calls no host); the
-/// settings-connection-edge state opens that far yard's settings on their
-/// Connection section. The
+/// yard-connection-edge state opens the Yard view of that far yard on its
+/// Connection. The
 /// undelivered conversation opens on the row the shot names,
 /// with the hour's line under the mail. The answered yard serves the
 /// yardmaster's conversation, as the running ones do; the window opens
@@ -232,8 +232,8 @@ pub const STATES: &[&str] = &[
     "settings-yards-rename",
     "settings-agents",
     "settings-notifications",
-    "settings-connection",
-    "settings-connection-edge",
+    "yard-connection",
+    "yard-connection-edge",
     "settings-voice",
     "settings-voice-list",
     "settings-voice-microphone",
@@ -1643,7 +1643,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
     }
     if matches!(
         state,
-        "page-unset" | "page-unset-many" | "mail-edge" | "settings-connection-edge"
+        "page-unset" | "page-unset-many" | "mail-edge" | "yard-connection-edge"
     ) {
         // The window opens far at its address, as the away shot has it:
         // the token stands in its file, and the yard knows the device,
@@ -1653,6 +1653,12 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         // shot.
         let far = Yard::start_tcp();
         populate(&far, state);
+        // The edge's Connection is a member's: the yard names another
+        // operator, so the head says the window is not it, and the
+        // operator's entries are not listed.
+        if state == "yard-connection-edge" {
+            far.answer("Settings", r#"{"result": {"operator": "ana"}}"#);
+        }
         write_far_settings(far.address(), state);
         shot.extra = vec![std::sync::Arc::new(far)];
     }
@@ -1873,7 +1879,7 @@ fn keep_away_settings(file: &Path, address: &str, look: crate::theme::Look) {
 }
 
 /// The settings the `page-unset`, `page-unset-many`, `mail-edge` and
-/// `settings-connection-edge` shots open: the yard far at its address, with
+/// `yard-connection-edge` shots open: the yard far at its address, with
 /// its device token in a file beside them, as the away shot keeps them, and
 /// the yard knows the device, so the window opens on the yard. The edge
 /// shots keep [`EDGE_VIEW`] as its web view. The shot script runs against a
@@ -2590,8 +2596,8 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-yards-rename"
         | "settings-agents"
         | "settings-notifications"
-        | "settings-connection"
-        | "settings-connection-edge"
+        | "yard-connection"
+        | "yard-connection-edge"
         | "settings-voice"
         | "settings-voice-list"
         | "settings-voice-microphone"
@@ -6807,8 +6813,8 @@ mod tests {
                 | "settings-yards-rename"
                 | "settings-agents"
                 | "settings-notifications"
-                | "settings-connection"
-                | "settings-connection-edge"
+                | "yard-connection"
+                | "yard-connection-edge"
                 | "settings-voice"
                 | "settings-voice-list"
                 | "settings-voice-microphone"
@@ -8631,7 +8637,7 @@ mod tests {
             for (state, view) in [
                 ("page-unset", ""),
                 ("mail-edge", EDGE_VIEW),
-                ("settings-connection-edge", EDGE_VIEW),
+                ("yard-connection-edge", EDGE_VIEW),
             ] {
                 let far = tempfile::tempdir().unwrap();
                 let file = far.path().join("settings.json");

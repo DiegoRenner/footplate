@@ -20,12 +20,12 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::agents::{
-    AgentsEntry, EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed, shown_stage,
-    undo_key,
+    EDIT_KEY, EditShell, confirm_popover, edit_line, edit_shell, routed, shown_stage, undo_key,
 };
 use super::ui::{
     Choice, Picker, SEARCH_AT, input as kit_input, select as kit_select, textarea as kit_textarea,
 };
+use super::yard::YardEntry;
 use crate::api::{Route, RouteChange, RouteLink, RouteOp, WAIT, links_body};
 use crate::model::Model;
 use crate::select;
@@ -488,7 +488,7 @@ impl Footplate {
     /// New route…: the panel floats under the head's button, with the
     /// filters over the links, for the stage shown.
     pub(crate) fn new_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.agents_entry != AgentsEntry::Routing {
+        if self.yard_entry() != YardEntry::Routing {
             return;
         }
         if let Some(stage) = self.routing_stage() {

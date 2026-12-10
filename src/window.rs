@@ -54,9 +54,9 @@ mod state;
 mod ui;
 mod waiting;
 mod words;
+mod yard;
 mod yards;
 
-use agents::AgentsEntry;
 use context::ContextOpen;
 use feedback::Feedback;
 use firstrun::{FirstRun, Means};
@@ -66,6 +66,7 @@ use keys::{
     NO_LINE_CONTEXT, SWITCH_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
+use yard::YardEntry;
 // The window's floor, which main.rs sets as the window's minimum.
 pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
 use rail::{AskText, ImageOpen, Picture, PictureMenu, ViewUp};
@@ -684,10 +685,10 @@ pub struct Footplate {
     /// with the settings. It is the rail's Agents item, and not the
     /// settings' "Agents and you" section.
     agents_open: bool,
-    /// Which of the Agents view's three entries it shows. Shutting the view
+    /// Which Yard view entry it shows. Shutting the view
     /// leaves it, so that the view opens again on the entry last shown in
     /// this run of the window; it is kept nowhere else.
-    agents_entry: AgentsEntry,
+    agents_entry: YardEntry,
     /// The stage whose routes the Routing entry shows, picked under it in
     /// the list column: none for the first the yard's routes have, and one
     /// the routes no longer have reads as none. Kept as the entry is.
@@ -1390,7 +1391,7 @@ impl Footplate {
             unkept: None,
             settings_open: false,
             agents_open: false,
-            agents_entry: AgentsEntry::default(),
+            agents_entry: YardEntry::default(),
             agents_stage: None,
             providers_menu: None,
             open_menu: None,
@@ -1601,6 +1602,9 @@ impl Render for Footplate {
             {
                 CONTEXT
             }
+            // Connection's page holds the address fields: what is typed
+            // there is text, as in the settings.
+            _ if self.agents_shown() && self.yard_entry() == YardEntry::Connection => CONTEXT,
             _ if self.agents_shown() => AGENTS_CONTEXT,
             // The settings stand there too, with fields of their own.
             _ if self.sheet_open() => CONTEXT,
@@ -1806,6 +1810,8 @@ impl Render for Footplate {
         // One that is reconnecting keeps its rows with it, below.
         let beside = match (&self.down, &self.model) {
             (Some(_), _) if self.reconnecting() => None,
+            // The Yard view has a column of its own, with the status row.
+            (Some(_), _) if self.agents_shown() => None,
             (Some(_), _)
                 if !matches!(self.switch_for(), SwitchFor::Far) && self.first_run.is_none() =>
             {
@@ -1817,6 +1823,11 @@ impl Render for Footplate {
         let shown = match (&self.down, &self.model) {
             (Some(_), _) if self.settings_open && !self.reconnecting() => {
                 root.child(self.talk_settings(palette, top, cx))
+            }
+            // The Yard view stands while the yard is away too, as the
+            // settings do, listing what needs no answer from it.
+            (Some(_), model) if self.agents_shown() && !self.settings_open => {
+                root.children(self.yard_view(model.as_ref(), palette, top, window, cx))
             }
             // A yard that answered in this run and is away now stays as
             // last seen: its rows, and its open row with its sends held.
@@ -1855,30 +1866,11 @@ impl Render for Footplate {
             (None, Some(_)) if self.settings_open => {
                 root.child(self.talk_settings(palette, top, cx))
             }
-            // The Agents view stands where the list and the conversation
-            // do, for a yard that answers: its own list column, with the
-            // three entries, and the chosen entry's pane beside it.
+            // The Yard view stands where the list and the conversation
+            // do: its own list column, with the entries the window lists,
+            // and the chosen entry's pane beside it.
             (None, Some(model)) if self.agents_shown() => {
-                let entries = self.agents_list(model, palette, cx);
-                root.child(self.column_sized(
-                    metrics::AGENTS_LIST,
-                    entries,
-                    palette,
-                    top,
-                    window,
-                    cx,
-                ))
-                .child(self.talk_agents(
-                    model,
-                    metrics::pane_width_at(
-                        metrics::AGENTS_LIST,
-                        window.viewport_size().width,
-                        f32::from(window.rem_size()),
-                    ),
-                    f32::from(window.rem_size()),
-                    palette,
-                    cx,
-                ))
+                root.children(self.yard_view(Some(model), palette, top, window, cx))
             }
             // The yard answers before its first run is over: its rows are
             // there, and the first run where a conversation will be.
@@ -1893,7 +1885,7 @@ impl Render for Footplate {
             (None, None) => root,
         };
         if let Some(name) = self.agents_group_scroll_to.as_deref() {
-            if self.agents_shown() && self.agents_entry == AgentsEntry::Groups {
+            if self.agents_shown() && self.yard_entry() == YardEntry::Groups {
                 if let Some(model) = self.model.as_ref() {
                     if let Some(index) = agents::group_scroll_item(model, name) {
                         self.agents_group_scroll_to = None;
@@ -13016,7 +13008,7 @@ yardr.dev
     }
 
     #[gpui::test]
-    fn the_web_view_s_address_is_kept_from_the_settings(cx: &mut TestAppContext) {
+    fn the_web_view_s_address_is_kept_from_the_yard_view(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
@@ -13037,9 +13029,9 @@ yardr.dev
         wait(cx, "the usual view asked", |cx| {
             view_answered(&view, cx) == Some(Reach::Down)
         });
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        click_on(cx, "settings section connection");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        click_on(cx, "agents entry connection");
         assert!(drawn(cx, "view address") && drawn(cx, "view effect"));
         // No override, no reset: only the address in effect, the default.
         assert!(!drawn(cx, "view reset"));
@@ -13124,7 +13116,7 @@ yardr.dev
     }
 
     #[gpui::test]
-    fn the_run_base_is_kept_from_the_settings(cx: &mut TestAppContext) {
+    fn the_run_base_is_kept_from_the_yard_view(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
@@ -13141,9 +13133,9 @@ yardr.dev
         wait(cx, "the usual run base asked", |cx| {
             run_answered(&view, cx) == Some(Reach::Down)
         });
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        click_on(cx, "settings section connection");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        click_on(cx, "agents entry connection");
         assert!(drawn(cx, "run address") && drawn(cx, "run effect"));
         // No override, no reset: only the address in effect, the default.
         assert!(!drawn(cx, "run reset"));
@@ -13393,6 +13385,26 @@ yardr.dev
         assert!(settings_open(&view, cx));
         click_on(cx, "settings back");
         assert!(!settings_open(&view, cx));
+        // So is the Yard view, its tile live: it lists Connection, which
+        // needs no answer from the yard, under the head of the yard. A
+        // letter typed in its field is text, not a page's key.
+        assert!(drawn(cx, "agents tile"));
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.yard_entries()),
+            [YardEntry::Connection]
+        );
+        assert!(drawn(cx, "yard head name") && drawn(cx, "agents entry connection"));
+        assert!(drawn(cx, "view address") && drawn(cx, "run address"));
+        click_on(cx, "view address");
+        cx.simulate_input("n g.");
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.view.read(cx).value().to_string()),
+            "n g."
+        );
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(!agents_open(&view, cx));
     }
 
     /// The settings show one section, picked from the side list: each
@@ -13524,12 +13536,10 @@ yardr.dev
         // which the notification tests stand in for.
         click_on(cx, "settings section notifications");
         assert!(drawn(cx, "notify off") && drawn(cx, "notify on"));
-        // Connection: the web view's address and the run base, each with
-        // the address in effect, and no reset while neither is overridden.
-        click_on(cx, "settings section connection");
-        assert!(drawn(cx, "view address") && drawn(cx, "run address"));
-        assert!(drawn(cx, "view effect") && drawn(cx, "run effect"));
-        assert!(!drawn(cx, "view reset") && !drawn(cx, "run reset"));
+        // Connection is the Yard view's now: no section of the settings
+        // holds it, nor its fields.
+        assert!(!drawn(cx, "settings section connection"));
+        assert!(!drawn(cx, "view address") && !drawn(cx, "run address"));
         // Voice: the switch, the masked key field with its save, the picker
         // of the voice that speaks with its line, and the plain line of what
         // a session sends. Off, the section says no state; on, it says
@@ -13553,19 +13563,19 @@ yardr.dev
 
         // The open section is kept: closing and opening shows it still,
         // and so does a restart.
-        click_on(cx, "settings section connection");
-        assert_eq!(settings_of(&view, cx).section, Section::Connection);
-        assert_eq!(Settings::read(&file).section, Section::Connection);
+        click_on(cx, "settings section notifications");
+        assert_eq!(settings_of(&view, cx).section, Section::Notifications);
+        assert_eq!(Settings::read(&file).section, Section::Notifications);
         cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
-        assert!(drawn(cx, "view address"));
+        assert!(drawn(cx, "notify on"));
         let (again, cx) = opened_kept(&yard, &file, cx);
-        assert_eq!(settings_of(&again, cx).section, Section::Connection);
+        assert_eq!(settings_of(&again, cx).section, Section::Notifications);
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&again, cx));
-        assert!(drawn(cx, "run address"));
+        assert!(drawn(cx, "notify off"));
         // Back to the first, the file says nothing of the section.
         click_on(cx, "settings section this window");
         assert!(drawn(cx, "text size"));
@@ -13994,7 +14004,6 @@ yardr.dev
             Section::Appearance,
             Section::Notifications,
             Section::Yards,
-            Section::Connection,
         ] {
             click_on(cx, &format!("settings section {}", section.name()));
             assert!(drawn(cx, "settings section voice"));
@@ -22635,15 +22644,15 @@ yardr.dev
         view.read_with(cx, |v, _| v.agents_open)
     }
 
-    /// Which of the Providers view's two entries it is on.
-    fn agents_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> AgentsEntry {
-        view.read_with(cx, |v, _| v.agents_entry)
+    /// Which of the Yard view's entries it shows.
+    fn agents_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> YardEntry {
+        view.read_with(cx, |v, _| v.yard_entry())
     }
 
     /// Presses `key` until the Agents view's entry changes, as the walk of
     /// an entry's bands goes on to the next entry past its last band, and
     /// answers the entry it came to.
-    fn step_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext, key: &str) -> AgentsEntry {
+    fn step_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext, key: &str) -> YardEntry {
         let from = agents_entry(view, cx);
         for _ in 0..40 {
             cx.simulate_keystrokes(key);
@@ -22898,7 +22907,7 @@ yardr.dev
     }
 
     /// The view stands in place of the list and the conversation, as the
-    /// modes do: a list column of three entries, "Providers" chosen, and its
+    /// modes do: a list column of four entries, "Providers" chosen, and its
     /// pane beside it to the window's right edge, as Decide's Grants stands,
     /// with a head of its name and counts and no way back or foot of its
     /// own. The pane is a band for each provider, for what the yard last
@@ -22959,10 +22968,10 @@ yardr.dev
         assert!(!settings_open(&view, cx));
         assert!(!drawn(cx, "providers notice"));
 
-        // The list column, with its three entries, and the first one chosen.
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        // The list column, with its four entries, and the first one chosen.
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         assert!(drawn(cx, "agents rows"));
-        for entry in ["providers", "groups", "routing"] {
+        for entry in ["providers", "groups", "routing", "connection"] {
             assert!(drawn(cx, &format!("agents entry {entry}")), "{entry}");
         }
         let (rail, entries, providers_entry_row, groups_entry_row, sheet, head, pane) = (
@@ -23787,7 +23796,7 @@ yardr.dev
         // view stays.
         click_on(cx, "agents tile");
         wait(cx, "the page", |cx| agents_open(&view, cx));
-        if agents_entry(&view, cx) != AgentsEntry::Groups {
+        if agents_entry(&view, cx) != YardEntry::Groups {
             click_on(cx, "agents entry groups");
         }
         yard.answer_once_status(
@@ -23823,9 +23832,9 @@ yardr.dev
         assert_eq!(band(cx).as_deref(), Some("builders"));
         // Back on Providers the walk stands on its last band, by its key.
         cx.simulate_keystrokes("shift-tab");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         assert!(band(cx).is_some_and(|key| key.starts_with("block ")));
-        assert_eq!(step_entry(&view, cx, "tab"), AgentsEntry::Groups);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("builders"));
         // Space pulls the band walked to: builders, paused by a switch, has
         // no limit remembered, and resumes at 1.
@@ -23848,12 +23857,12 @@ yardr.dev
         cx.simulate_keystrokes("tab tab tab");
         assert_eq!(band(cx).as_deref(), Some("workers"));
         cx.simulate_keystrokes("r");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("workers"));
         // Past the last band to Routing, and back from it, the walk stands
         // on the last band.
-        assert_eq!(step_entry(&view, cx, "tab"), AgentsEntry::Routing);
-        assert_eq!(step_entry(&view, cx, "shift-tab"), AgentsEntry::Groups);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Routing);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Groups);
         assert_eq!(
             band(cx).as_deref(),
             Some("yardr-design-visual-designers-of-the-west-yard")
@@ -24584,7 +24593,7 @@ yardr.dev
                     .is_some_and(|m| !m.providers_asking() && !m.groups_asking())
             }) && status_of(&view, cx).is_some()
         });
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         // What each entry holds is counted under its name, whichever shows;
         // and none of the other entry's bands is drawn yet.
         assert!(drawn(cx, "agents entry groups count"));
@@ -24593,7 +24602,7 @@ yardr.dev
 
         // A press on the second entry chooses it and shows its bands.
         click_on(cx, "agents entry groups");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert!(agents_open(&view, cx));
         assert!(drawn(cx, "agents head"));
         let long = "yardr-design-visual-designers-of-the-west-yard";
@@ -24717,14 +24726,14 @@ yardr.dev
         // entry last shown.
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert!(drawn(cx, "agents group builders"));
         // And back to the first by a press.
         click_on(cx, "agents entry providers");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
 
         // A yard that has no group has the one quiet line, in a window that
         // never drew a band.
@@ -24736,7 +24745,7 @@ yardr.dev
         wait(cx, "the groups read", |cx| groups_of(&view, cx).is_some());
         click_on(cx, "agents tile");
         click_on(cx, "agents entry groups");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert!(drawn(cx, "agents groups none"));
         assert!(!drawn(cx, "agents group builders"));
         assert!(!drawn(cx, "agents too old"));
@@ -24798,7 +24807,7 @@ yardr.dev
         // The stages stand under the entry only while it shows.
         assert!(!drawn(cx, "agents stage new"));
         click_on(cx, "agents entry routing");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Routing);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Routing);
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-1"));
         assert!(drawn(cx, "agents routes count"));
         assert!(drawn(cx, "agents entry routing count"));
@@ -25106,13 +25115,13 @@ yardr.dev
         cx.simulate_keystrokes("down down down down");
         assert_eq!(band(cx).as_deref(), Some("r-7"));
         cx.simulate_keystrokes("g");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("muse-wonder"));
         // The menu's item does the same, by a press.
         click_on(cx, "agents entry routing");
         click_on(cx, "agents route r-2 menu");
         click_on(cx, "agents route r-2 menu group");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("builders"));
 
         // The menu's Show its group resolves the route again when picked;
@@ -25139,7 +25148,7 @@ yardr.dev
         });
         assert!(drawn(cx, "agents route r-2 menu group"));
         click_on(cx, "agents route r-2 menu group");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert_eq!(band(cx).as_deref(), Some("muse-wonder"));
 
         // Once builders takes a plain task, the head says so.
@@ -25205,6 +25214,22 @@ yardr.dev
         let asked = || yard.asked("PutRoute");
         assert!(drawn(cx, &format!("agents key {}", agents::EDIT_KEY)));
         assert!(drawn(cx, "agents new route"));
+
+        // Routing has dropped out while the yard is away. The stored choice
+        // remains Routing, but the only listed entry is Connection, so a
+        // New route action cannot open an editor from the fallback page.
+        view.update(cx, |v, cx| {
+            v.down = Some("the yard went away".into());
+            cx.notify();
+        });
+        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
+        view.update_in(cx, |v, window, cx| v.new_route(window, cx));
+        assert_eq!(editing(cx), None);
+        view.update(cx, |v, cx| {
+            v.down = None;
+            cx.notify();
+        });
+        assert_eq!(agents_entry(&view, cx), YardEntry::Routing);
 
         // The menu gains Edit links… and, over a separator, Delete route… in
         // red, each with its key.
@@ -25703,8 +25728,9 @@ yardr.dev
 
     /// The view holds the keys as the settings do, though it has no way
     /// back of its own: the window holds the keys while it shows, esc and
-    /// the rail's item go back, and one sheet stands at a time. A mode opened, or a row, shuts it, and a yard
-    /// that goes away does too, and does not bring it back.
+    /// the rail's item go back, and one sheet stands at a time. A mode
+    /// opened, or a row, shuts it. A yard that goes away leaves it open on
+    /// what needs no answer, and the tile live.
     #[gpui::test]
     fn the_agents_view_holds_the_keys_and_shuts_as_the_settings_do(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -25756,20 +25782,29 @@ yardr.dev
             view.read_with(cx, |v, _| v.keys_view()),
             keys::KeysView::Agents
         );
-        // Tab and shift+tab move between the view's three entries, in the
+        // Tab and shift+tab move between the view's four entries, in the
         // list's order and around the ends, and the view stays open: they
         // step no row of the mode under it, and shut nothing.
         let row = view.read_with(cx, |v, _| {
             v.model.as_ref().and_then(|m| m.selected().cloned())
         });
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
-        assert_eq!(step_entry(&view, cx, "tab"), AgentsEntry::Groups);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Groups);
         assert!(agents_open(&view, cx));
-        assert_eq!(step_entry(&view, cx, "tab"), AgentsEntry::Routing);
-        assert_eq!(step_entry(&view, cx, "tab"), AgentsEntry::Providers);
-        assert_eq!(step_entry(&view, cx, "shift-tab"), AgentsEntry::Routing);
-        assert_eq!(step_entry(&view, cx, "shift-tab"), AgentsEntry::Groups);
-        assert_eq!(step_entry(&view, cx, "shift-tab"), AgentsEntry::Providers);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Routing);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Connection);
+        // Connection holds the address fields: what is typed there is text,
+        // so the window's keys answer as the settings' do.
+        assert!(drawn(cx, "view address") && drawn(cx, "run address"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.keys_view()),
+            keys::KeysView::Agents
+        );
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Providers);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Connection);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Routing);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Groups);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Providers);
         assert!(agents_open(&view, cx));
         assert_eq!(
             view.read_with(cx, |v, _| v
@@ -25828,30 +25863,45 @@ yardr.dev
         click_on(cx, "rail decisions");
         assert!(!agents_open(&view, cx));
 
-        // A yard that goes away shuts it: the item stands dimmed and
-        // inert, with no dot, and the pane is not back when the yard is.
+        // A yard that goes away leaves it standing: the list holds what
+        // needs no answer from the yard, and the view falls to the first of
+        // it where its own entry went. The tile stays live, with no dot.
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         view.update(cx, |v, cx| {
             v.told(
                 session::Update::Down("the yard went away".into(), "away"),
                 cx,
             )
         });
-        assert!(!agents_open(&view, cx));
-        assert!(!view.read_with(cx, |v, _| v.agents_shown() || v.sheet_open()));
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.agents_shown() && v.sheet_open()));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.yard_entries()),
+            [YardEntry::Connection]
+        );
+        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
+        assert!(drawn(cx, "agents entry connection") && !drawn(cx, "agents entry providers"));
+        assert!(drawn(cx, "view address") && !drawn(cx, "agents tile dot"));
+        // Its keys are the fields' then: a letter typed is no page's key.
+        cx.simulate_input("g");
+        assert_eq!(view.read_with(cx, |v, _| v.agents_band.clone()), None);
+        // The tile shuts it and opens it again, the yard still away.
         click_on(cx, "agents tile");
         assert!(!agents_open(&view, cx));
-        view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
-        assert!(!agents_open(&view, cx));
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "view address"));
     }
 
-    /// The item is the operator's, on a yard that serves the call: a
-    /// window that is not the operator's asks nothing and draws none, and
-    /// a yard from before the call, which says it has no such method, is
-    /// asked once and then has none, in no notice.
+    /// The tile stands for every window, and the operator's entries for
+    /// the operator on a yard that serves the call: a window that is not
+    /// the operator's asks nothing and lists Connection alone, and a yard
+    /// from before the call, which says it has no such method, is asked
+    /// once and then lists Connection alone, in no notice.
     #[gpui::test]
-    fn no_agents_item_stands_for_a_window_that_is_not_the_operator_s_or_an_old_yard(
+    fn a_window_that_is_not_the_operator_s_or_an_old_yard_lists_connection_alone(
         cx: &mut TestAppContext,
     ) {
         // Not the operator's, though the yard would answer.
@@ -25860,15 +25910,29 @@ yardr.dev
         yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
         yard.answer("Providers", &providers_answer("codex: not signed in"));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        assert!(drawn(cx, "settings"));
-        assert!(!drawn(cx, "agents tile"));
+        assert!(drawn(cx, "settings") && drawn(cx, "agents tile"));
         assert!(providers_of(&view, cx).is_none());
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
-        view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
-        assert!(!agents_open(&view, cx));
-        // Nor does its key open what has no item.
+        // Its key opens the view on Connection, the one entry listed, under
+        // the head that says the window is not the yard's operator; nothing
+        // is asked of the yard.
         cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        wait(cx, "the operator read", |cx| drawn(cx, "yard head line 1"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.yard_entries()),
+            [YardEntry::Connection]
+        );
+        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
+        assert!(drawn(cx, "agents entry connection"));
+        assert!(!drawn(cx, "agents entry providers") && !drawn(cx, "agents entry groups"));
+        assert!(!drawn(cx, "agents entry routing"));
+        assert!(drawn(cx, "view address") && drawn(cx, "run address"));
+        cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
+        click_on(cx, "agents tile");
+        assert!(agents_open(&view, cx));
+        cx.simulate_keystrokes("escape");
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
 
         // The operator's, on a yard from before the call: asked once, and
@@ -25887,7 +25951,9 @@ yardr.dev
         assert_eq!(old.asked("Providers"), vec![json!({})]);
         assert_eq!(notice(&view, cx), "");
         view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
-        assert!(!agents_open(&view, cx));
+        assert!(agents_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
+        assert!(drawn(cx, "view address") && !drawn(cx, "agents entry providers"));
         assert_eq!(old.asked("Providers"), vec![json!({})]);
     }
 
@@ -27449,13 +27515,13 @@ yardr.dev
         // Tab walks the Providers bands first, then goes on to the next
         // entry; shift-tab walks them back and goes on to the one before.
         cx.simulate_keystrokes("tab");
-        assert_eq!(agents_entry(&view, cx), AgentsEntry::Providers);
+        assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         assert_eq!(
             view.read_with(cx, |v, _| v.agents_band.clone()).as_deref(),
             Some("block word claude")
         );
-        assert_eq!(step_entry(&view, cx, "tab"), AgentsEntry::Groups);
-        assert_eq!(step_entry(&view, cx, "shift-tab"), AgentsEntry::Providers);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Groups);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Providers);
         assert!(agents_open(&view, cx));
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));

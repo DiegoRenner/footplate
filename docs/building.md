@@ -335,7 +335,7 @@ argument, as above, so the two scripts differ.
 it (the window's floor is 624 by 389). `SHOT_TEXT=<11 to 20>` sets the
 text size, which is 14 without it; `away`, `signedout`, `screen-hosted`,
 `page-unset`, `page-unset-many`, `mail-edge` and
-`settings-connection-edge` write their own settings, which carry no text
+`yard-connection-edge` write their own settings, which carry no text
 size, and refuse it. For dark at 1200 by 800:
 
     SHOT_LOOK=dark SHOT_SIZE=1200x800 scripts/shot-linux.sh <state> "$shot"
@@ -419,14 +419,16 @@ shows it) and `hook-message` (the yard row with a hook delivery's notice read
 whole, as `Read whole` shows it; these two press their control themselves, as
 the script drives no pointer), `weighty-trojan` (a weighty run ask's
 card whose weight line carries a line file's Trojan name, read as
-letters, beside a routine one's), `stopped` (the head with a stopped
+letters, beside a routine one's), `yard-connection` (the Yard view on
+Connection, of this machine's yard), `yard-connection-edge` (that entry
+for that far yard, whose operator is another, so that the list holds
+Connection alone and the head says the window is not its operator, and
+whose help says how a yard behind the edge is entered), `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and
 `settings-appearance`, `settings-yards`, `settings-agents`,
-`settings-notifications`, `settings-connection`, `settings-voice` and
-`settings-telemetry` the rest, with `settings-connection-edge` the
-connection section of that far yard, whose help says how a yard behind the
-edge is entered, with `settings-telemetry-off` the
+`settings-notifications`, `settings-voice` and `settings-telemetry` the
+rest, with `settings-telemetry-off` the
 telemetry section off, with `settings-shell-cards`,
 `settings-shell-cards-confirm`, `settings-shell-cards-on` and
 `settings-shell-cards-old` the agents section with its Shell cards switch
@@ -822,7 +824,8 @@ options have no icon, so the program sees to it when it starts
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
-| `src/window/agents.rs` | the Yard item at the rail's foot and the view it opens (the Agents view of the code), read only: a list column headed by the open yard, then three entries, "Providers", "Agent groups" and "Routing", each counting what it holds, and the chosen entry's pane beside it; the band every page draws its pieces with; and the Agent groups and Routing pages, drawn from what the yard's `Groups` and `Routes` calls say of its groups (harness, model, prompt, limit, login) and its default routes (their filters and their links, top to bottom, and which are passed over), as plain functions and the pages that draw them |
+| `src/window/agents.rs` | the Yard tile and the operator's pages in the view (the Agents view of the code): Providers, Agent groups and Routing, their shared bands and menus, the group limit switch and route edits |
+| `src/window/yard.rs` | the Yard view's head, listing rule and entry choice, and the Connection pages moved from Settings: the open yard's web view and run base, kept in this machine's settings |
 | `src/window/providers.rs` | the Providers page of the Agents view, read, with a row's steps asked of the yard: drawn from what the yard's `Providers` call says of its harness kinds, who runs each with the provider it burns, and the models its agent lists, and from what its `ProviderStatus` call says of each provider's plan and usage windows, its paused groups and its lost sign-ins, as plain functions and the bands that draw them |
 | `src/select.rs` | a message's text, drawn as its blocks, and the selection the mouse makes in it |
 | `src/markdown.rs` | the light Markdown a text is drawn with, as plain functions: fenced and inline code, lists one level deep, headings to the third, bold and italic; the rest stays as written |

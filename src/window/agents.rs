@@ -1,10 +1,11 @@
 //! The rail's Agents item and the view it opens: the yard's providers, its
 //! agent groups and its default routes, each read as full-width bands, one
-//! under another, in a list column of three entries and the chosen entry's
-//! pane beside it, as Decide's panes stand beside its list. The item is a
-//! word at the rail's foot with one mark, a dot where something needs the
-//! person. The view changes nothing itself: it is configuration, like the
-//! settings, and stands where they do as a sheet, not as a mode of work.
+//! under another, in a list column of the entries the window can use and
+//! the chosen entry's pane beside it, as Decide's panes stand beside its
+//! list. The item is a word at the rail's foot with one mark, a dot where
+//! something needs the person. The view is configuration, not a mode of
+//! work: a group switch changes its limit, and Connection edits this
+//! machine's web view and run base settings for the open yard.
 //!
 //! "Providers" is the page of [`super::providers`]; "Agent groups" and
 //! "Routing" are this module's. A band is [`piece_band`]: the piece's name,
@@ -58,18 +59,14 @@ use super::providers::{
     quiet, when,
 };
 use super::ui::{Choice, Picker, input as kit_input, select as kit_select};
+use super::yard::{YardEntry, step};
 use crate::api::{
     FlowDepot, Group, GroupChange, LinkNow, ProviderKind, ProviderStatus, Providers, Route, WAIT,
 };
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
 use crate::settings::Section;
-use crate::theme::{
-    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix, yard_color,
-};
-
-/// The open yard's dot in the view's head: the switcher's rows' size.
-const YARD_DOT: f32 = 8.;
+use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
 
 /// What a group's prompt says where it names none.
 const NO_PROMPT: &str = "none";
@@ -171,92 +168,17 @@ impl Field {
     }
 }
 
-/// The view's three entries: the providers, the groups and the routes. Which
-/// one shows is the window's, kept while it runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum AgentsEntry {
-    /// The providers: what needs the person first, then each provider a
-    /// group or crew member burns, and the kinds not in use.
-    #[default]
-    Providers,
-    /// The agent groups of the yard, each with its harness, model, prompt
-    /// and how many sessions it runs at once, then the crew members.
-    Groups,
-    /// The routes of the yard's own, which every depot without its own
-    /// follows: one stage at a time, each a filter and a chain of groups.
-    Routing,
-}
-
-impl AgentsEntry {
-    /// The entries in the order the list has them.
-    pub const ALL: [AgentsEntry; 3] = [
-        AgentsEntry::Providers,
-        AgentsEntry::Groups,
-        AgentsEntry::Routing,
-    ];
-
-    /// The entry's name, as its row and its pane's head say it.
-    pub fn name(self) -> &'static str {
-        match self {
-            AgentsEntry::Providers => "Providers",
-            AgentsEntry::Groups => "Agent groups",
-            AgentsEntry::Routing => "Routing",
-        }
-    }
-
-    /// The word the debug selectors of the entry's row stand under.
-    fn key(self) -> &'static str {
-        match self {
-            AgentsEntry::Providers => "providers",
-            AgentsEntry::Groups => "groups",
-            AgentsEntry::Routing => "routing",
-        }
-    }
-
-    /// The entry a step forward goes to: the next in the list's order, round
-    /// the ends.
-    pub fn next(self) -> AgentsEntry {
-        match self {
-            AgentsEntry::Providers => AgentsEntry::Groups,
-            AgentsEntry::Groups => AgentsEntry::Routing,
-            AgentsEntry::Routing => AgentsEntry::Providers,
-        }
-    }
-
-    /// The entry a step back goes to: the one before, round the ends.
-    pub fn previous(self) -> AgentsEntry {
-        match self {
-            AgentsEntry::Providers => AgentsEntry::Routing,
-            AgentsEntry::Groups => AgentsEntry::Providers,
-            AgentsEntry::Routing => AgentsEntry::Groups,
-        }
-    }
-}
-
 /// What the item says under the pointer: its name with its key, and how
-/// many kinds need the person where any do; where the yard is away, that,
-/// as the modes' tiles say it.
+/// many kinds need the person where any do; where the yard is away, that
+/// in the modes' tiles' words, after its name, since it still opens.
 pub(crate) fn tip(live: bool, needing: usize) -> String {
     let named = format!("Yard ({SECONDARY}+shift+y)");
     match (live, needing) {
-        (false, _) => "the yard is away".to_string(),
+        (false, _) => format!("{named}: the yard is away"),
         (true, 0) => named,
         (true, 1) => format!("{named}: 1 needs you"),
         (true, n) => format!("{named}: {n} need you"),
     }
-}
-
-/// The words of the head the view's list column starts with: the open
-/// yard's name as the switcher lists it, how it is reached where the
-/// settings know (a yard the environment names is told whole in its name),
-/// and, for a window that is not the operator's, that it is not. The
-/// settings are across yards and have no such head, so it is what tells the
-/// two sheets apart.
-pub(crate) fn yard_head(name: String, reach: Option<String>, operator: bool) -> Vec<String> {
-    std::iter::once(name)
-        .chain(reach)
-        .chain((!operator).then(|| "you are not its operator".to_string()))
-        .collect()
 }
 
 /// Whether the item carries its dot: a kind needs the person and the yard
@@ -1576,14 +1498,12 @@ fn read_lines(
 }
 
 impl Footplate {
-    /// Whether the Agents view stands where the conversation is: it was
-    /// opened, and the yard answers and offers it. It is one live yard's: a
-    /// yard that is away shows none (and it is shut when another is shown),
-    /// and neither does a window that is not the operator's.
+    /// Whether the Yard view stands where the conversation is: it was
+    /// opened, and a yard is open, every window's, answering or away. It is
+    /// one yard's: it is shut when another is shown. Which entries it lists
+    /// is [`Footplate::yard_entries`]'s.
     pub(crate) fn agents_shown(&self) -> bool {
-        self.agents_open
-            && self.down.is_none()
-            && self.model.as_ref().is_some_and(Model::providers_offered)
+        self.agents_open && self.yard_open()
     }
 
     /// Shows the Agents view where the conversation is, or what was open
@@ -1594,9 +1514,7 @@ impl Footplate {
     pub(crate) fn toggle_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shut_menu();
         let opening = !self.agents_shown();
-        if opening
-            && (self.down.is_some() || !self.model.as_ref().is_some_and(Model::providers_offered))
-        {
+        if opening && !self.yard_open() {
             return;
         }
         self.agents_open = opening;
@@ -1606,7 +1524,12 @@ impl Footplate {
         // One sheet stands at a time.
         self.settings_open = false;
         self.sheet_changed(cx);
-        if opening {
+        // The operator's pages read the yard as they open; nothing else of
+        // the view asks it.
+        if opening
+            && self.down.is_none()
+            && self.model.as_ref().is_some_and(Model::providers_offered)
+        {
             self.change(cx, Model::ask_agents);
         }
         let conversation = self.model.as_ref().and_then(|m| m.selected_conversation());
@@ -1621,7 +1544,7 @@ impl Footplate {
     /// Whether the Agent groups entry stands in the view: its keys walk its
     /// bands and pull their switches.
     pub(crate) fn agent_groups_shown(&self) -> bool {
-        self.agents_shown() && self.agents_entry == AgentsEntry::Groups
+        self.agents_shown() && self.yard_entry() == YardEntry::Groups
     }
 
     /// The names of the bands the keys walk, in the page's order.
@@ -1645,14 +1568,16 @@ impl Footplate {
 
     /// The bands the keys walk on the entry shown, in the page's order: the
     /// agent groups by name on Agent groups, the Providers bands by their
-    /// menu's key, and none on Routing.
-    fn walked_names(&self, entry: AgentsEntry) -> Vec<String> {
+    /// menu's key, the routes of the stage shown on Routing, and none on
+    /// Connection, which has no bands.
+    fn walked_names(&self, entry: YardEntry) -> Vec<String> {
         match entry {
-            AgentsEntry::Groups => self.agent_group_names(),
-            AgentsEntry::Providers => (self.provider_band_acts().into_iter())
+            YardEntry::Groups => self.agent_group_names(),
+            YardEntry::Providers => (self.provider_band_acts().into_iter())
                 .map(|band| band.key)
                 .collect(),
-            AgentsEntry::Routing => self.route_ids(),
+            YardEntry::Routing => self.route_ids(),
+            YardEntry::Connection => Vec::new(),
         }
     }
 
@@ -1673,7 +1598,7 @@ impl Footplate {
     /// The route walked to, or whose menu stands open, on Routing, with the
     /// stage it stands in.
     pub(crate) fn acted_route(&self) -> Option<(Route, String)> {
-        if self.agents_entry != AgentsEntry::Routing {
+        if self.yard_entry() != YardEntry::Routing {
             return None;
         }
         let id = self.acted_band()?;
@@ -1699,7 +1624,7 @@ impl Footplate {
 
     /// Whether the arrows walk the Routing entry's routes: it shows.
     pub(crate) fn routes_walked(&self) -> bool {
-        self.agents_shown() && self.agents_entry == AgentsEntry::Routing
+        self.agents_shown() && self.yard_entry() == YardEntry::Routing
     }
 
     /// A route's ⋯ menu stands open, or shuts again: one at a time, with
@@ -1727,7 +1652,7 @@ impl Footplate {
     /// group on a route.
     pub(crate) fn show_group(&mut self, name: &str, cx: &mut Context<Self>) {
         self.next_act();
-        self.agents_entry = AgentsEntry::Groups;
+        self.agents_entry = YardEntry::Groups;
         self.agents_band = Some(name.to_string());
         self.agents_group_scroll_to = Some(name.to_string());
         if let Some(index) = (self.model.as_ref()).and_then(|model| group_scroll_item(model, name))
@@ -1749,18 +1674,15 @@ impl Footplate {
             return;
         }
         self.next_act();
-        let names = self.walked_names(self.agents_entry);
+        let names = self.walked_names(self.yard_entry());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if let Some(band) = walk(&names, self.agents_band.as_deref(), by) {
             self.agents_band = Some(band.to_string());
             cx.notify();
             return;
         }
-        self.agents_entry = match by < 0 {
-            true => self.agents_entry.previous(),
-            false => self.agents_entry.next(),
-        };
-        let names = self.walked_names(self.agents_entry);
+        self.agents_entry = step(&self.yard_entries(), self.yard_entry(), by.signum());
+        let names = self.walked_names(self.yard_entry());
         self.agents_band = match by < 0 {
             false => names.first().cloned(),
             true => names.last().cloned(),
@@ -1771,14 +1693,14 @@ impl Footplate {
     /// The band the keys act on: the one walked to, else the one whose menu
     /// stands open, on the entry shown.
     fn acted_band(&self) -> Option<String> {
-        let names = self.walked_names(self.agents_entry);
+        let names = self.walked_names(self.yard_entry());
         self.agents_band
             .clone()
-            .or_else(|| match self.agents_entry {
-                AgentsEntry::Groups => (self.providers_menu.as_deref())
+            .or_else(|| match self.yard_entry() {
+                YardEntry::Groups => (self.providers_menu.as_deref())
                     .and_then(|key| key.strip_prefix("group "))
                     .map(str::to_string),
-                AgentsEntry::Routing => (self.providers_menu.as_deref())
+                YardEntry::Routing => (self.providers_menu.as_deref())
                     .and_then(|key| key.strip_prefix("route "))
                     .map(str::to_string),
                 _ => self.providers_menu.clone(),
@@ -1792,7 +1714,7 @@ impl Footplate {
         let Some(name) = self.acted_band() else {
             return;
         };
-        if self.agents_entry == AgentsEntry::Providers {
+        if self.yard_entry() == YardEntry::Providers {
             let acts = self.provider_band_acts();
             let Some((kind, read)) = acts
                 .iter()
@@ -1823,19 +1745,19 @@ impl Footplate {
     /// G: on Providers the walked band's groups, on Routing the walked
     /// route's group, as each menu's item.
     pub(crate) fn show_walked_groups(&mut self, cx: &mut Context<Self>) {
-        match self.agents_entry {
-            AgentsEntry::Providers => {
+        match self.yard_entry() {
+            YardEntry::Providers => {
                 if let Some(key) = self.acted_band() {
                     self.show_provider_groups(&key, cx);
                 }
             }
-            AgentsEntry::Routing => {
+            YardEntry::Routing => {
                 if let Some((route, _)) = self.acted_route() {
                     let group = route_group(&route, &self.agent_group_names()).to_string();
                     self.show_group(&group, cx);
                 }
             }
-            AgentsEntry::Groups => {}
+            YardEntry::Groups | YardEntry::Connection => {}
         }
     }
 
@@ -1844,13 +1766,14 @@ impl Footplate {
         let Some(name) = self.agents_band.clone() else {
             return;
         };
-        if !self.walked_names(self.agents_entry).contains(&name) {
+        if !self.walked_names(self.yard_entry()).contains(&name) {
             return;
         }
-        match self.agents_entry {
-            AgentsEntry::Providers => self.toggle_providers_menu(&name, cx),
-            AgentsEntry::Groups => self.toggle_group_menu(&name, cx),
-            AgentsEntry::Routing => self.toggle_route_menu(&name, cx),
+        match self.yard_entry() {
+            YardEntry::Providers => self.toggle_providers_menu(&name, cx),
+            YardEntry::Groups => self.toggle_group_menu(&name, cx),
+            YardEntry::Routing => self.toggle_route_menu(&name, cx),
+            YardEntry::Connection => {}
         }
         if self.providers_menu.is_some() {
             self.menu_select_first = true;
@@ -1859,7 +1782,7 @@ impl Footplate {
 
     /// ⌘R (Ctrl+R) on Providers: Ask its limits again.
     pub(crate) fn walked_limits(&mut self, cx: &mut Context<Self>) {
-        if self.agents_entry == AgentsEntry::Providers {
+        if self.yard_entry() == YardEntry::Providers {
             self.ask_limits_again(cx);
         }
     }
@@ -1868,10 +1791,10 @@ impl Footplate {
     /// where it offers one; on Routing the walked route's Delete route…;
     /// either popover asks before anything goes.
     pub(crate) fn walked_remove(&mut self, cx: &mut Context<Self>) {
-        if self.agents_entry == AgentsEntry::Routing {
+        if self.yard_entry() == YardEntry::Routing {
             return self.walked_delete_route(cx);
         }
-        if self.agents_entry != AgentsEntry::Providers {
+        if self.yard_entry() != YardEntry::Providers {
             return;
         }
         let Some(key) = self.acted_band() else {
@@ -2390,15 +2313,14 @@ impl Footplate {
 
     /// The rail's Yard, directly above the gear and under Feedback where that
     /// is offered (Feedback opens a form and is no place, so it stands over
-    /// the two places), where the yard serves the Providers call to an
-    /// operator's window: its word alone, in the size of the
+    /// the two places), for every window with a yard open: its word alone, in the size of the
     /// labels under the other tiles, as Feedback's is, and for the same
     /// reason: a tile with a glyph would not leave the foot room at the
     /// window's least height. Its one mark is a small dot in the accent at
     /// the tile's top right, where a kind needs the person; else the word is
-    /// as quiet as the gear's. It stands dimmed and inert while the yard is
-    /// away, as the modes do, and with no dot: what it last read says
-    /// nothing of a yard that cannot be asked.
+    /// as quiet as the gear's. It stays live while the yard is away, since
+    /// the view lists what needs no answer then, but with no dot: what it
+    /// last read says nothing of a yard that cannot be asked.
     pub(crate) fn agents_tile(
         &self,
         needing: usize,
@@ -2407,10 +2329,6 @@ impl Footplate {
     ) -> impl IntoElement {
         let live = self.down.is_none();
         let words = tip(live, needing);
-        let color = match live {
-            true => palette.faint,
-            false => palette.disabled,
-        };
         div()
             .id("agents")
             .debug_selector(|| "agents tile".to_string())
@@ -2423,18 +2341,16 @@ impl Footplate {
             .py_1()
             .mt_1()
             .when(self.agents_shown(), |el| el.bg(palette.open))
-            .when(live, |el| {
-                el.cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
-            })
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.hover))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
             .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .child(
                 div()
                     .debug_selector(|| "agents tile label".to_string())
                     .flex_none()
                     .text_size(px(RAIL_LABEL))
-                    .text_color(color)
+                    .text_color(palette.faint)
                     .child("Yard"),
             )
             // The mark: the mode badges' accent, with no count. It stands
@@ -2451,7 +2367,8 @@ impl Footplate {
             }))
     }
 
-    /// The view's list: its three entries in the list column's rows, the
+    /// The view's list: the entries the window lists ([`Footplate::yard_entries`])
+    /// in the list column's rows, the
     /// chosen one filled as the open row of a mode's list is, a press on one
     /// showing it, each with what it holds counted under its name in quiet
     /// words once the yard has answered. "Providers" carries the rail item's
@@ -2467,36 +2384,39 @@ impl Footplate {
     /// which does not scroll.
     pub(crate) fn agents_list(
         &self,
-        model: &Model,
+        model: Option<&Model>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let live = self.down.is_none();
         let now = chrono::Utc::now();
-        let needing = model.providers_needing(&now).len();
+        let needing = model.map_or(0, |model| model.providers_needing(&now).len());
         let dot = marked(live, needing);
-        let status = model.provider_status();
-        let stages = routed(model);
-        let count = |entry: AgentsEntry| -> Option<String> {
+        let status = model.and_then(Model::provider_status);
+        let stages = model.map(routed).unwrap_or_default();
+        let count = |entry: YardEntry| -> Option<String> {
+            let model = model?;
             match entry {
-                AgentsEntry::Providers => model
+                YardEntry::Providers => model
                     .providers()
                     .map(|providers| providers_count(blocks(providers).len(), needing)),
-                AgentsEntry::Groups => model.groups().map(|groups| {
+                YardEntry::Groups => model.groups().map(|groups| {
                     let (agents, paused) = agent_counts(groups, status);
                     groups_count(agents, paused)
                 }),
-                AgentsEntry::Routing => model
+                YardEntry::Routing => model
                     .routes()
                     .map(|_| routes_count(stages.iter().map(|(_, routes)| routes.len()).sum())),
+                YardEntry::Connection => None,
             }
         };
+        let shown = self.yard_entry();
         let mut rows: Vec<AnyElement> = Vec::new();
-        for entry in AgentsEntry::ALL {
+        for entry in self.yard_entries() {
             let id = format!("agents entry {}", entry.key());
             let count_selector = format!("{id} count");
             rows.push(
-                row_shell(id, self.agents_entry == entry, palette)
+                row_shell(id, shown == entry, palette)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agents_entry = entry;
                         // A menu or a popover stands over its band: it goes
@@ -2522,7 +2442,7 @@ impl Footplate {
                                     .debug_selector(move || count_selector.clone())
                             })),
                     )
-                    .when(entry == AgentsEntry::Providers && dot, |el| {
+                    .when(entry == YardEntry::Providers && dot, |el| {
                         el.child(
                             div()
                                 .debug_selector(|| "agents entry dot".to_string())
@@ -2534,7 +2454,7 @@ impl Footplate {
                     })
                     .into_any_element(),
             );
-            if entry == AgentsEntry::Routing && self.agents_entry == AgentsEntry::Routing {
+            if entry == YardEntry::Routing && shown == YardEntry::Routing {
                 let shown = shown_stage(&stages, self.agents_stage.as_deref());
                 let mono = select::mono(cx);
                 for (stage, routes) in &stages {
@@ -2561,67 +2481,6 @@ impl Footplate {
                     .py_1()
                     .children(rows),
             )
-    }
-
-    /// The head of the open yard, at the top of the view's list column: a
-    /// dot in the yard's colour, as the chip and the switcher's rows have
-    /// it, its name, then under it in quiet words how it is reached and
-    /// whether the window is not its operator ([`yard_head`]). It holds no
-    /// control: it says which yard the entries below are about.
-    fn yard_head(&self, model: &Model, palette: Palette) -> Div {
-        let reach = match self.env.yard {
-            Some(_) => None,
-            None => self.settings.yard(&self.yard).map(Footplate::yard_reach),
-        };
-        let mut words = yard_head(self.which_yard_short(), reach, model.is_operator()).into_iter();
-        let name = words.next().unwrap_or_default();
-        // Each line is a row behind a box of the dot's width, so that the
-        // dot is centred on the name's line and the lines under it start
-        // where the name does.
-        let row = |mark: Option<Div>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_none().size(px(YARD_DOT)).children(mark))
-        };
-        let dot = div()
-            .debug_selector(|| "yard head dot".to_string())
-            .size(px(YARD_DOT))
-            .rounded_full()
-            .bg(yard_color(&self.yard, palette.dark));
-        div()
-            .debug_selector(|| "yard head".to_string())
-            .flex_none()
-            .px_3()
-            .py_2p5()
-            .border_b_1()
-            .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .child(
-                row(Some(dot)).child(
-                    div()
-                        .debug_selector(|| "yard head name".to_string())
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .truncate()
-                        .text_size(rems(TYPE_LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
-                ),
-            )
-            .children(words.enumerate().map(|(n, line)| {
-                row(None).child(
-                    meta_line(line, palette)
-                        .debug_selector(move || format!("yard head line {n}"))
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .truncate(),
-                )
-            }))
     }
 
     /// A stage's row under "Routing": its name as the flows have it, in the
@@ -2713,25 +2572,45 @@ impl Footplate {
     /// line leaves; and the groups' names column the room its bands leave.
     pub(crate) fn talk_agents(
         &self,
-        model: &Model,
+        model: Option<&Model>,
         pane: f32,
         rem: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        let entry = self.yard_entry();
+        let narrow = !ledger_fits(pane, rem);
+        // Connection's page is no read of the yard: it stands with no model,
+        // as while the yard is away, and has no counts and no keys.
+        let model = match (entry, model) {
+            (YardEntry::Connection, _) | (_, None) => {
+                let body = self
+                    .pane_body(YardEntry::Connection, narrow)
+                    .children(self.connection_page(palette, cx));
+                return self.pane_frame(
+                    YardEntry::Connection,
+                    Vec::new(),
+                    Vec::new(),
+                    body,
+                    None,
+                    narrow,
+                    palette,
+                );
+            }
+            (_, Some(model)) => model,
+        };
         let now = chrono::Local::now();
         let needing = model.providers_needing(&now.with_timezone(&Utc));
         let providers = model.providers();
         let status = model.provider_status();
-        let narrow = !ledger_fits(pane, rem);
         // The head's counts, as the list says them: a count of nothing is not
         // drawn, but for the first, which says what the pane is of.
         let mut pills: Vec<Div> = Vec::new();
-        match self.agents_entry {
+        match entry {
             // The Providers head's pills count the bands its page draws, and
             // come with them, below.
-            AgentsEntry::Providers => {}
-            AgentsEntry::Groups => {
+            YardEntry::Providers => {}
+            YardEntry::Groups => {
                 if let Some(groups) = model.groups() {
                     let (agents, paused) = agent_counts(groups, status);
                     pills.push(count_pill(
@@ -2748,13 +2627,13 @@ impl Footplate {
                     ));
                 }
             }
-            AgentsEntry::Routing => {}
+            YardEntry::Routing | YardEntry::Connection => {}
         }
         // Beside the title, on Routing: the stage shown in the code face and
         // who takes a plain task in it now (the frame's H4); at the right,
         // how many routes it has.
         let mut beside: Vec<Div> = Vec::new();
-        if self.agents_entry == AgentsEntry::Routing {
+        if self.yard_entry() == YardEntry::Routing {
             let stages = routed(model);
             let shown = shown_stage(&stages, self.agents_stage.as_deref());
             if let Some((stage, routes)) = stages.iter().find(|(stage, _)| Some(*stage) == shown) {
@@ -2783,28 +2662,9 @@ impl Footplate {
                 }
             }
         }
-        // Each entry's body has an id of its own, so that a scroll in one is
-        // not carried to the other.
-        let body = div()
-            .id(("agents pane", self.agents_entry as usize))
-            .debug_selector(|| "agents pane".to_string())
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .overflow_y_scroll()
-            .when(self.agents_entry == AgentsEntry::Groups, |el| {
-                el.track_scroll(&self.agents_groups_scroll)
-            })
-            .when(narrow, |el| el.px_3p5().py_4())
-            .when(!narrow, |el| el.px_6().py_5())
-            .flex()
-            .flex_col()
-            .gap_4()
-            .when(self.agents_entry != AgentsEntry::Providers, |el| {
-                el.gap(px(BANDS_GAP))
-            });
-        let body = match self.agents_entry {
-            AgentsEntry::Providers => {
+        let body = self.pane_body(entry, narrow);
+        let body = match entry {
+            YardEntry::Providers => {
                 // The quiet line, over what was read or alone before any
                 // read; and a read that failed says so over what it left, in
                 // plain words and no red. What the status
@@ -2872,9 +2732,88 @@ impl Footplate {
                 }
                 body
             }
-            AgentsEntry::Groups => self.groups_page(body, model, pane / rem, palette, cx),
-            AgentsEntry::Routing => self.routing_page(body, model, palette, cx),
+            YardEntry::Groups => self.groups_page(body, model, pane / rem, palette, cx),
+            YardEntry::Routing => self.routing_page(body, model, palette, cx),
+            YardEntry::Connection => body,
         };
+        // The key hint bar: the keys that act on the page, where any does.
+        let foot = match entry {
+            YardEntry::Groups => (model.groups())
+                .is_some_and(|groups| groups.iter().any(agent_group))
+                .then(|| {
+                    let keys = self.group_bar_keys(cx);
+                    let keys: Vec<(&str, &str)> = keys
+                        .iter()
+                        .map(|(key, word)| (*key, word.as_str()))
+                        .collect();
+                    key_bar(&keys, narrow, palette)
+                }),
+            YardEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
+                key_bar(
+                    &[
+                        ("tab", "switch"),
+                        ("space", "pull"),
+                        (".", "menu"),
+                        ("G", "its groups"),
+                    ],
+                    narrow,
+                    palette,
+                )
+            }),
+            YardEntry::Routing => (!self.walked_names(YardEntry::Routing).is_empty()
+                || self.agents_route_editing.is_some()
+                || self.agents_route_saved.is_some())
+            .then(|| {
+                let keys = self.route_bar_keys(cx);
+                let keys: Vec<(&str, &str)> = keys
+                    .iter()
+                    .map(|(key, word)| (*key, word.as_str()))
+                    .collect();
+                key_bar(&keys, narrow, palette)
+            }),
+            YardEntry::Connection => None,
+        };
+        self.pane_frame(entry, beside, pills, body, foot, narrow, palette)
+    }
+
+    /// The scrolling column an entry's page stands in. Each entry's has an
+    /// id of its own, so that a scroll in one is not carried to the other.
+    fn pane_body(&self, entry: YardEntry, narrow: bool) -> Stateful<Div> {
+        div()
+            .id(("agents pane", entry as usize))
+            .debug_selector(|| "agents pane".to_string())
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
+            .when(entry == YardEntry::Groups, |el| {
+                el.track_scroll(&self.agents_groups_scroll)
+            })
+            .when(narrow, |el| el.px_3p5().py_4())
+            .when(!narrow, |el| el.px_6().py_5())
+            .flex()
+            .flex_col()
+            .gap_4()
+            .when(
+                matches!(entry, YardEntry::Groups | YardEntry::Routing),
+                |el| el.gap(px(BANDS_GAP)),
+            )
+    }
+
+    /// The pane round an entry's page: the head with its name, what stands
+    /// beside it and its pills at the right, the page, and its key hint bar
+    /// where it has one.
+    #[allow(clippy::too_many_arguments)]
+    fn pane_frame(
+        &self,
+        entry: YardEntry,
+        beside: Vec<Div>,
+        pills: Vec<Div>,
+        body: Stateful<Div>,
+        foot: Option<Div>,
+        narrow: bool,
+        palette: Palette,
+    ) -> Div {
         let head = div()
             .h(px(PANE_HEAD))
             .flex_none()
@@ -2891,47 +2830,11 @@ impl Footplate {
                     .flex_none()
                     .text_size(rems(TYPE_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.agents_entry.name()),
+                    .child(entry.name()),
             )
             .children(beside)
             .child(div().flex_1())
             .children(pills);
-        // The key hint bar: the keys that act on the page, where any does.
-        let foot = match self.agents_entry {
-            AgentsEntry::Groups => (model.groups())
-                .is_some_and(|groups| groups.iter().any(agent_group))
-                .then(|| {
-                    let keys = self.group_bar_keys(cx);
-                    let keys: Vec<(&str, &str)> = keys
-                        .iter()
-                        .map(|(key, word)| (*key, word.as_str()))
-                        .collect();
-                    key_bar(&keys, narrow, palette)
-                }),
-            AgentsEntry::Providers => (!self.provider_band_acts().is_empty()).then(|| {
-                key_bar(
-                    &[
-                        ("tab", "switch"),
-                        ("space", "pull"),
-                        (".", "menu"),
-                        ("G", "its groups"),
-                    ],
-                    narrow,
-                    palette,
-                )
-            }),
-            AgentsEntry::Routing => (!self.walked_names(AgentsEntry::Routing).is_empty()
-                || self.agents_route_editing.is_some()
-                || self.agents_route_saved.is_some())
-            .then(|| {
-                let keys = self.route_bar_keys(cx);
-                let keys: Vec<(&str, &str)> = keys
-                    .iter()
-                    .map(|(key, word)| (*key, word.as_str()))
-                    .collect();
-                key_bar(&keys, narrow, palette)
-            }),
-        };
         div()
             .debug_selector(|| "agents content".to_string())
             .flex_1()
@@ -3875,8 +3778,8 @@ impl Footplate {
     /// `providers_menu`, if that menu stands on the visible view.
     fn open_menu_spec(&self, key: &str) -> Option<(String, Vec<MenuEntry>)> {
         if self.agents_shown() {
-            match self.agents_entry {
-                AgentsEntry::Groups => {
+            match self.yard_entry() {
+                YardEntry::Groups => {
                     let name = key.strip_prefix("group ")?;
                     let group = name.to_string();
                     let entries = menu_items()
@@ -3898,7 +3801,7 @@ impl Footplate {
                         .collect();
                     return Some((format!("agents group {name} edit"), entries));
                 }
-                AgentsEntry::Routing => {
+                YardEntry::Routing => {
                     let id = key.strip_prefix("route ")?;
                     let model = self.model.as_ref()?;
                     let stages = routed(model);
@@ -3947,7 +3850,7 @@ impl Footplate {
                         .collect();
                     return Some((format!("agents route {id} edit"), entries));
                 }
-                AgentsEntry::Providers => {
+                YardEntry::Providers => {
                     let model = self.model.as_ref()?;
                     let out = model.provider_step_out().is_some();
                     let acts = self
@@ -3957,6 +3860,7 @@ impl Footplate {
                     let entries = provider_menu_entries(&acts, out);
                     return Some((format!("providers menu {key}"), entries));
                 }
+                YardEntry::Connection => {}
             }
         }
         // A yard card's ⋯ menu, while the settings stand on their yards.
@@ -4582,7 +4486,6 @@ impl Footplate {
 mod tests {
     use super::*;
     use crate::api::{GroupConfig, PausedGroup, ProviderKind, ProviderUse, RouteLink};
-    use crate::settings;
 
     fn pairs(fields: &[Field]) -> Vec<(&'static str, &str)> {
         fields
@@ -4661,35 +4564,6 @@ mod tests {
     }
 
     #[test]
-    fn the_view_has_three_entries_and_a_step_goes_to_the_next_or_the_previous_round_the_ends() {
-        assert_eq!(
-            AgentsEntry::ALL.map(AgentsEntry::name),
-            ["Providers", "Agent groups", "Routing"]
-        );
-        assert_eq!(AgentsEntry::default(), AgentsEntry::Providers);
-        let mut entry = AgentsEntry::Providers;
-        let mut seen = Vec::new();
-        for _ in 0..4 {
-            entry = entry.next();
-            seen.push(entry);
-        }
-        assert_eq!(
-            seen,
-            [
-                AgentsEntry::Groups,
-                AgentsEntry::Routing,
-                AgentsEntry::Providers,
-                AgentsEntry::Groups
-            ]
-        );
-        // A step back undoes a step forward, from every entry.
-        for entry in AgentsEntry::ALL {
-            assert_eq!(entry.next().previous(), entry);
-            assert_eq!(entry.previous().next(), entry);
-        }
-    }
-
-    #[test]
     fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
         // Its name, and the key that opens it.
         assert_eq!(tip(true, 0), format!("Yard ({SECONDARY}+shift+y)"));
@@ -4702,54 +4576,11 @@ mod tests {
             format!("Yard ({SECONDARY}+shift+y): 3 need you")
         );
         // A yard that is away says so, whatever it last read.
-        assert_eq!(tip(false, 3), "the yard is away");
+        assert_eq!(
+            tip(false, 3),
+            format!("Yard ({SECONDARY}+shift+y): the yard is away")
+        );
         assert!(marked(true, 1) && !marked(true, 0) && !marked(false, 2));
-    }
-
-    /// The view's head names the open yard as the switcher lists it, says
-    /// under it how the yard is reached, and tells a window that is not its
-    /// operator so: a yard of this machine, one paired at an address, and a
-    /// hosted yard of another account, which the person reaches as a member.
-    #[test]
-    fn the_head_names_the_yard_how_it_is_reached_and_a_window_that_is_not_its_operator() {
-        let head = |yard: &settings::Yard, operator: bool| {
-            yard_head(yard.title(), Some(Footplate::yard_reach(yard)), operator)
-        };
-        let near = settings::Yard {
-            name: "this machine".into(),
-            ..Default::default()
-        };
-        assert_eq!(head(&near, true), ["this machine", "by this run's socket"]);
-        let paired = settings::Yard {
-            name: "airy".into(),
-            address: "airy.local:8789".into(),
-            token_file: "airy.token".into(),
-            ..Default::default()
-        };
-        assert_eq!(head(&paired, true), ["airy", "airy.local:8789"]);
-        let member = settings::Yard {
-            name: "plantime".into(),
-            address: "my.yardr.dev".into(),
-            token_file: "plantime.token".into(),
-            session_file: "plantime.session".into(),
-            account: "chris@example.com".into(),
-            edge_yard: "ana/plantime".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            head(&member, false),
-            [
-                "plantime — member of ana's yard",
-                "my.yardr.dev · signed in as chris@example.com",
-                "you are not its operator",
-            ]
-        );
-        // A yard the environment names is told whole in its name, with no
-        // reach of its own.
-        assert_eq!(
-            yard_head("the yard at airy.local:8789".into(), None, false),
-            ["the yard at airy.local:8789", "you are not its operator"]
-        );
     }
 
     /// The pane's quiet line: while a read is out, over what was read or

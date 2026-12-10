@@ -48,25 +48,27 @@ The window, its state and the yard:
   The rest is in `src/window/`:
   - `src/window/agents.rs`: the rail's Yard item and the view it opens (the
     Agents view of the code, whose names and selectors keep the word),
-    which changes nothing itself but an agent group's limit by its switch:
-    configuration, like the settings, and no mode of work. The item is a word,
+    which changes no mode of work: an agent group's switch changes its limit,
+    and Connection edits the web view and run base in this machine's settings.
+    The item is a word,
     "Yard", at the foot of the rail directly above the gear, under Feedback
     where that is offered, with one dot where
     `Model::providers_needing` names anything (`agents_tile`, selector "agents
-    tile", its tooltip `tip` naming the key; dimmed, inert and with no dot while
-    the yard is away). `OpenYard` (`secondary-shift-y`, an application action
+    tile", its tooltip `tip` naming the key), standing for every window with
+    a yard open (`yard.rs`'s `yard_open`), live while the yard is away but
+    with no dot. `OpenYard` (`secondary-shift-y`, an application action
     as `OpenSettings` is) calls `toggle_agents`. The view
-    stands in the settings' place (`agents_open`, `agents_shown`,
+    stands in the settings' place, the yard away or not (`agents_open`,
+    `agents_shown`,
     `toggle_agents`; the settings' own "Agents and you" section, `agents_*` in
     `yards.rs`, is another thing; `sheet_open` is either sheet, which the
     keys, the open card, the scrolls and the notifications' "in view" treat
     alike, where `settings_open` alone is what the settings' own sections
     ask), built as the modes are: a list column (`agents_list` in
     `Footplate::column_sized` at `metrics::AGENTS_LIST`, 220 where the modes'
-    list is `LIST`, headed by the open yard, `Footplate::yard_head` over the
-    plain `yard_head`: its dot, its name, how it is reached and, for a window
-    not the operator's, that it is not; while it shows no mode's tile is lit, `tile_lit` in
-    `chrome.rs`; its three entries on `chrome.rs`'s `row_shell`, the
+    list is `LIST`, headed by the open yard, `yard.rs`'s `Footplate::yard_head`;
+    while it shows no mode's tile is lit, `tile_lit` in
+    `chrome.rs`; the entries the window lists on `chrome.rs`'s `row_shell`, the
     shell of a list row, each with a count line under its name from what the
     yard answered (`providers_count`, `groups_count`, `routes_count`), standing
     in a scroll of their own and not in `list_body`, whose handle keeps where
@@ -76,15 +78,18 @@ The window, its state and the yard:
     entry's name and its counts as pills (`pill`; Agent groups' two are
     `count_pill`, a lamp and a number); no band of its own, the column has
     the one; no button; a foot on Agent groups alone, look.md's key hint bar,
-    `key_bar`). `AgentsEntry { Providers,
-    Groups, Routing }`, kept in `Footplate::agents_entry` for the run of the
-    window and not written to disk, names the entries ("Providers", "Agent
-    groups", "Routing"); Tab moves between them (`next`, `previous`), in
+    `key_bar`; `pane_body` and `pane_frame` are the pane's column and frame,
+    which Connection's page stands in too). `yard.rs`'s `YardEntry`,
+    picked in `Footplate::agents_entry` for the run of the window and not
+    written to disk, names the entries; the one shown is `yard_entry`, the
+    picked one or the first listed; Tab moves between those listed
+    (`yard::step`), in
     `step_agents`, which `step` calls ahead of Build's check, since Build may
     stand under the view; on Agent groups it walks the bands first (`walk`,
     `Footplate::agents_band`) and goes on past either end; on Providers it walks the bands by their menu key (`walked_names`). While the view
     shows the window's keys answer in `keys::AGENTS_CONTEXT`, where space
-    (`Pull`) and Copy act on the band walked to.
+    (`Pull`) and Copy act on the band walked to, but on Connection, whose
+    fields take letters, in `keys::CONTEXT`.
     Every page draws its pieces as bands, as the design's direction 2
     (ladder-bands, yardr-design-8c80) draws them: `piece_band` over
     `band_shell` and a `Tone` (plain; the accent's tint and left bar where it
@@ -683,6 +688,23 @@ The window, its state and the yard:
     stage-help line stands in its place (`Model::stage_help`).
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
+  - `src/window/yard.rs`: the Yard view's own: `YardEntry` (Providers,
+    Agent groups, Routing, Connection), the listing rule (`listed` over
+    `Facts`: an entry where one of its rows is drawn for the window, each by
+    its row's condition, the operator's three where the yard answers and
+    serves Providers, `providers_offered`, Connection for every window, the
+    yard away or not), the entry shown (`shown`: the picked one, else the
+    first listed) and a step among those listed (`step`), all plain functions
+    tested with no screen; `yard_open` (a model, or a yard away, and no first
+    run), `yard_entries`, `yard_entry`; the head of the open yard
+    (`Footplate::yard_head` over the plain `yard_head`: its dot, its name,
+    how it is reached and, for a window not the operator's, that it is not);
+    `yard_view`, the list column and pane `src/window.rs`'s `render` stands
+    for the view; and the pages moved from the settings: Connection's
+    (`connection_page`: `view_setting` and `run_setting`, the web view and
+    the run base of the open yard as the settings drew them, with
+    `setting_head`, which the settings share; `submit_view`, `submit_run`,
+    `usual_view` and `usual_run` stay `chrome.rs`'s).
   - `src/window/yards.rs`: the yards' views: the switcher with its rows, each
     yard's card with its login switch and agents settings and its ⋯ menu
     (`yard_card_entries`, a kit `PopupMenu` through `agents.rs`'s

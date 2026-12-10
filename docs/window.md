@@ -638,7 +638,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
 | a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
 | `backspace` in an empty line | removes the last attachment |
-| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Yard view](#yard) shows they move between its three entries, to the next and the previous, around the ends, and do not shut it |
+| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Yard view](#yard) shows they move between the entries it lists, to the next and the previous, around the ends, and do not shut it |
 | a click on a row | opens it |
 | a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
 | `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
@@ -669,7 +669,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
 | a click on "Feedback", at the rail's foot above "Yard" (above "settings" where that is not drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Feedback" where that is offered), where the yard serves it to the operator | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
+| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Feedback" where that is offered), in every window with a yard open | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
@@ -1253,16 +1253,23 @@ default routes in [Yard](#yard)'s Routing.
 
 ## Yard
 
-Where the window runs as the yard's operator, a word stands at the rail's
-foot, "Yard", directly above the settings' gear, with Feedback above it
+In every window with a yard open, answering or away, a word stands at the
+rail's foot, "Yard", directly above the settings' gear, with Feedback above it
 where that is offered: the two places stand together, and Feedback, which
 opens a form and is no place, stands over them. It opens the open yard's own
 sheet, and so does `cmd+shift+y` (`ctrl+shift+y` on Linux), which shuts it
-again: an overview of the agents that work
-in the open yard, who provides them, which groups run them and where beads
-go, built as the modes are: a list column with three entries, "Providers",
-"Agent groups" and "Routing", 220 pixels wide where the modes' list is 288,
-and the chosen entry's content beside it, where the conversation was. The
+again: what is the open yard's and not the window's, built as the modes are:
+a list column of entries, 220 pixels wide where the modes' list is 288, and
+the chosen entry's content beside it, where the conversation was. For the
+operator, on a yard that serves the call and answers, the first three are an
+overview of the agents that work in the yard, who provides them, which groups
+run them and where beads go: "Providers", "Agent groups" and "Routing". Then
+"Connection", for every window: where this machine reaches the yard's web
+view and its live pages (below). An entry is listed where at least one of its
+rows is drawn for the window; while the yard is away that is only what needs
+no answer from it, Connection, and the view shows the first entry listed
+where its own is not, the one chosen coming back with the yard. No entry is
+there before a yard is, on the first run, and neither is the word. The
 list column starts, under the status row, with a head for the open yard: a
 dot in the yard's colour, as the chip and the switcher's rows have it, the
 yard's name as the switcher lists it, and under it how the yard is reached
@@ -1281,14 +1288,16 @@ button of its own or foot. Each page draws its pieces as bands, full width,
 one under another: a raised ground in a hairline, its fields each read as a
 small caption over its value. A band that only reads keeps the room at its
 right end that an agent group's ⋯ and switch take. A press on an entry chooses it, and `tab` and
-`shift+tab` move to the next and the previous, around the ends, without
+`shift+tab` move to the next and the previous listed, around the ends, without
 stepping a row of the mode under the view or shutting the view; on "Agent
 groups" they walk its bands first (below). The view opens
 on the entry last shown in this run of the window, "Providers" the first
 time; the choice is not written to the settings. The settings are across yards
 and this is one yard's, so it stands apart from them, and the two never stand
 together. It shuts as they do: `esc`, its key again, a press on the item or
-on the gear, `cmd+,`, a mode or a row opened, and a yard that goes away. It changes one thing itself,
+on the gear, `cmd+,`, a mode or a row opened, and another yard shown; a yard
+that goes away leaves it standing on what needs no answer. Of the yard it
+changes one thing itself,
 an agent group's limit by its switch (below): the Providers entry's steps ask
 the yard for a card, which is answered in Decide, and every entry is drawn
 from what the yard last answered. The settings' own
@@ -1309,9 +1318,30 @@ tells so. A group that is paused (one that starts agents and has a limit of
 as a state, in a quiet pill of the "Agent groups" head and in its band. The
 same dot stands at the right end of the "Providers" entry, where the same is
 so; the other entries have none. Both dots follow the yard as its events
-arrive, with the view shut or open. While the yard is away the item stands dimmed and
-inert, with no dot, as the modes do. The item's tile takes 29 pixels of the
+arrive, with the view shut or open. While the yard is away the item stays
+live, since Connection still opens, but has no dot, and its tooltip says the
+yard is away after its name and key. The item's tile takes 29 pixels of the
 rail's foot, so the window's least height is 389 pixels where it was 360.
+
+"Connection" is the yard's web view of {yard}, the base address through which
+a note's pages open in the browser, and its run base of {yard}, through which
+they run, each typed in its field and kept, on Enter or Save, on the yard's
+entry in footplate's own settings file: kept on this machine, but each the
+open yard's, so it stands here and not in the settings. Each names the
+address in effect, the default where nothing is set, with a reset once it is
+overridden. A yard behind the JWT edge takes the address its browser enters
+it at, `https://my.yardr.dev/y/<name>/` (the edge's root is the account's
+own yard), and every link made of the address stands under that path
+(`https://my.yardr.dev/y/<name>/blobs/<hash>`). The name is the edge's,
+which refuses one it does not take in its own words. Neither address takes a
+query: one with the edge's old query is refused with the path the yard is at
+now. A yard on this machine that sits behind the edge has a web view that
+answers 401 without the edge's token, which a browser opening its own
+address cannot carry: its page and file rows say the web view is behind a
+login, and offer no Open, until that browser address is saved. A far host's
+login is the browser's own to pass, and its rows offer Open. Of the one yard
+`FOOTPLATE_YARD` names nothing is kept, and each row says so. The page's keys
+are its fields': a letter typed there is text.
 
 "Providers" is what is available, as the yard last answered `Providers` and
 `ProviderStatus`, drawn as yardr-design's held Providers frame (585f,
@@ -1724,20 +1754,6 @@ folder. A change is drawn at once and kept for the next start:
   from before the switch is said to be so, with `yardr settings set
   shell_cards true` to run on its machine. On a yard at an address the
   row says where the switch stands and that it is changed on that machine.
-- Connection: the web view's base address, through which a note's pages
-  open in the browser, and the run base, through which they run. Each
-  names the address in effect, the default where nothing is set, with a
-  reset once it is overridden. A yard behind the JWT edge takes the address
-  its browser enters it at, `https://my.yardr.dev/y/<name>/` (the edge's
-  root is the account's own yard), and every link made of the address
-  stands under that path (`https://my.yardr.dev/y/<name>/blobs/<hash>`). The
-  name is the edge's, which refuses one it does not take in its own words.
-  Neither address takes a query: one with the edge's old query is refused
-  with the path the yard is at now. A yard on this machine that sits behind the edge has a web view that
-  answers 401 without the edge's token, which a browser opening its own
-  address cannot carry: its page and file rows say the web view is behind a
-  login, and offer no Open, until that browser address is saved. A far
-  host's login is the browser's own to pass, and its rows offer Open.
 - Voice: talking with the yard by voice, off until it is switched on,
   which is the opt-in. The key is your own OpenAI project's, typed
   into its masked field and kept in `voice.key` beside the settings,

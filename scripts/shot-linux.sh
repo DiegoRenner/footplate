@@ -46,13 +46,13 @@
 # `delivered-message` (that card dealt with by "Let in, once", the mail
 # it released read whole under it) and `hook-message` (the yard row with
 # a hook delivery's notice read whole),
-# `stopped` (a stopped yard), `far`
+# `yard-connection` (the Yard view on Connection), `yard-connection-edge`
+# (that entry for a far yard of another operator's, whose web view is the
+# browser's address at the edge), `stopped` (a stopped yard), `far`
 # (a yard at an address, away), `settings` (the settings on each of
 # their sections: `settings` is this window, and `settings-appearance`,
 # `settings-yards`, `settings-agents`, `settings-notifications`,
-# `settings-connection`, `settings-voice` and `settings-telemetry` the
-# rest, with `settings-connection-edge` the connection section of a far
-# yard whose web view is the browser's address at the edge, with
+# `settings-voice` and `settings-telemetry` the rest, with
 # `settings-telemetry-off` the telemetry section off, with
 # `settings-shell-cards`, `settings-shell-cards-confirm`,
 # `settings-shell-cards-on` and `settings-shell-cards-old` the agents
@@ -321,7 +321,7 @@ esac
 # refused state fails the run before any build.
 for refused in $state $shots; do
     case "$refused" in
-        away|signedout|screen-hosted|page-unset|page-unset-many|mail-edge|settings-connection-edge)
+        away|signedout|screen-hosted|page-unset|page-unset-many|mail-edge|yard-connection-edge)
             if [ -n "$text" ]; then
                 echo "shot-linux.sh: SHOT_TEXT is not read for the $refused state, which writes its own settings: shoot it at the usual text size" >&2
                 exit 2
@@ -494,7 +494,7 @@ shoot_state() {
     fi
     if [ -n "$shot_settings" ]; then shot_json=", $shot_settings"; else shot_json=""; fi
     if [ "'"$state"'" = far ] || [ "'"$state"'" = settings-yards-rename ]; then printf "%s\n" "{\"yards\": [{\"name\": \"far\", \"address\": \"https://yard.example.net\", \"token_file\": \"far.token\"}], \"open\": \"far\"$shot_json}" > "$scratch/config/footplate/settings.json"; fi
-    if [ -n "$shot_settings" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ] && [ "'"$state"'" != switcher ] && [ "'"$state"'" != switcher-shut ] && [ "'"$state"'" != switcher-member ] && [ "'"$state"'" != member-pair ] && [ "'"$state"'" != away ] && [ "'"$state"'" != signedout ] && [ "'"$state"'" != screen-hosted ] && [ "'"$state"'" != page-unset ] && [ "'"$state"'" != page-unset-many ] && [ "'"$state"'" != mail-edge ] && [ "'"$state"'" != settings-connection-edge ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
+    if [ -n "$shot_settings" ] && [ "'"$state"'" != far ] && [ "'"$state"'" != settings-yards-rename ] && [ "'"$state"'" != switcher ] && [ "'"$state"'" != switcher-shut ] && [ "'"$state"'" != switcher-member ] && [ "'"$state"'" != member-pair ] && [ "'"$state"'" != away ] && [ "'"$state"'" != signedout ] && [ "'"$state"'" != screen-hosted ] && [ "'"$state"'" != page-unset ] && [ "'"$state"'" != page-unset-many ] && [ "'"$state"'" != mail-edge ] && [ "'"$state"'" != yard-connection-edge ]; then printf "%s\n" "{$shot_settings}" > "$scratch/config/footplate/settings.json"; fi
     chown -R shot:shot "$scratch"
     su shot -c "HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data YARDR_HOME=$scratch/yard PATH=$scratch/home/.local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json SHOT_LOOK='$SHOT_LOOK' FOOTPLATE_SHOT='"$state"' dbus-run-session -- '"$target_dir"'/debug/footplate >$scratch/footplate.log 2>&1 & echo \$!" > /tmp/shots/footplate.pid' >&2
 

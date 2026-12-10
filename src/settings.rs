@@ -284,14 +284,13 @@ pub fn host_of(address: &str) -> String {
     host.split('.').next().unwrap_or_default().to_string()
 }
 
-/// One of the settings' eight sections, as the sheet's side list shows
+/// One of the settings' seven sections, as the sheet's side list shows
 /// them: this window, how it looks, what the system tells of, the yards
-/// it shows, how this yard's agents work with the operator, the
-/// addresses a note's pages go through, talking with the yard by voice,
-/// and the yard's telemetry switch. Kept as the open one, this window
-/// where none was chosen. A file naming one that is gone (the crew's,
-/// from before it went) opens the first: the rest of the file is still
-/// read.
+/// it shows, how this yard's agents work with the operator, talking with
+/// the yard by voice, and the yard's telemetry switch. Kept as the open
+/// one, this window where none was chosen. A file naming one that is gone
+/// (the crew's, from before it went, or Connection's, which the Yard view
+/// holds now) opens the first: the rest of the file is still read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String")]
 pub enum Section {
@@ -306,8 +305,6 @@ pub enum Section {
     Yards,
     #[serde(rename = "agents")]
     Agents,
-    #[serde(rename = "connection")]
-    Connection,
     #[serde(rename = "voice")]
     Voice,
     #[serde(rename = "telemetry")]
@@ -324,7 +321,6 @@ impl From<String> for Section {
             "notifications" => Section::Notifications,
             "yards" => Section::Yards,
             "agents" => Section::Agents,
-            "connection" => Section::Connection,
             "voice" => Section::Voice,
             "telemetry" => Section::Telemetry,
             _ => Section::default(),
@@ -333,16 +329,15 @@ impl From<String> for Section {
 }
 
 impl Section {
-    /// The eight, as the side list shows them: telemetry only where
+    /// The seven, as the side list shows them: telemetry only where
     /// the window runs as the yard's operator and the yard serves the
     /// calls to such a window.
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 7] = [
         Section::ThisWindow,
         Section::Appearance,
         Section::Notifications,
         Section::Yards,
         Section::Agents,
-        Section::Connection,
         Section::Voice,
         Section::Telemetry,
     ];
@@ -355,7 +350,6 @@ impl Section {
             Section::Notifications => "notifications",
             Section::Yards => "yards",
             Section::Agents => "agents",
-            Section::Connection => "connection",
             Section::Voice => "voice",
             Section::Telemetry => "telemetry",
         }
@@ -369,7 +363,6 @@ impl Section {
             Section::Notifications => "Notifications",
             Section::Yards => "Yards",
             Section::Agents => "Agents & you",
-            Section::Connection => "Connection",
             Section::Voice => "Voice",
             Section::Telemetry => "Telemetry",
         }
@@ -1343,7 +1336,6 @@ mod tests {
                 Section::Notifications,
                 Section::Yards,
                 Section::Agents,
-                Section::Connection,
                 Section::Voice,
                 Section::Telemetry,
             ]
@@ -1797,11 +1789,11 @@ mod tests {
         // A file from before sections opens the first.
         assert_eq!(Settings::read(&file).section, Section::ThisWindow);
         let set = Settings {
-            section: Section::Connection,
+            section: Section::Voice,
             ..Settings::default()
         };
         set.write(&file).unwrap();
-        assert_eq!(Settings::read(&file).section, Section::Connection);
+        assert_eq!(Settings::read(&file).section, Section::Voice);
     }
 
     #[test]
@@ -1816,6 +1808,12 @@ mod tests {
         assert_eq!(set.text, 17);
         fs::write(&file, r#"{"section": "this window"}"#).unwrap();
         assert_eq!(Settings::read(&file).section, Section::ThisWindow);
+        // Connection went to the Yard view: a file kept open on it opens
+        // the first, and reads on.
+        fs::write(&file, r#"{"text": 15, "section": "connection"}"#).unwrap();
+        let set = Settings::read(&file);
+        assert_eq!(set.section, Section::ThisWindow);
+        assert_eq!(set.text, 15);
     }
 
     #[test]
