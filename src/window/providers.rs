@@ -31,7 +31,7 @@ use super::agents::{
     failed_edge, kit_hang, menu_frame, switch_control, why_panel,
 };
 use super::metrics::{LAMP_LINE_OFFSET, ROW_LAMP};
-use super::ui::kit_link;
+use super::ui::{kit_link, text_measured};
 use crate::api::{
     LimitWindow, ProviderKind, ProviderLimits, ProviderStatus, ProviderUse, Providers,
 };
@@ -976,11 +976,14 @@ fn cause_lines(selector: String, words: String, palette: Palette) -> Stateful<Di
 
 /// The frame's measures of a provider's band, in rems where text sets them
 /// (the frame's pixels over 16): the lamp's cell, the name's, the windows'
-/// (three windows of `WINDOW_CELL` and their gaps) and the harness's.
+/// (three windows of `WINDOW_CELL` and their gaps) and the harness's. A
+/// window holds its bar, the gap after it and `used up` in the code face,
+/// the widest amount it says: at the frame's 116 the words ran over the
+/// next window on a Mac (footplate-4ffe).
 const LAMP_CELL: f32 = 26. / 16.;
 const NAME_CELL: f32 = 150. / 16.;
-const WINDOWS_CELL: f32 = 384. / 16.;
-const WINDOW_CELL: f32 = 116. / 16.;
+const WINDOWS_CELL: f32 = 432. / 16.;
+const WINDOW_CELL: f32 = 132. / 16.;
 const HARNESS_CELL: f32 = 116. / 16.;
 
 /// The cells of a band's line together, in rems, for the least pane that
@@ -1823,25 +1826,30 @@ where
     }
     // Narrow, the windows stack, and the cell keeps one window's width: a
     // cell let shrink to nothing, beside a right end that keeps its own,
-    // drew its windows over the harness.
+    // drew its windows over the harness. Its margin keeps a gap before the
+    // harness, which the wide cell's three windows leave room for: at one
+    // window's width `used up` stood flush against "Harness" (footplate-4ffe).
     let cell = div().min_w_0().flex().flex_col().map(|el| match narrow {
         false => el.flex_none().w(rems(WINDOWS_CELL)),
-        true => el.flex_1().min_w(rems(WINDOW_CELL)),
+        true => el.flex_1().min_w(rems(WINDOW_CELL)).mr_3(),
     });
+    // The lines wrap between words inside the cell: one kept on a line ran
+    // out of a narrow cell into the harness (footplate-4ffe).
     let lines = (!said.is_empty()).then(|| {
         div()
+            .min_w_0()
+            .w_full()
             .flex()
             .flex_col()
             .child(caption(LIMITS, palette))
             .children(said.into_iter().map(|(selector, words, tip)| {
+                let words = text_measured(&format!("{selector} words"), words);
                 let line = div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
                     .text_size(rems(TYPE_CODE))
                     .line_height(rems(VALUE_LINE))
                     .text_color(palette.faint)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
                     .child(words);
                 match tip {
                     Some(tip) => {
@@ -3833,5 +3841,22 @@ mod tests {
         failed.unknown = "exit status 1".into();
         assert!(!no_limits_known(&[&failed], &now));
         assert!(!no_limits_known(&[], &now));
+    }
+
+    /// A window's cell holds its bar, the gap after it (8 pixels, gpui's
+    /// `gap_2`) and `used up` in the code face at a Mac's 0.6 em a glyph,
+    /// and the windows' cell holds three of them and their 18 pixel gaps.
+    /// The test platform's text does not show the overflow; a Mac shot does
+    /// (footplate-4ffe).
+    #[test]
+    fn a_window_cell_holds_used_up_after_its_bar() {
+        let words = "used up".chars().count() as f32 * 0.6 * TYPE_CODE * 16.;
+        assert!(
+            WINDOW_CELL * 16. >= BAR_WIDE + 8. + words,
+            "{} < {}",
+            WINDOW_CELL * 16.,
+            BAR_WIDE + 8. + words
+        );
+        assert_eq!(WINDOWS_CELL, 3. * WINDOW_CELL + 2. * 18. / 16.);
     }
 }

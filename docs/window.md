@@ -1357,7 +1357,8 @@ at the window's least size.
   each window by its login. Where a band has no window to draw, "Limits"
   stands over why: `usage not read` (the source's own words under the
   pointer), `no limits known`, or `no source of this yard reads Muse Code's
-  limits`, none of which needs you.
+  limits`, none of which needs you; in a narrow band the line wraps inside
+  the cell.
 - "Harness" over the labels of the kinds that reach the provider, the models
   each agent lists under the pointer; then `7 groups`, or `4 groups · 1
   paused` where some of them are paused and not all; `1 crew` where crew alone

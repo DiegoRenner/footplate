@@ -1963,7 +1963,7 @@ mod tests {
     use super::panel::{column_rule_color, panel_stage_name, waits_head};
     use super::rail::{PROBE_AGAIN, post, post_note, run_address_of};
     use super::state::{Counts, pairing_failure, rail_counts, waiting};
-    use super::ui::measured_text;
+    use super::ui::{measured_reach, measured_text};
     use super::words::{
         LineCounts, ask_words, bead_back_name, bead_sub, bead_words, chip_you, decide_move_words,
         decide_words, decided_words, depot_lamp, flow_path, flow_status, flow_words,
@@ -23334,6 +23334,21 @@ yardr.dev
         assert!(!drawn(cx, "providers no limits Anthropic"));
         assert!(!drawn(cx, "providers usage claude"));
         assert!(!drawn(cx, "providers usage codex"));
+        // At the window's usual size the line wraps inside its cell: its
+        // words stay in the line's box, clear of the harness (footplate-4ffe:
+        // kept on one line, they ran out of the cell into it).
+        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        let (line, harness) = (
+            bounds_now(cx, "providers usage opencode"),
+            bounds_of(cx, "providers harness Anthropic"),
+        );
+        let (words, _) = measured_text("providers usage opencode words");
+        let reach = measured_reach("providers usage opencode words");
+        assert!(words.starts_with("no source of this yard reads"));
+        assert!(
+            reach <= line.right() && !line.intersects(&harness),
+            "the limits line runs out of its cell to {reach:?}: {line:?}, {harness:?}"
+        );
     }
 
     /// Each cause of needing the person raises the rail's dot, the

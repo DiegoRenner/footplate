@@ -502,6 +502,26 @@ pub(crate) fn measured_text(key: &str) -> (String, gpui::Bounds<Pixels>) {
     })
 }
 
+/// The rightmost point any character boundary of the text captured by
+/// [`text_measured`] under `key` was painted at: the bounds are the text's
+/// box, which a line kept from wrapping runs past (footplate-4ffe).
+#[cfg(test)]
+pub(crate) fn measured_reach(key: &str) -> Pixels {
+    TEXT_LAYOUTS.with(|map| {
+        let map = map.borrow();
+        let layout = map
+            .get(key)
+            .unwrap_or_else(|| panic!("no measured text layout recorded for {key:?}"));
+        let text = layout.text();
+        text.char_indices()
+            .map(|(at, _)| at)
+            .chain([text.len()])
+            .filter_map(|at| layout.position_for_index(at))
+            .map(|at| at.x)
+            .fold(layout.bounds().left(), Pixels::max)
+    })
+}
+
 /// The fewest choices a Select offers before the kit adds its search box.
 pub(crate) const SEARCH_AT: usize = 10;
 
