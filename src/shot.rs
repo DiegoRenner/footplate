@@ -2882,16 +2882,18 @@ fn populate(yard: &Yard, state: &str) {
                     {"name": "jo", "role": "operator", "email": "jo@example.net",
                      "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
                      "devices": [{"name": "laptop", "last_used": "2026-10-08T09:30:00Z"}],
-                     "state": "paired"},
+                     "state": "paired", "says": "paired"},
                     {"name": "hal", "role": "member", "email": "hal@example.net",
                      "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                     "devices": [], "state": "invited"},
+                     "devices": [], "state": "invited",
+                     "says": "invited, no mail sent: they may have an account already"},
                     {"name": "sam", "role": "member", "email": "sam@example.net",
                      "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
                      "devices": [
                         {"name": "tablet", "last_used": "2026-10-08T09:30:00Z"},
                         {"name": "spare"}],
-                     "state": "paired", "mailed": "2026-10-08T09:31:00Z"},
+                     "state": "paired", "mailed": "2026-10-08T09:31:00Z",
+                     "says": "paired"},
                 ]})
                 .to_string(),
             );

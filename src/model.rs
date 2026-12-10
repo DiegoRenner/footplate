@@ -15302,22 +15302,17 @@ pub fn teammate_time(at: &str) -> String {
     grant_time(at)
 }
 
-/// A teammate's state, as their row says it, from the yard's word of
-/// where they stand at the edge: `invited` (and, where the edge mailed
-/// nothing, that they may have an account already), `accepted, no device
-/// yet`, `paired`, or `unknown` where the yard does not know or says
-/// nothing (a yard from before the edge's read). A word the window does
-/// not know is shown as the yard said it.
+/// A teammate's state, as their row says it: the yard's words for it
+/// (`says`), which the window keeps no copy of. A yard from before those
+/// words sends only its word for the state, which stands as it is, or
+/// `unknown` where it sends none.
 pub fn teammate_state(teammate: &Teammate) -> String {
+    if !teammate.says.is_empty() {
+        return teammate.says.clone();
+    }
     match teammate.state.as_str() {
-        "invited" if teammate.mailed.is_empty() => {
-            "invited, no mail sent: they may have an account already".to_string()
-        }
-        "invited" => "invited".to_string(),
-        "accepted" => "accepted, no device yet".to_string(),
-        "paired" => "paired".to_string(),
-        "" | "unknown" => "unknown".to_string(),
-        other => plain(other),
+        "" => "unknown".to_string(),
+        state => plain(state),
     }
 }
 
@@ -28526,6 +28521,7 @@ mod tests {
             ],
             state: "paired".into(),
             mailed: "2026-10-08T09:31:00Z".into(),
+            says: "paired".into(),
         };
         // Who invited them and when, in the reader's zone; a user with
         // no invite on record says it was not kept.
@@ -28546,24 +28542,33 @@ mod tests {
             }),
             "invited by jo"
         );
-        // The state is the yard's word, in the design's phrases; a yard
-        // that sends none reads unknown, and a word the window does not
-        // know stands as the yard said it.
-        let stated = |state: &str, mailed: &str| {
+        // The state is the yard's words for it, drawn as they stand; a
+        // yard from before them reads as its word for the state, and one
+        // that sends neither reads unknown.
+        let stated = |state: &str, says: &str| {
             teammate_state(&Teammate {
                 state: state.into(),
-                mailed: mailed.into(),
+                says: says.into(),
                 ..Default::default()
             })
         };
         assert_eq!(teammate_state(&waiting), "unknown");
-        assert_eq!(stated("unknown", ""), "unknown");
-        assert_eq!(stated("invited", "2026-10-08T09:31:00Z"), "invited");
         assert_eq!(
-            stated("invited", ""),
+            stated(
+                "invited",
+                "invited, no mail sent: they may have an account already"
+            ),
             "invited, no mail sent: they may have an account already"
         );
-        assert_eq!(stated("accepted", ""), "accepted, no device yet");
+        assert_eq!(
+            stated("accepted", "accepted, no device yet"),
+            "accepted, no device yet"
+        );
+        assert_eq!(stated("paired", "paired"), "paired");
+        assert_eq!(stated("", "words of a newer yard"), "words of a newer yard");
+        assert_eq!(stated("unknown", ""), "unknown");
+        assert_eq!(stated("invited", ""), "invited");
+        assert_eq!(stated("accepted", ""), "accepted");
         assert_eq!(teammate_state(&paired), "paired");
         assert_eq!(stated("removed", ""), "removed");
         // The mail line, where the edge mailed them; none where not.

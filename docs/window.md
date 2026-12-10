@@ -122,11 +122,11 @@ no request that comes down the link from its edge, so the row and the
 pane say the grants are read on the yard's machine
 (`yardr source grants`), with no notice. Beside it the Teammates row:
 every user of the yard, each with their yard name and role, and where an
-address is mapped to them its email, who invited them and when, where the
-yard says they stand at the edge (`invited`, with `no mail sent: they may
-have an account already` where the edge mailed nothing; `accepted, no
-device yet`; `paired`; or `unknown`, which a yard that does not yet say
-reads), when the edge last mailed them, and each device's name and last
+address is mapped to them its email, who invited them and when, where
+they stand at the edge in the yard's own words for it (such as `invited,
+no mail sent: they may have an account already` or `paired`; a yard from
+before those words gives only its word for the state, and `unknown` where
+it gives none), when the edge last mailed them, and each device's name and last
 use; a user with no address says `no address`. Each mapped row but your
 own has its Remove, which files the removal as a run ask on a new bead and
 says the bead and the ask; the card in the queue is where approval

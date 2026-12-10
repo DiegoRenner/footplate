@@ -15979,7 +15979,8 @@ yardr.dev
                  "devices": [
                     {"name": "tablet", "last_used": "2026-10-08T09:30:00Z"},
                     {"name": "spare"}],
-                 "state": "paired", "mailed": "2026-10-08T09:31:00Z"},
+                 "state": "paired", "mailed": "2026-10-08T09:31:00Z",
+                 "says": "paired"},
             ]})
             .to_string()
         };
@@ -16077,7 +16078,7 @@ yardr.dev
             &json!({"result": [
                 {"name": "hal", "role": "member", "email": "hal@example.net",
                  "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
-                 "devices": [{"name": "phone"}], "state": "paired"},
+                 "devices": [{"name": "phone"}], "state": "paired", "says": "paired"},
                 {"name": "sam", "role": "member", "email": "sam@example.net",
                  "invited_by": "jo", "invited_at": "2026-10-08T09:30:00Z",
                  "devices": [

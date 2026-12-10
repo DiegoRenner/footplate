@@ -1078,6 +1078,10 @@ pub struct Teammate {
     /// the yard does not know of one.
     #[serde(default)]
     pub mailed: String,
+    /// The words the yard gives for the state, which the row draws as they
+    /// stand; a yard from before them sends none.
+    #[serde(default)]
+    pub says: String,
 }
 
 /// A file a crew member's session reads at prime, as it reads it: where
