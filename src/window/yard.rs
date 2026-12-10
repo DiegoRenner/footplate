@@ -7,10 +7,14 @@
 //! An entry is listed where at least one of its rows is drawn for the
 //! window, by each row's own condition ([`listed`]): Connection for every
 //! window, the yard away or not, the operator's three where the yard
-//! answers and serves Providers to the window. The entry shown is the one
+//! answers and serves Providers to the window, and Telemetry where it
+//! answers and serves the telemetry calls to it. The entry shown is the one
 //! picked while it is listed, else the first listed ([`shown`]).
 
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rems};
+use gpui::{
+    AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
+    rems,
+};
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup},
@@ -21,7 +25,9 @@ use super::metrics::{AGENTS_LIST, pane_width_at};
 use super::providers::meta_line;
 use super::state::SwitchFor;
 use super::ui::{input as kit_input, kit_link};
-use crate::model::Model;
+use crate::api::{Address, Reach};
+use crate::model::{self, Effect, Model};
+use crate::select;
 use crate::setup;
 use crate::theme::{Palette, TYPE_LABEL, yard_color};
 
@@ -50,16 +56,20 @@ pub(crate) enum YardEntry {
     /// Where the yard's web view and its live pages are reached from this
     /// machine: kept in footplate's own file, but each the open yard's.
     Connection,
+    /// The yard's opt-in telemetry switch, with the install id and the
+    /// next payload where it is on.
+    Telemetry,
 }
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 5] = [
+    pub const ALL: [YardEntry; 6] = [
         YardEntry::Providers,
         YardEntry::Groups,
         YardEntry::Routing,
         YardEntry::AgentsYou,
         YardEntry::Connection,
+        YardEntry::Telemetry,
     ];
 
     /// The entry's name, as its row and its pane's head say it.
@@ -70,6 +80,7 @@ impl YardEntry {
             YardEntry::Routing => "Routing",
             YardEntry::AgentsYou => "Agents & you",
             YardEntry::Connection => "Connection",
+            YardEntry::Telemetry => "Telemetry",
         }
     }
 
@@ -81,17 +92,21 @@ impl YardEntry {
             YardEntry::Routing => "routing",
             YardEntry::AgentsYou => "agents-you",
             YardEntry::Connection => "connection",
+            YardEntry::Telemetry => "telemetry",
         }
     }
 }
 
-/// What the entries' rows are drawn by: whether the yard answers now, and
+/// What the entries' rows are drawn by: whether the yard answers now,
 /// whether it serves Providers to this window (`Model::providers_offered`:
-/// the window is the operator's and the yard has the call).
+/// the window is the operator's and the yard has the call), and whether it
+/// serves the telemetry calls to it (`Model::telemetry_offered`, which a
+/// hosted yard does to no request down the link).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
     pub live: bool,
     pub providers: bool,
+    pub telemetry: bool,
 }
 
 /// The entries the window lists, in the list's order: each where at least
@@ -110,6 +125,8 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             // for every window (of the one yard the environment names, each
             // as the line that says none is kept), and neither asks the yard.
             YardEntry::AgentsYou | YardEntry::Connection => true,
+            // The switch is drawn from the yard's answer to the operator.
+            YardEntry::Telemetry => facts.live && facts.telemetry,
         })
         .collect()
 }
@@ -145,6 +162,14 @@ pub(crate) fn agents_you_count(style: Option<usize>, shell_cards: Option<bool>) 
         }))
         .collect();
     (!words.is_empty()).then(|| words.join(" \u{b7} "))
+}
+
+/// Telemetry's count line: where the switch stands, once the yard has said.
+pub(crate) fn telemetry_count(state: Option<&str>) -> Option<String> {
+    state.map(|state| match state {
+        "on" => "on".to_string(),
+        _ => "off".to_string(),
+    })
 }
 
 /// The words of the head the view's list column starts with: the open
@@ -183,6 +208,7 @@ impl Footplate {
         listed(Facts {
             live: self.down.is_none(),
             providers: self.model.as_ref().is_some_and(Model::providers_offered),
+            telemetry: self.telemetry_offered(),
         })
     }
 
@@ -213,6 +239,22 @@ impl Footplate {
     pub(crate) fn sync_operator(&mut self, cx: &mut Context<Self>) {
         if self.operator_said.is_none() && !self.operator_read && self.operator_busy.is_none() {
             self.read_operator(cx);
+        }
+    }
+
+    /// Telemetry's count line ([`telemetry_count`]).
+    pub(crate) fn telemetry_words(&self) -> Option<String> {
+        let preview = self.model.as_ref().and_then(Model::telemetry_preview);
+        telemetry_count(preview.map(|preview| preview.telemetry.as_str()))
+    }
+
+    /// Asks whether the yard's web view answers as Telemetry comes to show,
+    /// whatever brought it there: its read-only sentence carries Open where
+    /// the view answers. Called as each frame starts; the probe asks once
+    /// for a yard and address.
+    pub(crate) fn sync_telemetry(&mut self, cx: &mut Context<Self>) {
+        if self.agents_shown() && self.yard_entry() == YardEntry::Telemetry {
+            self.view_probe(cx);
         }
     }
 
@@ -456,6 +498,12 @@ impl Footplate {
         vec![section.children(shell_cards)]
     }
 
+    /// Telemetry's page: the yard's switch, as the settings drew it.
+    pub(crate) fn telemetry_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        let setting = |name: String, keys: String| setting_head(name, keys, palette);
+        vec![self.telemetry_setting(setting, palette, cx)]
+    }
+
     /// Connection's page: the yard's web view and its run base, as the
     /// settings drew them.
     pub(crate) fn connection_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
@@ -637,6 +685,293 @@ impl Footplate {
         }
         section
     }
+
+    /// Whether the Yard view lists Telemetry: the window runs as the shown
+    /// yard's operator, and the yard serves the calls to such a window.
+    pub(crate) fn telemetry_offered(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| model.telemetry_offered())
+    }
+
+    /// The yard's telemetry page in its web view, where the view answers:
+    /// what the read-only sentence's Open takes to the browser. None
+    /// where the yard has no view, or it does not answer.
+    fn telemetry_page_url(&self) -> Option<String> {
+        // The probe answered at this address, so it parses: the same
+        // reading, not another.
+        match (self.view_base(), self.view_up_now()) {
+            (Some(base), Some(Reach::Up)) => Some(
+                Address::parse_view(&base)
+                    .expect("the web view answered at this address")
+                    .telemetry_url(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// The yard's telemetry switch on the Yard view's Telemetry, for the operator's
+    /// window alone on a yard that serves the calls. Off: the consent
+    /// words and Turn on; on: the install id with the pseudonymous
+    /// sentence and a copy of it, the next payload as the yard returns
+    /// it, and Turn off. Nothing turns on without the press. Where the
+    /// yard refused the change from where the window reaches it, the
+    /// state, the id and the payload stand read-only, with the yard's
+    /// web view to change the switch in. Where the preview could not be
+    /// read, why, with try again.
+    pub(crate) fn telemetry_setting(
+        &self,
+        setting: impl Fn(String, String) -> Div,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut section = setting(
+            format!("telemetry of {}", self.yard),
+            "the yard's opt-in telemetry switch".to_string(),
+        );
+        let Some(model) = self.model.as_ref() else {
+            return section.child(
+                div()
+                    .text_sm()
+                    .text_color(palette.faint)
+                    .child("the yard is not open yet"),
+            );
+        };
+        let Some(preview) = model.telemetry_preview() else {
+            let said = model
+                .telemetry_notice()
+                .unwrap_or("reading the telemetry switch…");
+            return section
+                .child(
+                    div()
+                        .debug_selector(|| "telemetry notice".to_string())
+                        .child(said.to_string()),
+                )
+                .child(
+                    div().flex().child(
+                        Button::new("telemetry again")
+                            .outline()
+                            .label("try again")
+                            .debug_selector(|| "telemetry again".to_string())
+                            .on_click(cx.listener(|this, _, _, cx| this.telemetry_retry(cx))),
+                    ),
+                );
+        };
+        let on = preview.telemetry == "on";
+        section = section.child(
+            div()
+                .debug_selector(|| "telemetry state".to_string())
+                .when(!on, |el| el.text_color(palette.faint))
+                .child(model::telemetry_state(preview)),
+        );
+        // The consent words the switch is turned on under, as every
+        // surface shares them.
+        section = section.child(
+            div()
+                .debug_selector(|| "telemetry consent".to_string())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(model::TELEMETRY_QUESTIONS.to_string())
+                .child(model::TELEMETRY_PROFILE.to_string())
+                .child(model::TELEMETRY_ID_SENTENCE.to_string()),
+        );
+        if on {
+            if !preview.install_id.is_empty() {
+                let copied = self.telemetry_copied.as_deref() == Some(preview.install_id.as_str());
+                section = section.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_color(palette.faint).child("install id"))
+                        .child(
+                            div()
+                                .debug_selector(|| "telemetry id".to_string())
+                                .child(preview.install_id.clone()),
+                        )
+                        .child(
+                            Button::new("telemetry copy")
+                                .outline()
+                                .label(match copied {
+                                    true => "copied".to_string(),
+                                    false => "copy".to_string(),
+                                })
+                                .debug_selector(|| "telemetry copy".to_string())
+                                .on_click(cx.listener(|this, _, _, cx| this.telemetry_copy(cx))),
+                        ),
+                );
+            }
+            section = section.child(div().debug_selector(|| "telemetry next".to_string()).child(
+                format!("next request: {}", model::telemetry_next_request(preview)),
+            ));
+            match model::telemetry_payload(preview) {
+                Some(payload) => {
+                    section = section.child(
+                        div()
+                            .debug_selector(|| "telemetry payload".to_string())
+                            .child(select::text(
+                                select::key(("telemetry", "payload", &payload)),
+                                super::ask::fenced(&payload),
+                                &self.selection,
+                            )),
+                    );
+                }
+                None => {
+                    section = section.child(
+                        div()
+                            .debug_selector(|| "telemetry no batch".to_string())
+                            .child(model::telemetry_no_batch(&preview.no_batch)),
+                    );
+                }
+            }
+            section = section.child(
+                div()
+                    .debug_selector(|| "telemetry deletion".to_string())
+                    .child(model::TELEMETRY_DELETION.to_string()),
+            );
+        }
+        // The switch's buttons, or what its change is underway as, or
+        // the read-only sentence where the yard refused the change.
+        match (model.telemetry_read_only(), self.telemetry_busy) {
+            (true, _) => {
+                let mut row = div().flex().flex_wrap().items_center().gap_2().child(
+                    div()
+                        .debug_selector(|| "telemetry read only".to_string())
+                        .child(model::TELEMETRY_READ_ONLY.to_string()),
+                );
+                if let Some(url) = self.telemetry_page_url() {
+                    let open = self.means.open.clone();
+                    row = row.child(
+                        kit_link("telemetry open".to_string(), "Open")
+                            .on_click(move |_, _, cx| (open)(&url, cx)),
+                    );
+                }
+                section = section.child(row);
+            }
+            (false, Some(turning)) => {
+                section = section.child(
+                    div()
+                        .debug_selector(|| "telemetry busy".to_string())
+                        .text_sm()
+                        .text_color(palette.faint)
+                        .child(match turning {
+                            true => "Turning on…",
+                            false => "Turning off…",
+                        }),
+                );
+            }
+            (false, None) => {
+                let (id, label, turns) = match on {
+                    true => ("telemetry off", "Turn off", false),
+                    false => ("telemetry on", "Turn on", true),
+                };
+                section = section.child(
+                    div().flex().child(
+                        Button::new(id)
+                            .outline()
+                            .label(label.to_string())
+                            .debug_selector(move || id.to_string())
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.telemetry_turn(turns, cx)),
+                            ),
+                    ),
+                );
+            }
+        }
+        if let Some(said) = &self.telemetry_said {
+            section = section.child(
+                div()
+                    .debug_selector(|| "telemetry said".to_string())
+                    .text_color(palette.warn)
+                    .child(said.clone()),
+            );
+        }
+        section
+    }
+
+    /// Turns the yard's telemetry on or off, as the entry's button
+    /// names: the call is made only from this press, never on a read.
+    /// Answered, the preview is read again for what changed; refused,
+    /// the entry stands read-only where the yard takes no change from
+    /// here, hides where both calls are refused down the link, and
+    /// otherwise says the refusal of the press. Nothing underway is
+    /// started twice, and a refused change is never made again by
+    /// another path.
+    pub(crate) fn telemetry_turn(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.telemetry_busy.is_some() || !self.telemetry_offered() {
+            return;
+        }
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.telemetry_read_only())
+        {
+            return;
+        }
+        self.telemetry_busy = Some(on);
+        self.telemetry_said = None;
+        cx.notify();
+        self.ask(
+            cx,
+            move |client, me| client.telemetry_set(on, me),
+            move |this, changed, cx| {
+                this.telemetry_busy = None;
+                match changed {
+                    Ok(_) => {
+                        this.telemetry_said = None;
+                        this.run(vec![Effect::Telemetry], cx);
+                    }
+                    Err(err) => {
+                        let handled = this
+                            .model
+                            .as_mut()
+                            .is_some_and(|model| model.telemetry_set_refused(&err));
+                        if handled {
+                            this.telemetry_said = None;
+                            // Read-only wants the web view's probe for
+                            // its Open: asked now that the sentence
+                            // stands.
+                            if this.telemetry_offered() {
+                                this.view_probe(cx);
+                            }
+                        } else {
+                            this.telemetry_said = Some(err.to_string());
+                        }
+                        cx.notify();
+                    }
+                }
+            },
+        );
+    }
+
+    /// Copies the install id to the clipboard: the button reads copied
+    /// while the id stands. Nothing where no preview is read.
+    pub(crate) fn telemetry_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self
+            .model
+            .as_ref()
+            .and_then(|model| model.telemetry_preview())
+            .map(|preview| preview.install_id.clone())
+        else {
+            return;
+        };
+        if id.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
+        self.telemetry_copied = Some(id);
+        cx.notify();
+    }
+
+    /// Tries the preview again, after it could not be read.
+    pub(crate) fn telemetry_retry(&mut self, cx: &mut Context<Self>) {
+        if !self.telemetry_offered() {
+            return;
+        }
+        self.run(vec![Effect::Telemetry], cx);
+    }
 }
 
 #[cfg(test)]
@@ -645,7 +980,7 @@ mod tests {
     use crate::settings;
 
     #[test]
-    fn the_view_has_five_entries_and_a_step_goes_round_the_ones_listed() {
+    fn the_view_has_six_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
             YardEntry::ALL.map(YardEntry::name),
             [
@@ -653,14 +988,15 @@ mod tests {
                 "Agent groups",
                 "Routing",
                 "Agents & you",
-                "Connection"
+                "Connection",
+                "Telemetry"
             ]
         );
         assert_eq!(YardEntry::default(), YardEntry::Providers);
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..6 {
+        for _ in 0..7 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
@@ -671,6 +1007,7 @@ mod tests {
                 YardEntry::Routing,
                 YardEntry::AgentsYou,
                 YardEntry::Connection,
+                YardEntry::Telemetry,
                 YardEntry::Providers,
                 YardEntry::Groups
             ]
@@ -691,33 +1028,44 @@ mod tests {
     /// An entry is listed where one of its rows is drawn for the window:
     /// the operator's three where the yard answers and serves Providers to
     /// it, Agents & you and Connection for every window, the yard away or
-    /// not. Read from the rows' conditions, not from a table of windows.
+    /// not, and Telemetry where the yard answers and serves its calls to
+    /// the window. Read from the rows' conditions, not from a table of
+    /// windows.
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
-        use YardEntry::{AgentsYou, Connection, Groups, Providers, Routing};
-        let facts = |live, providers| Facts { live, providers };
-        // An operator on a yard that serves Providers, and answers.
+        use YardEntry::{AgentsYou, Connection, Groups, Providers, Routing, Telemetry};
+        let facts = |live, providers, telemetry| Facts {
+            live,
+            providers,
+            telemetry,
+        };
+        // An operator on a yard that serves Providers and Telemetry, and
+        // answers.
         assert_eq!(
-            listed(facts(true, true)),
+            listed(facts(true, true, true)),
+            [Providers, Groups, Routing, AgentsYou, Connection, Telemetry]
+        );
+        // An operator on a yard from before Providers and Telemetry: their
+        // pages are not drawn, and Agents & you's and Connection's rows
+        // are. A window that is not the operator's is offered neither, so
+        // it lists the same: Agents & you says where its settings are
+        // changed.
+        assert_eq!(listed(facts(true, false, false)), [AgentsYou, Connection]);
+        // A hosted yard serves the telemetry calls to no request down the
+        // link, and Providers all the same.
+        assert_eq!(
+            listed(facts(true, true, false)),
             [Providers, Groups, Routing, AgentsYou, Connection]
         );
-        // An operator on a yard from before Providers: its pages are not
-        // drawn, and Agents & you's and Connection's rows are. A window
-        // that is not the operator's is offered no Providers either, so it
-        // lists the same: Agents & you says where its settings are changed.
-        assert_eq!(listed(facts(true, false)), [AgentsYou, Connection]);
-        // An operator on a yard of this machine on a system with no service
-        // manager: nothing listed so far reads the service manager (Start
-        // at login, which does, is not an entry yet), so the list is the
-        // operator's whole.
+        // A yard from before Providers that serves Telemetry.
         assert_eq!(
-            listed(facts(true, true)),
-            [Providers, Groups, Routing, AgentsYou, Connection]
+            listed(facts(true, false, true)),
+            [AgentsYou, Connection, Telemetry]
         );
         // The yard away: only what needs no answer from it. Agents & you
         // is read through yardr on the yard's home, or is its sentence.
-        assert_eq!(listed(facts(false, true)), [AgentsYou, Connection]);
-        assert_eq!(listed(facts(false, false)), [AgentsYou, Connection]);
+        assert_eq!(listed(facts(false, true, true)), [AgentsYou, Connection]);
+        assert_eq!(listed(facts(false, false, false)), [AgentsYou, Connection]);
     }
 
     /// The entry shown is the one chosen while it is listed, and else the
@@ -734,11 +1082,10 @@ mod tests {
         assert_eq!(shown(Routing, &all), Routing);
     }
 
-    /// Agents & you's count line says the style once yardr has said it and
-    /// the Shell cards switch where its row is drawn, and nothing where
-    /// neither stands.
+    /// The Yard entries' count lines say what their rows show, once the
+    /// yard has said, and nothing where no row has a count.
     #[test]
-    fn agents_and_you_counts_the_style_and_the_shell_cards_switch() {
+    fn entry_count_lines_say_what_their_rows_show() {
         assert_eq!(
             agents_you_count(Some(1), Some(false)).as_deref(),
             Some("Show me \u{b7} shell cards off")
@@ -753,6 +1100,9 @@ mod tests {
             Some("shell cards off")
         );
         assert_eq!(agents_you_count(None, None), None);
+        assert_eq!(telemetry_count(Some("on")).as_deref(), Some("on"));
+        assert_eq!(telemetry_count(Some("off")).as_deref(), Some("off"));
+        assert_eq!(telemetry_count(None), None);
     }
 
     /// The view's head names the open yard as the switcher lists it, says

@@ -53,12 +53,14 @@
 # open, on, and from before the switch),
 # `yard-connection` (the Yard view on Connection), `yard-connection-edge`
 # (that entry for a far yard of another operator's, whose web view is the
-# browser's address at the edge), `stopped` (a stopped yard), `far`
+# browser's address at the edge), `yard-telemetry` (the Yard view on
+# Telemetry, on with the install id and the next payload),
+# `yard-telemetry-off` (that entry off, with the consent words and Turn
+# on), `stopped` (a stopped yard), `far`
 # (a yard at an address, away), `settings` (the settings on each of
 # their sections: `settings` is this window, and `settings-appearance`,
-# `settings-yards`, `settings-notifications`,
-# `settings-voice` and `settings-telemetry` the rest, with
-# `settings-telemetry-off` the telemetry section off, and
+# `settings-yards`, `settings-notifications` and
+# `settings-voice` the rest, with
 # `settings-voice-list` the voice section on, with a voice chosen and the
 # list of voices open under its field, and `settings-voice-microphone` the
 # same with a microphone chosen among a stand-in's and its list open),

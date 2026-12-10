@@ -284,13 +284,13 @@ pub fn host_of(address: &str) -> String {
     host.split('.').next().unwrap_or_default().to_string()
 }
 
-/// One of the settings' six sections, as the sheet's side list shows
+/// One of the settings' five sections, as the sheet's side list shows
 /// them: this window, how it looks, what the system tells of, the yards
-/// it shows, talking with the yard by voice, and the yard's telemetry
-/// switch. Kept as the open one, this window where none was chosen. A file
-/// naming one that is gone (the crew's, from before it went, or Agents &
-/// you's or Connection's, which the Yard view holds now) opens the first:
-/// the rest of the file is still read.
+/// it shows, and talking with the yard by voice. Kept as the open one,
+/// this window where none was chosen. A file naming one that is gone (the
+/// crew's, from before it went, or Agents & you's, Connection's or
+/// Telemetry's, which the Yard view holds now) opens the first: the rest
+/// of the file is still read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String")]
 pub enum Section {
@@ -305,8 +305,6 @@ pub enum Section {
     Yards,
     #[serde(rename = "voice")]
     Voice,
-    #[serde(rename = "telemetry")]
-    Telemetry,
 }
 
 impl From<String> for Section {
@@ -319,23 +317,19 @@ impl From<String> for Section {
             "notifications" => Section::Notifications,
             "yards" => Section::Yards,
             "voice" => Section::Voice,
-            "telemetry" => Section::Telemetry,
             _ => Section::default(),
         }
     }
 }
 
 impl Section {
-    /// The six, as the side list shows them: telemetry only where
-    /// the window runs as the yard's operator and the yard serves the
-    /// calls to such a window.
-    pub const ALL: [Section; 6] = [
+    /// The five, as the side list shows them.
+    pub const ALL: [Section; 5] = [
         Section::ThisWindow,
         Section::Appearance,
         Section::Notifications,
         Section::Yards,
         Section::Voice,
-        Section::Telemetry,
     ];
 
     /// The section's name, as the side list and the file say it.
@@ -346,7 +340,6 @@ impl Section {
             Section::Notifications => "notifications",
             Section::Yards => "yards",
             Section::Voice => "voice",
-            Section::Telemetry => "telemetry",
         }
     }
 
@@ -358,7 +351,6 @@ impl Section {
             Section::Notifications => "Notifications",
             Section::Yards => "Yards",
             Section::Voice => "Voice",
-            Section::Telemetry => "Telemetry",
         }
     }
 
@@ -1318,8 +1310,7 @@ mod tests {
 
     #[test]
     fn voice_is_off_until_chosen_and_the_file_holds_no_key() {
-        // The section stands after Connection, and telemetry keeps its
-        // place at the end.
+        // The section stands after Yards, at the end.
         assert_eq!(Section::Voice.name(), "voice");
         assert_eq!(Section::Voice.title(), "Voice");
         assert_eq!(
@@ -1330,7 +1321,6 @@ mod tests {
                 Section::Notifications,
                 Section::Yards,
                 Section::Voice,
-                Section::Telemetry,
             ]
         );
         assert_eq!(Section::from("voice".to_string()), Section::Voice);
@@ -1801,9 +1791,9 @@ mod tests {
         assert_eq!(set.text, 17);
         fs::write(&file, r#"{"section": "this window"}"#).unwrap();
         assert_eq!(Settings::read(&file).section, Section::ThisWindow);
-        // Agents & you and Connection went to the Yard view: a file kept
-        // open on either opens the first, and reads on.
-        for gone in ["agents", "connection"] {
+        // Agents & you, Connection and Telemetry went to the Yard view: a
+        // file kept open on any of them opens the first, and reads on.
+        for gone in ["agents", "connection", "telemetry"] {
             fs::write(&file, format!(r#"{{"text": 15, "section": "{gone}"}}"#)).unwrap();
             let set = Settings::read(&file);
             assert_eq!(set.section, Section::ThisWindow, "{gone}");

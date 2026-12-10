@@ -45,8 +45,8 @@ use crate::yard::Env;
 /// stopped, a yard at an
 /// address, the settings on each of their sections, the voice section
 /// with a voice chosen and its list open, and with a microphone chosen
-/// among those a stand-in lists and its list open, the telemetry
-/// section on with the install id and the next payload and off with
+/// among those a stand-in lists and its list open, the Yard view's
+/// Telemetry on with the install id and the next payload and off with
 /// the consent words, the yardmaster's conversation with a voice session
 /// standing in it, as a tap on the composer's Voice button makes one, so that
 /// the button is Stop, against a stand-in for OpenAI's socket with the
@@ -238,8 +238,8 @@ pub const STATES: &[&str] = &[
     "settings-voice",
     "settings-voice-list",
     "settings-voice-microphone",
-    "settings-telemetry",
-    "settings-telemetry-off",
+    "yard-telemetry",
+    "yard-telemetry-off",
     "yard-shell-cards",
     "yard-shell-cards-confirm",
     "yard-shell-cards-on",
@@ -2610,8 +2610,8 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-voice"
         | "settings-voice-list"
         | "settings-voice-microphone"
-        | "settings-telemetry"
-        | "settings-telemetry-off"
+        | "yard-telemetry"
+        | "yard-telemetry-off"
         | "yard-shell-cards"
         | "yard-shell-cards-confirm"
         | "yard-shell-cards-on"
@@ -2838,7 +2838,7 @@ fn populate(yard: &Yard, state: &str) {
             // The switch the telemetry shots open on: on with the
             // install id and the next payload, off with the consent
             // words and Turn on.
-            if state == "settings-telemetry" {
+            if state == "yard-telemetry" {
                 yard.answer(
                     "TelemetryShow",
                     &json!({"result": {
@@ -2885,7 +2885,7 @@ fn populate(yard: &Yard, state: &str) {
                 ),
                 _ => {}
             }
-            if state == "settings-telemetry-off" {
+            if state == "yard-telemetry-off" {
                 yard.answer(
                     "TelemetryShow",
                     r#"{"result": {"telemetry": "off", "sending_day": "2026-10-28", "hosted": false, "request": null, "no_batch": "off"}}"#,
@@ -6831,8 +6831,8 @@ mod tests {
                 | "settings-voice"
                 | "settings-voice-list"
                 | "settings-voice-microphone"
-                | "settings-telemetry"
-                | "settings-telemetry-off"
+                | "yard-telemetry"
+                | "yard-telemetry-off"
                 | "yard-shell-cards"
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-on"
@@ -6879,9 +6879,9 @@ mod tests {
                     assert_eq!(letters.len(), 6, "{state}");
                     assert_eq!(letters[1].from, "jo", "{state}");
                     // The switch the telemetry shots open on: the
-                    // section's install id and next payload, or the
+                    // entry's install id and next payload, or the
                     // consent words and Turn on.
-                    if *state == "settings-telemetry" {
+                    if *state == "yard-telemetry" {
                         let preview = loaded.telemetry.as_ref().unwrap();
                         assert_eq!(preview.telemetry, "on", "{state}");
                         assert!(!preview.install_id.is_empty(), "{state}");
@@ -6896,7 +6896,7 @@ mod tests {
                             "{state}"
                         );
                     }
-                    if *state == "settings-telemetry-off" {
+                    if *state == "yard-telemetry-off" {
                         let preview = loaded.telemetry.as_ref().unwrap();
                         assert_eq!(preview.telemetry, "off", "{state}");
                         assert!(preview.request.is_none(), "{state}");

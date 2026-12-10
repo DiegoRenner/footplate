@@ -897,7 +897,7 @@ pub struct Footplate {
     operator_busy: Option<OperatorBusy>,
     operator_read: bool,
     operator_said: Option<String>,
-    /// Telemetry in the settings: the switch's change underway, if one
+    /// Telemetry in the Yard view: the switch's change underway, if one
     /// is, what came of the last press, and the install id as last
     /// copied, if it still stands. The preview itself is the model's,
     /// read with the yard.
@@ -1575,6 +1575,8 @@ impl Render for Footplate {
         self.sync_dialogs(window, cx);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
+        // Telemetry's read-only sentence asks whether the web view answers.
+        self.sync_telemetry(cx);
         self.reconcile_scroll(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -1607,11 +1609,12 @@ impl Render for Footplate {
             }
             // Connection's page holds the address fields, and Agents & you
             // the line about the operator: what is typed there is text, as
-            // in the settings.
+            // in the settings. Telemetry's payload is selected and copied as
+            // it was there.
             _ if self.agents_shown()
                 && matches!(
                     self.yard_entry(),
-                    YardEntry::Connection | YardEntry::AgentsYou
+                    YardEntry::Connection | YardEntry::AgentsYou | YardEntry::Telemetry
                 ) =>
             {
                 CONTEXT
@@ -13477,13 +13480,19 @@ yardr.dev
         // This window opens, and alone: the text size, the item and the
         // item's mark. The look is its own section's. No rows stand
         // beside the sheet: the list's status row is gone with it.
-        // Telemetry stands in the list for the operator alone, on a yard
-        // that serves the calls: this yard serves none.
+        // Telemetry is the Yard view's now.
+        assert_eq!(
+            Section::ALL.map(Section::title),
+            [
+                "This window",
+                "Appearance",
+                "Notifications",
+                "Yards",
+                "Voice"
+            ]
+        );
+        assert!(!drawn(cx, "settings section telemetry"));
         for section in Section::ALL {
-            if section == Section::Telemetry {
-                assert!(!drawn(cx, "settings section telemetry"));
-                continue;
-            }
             assert!(
                 drawn(cx, &format!("settings section {}", section.name())),
                 "{}",
@@ -17048,15 +17057,15 @@ yardr.dev
         assert!(gray.pixels().any(|pixel| pixel.0 == [0]));
     }
 
-    /// The settings offer Telemetry to the operator on a yard that serves
+    /// The Yard view lists Telemetry for the operator on a yard that serves
     /// the calls: on, the state, the consent words, the install id with a
     /// copy of it, the next request and payload, and Turn off. Turn off
     /// sends the off call only on the press, and reads the preview again;
     /// off, Turn on sends the on call the same way. The switch's move
-    /// reads the preview again too. The window of another user is
-    /// offered no section, and asks nothing.
+    /// reads the preview again too. The entry goes while the yard is away.
+    /// The window of another user is offered no entry, and asks nothing.
     #[gpui::test]
-    fn telemetry_stands_in_the_settings_for_the_operator_with_the_switch(cx: &mut TestAppContext) {
+    fn telemetry_stands_in_the_yard_view_for_the_operator_with_the_switch(cx: &mut TestAppContext) {
         let on = || {
             json!({"result": {
                 "install_id": "3f6d1c2e-9a4b-4e7a-b5c1-2d8f0a6e4b90",
@@ -17086,10 +17095,10 @@ yardr.dev
         // press.
         assert_eq!(yard.asked("TelemetryShow"), vec![json!({})]);
         assert!(yard.asked("TelemetrySet").is_empty());
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        assert!(drawn(cx, "settings section telemetry"));
-        click_on(cx, "settings section telemetry");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "agents entry telemetry"));
+        click_on(cx, "agents entry telemetry");
         // On: the state, the consent words, the id with its copy, the
         // next request and payload as the yard returns them, and Turn
         // off.
@@ -17175,10 +17184,10 @@ yardr.dev
         a_yard_of_jo(&yard);
         yard.answer("TelemetryShow", &off());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        assert!(drawn(cx, "settings section telemetry"));
-        click_on(cx, "settings section telemetry");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "agents entry telemetry"));
+        click_on(cx, "agents entry telemetry");
         assert!(drawn(cx, "telemetry state"));
         assert!(drawn(cx, "telemetry consent"));
         assert!(drawn(cx, "telemetry on"));
@@ -17187,15 +17196,28 @@ yardr.dev
         assert!(!drawn(cx, "telemetry payload"));
         assert!(!drawn(cx, "telemetry off"));
         assert_eq!(notice(&view, cx), "");
-        // Another user's window: no section, and no call.
+        // The yard away: the entry goes with the answers it is drawn
+        // from, and the view falls to the first entry left.
+        view.update(cx, |v, cx| {
+            v.told(
+                session::Update::Down("the yard went away".into(), "away"),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert!(agents_open(&view, cx));
+        assert!(!drawn(cx, "agents entry telemetry"));
+        assert!(!drawn(cx, "telemetry state"));
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+        // Another user's window: no entry, and no call.
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
         yard.answer("TelemetryShow", &on());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        assert!(!drawn(cx, "settings section telemetry"));
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(!drawn(cx, "agents entry telemetry"));
         view.read_with(cx, |v, _| {
             assert!(!v.model.as_ref().unwrap().telemetry_offered());
         });
@@ -17357,13 +17379,12 @@ yardr.dev
     }
 
     /// A yard from before the telemetry calls, and one that refuses the
-    /// preview as a request come down the link from its edge, offer no
-    /// Telemetry section: with no notice, and the refusal is not asked
+    /// preview as a request come down the link from its edge, list no
+    /// Telemetry entry: with no notice, and the refusal is not asked
     /// again, by the window's second try of a failed read or by the
-    /// switch's move. A hosted yard is not asked at all. Telemetry kept
-    /// open past the yard that offered it shows the first section's. A
-    /// preview that could not be read is offered still, with why and try
-    /// again.
+    /// switch's move. A hosted yard is not asked at all. A settings file
+    /// kept open on Telemetry opens on This window. A preview that could
+    /// not be read is offered still, with why and try again.
     #[gpui::test]
     fn telemetry_hides_where_the_yard_serves_no_calls(cx: &mut TestAppContext) {
         // A yard from before the calls: asked once, with no section and
@@ -17376,9 +17397,9 @@ yardr.dev
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         assert_eq!(yard.asked("TelemetryShow").len(), 1);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        assert!(!drawn(cx, "settings section telemetry"));
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(!drawn(cx, "agents entry telemetry"));
         view.read_with(cx, |v, _| {
             assert!(!v.model.as_ref().unwrap().telemetry_offered());
         });
@@ -17399,9 +17420,9 @@ yardr.dev
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         assert_eq!(yard.asked("TelemetryShow").len(), 1);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        assert!(!drawn(cx, "settings section telemetry"));
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(!drawn(cx, "agents entry telemetry"));
         assert_eq!(notice(&view, cx), "");
         // A hosted yard is not asked at all.
         use crate::fake::{Router, SESSION, TOKEN};
@@ -17421,26 +17442,23 @@ yardr.dev
             assert!(model.is_operator());
             assert!(!model.telemetry_offered());
         });
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        assert!(!drawn(cx, "settings section telemetry"));
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(!drawn(cx, "agents entry telemetry"));
         assert!(far.asked("TelemetryShow").is_empty());
         assert_eq!(notice(&view, cx), "");
-        // Telemetry kept open past the yard that offered it shows the
-        // first section's.
+        // A file kept open on Telemetry, which the Yard view holds now,
+        // opens the settings on This window.
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
-        Settings {
-            section: Section::Telemetry,
-            ..Settings::default()
-        }
-        .write(&file)
-        .unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"section": "telemetry"}"#).unwrap();
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let (view, cx) = opened_kept(&yard, &file, cx);
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
+        assert!(drawn(cx, "settings section this window"));
         assert!(!drawn(cx, "settings section telemetry"));
         assert!(drawn(cx, "text size"));
         // A preview that could not be read is offered still, with why
@@ -17449,10 +17467,10 @@ yardr.dev
         a_yard_of_jo(&yard);
         yard.answer("TelemetryShow", r#"{"result": {"telemetry": 7}}"#);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        assert!(drawn(cx, "settings section telemetry"));
-        click_on(cx, "settings section telemetry");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "agents entry telemetry"));
+        click_on(cx, "agents entry telemetry");
         assert!(drawn(cx, "telemetry notice"));
         assert!(drawn(cx, "telemetry again"));
         assert!(!drawn(cx, "telemetry state"));
@@ -17469,7 +17487,7 @@ yardr.dev
     }
 
     /// A yard that reads the preview but refuses the switch's change
-    /// stands the section read-only: the state, the id and the payload
+    /// stands the Yard view's Telemetry read-only: the state, the id and the payload
     /// with no buttons, and the sentence that the switch is changed in
     /// the yard's web view, with Open where the view answers and none
     /// where it does not. The refused change is made once, and never
@@ -17509,9 +17527,9 @@ yardr.dev
         // Where the view does not answer: the sentence with no Open.
         let down = view_down();
         set_view(&view, cx, &down);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        click_on(cx, "settings section telemetry");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        click_on(cx, "agents entry telemetry");
         wait(cx, "the web view down", |cx| {
             view_answered(&view, cx) == Some(Reach::Down)
         });
@@ -17528,7 +17546,7 @@ yardr.dev
         let base = view_up();
         set_view(&view, cx, &base);
         let pages = opened_pages(&view, cx);
-        click_on(cx, "settings section telemetry");
+        click_on(cx, "agents entry telemetry");
         wait(cx, "the web view", |cx| {
             view_answered(&view, cx) == Some(Reach::Up)
         });
@@ -17549,8 +17567,8 @@ yardr.dev
             r#"{"error": {"code": "error", "message": "the switch is stuck"}}"#,
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-,");
-        click_on(cx, "settings section telemetry");
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry telemetry");
         click_on(cx, "telemetry off");
         wait(cx, "the refusal said", |cx| drawn(cx, "telemetry said"));
         assert!(drawn(cx, "telemetry off"));

@@ -691,13 +691,14 @@ The window, its state and the yard:
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
   - `src/window/yard.rs`: the Yard view's own: `YardEntry` (Providers,
-    Agent groups, Routing, Agents & you, Connection), the listing rule
-    (`listed` over `Facts`: an entry where one of its rows is drawn for the
-    window, each by its row's condition, the operator's three where the yard
-    answers and serves Providers, `providers_offered`, Agents & you and
-    Connection for every window, the yard away or not), Agents & you's count
-    line (`agents_you_count`: the style, and the Shell cards switch where its
-    row is drawn), the entry shown (`shown`: the picked one, else the
+    Agent groups, Routing, Agents & you, Connection, Telemetry), the listing
+    rule (`listed` over `Facts`: an entry where one of its rows is drawn for
+    the window, each by its row's condition, the operator's three where the
+    yard answers and serves Providers, `providers_offered`, Agents & you and
+    Connection for every window, the yard away or not, Telemetry where the
+    yard answers and `telemetry_offered`), Agents & you's count line
+    (`agents_you_count`: the style, and the Shell cards switch where its row
+    is drawn) and Telemetry's (`telemetry_count`: `off` or `on`), the entry shown (`shown`: the picked one, else the
     first listed) and a step among those listed (`step`), all plain functions
     tested with no screen; `yard_open` (a model, or a yard away, and no first
     run), `yard_entries`, `yard_entry`; the head of the open yard
@@ -714,7 +715,12 @@ The window, its state and the yard:
     (`connection_page`: `view_setting` and `run_setting`, the web view and
     the run base of the open yard as the settings drew them, with
     `setting_head`, which the settings share; `submit_view`, `submit_run`,
-    `usual_view` and `usual_run` stay `chrome.rs`'s).
+    `usual_view` and `usual_run` stay `chrome.rs`'s), and Telemetry's
+    (`telemetry_page`: `telemetry_setting`, the yard's switch as the
+    settings drew it, with `telemetry_turn`, `telemetry_copy`,
+    `telemetry_retry` and `telemetry_page_url`; `sync_telemetry` asks
+    `view_probe` as the entry comes to show, for the read-only sentence's
+    Open; `telemetry_reset` stays `yards.rs`'s).
   - `src/window/yards.rs`: the yards' views: the switcher with its rows, each
     yard's card with its login switch and agents settings and its ⋯ menu
     (`yard_card_entries`, a kit `PopupMenu` through `agents.rs`'s

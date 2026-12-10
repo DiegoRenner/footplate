@@ -1265,8 +1265,10 @@ operator, on a yard that serves the call and answers, the first three are an
 overview of the agents that work in the yard, who provides them, which groups
 run them and where beads go: "Providers", "Agent groups" and "Routing". Then,
 for every window, "Agents & you": how the yard's agents work with you, and the
-Shell cards switch (below); and "Connection": where this machine reaches the
-yard's web view and its live pages (below). An entry is listed where at least
+Shell cards switch (below); "Connection": where this machine reaches the
+yard's web view and its live pages (below); and, for the operator on a yard
+that serves the calls to the window, "Telemetry": the yard's opt-in telemetry
+switch (below). An entry is listed where at least
 one of its rows is drawn for the window; while the yard is away that is only
 what needs no answer from it, Agents & you and Connection, and the view shows
 the first entry listed
@@ -1283,7 +1285,7 @@ it shows, its own item is lit on the rail and none of the modes' tiles is. It is
 mode of work, so it is a sheet and not a fourth mode. Each entry's name in
 the list has what it holds counted under it in quiet words, once the yard has
 answered (`5 in use · 2 need you`, `17 groups · 5 paused`, `the yard default ·
-9 routes`, `Show me · shell cards off`). The content stands as a mode's pane does (Decide's Grants): from
+9 routes`, `Show me · shell cards off`, `off`). The content stands as a mode's pane does (Decide's Grants): from
 the list column to the window's right edge, a head with the entry's name and
 its counts as pills at the right, and under it a body that scrolls, with no
 button of its own or foot. Each page draws its pieces as bands, full width,
@@ -1343,6 +1345,15 @@ login, and offer no Open, until that browser address is saved. A far host's
 login is the browser's own to pass, and its rows offer Open. Of the one yard
 `FOOTPLATE_YARD` names nothing is kept, and each row says so. The page's keys
 are its fields': a letter typed there is text.
+
+"Telemetry" is the yard's opt-in telemetry switch, listed for the operator's
+window alone, on a yard that answers and serves the calls to it: a hosted
+yard serves them to no request down the link, and a yard from before them
+has none. Off, the consent words and Turn on; on, the install id with a copy
+of it, the next payload as the yard returns it, and Turn off. Where the yard
+takes no change from where the window reaches it, the page stands read-only,
+with the yard's web view to change the switch in, and Open where that view
+answers. Its count line says `off` or `on`.
 
 "Agents & you" is how this yard's agents work with you, one of four styles,
 and the line they know about you, both read through the yardr of the yard's
@@ -1836,12 +1847,10 @@ folder. A change is drawn at once and kept for the next start:
   in words, and where to change it (on a Mac, System Settings, Privacy &
   Security, Microphone), and no session stands. On Linux, footplate needs
   ALSA's `libasound.so.2` on the machine ([Installing](../README.md#linux)).
-- Telemetry: the yard's opt-in telemetry switch, for the operator's
-  window alone on a yard that serves the calls. Off, the consent words
-  and Turn on; on, the install id with a copy of it, the next payload
-  as the yard returns it, and Turn off. Where the yard takes no change
-  from where the window reaches it, the section stands read-only, with
-  the yard's web view to change the switch in.
+
+A settings file kept open on a section that is gone (Agents & you,
+Connection or Telemetry, which the [Yard](#yard) holds now) opens on This
+window.
 
 They are kept in one file footplate writes on every change:
 `$XDG_CONFIG_HOME/footplate/settings.json` when

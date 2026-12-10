@@ -5644,11 +5644,12 @@ impl Client {
     }
 
     /// The yard's telemetry switch with the install id and the exact next
-    /// request, as `yardr telemetry show` prints them: what the operator's
-    /// Telemetry section shows. The operator's to read: on the listener to
+    /// request, as `yardr telemetry show` prints them: what the operator
+    /// sees in the Yard view's Telemetry entry. The operator's to read: on
+    /// the listener to
     /// a device of theirs alone. A yard from before the call, and one that
     /// serves it to no device that comes down the link from its edge, says
-    /// so; the section is then not offered.
+    /// so; the entry is then not listed.
     pub fn telemetry_show(&self) -> Result<TelemetryPreview> {
         self.answer("TelemetryShow", json!({}))
     }
@@ -5657,7 +5658,7 @@ impl Client {
     /// `off` do; `actor` is the operator's name. Only an explicit `true`
     /// turns on. The operator's to change: on the listener to a device of
     /// theirs alone, and never down the link from the edge nor from the
-    /// router's peer. Made only from the Telemetry section's own button,
+    /// router's peer. Made only from the Telemetry entry's own button,
     /// never on a read.
     pub fn telemetry_set(&self, on: bool, actor: &str) -> Result<TelemetryChange> {
         self.answer("TelemetrySet", json!({ "on": on, "actor": actor }))

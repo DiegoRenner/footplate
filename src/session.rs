@@ -401,12 +401,12 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
     let settings = client.settings().unwrap_or_default();
     let operator = settings.operator.clone();
     let is_operator = !operator.is_empty() && operator == user.name;
-    // Who the Telemetry section is offered to: the yard's operator, and
+    // Who sees the Yard view's Telemetry entry: the yard's operator, and
     // no one else, on a yard that serves the calls to such a window. The
     // yard serves neither call to a device that comes down the link from
     // its edge, so a hosted yard is not asked for the preview; a yard
     // from before the calls, and one that refuses the preview so after
-    // all, offer no section either.
+    // all, offer no entry either.
     let (telemetry, telemetry_notice, telemetry_unserved) = match is_operator && !client.hosted() {
         false => (None, None, client.hosted()),
         true => match client.telemetry_show() {

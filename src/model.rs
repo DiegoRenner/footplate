@@ -160,8 +160,8 @@ pub struct State {
     /// where it was read, or the yard serves no such call here.
     pub telemetry_notice: Option<String>,
     /// The yard serves the telemetry calls to no such window: one from
-    /// before them, or one reached down the link from its edge. The
-    /// Telemetry section is not offered, and the calls are not made.
+    /// before them, or one reached down the link from its edge. Its
+    /// Telemetry entry is not listed, and the calls are not made.
     pub telemetry_unserved: bool,
     /// Whether the yardmaster may file a shell card, as the settings read:
     /// `true` alone is on. The yard tells it to a device of the operator
@@ -2489,8 +2489,8 @@ pub struct Model {
     /// read again clears it.
     telemetry_notice: Option<String>,
     /// The yard serves the telemetry calls to no such window: one from
-    /// before them, or one reached down the link from its edge. The
-    /// Telemetry section is not offered, and no call is made for it. A
+    /// before them, or one reached down the link from its edge. Its
+    /// Telemetry entry is not listed, and no call is made for it. A
     /// preview read again clears it, as one read at the start never sets
     /// it.
     telemetry_unserved: bool,
@@ -3223,7 +3223,7 @@ impl Model {
 
     /// Whether the window is the operator's: it runs as the yard's
     /// operator, who alone is offered the grants view, the teammates
-    /// view, the pairing pane and the Telemetry section. A yard that
+    /// view, the pairing pane and the Telemetry entry. A yard that
     /// names no operator
     /// offers them to no one.
     pub fn is_operator(&self) -> bool {
@@ -4941,10 +4941,9 @@ impl Model {
         }
     }
 
-    /// Whether the settings offer the Telemetry section: the window runs
-    /// as the yard's operator, and the yard serves the calls to such a
-    /// window. A read that failed is offered still: the section says so,
-    /// and tries again.
+    /// Whether the Yard view lists Telemetry: the window runs as the
+    /// yard's operator, and the yard serves the calls to such a window. A
+    /// read that failed is listed still: the entry says so, and tries again.
     pub fn telemetry_offered(&self) -> bool {
         self.is_operator() && !self.telemetry_unserved
     }
@@ -14982,7 +14981,7 @@ pub fn line_cmd_now(over: &str, proposed: &str, now: Option<&str>) -> EditNow {
 
 /// Whether the yard has no telemetry calls: one from before them, or one
 /// whose listener serves them to no such device, which it says in the
-/// same words. That is no error: the Telemetry section is not offered,
+/// same words. That is no error: the Yard view does not list Telemetry,
 /// and no notice is raised. Its words are read here, as above, and when
 /// they change this is shown as any refusal.
 /// The yard's one switch the settings turn: whether the yardmaster may
@@ -15034,7 +15033,7 @@ pub fn telemetry_router_refused(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("the telemetry switch is taken over https only"))
 }
 
-/// What the Telemetry section says where the yard refused the switch's
+/// What the Telemetry entry says where the yard refused the switch's
 /// change from where the window reaches it: one sentence, never in red,
 /// since nothing is wrong, with Open beside it where the yard's web view
 /// answers.
@@ -26423,11 +26422,11 @@ mod tests {
         assert_eq!(build_change_words(0, 1), "0 lines taken out, 1 line put in");
     }
 
-    /// The Telemetry section is the operator's alone, on a yard that serves
-    /// the calls: a preview read, a refusal that says the yard has no such
-    /// calls or serves them down no link, and anything else the read fails
-    /// with. The first is offered, the second hides the section with no
-    /// notice, and the third is offered still, with why in the section. A
+    /// Telemetry is listed only for the operator on a yard that serves
+    /// the calls: a preview read, a refusal that says the yard
+    /// has no such calls or serves them down no link, and anything else the
+    /// read fails with. The first is offered, the second hides the entry
+    /// with no notice, and the third is offered still, with why in the entry. A
     /// preview read again clears either. The switch's move reads the
     /// preview again, and a change of operator drops what a former
     /// operator's window had and reads where the window is the operator's
@@ -27563,7 +27562,7 @@ mod tests {
         assert!(!m.telemetry_offered());
         assert!(m.telemetry_preview().is_none());
 
-        // The section's words, as `yardr telemetry show` says them.
+        // The entry's words, as `yardr telemetry show` says them.
         let on = TelemetryPreview {
             telemetry: "on".into(),
             since: "2026-10-26".into(),

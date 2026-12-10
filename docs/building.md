@@ -429,13 +429,15 @@ confirm open, on, and saying its yard is from before the switch),
 Connection, of this machine's yard), `yard-connection-edge` (that entry
 for that far yard, whose operator is another, so that the list holds
 Agents & you and Connection alone and the head says the window is not its operator, and
-whose help says how a yard behind the edge is entered), `stopped` (the head with a stopped
+whose help says how a yard behind the edge is entered), `yard-telemetry`
+(the Yard view on Telemetry, on with the install id and the next payload),
+`yard-telemetry-off` (that entry off, with the consent words and Turn on),
+`stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and
 `settings-appearance`, `settings-yards`,
-`settings-notifications`, `settings-voice` and `settings-telemetry` the
-rest, with `settings-telemetry-off` the
-telemetry section off, and `settings-voice-list` the voice section on,
+`settings-notifications` and `settings-voice` the
+rest, with `settings-voice-list` the voice section on,
 with a voice chosen and the list of voices open under its field, and
 `settings-voice-microphone` the same with a microphone chosen among a
 stand-in's and its list open),
