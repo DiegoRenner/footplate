@@ -1702,7 +1702,17 @@ folder. A change is drawn at once and kept for the next start:
   carries start at login where it is a yard of this machine.
 - Agents & you: how this yard's agents work with you, and the line they
   know about you. On a yard at an address they are the operator's there,
-  read-only.
+  read-only. Under them, on the operator's window alone, the Shell cards
+  switch: whether the yardmaster may ask you to run a shell command on the
+  yard's machine, with the sentence that says you see the whole command
+  before you approve it and that the yard cannot check what it does. It
+  stands as the yard tells it. Turning it on asks first, in a popover at
+  the switch with the same sentence, Cancel and Turn on, and only Turn on
+  changes it (esc or a press outside sends nothing); turning it off goes
+  at once. What the yard refused is said under it in its words, and a yard
+  from before the switch is said to be so, with `yardr settings set
+  shell_cards true` to run on its machine. On a yard at an address the
+  row says where the switch stands and that it is changed on that machine.
 - Connection: the web view's base address, through which a note's pages
   open in the browser, and the run base, through which they run. Each
   names the address in effect, the default where nothing is set, with a

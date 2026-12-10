@@ -187,6 +187,12 @@ impl Footplate {
         }
         // The notifications shot shows the kind checkboxes as well as
         // the master control, in a state where they apply.
+        // The Shell cards confirm shot opens the popover at the switch, as
+        // a press on the switch while it is off does.
+        #[cfg(debug_assertions)]
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-shell-cards-confirm") {
+            this.shell_cards_confirm = true;
+        }
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-notifications") {
             this.settings.notifications.on = true;
@@ -1387,6 +1393,17 @@ impl Footplate {
                 #[cfg(debug_assertions)]
                 if fresh && let Some(filter) = shot_overview_filter() {
                     model.set_overview_filter(Some(filter));
+                }
+                // The old-yard Shell cards shot stands its row as a Turn on
+                // refused by a yard from before the switch leaves it.
+                #[cfg(debug_assertions)]
+                if fresh
+                    && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-shell-cards-old")
+                {
+                    model.shell_cards_refused(&crate::api::Error::Refused {
+                        code: "error".to_string(),
+                        message: "no such method SetSwitch".to_string(),
+                    });
                 }
                 let notices: Vec<String> = [
                     parked_notice,
@@ -4701,6 +4718,11 @@ impl Footplate {
         }
         if self.agents_route_confirm.is_some() && self.agents_shown() {
             return self.cancel_delete_route(cx);
+        }
+        // The Shell cards confirm shuts first, sending nothing, and the
+        // settings stay.
+        if self.shell_cards_confirm && self.settings_open {
+            return self.shell_cards_cancel(cx);
         }
         // A refused pull's popover shuts first, and the view stays; so
         // does a confirm's.
@@ -8408,7 +8430,11 @@ fn shot_section() -> Option<Section> {
         Ok("settings-yards") => Some(Section::Yards),
         Ok("settings-yards-rename") => Some(Section::Yards),
         Ok("member-pair") => Some(Section::Yards),
-        Ok("settings-agents") => Some(Section::Agents),
+        Ok("settings-agents")
+        | Ok("settings-shell-cards")
+        | Ok("settings-shell-cards-confirm")
+        | Ok("settings-shell-cards-on")
+        | Ok("settings-shell-cards-old") => Some(Section::Agents),
         Ok("settings-notifications") => Some(Section::Notifications),
         Ok("settings-connection") | Ok("settings-connection-edge") => Some(Section::Connection),
         Ok("settings-voice") | Ok("settings-voice-list") | Ok("settings-voice-microphone") => {

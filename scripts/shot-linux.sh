@@ -53,7 +53,11 @@
 # `settings-connection`, `settings-voice` and `settings-telemetry` the
 # rest, with `settings-connection-edge` the connection section of a far
 # yard whose web view is the browser's address at the edge, with
-# `settings-telemetry-off` the telemetry section off, and
+# `settings-telemetry-off` the telemetry section off, with
+# `settings-shell-cards`, `settings-shell-cards-confirm`,
+# `settings-shell-cards-on` and `settings-shell-cards-old` the agents
+# section's Shell cards switch off, its confirm open, on, and from before
+# the switch, and
 # `settings-voice-list` the voice section on, with a voice chosen and the
 # list of voices open under its field, and `settings-voice-microphone` the
 # same with a microphone chosen among a stand-in's and its list open),

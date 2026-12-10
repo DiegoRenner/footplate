@@ -48,6 +48,7 @@ mod providers;
 mod rail;
 mod route_edit;
 mod screen;
+mod shellcards;
 mod stagefile;
 mod state;
 mod ui;
@@ -896,6 +897,11 @@ pub struct Footplate {
     /// read with the yard.
     telemetry_busy: Option<bool>,
     telemetry_said: Option<String>,
+    /// The Shell cards switch in Agents & you: its confirm standing at it
+    /// before it turns on, and its change underway, if one is. Where the
+    /// switch stands, and what its last change came to, are the model's.
+    shell_cards_confirm: bool,
+    shell_cards_busy: Option<bool>,
     telemetry_copied: Option<String>,
     /// The row to open once the yard has it: the yardmaster's, after the
     /// first run, whose yard may not have answered yet.
@@ -1455,6 +1461,8 @@ impl Footplate {
             agents_said: None,
             telemetry_busy: None,
             telemetry_said: None,
+            shell_cards_confirm: false,
+            shell_cards_busy: None,
             telemetry_copied: None,
             wanted_row: None,
             system,
@@ -17147,6 +17155,137 @@ yardr.dev
         });
         assert!(yard.asked("TelemetryShow").is_empty());
         assert_eq!(notice(&view, cx), "");
+    }
+
+    /// The Shell cards switch under Agents & you, on the operator's window
+    /// of a yard of this machine: off, a press asks first and sends nothing
+    /// until the popover's Turn on, which sends `weighed`; Cancel and esc
+    /// send nothing. On, a press turns it off at once with no `weighed`.
+    /// The switch stands as the yard answers, and as a `setting_changed`
+    /// says; a refusal and a yard from before the call are said under the
+    /// row. A member's window is offered no row.
+    #[gpui::test]
+    fn shell_cards_switch_asks_before_on_and_turns_off_at_once(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-,");
+        assert!(settings_open(&view, cx));
+        click_on(cx, "settings section agents");
+        assert!(drawn(cx, "shell cards"));
+        assert!(drawn(cx, "shell cards sentence"));
+        assert!(drawn(cx, "shell cards switch off"));
+        assert!(!drawn(cx, "shell cards far"));
+        // Off: a press opens the confirm, and sends nothing.
+        click_on(cx, "shell cards switch");
+        wait(cx, "the confirm", |cx| drawn(cx, "shell cards confirm"));
+        assert!(drawn(cx, "shell cards switch off"));
+        assert!(yard.asked("SetSwitch").is_empty());
+        // Cancel sends nothing; neither does esc, which leaves the
+        // settings open.
+        click_on(cx, "shell cards confirm cancel");
+        assert!(!drawn(cx, "shell cards confirm"));
+        click_on(cx, "shell cards switch");
+        wait(cx, "the confirm again", |cx| {
+            drawn(cx, "shell cards confirm")
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "shell cards confirm"));
+        assert!(settings_open(&view, cx));
+        assert!(yard.asked("SetSwitch").is_empty());
+        // Turn on sends the switch with the operator and `weighed`, and the
+        // switch stands as the yard answers.
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "shell_cards", "was": false, "is": true}}"#,
+        );
+        click_on(cx, "shell cards switch");
+        wait(cx, "the confirm to turn on", |cx| {
+            drawn(cx, "shell cards confirm turn on")
+        });
+        click_on(cx, "shell cards confirm turn on");
+        wait(cx, "the switch on", |cx| drawn(cx, "shell cards switch on"));
+        assert_eq!(
+            yard.asked("SetSwitch"),
+            vec![json!({"key": "shell_cards", "on": true, "actor": "jo", "weighed": true})]
+        );
+        // On: a press turns it off at once, with no confirm and no
+        // `weighed`.
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "shell_cards", "was": true, "is": false}}"#,
+        );
+        click_on(cx, "shell cards switch");
+        assert!(!drawn(cx, "shell cards confirm"));
+        wait(cx, "the switch off", |cx| {
+            drawn(cx, "shell cards switch off")
+        });
+        assert_eq!(
+            yard.asked("SetSwitch").last(),
+            Some(&json!({"key": "shell_cards", "on": false, "actor": "jo"}))
+        );
+        // A refusal is said under the row in the yard's words, and the
+        // switch stays off.
+        yard.answer(
+            "SetSwitch",
+            r#"{"error": {"code": "error", "message": "turning shell_cards on is weighty"}}"#,
+        );
+        click_on(cx, "shell cards switch");
+        wait(cx, "the confirm once more", |cx| {
+            drawn(cx, "shell cards confirm turn on")
+        });
+        click_on(cx, "shell cards confirm turn on");
+        wait(cx, "the refusal", |cx| drawn(cx, "shell cards said"));
+        assert!(drawn(cx, "shell cards switch off"));
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            assert_eq!(
+                model.shell_cards_said(),
+                Some("turning shell_cards on is weighty")
+            );
+        });
+        // The switch moved on the yard's machine: it stands as the event
+        // says, and what the refusal said goes.
+        yard.emit(r#"{"seq": 21, "kind": "setting_changed", "actor": "jo", "data": {"key": "shell_cards", "value": "true"}}"#);
+        wait(cx, "the switch moved", |cx| {
+            drawn(cx, "shell cards switch on")
+        });
+        assert!(!drawn(cx, "shell cards said"));
+        // A yard from before the call: the row says so, with the command
+        // that turns the switch on on its machine.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-,");
+        click_on(cx, "settings section agents");
+        // It tells no switch, and an operator reads that as off.
+        assert!(drawn(cx, "shell cards switch off"));
+        click_on(cx, "shell cards switch");
+        wait(cx, "the old yard's confirm", |cx| {
+            drawn(cx, "shell cards confirm turn on")
+        });
+        click_on(cx, "shell cards confirm turn on");
+        wait(cx, "the old yard said", |cx| drawn(cx, "shell cards said"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().shell_cards_said(),
+                Some(model::SHELL_CARDS_TOO_OLD)
+            );
+        });
+        // A member's window: no row, and nothing sent.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-,");
+        assert!(settings_open(&view, cx));
+        click_on(cx, "settings section agents");
+        assert!(!drawn(cx, "shell cards"));
+        assert!(yard.asked("SetSwitch").is_empty());
     }
 
     /// A yard from before the telemetry calls, and one that refuses the

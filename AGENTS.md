@@ -551,6 +551,17 @@ The window, its state and the yard:
     estimate is at the root's text size, `select::ROOT_TEXT_REM`:
     `window.text_style()` has gpui-pre's 1 rem while the view renders, before
     the root's element sets its own.
+  - `src/window/shellcards.rs`: the Shell cards switch under the
+    settings' Agents & you (`shell_cards_row`, which `yards.rs`'s
+    `agents_setting` calls), for the operator's window alone, standing as
+    `Model::shell_cards` says (the `Settings` read, a `setting_changed`, or
+    the switch's own answer). Off goes at once by `Client::set_switch` with
+    no `weighed`; on opens `agents.rs`'s `confirm_popover` at the switch
+    (`Footplate::shell_cards_confirm`, floated by `kit_hang`), and only its
+    Turn on sends `SetSwitch` with `weighed`. A refusal is
+    `Model::shell_cards_said` under the row, a yard from before the call
+    `model::SHELL_CARDS_TOO_OLD`; a yard at an address shows the state,
+    read-only.
   - `src/window/stagefile.rs`: a stage file edited in place, which the
     context drawer's Stage tab and Build's sheet (`stage_file_sheet`, the same editor over a field that takes the
     sheet's height) draw, and a prompt edited by the same editor, which the

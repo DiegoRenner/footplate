@@ -239,6 +239,10 @@ pub const STATES: &[&str] = &[
     "settings-voice-microphone",
     "settings-telemetry",
     "settings-telemetry-off",
+    "settings-shell-cards",
+    "settings-shell-cards-confirm",
+    "settings-shell-cards-on",
+    "settings-shell-cards-old",
     "voice",
     "voice-ready",
     "voice-draft",
@@ -2593,6 +2597,10 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-voice-microphone"
         | "settings-telemetry"
         | "settings-telemetry-off"
+        | "settings-shell-cards"
+        | "settings-shell-cards-confirm"
+        | "settings-shell-cards-on"
+        | "settings-shell-cards-old"
         | "voice"
         | "voice-ready"
         | "voice-draft"
@@ -2848,6 +2856,19 @@ fn populate(yard: &Yard, state: &str) {
                     }})
                     .to_string(),
                 );
+            }
+            // The Shell cards shots: the switch off (and its confirm), on,
+            // and on a yard from before the switch, which tells none.
+            match state {
+                "settings-shell-cards" | "settings-shell-cards-confirm" => yard.answer(
+                    "Settings",
+                    r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
+                ),
+                "settings-shell-cards-on" => yard.answer(
+                    "Settings",
+                    r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
+                ),
+                _ => {}
             }
             if state == "settings-telemetry-off" {
                 yard.answer(
@@ -6793,6 +6814,10 @@ mod tests {
                 | "settings-voice-microphone"
                 | "settings-telemetry"
                 | "settings-telemetry-off"
+                | "settings-shell-cards"
+                | "settings-shell-cards-confirm"
+                | "settings-shell-cards-on"
+                | "settings-shell-cards-old"
                 | "voice"
                 | "voice-ready"
                 | "voice-draft"
@@ -6843,6 +6868,14 @@ mod tests {
                         assert!(!preview.install_id.is_empty(), "{state}");
                         assert!(preview.request.is_some(), "{state}");
                         assert!(!loaded.telemetry_unserved, "{state}");
+                    }
+                    // The switch the Shell cards shots stand on.
+                    if state.starts_with("settings-shell-cards") {
+                        assert_eq!(
+                            loaded.shell_cards,
+                            *state == "settings-shell-cards-on",
+                            "{state}"
+                        );
                     }
                     if *state == "settings-telemetry-off" {
                         let preview = loaded.telemetry.as_ref().unwrap();

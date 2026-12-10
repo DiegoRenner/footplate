@@ -427,7 +427,10 @@ on each of their sections: `settings` is this window, and
 `settings-telemetry` the rest, with `settings-connection-edge` the
 connection section of that far yard, whose help says how a yard behind the
 edge is entered, with `settings-telemetry-off` the
-telemetry section off, and `settings-voice-list` the voice section on,
+telemetry section off, with `settings-shell-cards`,
+`settings-shell-cards-confirm`, `settings-shell-cards-on` and
+`settings-shell-cards-old` the agents section with its Shell cards switch
+off, its confirm open, on, and saying its yard is from before the switch, and `settings-voice-list` the voice section on,
 with a voice chosen and the list of voices open under its field, and
 `settings-voice-microphone` the same with a microphone chosen among a
 stand-in's and its list open),

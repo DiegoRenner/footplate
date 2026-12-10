@@ -512,6 +512,7 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         telemetry,
         telemetry_notice,
         telemetry_unserved,
+        shell_cards: is_operator && settings.shell_cards == "true",
         yard,
     })
 }

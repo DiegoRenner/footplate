@@ -626,6 +626,9 @@ impl Footplate {
         self.agents_busy = None;
         self.agents_read = false;
         self.agents_said = None;
+        // The Shell cards switch's confirm and change are that yard's.
+        self.shell_cards_confirm = false;
+        self.shell_cards_busy = None;
         // A pull belongs to the yard that was open when it was sent. Its
         // answer can arrive after another yard is shown, where its group
         // name might be the same.
@@ -1705,7 +1708,17 @@ impl Footplate {
         cx: &mut Context<Self>,
     ) -> Div {
         let help = "how this yard's agents work with you, and the line they know about you";
-        match self.switch_for() {
+        let switch_for = self.switch_for();
+        // The Shell cards switch stands under the section's own rows, for
+        // the operator's window: it turns on a yard of this machine, and a
+        // yard at an address says where it stands. An entry that names no
+        // yard home changes nothing.
+        let shell_cards = match &switch_for {
+            SwitchFor::Near(_) => self.shell_cards_row(true, palette, cx),
+            SwitchFor::Far => self.shell_cards_row(false, palette, cx),
+            SwitchFor::NoHome => None,
+        };
+        let section = match switch_for {
             SwitchFor::Far => setting("Agents & you".to_string(), help.to_string()).child(
                 div()
                     .debug_selector(|| "agents far".to_string())
@@ -1835,7 +1848,8 @@ impl Footplate {
                 }
                 section
             }
-        }
+        };
+        section.children(shell_cards)
     }
     /// The status row at each mode's list head. A yard at an address has
     /// none: its processes are elsewhere. "Start at login" is a switch of

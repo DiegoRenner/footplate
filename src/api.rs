@@ -329,6 +329,12 @@ pub struct Settings {
     /// and on a yard from before the key. Only `true` says hosted.
     #[serde(default)]
     pub hosted: String,
+    /// `true` or `false`: whether the yardmaster may file a shell card,
+    /// which the operator's device turns with [`Client::set_switch`].
+    /// Absent to a device of no operator, and on a yard from before the
+    /// key. Only `true` says on.
+    #[serde(default)]
+    pub shell_cards: String,
 }
 
 impl Settings {
@@ -1981,6 +1987,18 @@ pub struct TelemetryPreview {
     /// `empty` or `no-id`.
     #[serde(default)]
     pub no_batch: String,
+}
+
+/// What `SetSwitch` answers: the switch named, as it was before the call
+/// and as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SwitchChange {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub was: bool,
+    #[serde(default)]
+    pub is: bool,
 }
 
 /// What `TelemetrySet` answers: the switch as it stands now.
@@ -5643,6 +5661,26 @@ impl Client {
     /// never on a read.
     pub fn telemetry_set(&self, on: bool, actor: &str) -> Result<TelemetryChange> {
         self.answer("TelemetrySet", json!({ "on": on, "actor": actor }))
+    }
+
+    /// Turns a switch of the yard on or off, as `yardr settings set` does on
+    /// the yard's machine; the one switch is `shell_cards`. On is weighty:
+    /// `weighed` is the client's word that its person saw that and passed
+    /// its confirm, and goes only where it is said, as for every weighty
+    /// call. Off takes none. The operator's to change. Not a read: a
+    /// timeout on it may have moved the switch.
+    pub fn set_switch(
+        &self,
+        key: &str,
+        on: bool,
+        actor: &str,
+        weighed: bool,
+    ) -> Result<SwitchChange> {
+        let mut args = json!({ "key": key, "on": on, "actor": actor });
+        if weighed {
+            args["weighed"] = json!(true);
+        }
+        self.answer("SetSwitch", args)
     }
 
     /// The yard's teammates: one row per address of the standing
@@ -10223,6 +10261,15 @@ mod tests {
         assert_eq!(settings.operator, "jo");
         yard.answer("Settings", r#"{"result": {}}"#);
         assert_eq!(yard.client().settings().unwrap().operator, "");
+        // The shell cards switch, told to an operator's device; absent to
+        // any other and on a yard from before the key, it reads empty.
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
+        );
+        assert_eq!(yard.client().settings().unwrap().shell_cards, "true");
+        yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
+        assert_eq!(yard.client().settings().unwrap().shell_cards, "");
     }
 
     #[test]
@@ -12234,6 +12281,51 @@ mod tests {
             Some(&json!({"on": false, "actor": "jo"}))
         );
         assert_eq!(change.telemetry, "off");
+    }
+
+    #[test]
+    fn set_switch_names_the_key_and_weighs_only_where_asked() {
+        // A yard from before the call says so, as of any method.
+        let old = Yard::start();
+        let err = old
+            .client()
+            .set_switch("shell_cards", true, "jo", true)
+            .unwrap_err();
+        assert_eq!(err.to_string(), "no such method SetSwitch");
+        let yard = Yard::start();
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "shell_cards", "was": false, "is": true}}"#,
+        );
+        let change = yard
+            .client()
+            .set_switch("shell_cards", true, "jo", true)
+            .unwrap();
+        assert_eq!(
+            change,
+            SwitchChange {
+                key: "shell_cards".into(),
+                was: false,
+                is: true
+            }
+        );
+        // Off is sent with no `weighed` at all, not `false`.
+        yard.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "shell_cards", "was": true, "is": false}}"#,
+        );
+        let change = yard
+            .client()
+            .set_switch("shell_cards", false, "jo", false)
+            .unwrap();
+        assert!(change.was && !change.is);
+        assert_eq!(
+            yard.asked("SetSwitch"),
+            vec![
+                json!({"key": "shell_cards", "on": true, "actor": "jo", "weighed": true}),
+                json!({"key": "shell_cards", "on": false, "actor": "jo"}),
+            ]
+        );
     }
 
     #[test]

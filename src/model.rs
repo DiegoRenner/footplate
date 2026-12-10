@@ -163,6 +163,11 @@ pub struct State {
     /// before them, or one reached down the link from its edge. The
     /// Telemetry section is not offered, and the calls are not made.
     pub telemetry_unserved: bool,
+    /// Whether the yardmaster may file a shell card, as the settings read:
+    /// `true` alone is on. The yard tells it to a device of the operator
+    /// alone, and to any other it reads off, which the window offers no
+    /// switch for.
+    pub shell_cards: bool,
     /// Of a yard at an address: who it says this device is. The window
     /// names the yard by it; the model reads nothing of it.
     pub yard: Option<Me>,
@@ -2494,6 +2499,12 @@ pub struct Model {
     /// yard's web view instead. Set again clears nothing: the section
     /// stays read-only until the yard is read whole.
     telemetry_read_only: bool,
+    /// Whether the yardmaster may file a shell card: as the settings read,
+    /// then as a `setting_changed` or the switch's own answer says.
+    shell_cards: bool,
+    /// What the Shell cards switch's last change came to where the yard
+    /// did not take it, in words; `None` where it took it or none was made.
+    shell_cards_said: Option<String>,
     /// The yard has no React call: one from before reactions. The row
     /// the reactions are tapped on is hidden, and no notice is raised.
     /// A reaction answered clears it.
@@ -2834,6 +2845,7 @@ impl Model {
             telemetry: state.telemetry,
             telemetry_notice: state.telemetry_notice,
             telemetry_unserved: state.telemetry_unserved,
+            shell_cards: state.shell_cards,
             cursor: state.cursor,
             asked: state.cursor,
             notifications: state.notifications,
@@ -5012,6 +5024,39 @@ impl Model {
             return true;
         }
         false
+    }
+
+    /// Whether the settings offer the Shell cards switch: the window runs
+    /// as the yard's operator, to whom alone the yard tells it. A yard
+    /// from before the switch tells none, and reads off: its refusal of
+    /// the change says so.
+    pub fn shell_cards_offered(&self) -> bool {
+        self.is_operator()
+    }
+
+    /// Whether the yardmaster may file a shell card, as last told.
+    pub fn shell_cards(&self) -> bool {
+        self.shell_cards
+    }
+
+    /// What the switch's last change came to where the yard did not take
+    /// it; `None` where it did.
+    pub fn shell_cards_said(&self) -> Option<&str> {
+        self.shell_cards_said.as_deref()
+    }
+
+    /// The switch as the yard answered its change: it stands as it is now.
+    pub fn shell_cards_set(&mut self, change: &api::SwitchChange) {
+        self.shell_cards = change.is;
+        self.shell_cards_said = None;
+    }
+
+    /// The switch's change refused, or not answered: said under the row,
+    /// in the yard's words, or for a yard from before the call in the
+    /// window's, with the command that turns it on on the yard's machine.
+    /// The switch stays as it was told.
+    pub fn shell_cards_refused(&mut self, err: &api::Error) {
+        self.shell_cards_said = Some(shell_cards_refusal(err));
     }
 
     /// Whether the line is read: the window runs as the yard's
@@ -10476,6 +10521,16 @@ impl Model {
             // The telemetry switch moved: the preview carries less than
             // what changed, so it is read again, where the window is the
             // operator's and the yard serves the calls to it.
+            // The shell cards switch moved, here or on the yard's machine:
+            // the yard tells its value to the operator's device alone, and
+            // the switch stands as it says.
+            "setting_changed" if e.text("key") == SHELL_CARDS => {
+                if self.is_operator() && !e.text("value").is_empty() {
+                    self.shell_cards = e.text("value") == "true";
+                    self.shell_cards_said = None;
+                }
+                Vec::new()
+            }
             "setting_changed" if e.text("key") == "telemetry" => match self.is_operator() {
                 true => self.read_telemetry(),
                 false => Vec::new(),
@@ -14930,6 +14985,30 @@ pub fn line_cmd_now(over: &str, proposed: &str, now: Option<&str>) -> EditNow {
 /// same words. That is no error: the Telemetry section is not offered,
 /// and no notice is raised. Its words are read here, as above, and when
 /// they change this is shown as any refusal.
+/// The yard's one switch the settings turn: whether the yardmaster may
+/// file a shell card.
+pub const SHELL_CARDS: &str = "shell_cards";
+
+/// What the Shell cards switch says to its person, under its label and
+/// again in the confirm before it turns on.
+pub const SHELL_CARDS_SENTENCE: &str = "The yardmaster may ask you to run a shell command on this yard's machine. You see the whole command before you approve it. The yard cannot check what it does.";
+
+/// What the row says of a yard from before `SetSwitch`, which has the
+/// switch but no call to turn it from a window.
+pub const SHELL_CARDS_TOO_OLD: &str = "this yard is from before the switch: turn it on on the yard's machine with yardr settings set shell_cards true";
+
+/// The words of a refused change of the Shell cards switch: a yard from
+/// before the call in the window's, with the command; anything else in the
+/// yard's own.
+pub fn shell_cards_refusal(err: &api::Error) -> String {
+    match err {
+        api::Error::Refused { message, .. } if message == "no such method SetSwitch" => {
+            SHELL_CARDS_TOO_OLD.to_string()
+        }
+        _ => err.to_string(),
+    }
+}
+
 pub fn telemetry_too_old(err: &api::Error) -> bool {
     matches!(err, api::Error::Refused { message, .. } if message.starts_with("no such method"))
 }
