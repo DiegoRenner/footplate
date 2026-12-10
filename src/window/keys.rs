@@ -65,7 +65,7 @@ pub(crate) const SECONDARY: &str = if cfg!(target_os = "macos") {
 pub(crate) enum KeysView {
     Switcher,
     Settings,
-    /// The Agents view, a list column of three entries with the chosen
+    /// The Yard view (the Agents view of the code), a list column of three entries with the chosen
     /// one's content beside it: read-only, so its keys are the one that
     /// goes to the next entry and the one that goes back.
     Agents,
@@ -95,7 +95,7 @@ impl KeysView {
         match self {
             KeysView::Switcher => "the switcher",
             KeysView::Settings => "the settings",
-            KeysView::Agents => "Agents",
+            KeysView::Agents => "Yard",
             KeysView::Conversation => "this conversation",
             KeysView::Card => "this card",
             KeysView::Waiting => "this bead to move",
@@ -378,6 +378,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         (
             format!("{SECONDARY}+,"),
             "the settings, and what was open again".into(),
+        ),
+        (
+            format!("{SECONDARY}+shift+y"),
+            "the yard, and what was open again".into(),
         ),
         (
             format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),

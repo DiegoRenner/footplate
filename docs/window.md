@@ -638,7 +638,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
 | a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
 | `backspace` in an empty line | removes the last attachment |
-| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Agents view](#agents) shows they move between its three entries, to the next and the previous, around the ends, and do not shut it |
+| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Yard view](#yard) shows they move between its three entries, to the next and the previous, around the ends, and do not shut it |
 | a click on a row | opens it |
 | a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
 | `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
@@ -668,8 +668,8 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+y` (`ctrl+y` on Linux), a click on the line under your name | lists the yards under the head: the arrows move, Enter opens the yard they are on, `esc` or a click outside the list leaves |
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
-| a click on "Feedback", at the rail's foot above "settings", where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| a click on "Agents", at the rail's foot above "Feedback" (above "settings" where none is offered), where the yard serves it to the operator | opens [the Agents view](#agents) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc` or another click on the item goes back |
+| a click on "Feedback", at the rail's foot above "Yard" (above "settings" where that is not drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
+| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Feedback" where that is offered), where the yard serves it to the operator | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
@@ -969,7 +969,7 @@ set-aside for this depot alone (`route add --depot`): it names that rule and
 its scope, and the yard-wide rule itself is never named as changed, so every
 other depot that keeps it stands unmoved. A stage no rule serves takes a new
 rule the same way. A rule's filters and its chain's conditions are not edited
-here; the yard's default routes are [Agents](#agents)' Routing, and the rest
+here; the yard's default routes are [Yard](#yard)'s Routing, and the rest
 stay at a terminal.
 
 ## Build
@@ -1249,17 +1249,27 @@ Build files nothing but that mail. Its other writes are a stage file's and a
 group's prompt, each saved in place as the drawer saves them. Changing a stage's type, moving and
 removing stages and the yardmaster's column are other beads'; a stage's
 group is chosen in the drawer's Group tab (Served by), and the yard's
-default routes in [Agents](#agents)' Routing.
+default routes in [Yard](#yard)'s Routing.
 
-## Agents
+## Yard
 
 Where the window runs as the yard's operator, a word stands at the rail's
-foot, "Agents", above Feedback where that is offered and above the
-settings' gear where it is not. It opens an overview of the agents that work
+foot, "Yard", directly above the settings' gear, with Feedback above it
+where that is offered: the two places stand together, and Feedback, which
+opens a form and is no place, stands over them. It opens the open yard's own
+sheet, and so does `cmd+shift+y` (`ctrl+shift+y` on Linux), which shuts it
+again: an overview of the agents that work
 in the open yard, who provides them, which groups run them and where beads
 go, built as the modes are: a list column with three entries, "Providers",
 "Agent groups" and "Routing", 220 pixels wide where the modes' list is 288,
-and the chosen entry's content beside it, where the conversation was. While
+and the chosen entry's content beside it, where the conversation was. The
+list column starts, under the status row, with a head for the open yard: a
+dot in the yard's colour, as the chip and the switcher's rows have it, the
+yard's name as the switcher lists it, and under it how the yard is reached
+(`by this run's socket`, or its address with the account signed in). A
+window that is not the yard's operator would read a third line, `you are not
+its operator`. The head holds no control; the settings have none, since they
+are across yards, so it is what tells the two apart at a glance. While
 it shows, its own item is lit on the rail and none of the modes' tiles is. It is configuration, as the settings are, and no
 mode of work, so it is a sheet and not a fourth mode. Each entry's name in
 the list has what it holds counted under it in quiet words, once the yard has
@@ -1277,8 +1287,8 @@ groups" they walk its bands first (below). The view opens
 on the entry last shown in this run of the window, "Providers" the first
 time; the choice is not written to the settings. The settings are across yards
 and this is one yard's, so it stands apart from them, and the two never stand
-together. It shuts as they do: `esc`, a press on the item or on the gear, a
-mode or a row opened, and a yard that goes away. It changes one thing itself,
+together. It shuts as they do: `esc`, its key again, a press on the item or
+on the gear, `cmd+,`, a mode or a row opened, and a yard that goes away. It changes one thing itself,
 an agent group's limit by its switch (below): the Providers entry's steps ask
 the yard for a card, which is answered in Decide, and every entry is drawn
 from what the yard last answered. The settings' own
@@ -1286,8 +1296,8 @@ from what the yard last answered. The settings' own
 
 The item carries one mark. Quiet, its word is in the faint colour, as the
 gear's is. Where something needs you it carries a small dot in the accent at
-its top right, with no count, and its tooltip says how many
-(`Agents: 1 needs you`). Three causes need you: a harness kind whose
+its top right, with no count, and its tooltip, which names the key, says how
+many (`Yard (cmd+shift+y): 1 needs you`). Three causes need you: a harness kind whose
 sign-in was lost, a usage window that is used up, and a kind that a group or
 a crew member runs and whose agent could not list its models (an agent that
 is not there). A kind that is signed out and lists no models counts once, as
@@ -1838,8 +1848,8 @@ The card looks for nothing newer, of either, and offers no update.
 
 ## Feedback
 
-The Feedback button stands at the foot of the rail, above the settings'
-gear and below Providers where that stands, and opens a form over the window: a message, an email if you would
+The Feedback button stands at the foot of the rail, above the Yard where
+that stands and above the settings' gear where it does not, and opens a form over the window: a message, an email if you would
 like an answer, and what it sends, said plainly under them: "Sends your
 message, the footplate version and this system (OS), and your email if you
 add it, to yardr's PostHog in the EU. Nothing else is sent." Enter in either

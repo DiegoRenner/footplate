@@ -46,12 +46,16 @@ The window, its state and the yard:
   picks what the window shows (the list with the open conversation, the
   settings, the first run, the away screen) and stacks the layers over it.
   The rest is in `src/window/`:
-  - `src/window/agents.rs`: the rail's Agents item and the view it opens,
+  - `src/window/agents.rs`: the rail's Yard item and the view it opens (the
+    Agents view of the code, whose names and selectors keep the word),
     which changes nothing itself but an agent group's limit by its switch:
-    configuration, like the settings, and no mode of work. The item is a word at the foot of the rail, above Feedback
-    where that is offered and above the gear where not, with one dot where
+    configuration, like the settings, and no mode of work. The item is a word,
+    "Yard", at the foot of the rail directly above the gear, under Feedback
+    where that is offered, with one dot where
     `Model::providers_needing` names anything (`agents_tile`, selector "agents
-    tile"; dimmed, inert and with no dot while the yard is away). The view
+    tile", its tooltip `tip` naming the key; dimmed, inert and with no dot while
+    the yard is away). `OpenYard` (`secondary-shift-y`, an application action
+    as `OpenSettings` is) calls `toggle_agents`. The view
     stands in the settings' place (`agents_open`, `agents_shown`,
     `toggle_agents`; the settings' own "Agents and you" section, `agents_*` in
     `yards.rs`, is another thing; `sheet_open` is either sheet, which the
@@ -59,7 +63,9 @@ The window, its state and the yard:
     alike, where `settings_open` alone is what the settings' own sections
     ask), built as the modes are: a list column (`agents_list` in
     `Footplate::column_sized` at `metrics::AGENTS_LIST`, 220 where the modes'
-    list is `LIST`; while it shows no mode's tile is lit, `tile_lit` in
+    list is `LIST`, headed by the open yard, `Footplate::yard_head` over the
+    plain `yard_head`: its dot, its name, how it is reached and, for a window
+    not the operator's, that it is not; while it shows no mode's tile is lit, `tile_lit` in
     `chrome.rs`; its three entries on `chrome.rs`'s `row_shell`, the
     shell of a list row, each with a count line under its name from what the
     yard answered (`providers_count`, `groups_count`, `routes_count`), standing
@@ -463,7 +469,7 @@ The window, its state and the yard:
     leaves with neither the list nor the column beside it. The window's
     floor is `WINDOW_MIN` wide and `WINDOW_MIN_H` high: the 360 the rail's
     foot held Feedback and the gear in under a Mac's title bar, and the
-    `RAIL_WORD_TILE` of the Agents tile above them.
+    `RAIL_WORD_TILE` of the Yard tile between them.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/providers.rs`: the Providers page of the Agents view

@@ -80,7 +80,7 @@ and the frame stay in pixels.
 
 - The window opens at 960×640; its floor is 624×389 (560 and the
   rail, and the 360 the rail's foot held Feedback and the gear in, with
-  the 29 the Agents tile takes above them), and the rail is 64 wide
+  the 29 the Yard tile takes between them), and the rail is 64 wide
   with 52-wide tiles.
 - The list is 288 wide at the usual text size, in Crew, Decide and Lines
   alike, capped so the pane beside it keeps 290: at 960 the pane is 608,

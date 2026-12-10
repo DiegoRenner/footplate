@@ -7458,8 +7458,8 @@ impl Footplate {
     }
 
     /// The rail on the window's far left: the open yard's chip on top,
-    /// the three mode icons with their labels, and at the foot Providers,
-    /// where the yard serves it, Feedback, where it is offered, then the
+    /// the three mode icons with their labels, and at the foot Feedback,
+    /// where it is offered, the Yard, where the yard serves it, then the
     /// settings' gear with its label. Where the content reaches up into the
     /// title bar it starts with the band, `top` pixels of nothing for the
     /// traffic lights to stand over, with its hairline at the foot; the
@@ -7666,21 +7666,23 @@ impl Footplate {
                 );
         }
         rail = rail.child(div().flex_1().min_h_0());
-        // The foot: Providers where the yard serves it to this window,
-        // Feedback where it is offered, then the settings' gear with its
-        // label. The yards are switched from the chip at the rail's head.
+        // The foot: Feedback where it is offered, then the Yard where the
+        // yard serves it to this window, then the settings' gear with its
+        // label. The two places stand together, Yard right above the gear;
+        // Feedback opens a form and is no place, so it stands over them.
+        // The yards are switched from the chip at the rail's head.
         let providers = self
             .model
             .as_ref()
             .filter(|model| model.providers_offered())
             .map(|model| model.providers_needing(&chrono::Utc::now()).len());
-        let rail = rail.children(providers.map(|needing| self.agents_tile(needing, palette, cx)));
         rail.children(
             self.means
                 .feedback
                 .is_some()
                 .then(|| self.feedback_tile(palette, cx)),
         )
+        .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
         .child(
             div()
                 .id("settings")

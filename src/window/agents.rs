@@ -47,6 +47,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::chrome::row_shell;
+use super::keys::SECONDARY;
 use super::metrics::{
     RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
     ledger_fits,
@@ -63,7 +64,12 @@ use crate::api::{
 use crate::model::{self, Model, Need, StepCard};
 use crate::select;
 use crate::settings::Section;
-use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix};
+use crate::theme::{
+    Palette, TYPE_BODY, TYPE_CODE, TYPE_LABEL, TYPE_META, TYPE_TITLE, mix, yard_color,
+};
+
+/// The open yard's dot in the view's head: the switcher's rows' size.
+const YARD_DOT: f32 = 8.;
 
 /// What a group's prompt says where it names none.
 const NO_PROMPT: &str = "none";
@@ -227,16 +233,30 @@ impl AgentsEntry {
     }
 }
 
-/// What the item says under the pointer: its name, and how many kinds need
-/// the person where any do; where the yard is away, that, as the modes'
-/// tiles say it.
+/// What the item says under the pointer: its name with its key, and how
+/// many kinds need the person where any do; where the yard is away, that,
+/// as the modes' tiles say it.
 pub(crate) fn tip(live: bool, needing: usize) -> String {
+    let named = format!("Yard ({SECONDARY}+shift+y)");
     match (live, needing) {
         (false, _) => "the yard is away".to_string(),
-        (true, 0) => "Agents".to_string(),
-        (true, 1) => "Agents: 1 needs you".to_string(),
-        (true, n) => format!("Agents: {n} need you"),
+        (true, 0) => named,
+        (true, 1) => format!("{named}: 1 needs you"),
+        (true, n) => format!("{named}: {n} need you"),
     }
+}
+
+/// The words of the head the view's list column starts with: the open
+/// yard's name as the switcher lists it, how it is reached where the
+/// settings know (a yard the environment names is told whole in its name),
+/// and, for a window that is not the operator's, that it is not. The
+/// settings are across yards and have no such head, so it is what tells the
+/// two sheets apart.
+pub(crate) fn yard_head(name: String, reach: Option<String>, operator: bool) -> Vec<String> {
+    std::iter::once(name)
+        .chain(reach)
+        .chain((!operator).then(|| "you are not its operator".to_string()))
+        .collect()
 }
 
 /// Whether the item carries its dot: a kind needs the person and the yard
@@ -2368,8 +2388,10 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The rail's Agents, above Feedback or the gear, where the yard serves
-    /// the call to an operator's window: its word alone, in the size of the
+    /// The rail's Yard, directly above the gear and under Feedback where that
+    /// is offered (Feedback opens a form and is no place, so it stands over
+    /// the two places), where the yard serves the Providers call to an
+    /// operator's window: its word alone, in the size of the
     /// labels under the other tiles, as Feedback's is, and for the same
     /// reason: a tile with a glyph would not leave the foot room at the
     /// window's least height. Its one mark is a small dot in the accent at
@@ -2413,7 +2435,7 @@ impl Footplate {
                     .flex_none()
                     .text_size(px(RAIL_LABEL))
                     .text_color(color)
-                    .child("Agents"),
+                    .child("Yard"),
             )
             // The mark: the mode badges' accent, with no count. It stands
             // clear of the word's last letter, in the tile's corner.
@@ -2441,12 +2463,14 @@ impl Footplate {
     /// body: that one tracks the handle which keeps where the modes' lists
     /// stood, and a list of three rows would take that to the top, so the
     /// list of the mode under the view would stand there when it is shut.
+    /// Over them stands the head of the open yard ([`Footplate::yard_head`]),
+    /// which does not scroll.
     pub(crate) fn agents_list(
         &self,
         model: &Model,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Div {
         let live = self.down.is_none();
         let now = chrono::Utc::now();
         let needing = model.providers_needing(&now).len();
@@ -2522,13 +2546,82 @@ impl Footplate {
             }
         }
         div()
-            .id("agents rows")
-            .debug_selector(|| "agents rows".to_string())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .py_1()
-            .children(rows)
+            .flex()
+            .flex_col()
+            .child(self.yard_head(model, palette))
+            .child(
+                div()
+                    .id("agents rows")
+                    .debug_selector(|| "agents rows".to_string())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .py_1()
+                    .children(rows),
+            )
+    }
+
+    /// The head of the open yard, at the top of the view's list column: a
+    /// dot in the yard's colour, as the chip and the switcher's rows have
+    /// it, its name, then under it in quiet words how it is reached and
+    /// whether the window is not its operator ([`yard_head`]). It holds no
+    /// control: it says which yard the entries below are about.
+    fn yard_head(&self, model: &Model, palette: Palette) -> Div {
+        let reach = match self.env.yard {
+            Some(_) => None,
+            None => self.settings.yard(&self.yard).map(Footplate::yard_reach),
+        };
+        let mut words = yard_head(self.which_yard_short(), reach, model.is_operator()).into_iter();
+        let name = words.next().unwrap_or_default();
+        // Each line is a row behind a box of the dot's width, so that the
+        // dot is centred on the name's line and the lines under it start
+        // where the name does.
+        let row = |mark: Option<Div>| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_none().size(px(YARD_DOT)).children(mark))
+        };
+        let dot = div()
+            .debug_selector(|| "yard head dot".to_string())
+            .size(px(YARD_DOT))
+            .rounded_full()
+            .bg(yard_color(&self.yard, palette.dark));
+        div()
+            .debug_selector(|| "yard head".to_string())
+            .flex_none()
+            .px_3()
+            .py_2p5()
+            .border_b_1()
+            .border_color(palette.line)
+            .flex()
+            .flex_col()
+            .child(
+                row(Some(dot)).child(
+                    div()
+                        .debug_selector(|| "yard head name".to_string())
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .truncate()
+                        .text_size(rems(TYPE_LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(name),
+                ),
+            )
+            .children(words.enumerate().map(|(n, line)| {
+                row(None).child(
+                    meta_line(line, palette)
+                        .debug_selector(move || format!("yard head line {n}"))
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .truncate(),
+                )
+            }))
     }
 
     /// A stage's row under "Routing": its name as the flows have it, in the
@@ -4489,6 +4582,7 @@ impl Footplate {
 mod tests {
     use super::*;
     use crate::api::{GroupConfig, PausedGroup, ProviderKind, ProviderUse, RouteLink};
+    use crate::settings;
 
     fn pairs(fields: &[Field]) -> Vec<(&'static str, &str)> {
         fields
@@ -4597,12 +4691,65 @@ mod tests {
 
     #[test]
     fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
-        assert_eq!(tip(true, 0), "Agents");
-        assert_eq!(tip(true, 1), "Agents: 1 needs you");
-        assert_eq!(tip(true, 3), "Agents: 3 need you");
+        // Its name, and the key that opens it.
+        assert_eq!(tip(true, 0), format!("Yard ({SECONDARY}+shift+y)"));
+        assert_eq!(
+            tip(true, 1),
+            format!("Yard ({SECONDARY}+shift+y): 1 needs you")
+        );
+        assert_eq!(
+            tip(true, 3),
+            format!("Yard ({SECONDARY}+shift+y): 3 need you")
+        );
         // A yard that is away says so, whatever it last read.
         assert_eq!(tip(false, 3), "the yard is away");
         assert!(marked(true, 1) && !marked(true, 0) && !marked(false, 2));
+    }
+
+    /// The view's head names the open yard as the switcher lists it, says
+    /// under it how the yard is reached, and tells a window that is not its
+    /// operator so: a yard of this machine, one paired at an address, and a
+    /// hosted yard of another account, which the person reaches as a member.
+    #[test]
+    fn the_head_names_the_yard_how_it_is_reached_and_a_window_that_is_not_its_operator() {
+        let head = |yard: &settings::Yard, operator: bool| {
+            yard_head(yard.title(), Some(Footplate::yard_reach(yard)), operator)
+        };
+        let near = settings::Yard {
+            name: "this machine".into(),
+            ..Default::default()
+        };
+        assert_eq!(head(&near, true), ["this machine", "by this run's socket"]);
+        let paired = settings::Yard {
+            name: "airy".into(),
+            address: "airy.local:8789".into(),
+            token_file: "airy.token".into(),
+            ..Default::default()
+        };
+        assert_eq!(head(&paired, true), ["airy", "airy.local:8789"]);
+        let member = settings::Yard {
+            name: "plantime".into(),
+            address: "my.yardr.dev".into(),
+            token_file: "plantime.token".into(),
+            session_file: "plantime.session".into(),
+            account: "chris@example.com".into(),
+            edge_yard: "ana/plantime".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            head(&member, false),
+            [
+                "plantime — member of ana's yard",
+                "my.yardr.dev · signed in as chris@example.com",
+                "you are not its operator",
+            ]
+        );
+        // A yard the environment names is told whole in its name, with no
+        // reach of its own.
+        assert_eq!(
+            yard_head("the yard at airy.local:8789".into(), None, false),
+            ["the yard at airy.local:8789", "you are not its operator"]
+        );
     }
 
     /// The pane's quiet line: while a read is out, over what was read or

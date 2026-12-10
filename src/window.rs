@@ -110,6 +110,7 @@ actions!(
         FocusFilter,
         Leave,
         OpenSettings,
+        OpenYard,
         OpenAbout,
         Larger,
         Smaller,
@@ -304,6 +305,9 @@ pub fn bind_keys(cx: &mut App) {
     // without.
     cx.bind_keys([
         key("secondary-,", OpenSettings, None, cx),
+        // The open yard's own sheet: shifted from the key that lists the
+        // yards.
+        key("secondary-shift-y", OpenYard, None, cx),
         key("secondary-=", Larger, None, cx),
         key("secondary-+", Larger, None, cx),
         key("secondary--", Smaller, None, cx),
@@ -1183,6 +1187,8 @@ impl Footplate {
         // yard is away that is a line that is not drawn: it would go
         // nowhere.
         Self::on_app_action::<OpenSettings>(window, cx, Self::toggle_settings);
+        // The Yard sheet, the settings' neighbour, is opened as they are.
+        Self::on_app_action::<OpenYard>(window, cx, Self::toggle_agents);
         // The application menu's About, which no key opens.
         Self::on_app_action::<OpenAbout>(window, cx, Self::show_about);
         Self::on_app_action::<Larger>(window, cx, |this, _, cx| this.resize(1, cx));
@@ -21332,9 +21338,12 @@ yardr.dev
             format!("{SECONDARY}+y"),
             format!("{SECONDARY}+1–9"),
             format!("{SECONDARY}+,"),
+            format!("{SECONDARY}+shift+y"),
             format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),
             format!("{SECONDARY}+shift+l"),
         ];
+        // The Yard view's sheet is named as Yard, as its tile says.
+        assert_eq!(KeysView::Agents.name(), "Yard");
         for view in [
             KeysView::Switcher,
             KeysView::Settings,
@@ -22672,13 +22681,13 @@ yardr.dev
     }
 
     /// With the yard serving `Providers`, the foot of the rail holds the
-    /// Agents item above the gear, and Feedback, where it is offered, between
-    /// them: each a label and no glyph, and all inside the narrowest window
+    /// Yard item directly above the gear, and Feedback, where it is offered,
+    /// above the Yard: each a label and no glyph, and all inside the narrowest window
     /// the application opens under the traffic lights of a Mac. The least
     /// height was raised by what the item takes, no less, so the foot is
     /// no tighter than it was with Feedback alone.
     #[gpui::test]
-    fn the_rail_s_foot_holds_agents_and_feedback_above_the_gear_and_fits_the_narrowest_window(
+    fn the_rail_s_foot_holds_feedback_over_the_yard_right_above_the_gear_and_fits_the_narrowest_window(
         cx: &mut TestAppContext,
     ) {
         let posthog = Posthog::start();
@@ -22693,7 +22702,7 @@ yardr.dev
         view.update(cx, |v, _| v.means.titlebar = Some(strip));
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
 
-        // With no feedback offered the foot is Providers above the gear.
+        // With no feedback offered the foot is the Yard above the gear.
         assert!(!drawn(cx, "feedback tile"));
         let (timetable, providers, gear_alone) = (
             bounds_of(cx, "rail timetable"),
@@ -22710,11 +22719,17 @@ yardr.dev
             "the foot is out of order: {timetable:?} {providers:?} {gear_alone:?}"
         );
         assert!(
+            gear_alone.top() - providers.bottom() < px(8.),
+            "the Yard is not right above the gear: {providers:?} {gear_alone:?}"
+        );
+        let yard_alone = providers;
+        assert!(
             gear_alone.bottom() <= px(WINDOW_MIN_H),
             "the gear is {gear_alone:?}: under the window's foot"
         );
 
-        // With it, Feedback stands between them, and the foot still fits.
+        // With it, Feedback stands over the Yard, which stays right above
+        // the gear, and the foot still fits.
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
         let (timetable, providers, tile, label, gear) = (
             bounds_of(cx, "rail timetable"),
@@ -22729,11 +22744,20 @@ yardr.dev
             "the tile is {tile:?}, not 52 wide like the others"
         );
         assert!(
-            timetable.bottom() <= providers.top()
-                && providers.bottom() <= tile.top() + px(1.)
-                && tile.bottom() <= gear.top() + px(1.),
-            "the foot is out of order: {timetable:?} {providers:?} {tile:?} {gear:?}"
+            timetable.bottom() <= tile.top()
+                && tile.bottom() <= providers.top() + px(1.)
+                && providers.bottom() <= gear.top() + px(1.),
+            "the foot is out of order: {timetable:?} {tile:?} {providers:?} {gear:?}"
         );
+        // Directly above: nothing stands between the Yard and the gear but
+        // the margin that parts any two tiles, with Feedback or without.
+        let parted = gear.top() - providers.bottom();
+        assert!(
+            parted < px(8.),
+            "the Yard is not right above the gear: {providers:?} {gear:?}"
+        );
+        // Feedback comes in over the two and moves neither.
+        assert_eq!(providers, yard_alone);
         assert!(
             tile.left() <= label.left() && label.right() <= tile.right() + px(1.),
             "the label leaves its tile: {label:?} {tile:?}"
@@ -22753,7 +22777,7 @@ yardr.dev
         // margin that parts it from the one above, and no less: what the
         // foot has to spare under the gear is what it had at 360 with
         // Feedback alone, or a little more.
-        let word_tile = providers.size.height + (tile.top() - providers.bottom()).max(px(0.));
+        let word_tile = providers.size.height + (providers.top() - tile.bottom()).max(px(0.));
         assert!(
             word_tile <= px(metrics::RAIL_WORD_TILE),
             "the item takes {word_tile:?}, more than the {} the window's height was raised by",
@@ -25625,6 +25649,14 @@ yardr.dev
         // not in view. Esc goes back, and the line has them again.
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
+        // Its list starts with the open yard's head: the dot, the name and
+        // how it is reached, and no line saying the window is not the
+        // operator's, since it is.
+        assert!(drawn(cx, "yard head dot") && drawn(cx, "yard head name"));
+        assert!(drawn(cx, "yard head line 0") && !drawn(cx, "yard head line 1"));
+        assert!(
+            bounds_of(cx, "yard head").bottom() <= bounds_of(cx, "agents entry providers").top()
+        );
         cx.simulate_input("xx");
         assert_eq!(typed(&view, cx), "ha");
         // The conversation is still the selected row underneath the sheet,
@@ -25687,7 +25719,27 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
 
-        // One sheet stands at a time, whichever opens last.
+        // Its key opens it and shuts it again, as the item does, wherever
+        // the focus is; esc shuts what the key opened.
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(!agents_open(&view, cx));
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!agents_open(&view, cx));
+        cx.simulate_input("!");
+        assert_eq!(typed(&view, cx), "halt!");
+
+        // One sheet stands at a time, whichever opens last, by key too.
+        cx.simulate_keystrokes("secondary-shift-y");
+        cx.simulate_keystrokes("secondary-,");
+        assert!(settings_open(&view, cx) && !agents_open(&view, cx));
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx) && !settings_open(&view, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!agents_open(&view, cx));
         click_on(cx, "agents tile");
         click_on(cx, "settings");
         assert!(settings_open(&view, cx) && !agents_open(&view, cx));
@@ -25740,6 +25792,9 @@ yardr.dev
         assert!(providers_of(&view, cx).is_none());
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
         view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
+        assert!(!agents_open(&view, cx));
+        // Nor does its key open what has no item.
+        cx.simulate_keystrokes("secondary-shift-y");
         assert!(!agents_open(&view, cx));
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
 

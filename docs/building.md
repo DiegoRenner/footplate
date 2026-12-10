@@ -598,11 +598,12 @@ naming footplate's version and the yardr's, with its path), `about-missing`
 (that card with no yardr on the machine), `feedback` (the Feedback form open over
 the yardmaster's conversation, with a message typed, against a capture of
 this machine's that stands in for PostHog), `agents` (the yardmaster's
-conversation with the rail's foot as an operator's window has it: Agents
-above Feedback's place and the gear, with its dot, since the yard says Claude
+conversation with the rail's foot as an operator's window has it: Yard
+right above the gear, under Feedback's place, with its dot, since the yard says Claude
 Code's sign-in was lost and Codex's 5h window used up; `SHOT_SIZE=624x389`
 shoots it at the window's floor), `agents-pane` (that window with the
-Agents view open in place of the list and the conversation, on its
+Yard view open in place of the list and the conversation, the open yard's
+head over its list, on its
 "Providers" entry, before the yard's status is read: a band for each provider
 that a group or crew member burns, named by its maker, with each kind's chip
 and its uses, and the kinds not in use on a line),
@@ -821,7 +822,7 @@ options have no icon, so the program sees to it when it starts
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
-| `src/window/agents.rs` | the Agents item at the rail's foot and the view it opens, read only: a list column of three entries, "Providers", "Agent groups" and "Routing", each counting what it holds, and the chosen entry's pane beside it; the band every page draws its pieces with; and the Agent groups and Routing pages, drawn from what the yard's `Groups` and `Routes` calls say of its groups (harness, model, prompt, limit, login) and its default routes (their filters and their links, top to bottom, and which are passed over), as plain functions and the pages that draw them |
+| `src/window/agents.rs` | the Yard item at the rail's foot and the view it opens (the Agents view of the code), read only: a list column headed by the open yard, then three entries, "Providers", "Agent groups" and "Routing", each counting what it holds, and the chosen entry's pane beside it; the band every page draws its pieces with; and the Agent groups and Routing pages, drawn from what the yard's `Groups` and `Routes` calls say of its groups (harness, model, prompt, limit, login) and its default routes (their filters and their links, top to bottom, and which are passed over), as plain functions and the pages that draw them |
 | `src/window/providers.rs` | the Providers page of the Agents view, read, with a row's steps asked of the yard: drawn from what the yard's `Providers` call says of its harness kinds, who runs each with the provider it burns, and the models its agent lists, and from what its `ProviderStatus` call says of each provider's plan and usage windows, its paused groups and its lost sign-ins, as plain functions and the bands that draw them |
 | `src/select.rs` | a message's text, drawn as its blocks, and the selection the mouse makes in it |
 | `src/markdown.rs` | the light Markdown a text is drawn with, as plain functions: fenced and inline code, lists one level deep, headings to the third, bold and italic; the rest stays as written |
