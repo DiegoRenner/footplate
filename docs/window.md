@@ -1348,6 +1348,17 @@ login is the browser's own to pass, and its rows offer Open. Of the one yard
 `FOOTPLATE_YARD` names nothing is kept, and each row says so. The page's keys
 are its fields': a letter typed there is text.
 
+The Yard view's other pages (Telemetry, Start at login, Agents & you and
+Connection) stand as Agent groups does, each thing on them a band: a lamp
+where it is on or off, its name in the code face with its state under it,
+its field or line after it, and what acts on it at the band's right end;
+what an act came to stands under the band's face, in the band. Each help
+line is under the pointer on the band's name. The consent words stay in
+view: the Shell cards sentence on its band, and Telemetry's on the switch's
+band and, after the payload, the deletion sentence. None of these pages
+counts anything or has keys of its own, so their heads hold no pills and
+they have no key hint bar.
+
 "Telemetry" is the yard's opt-in telemetry switch, listed for the operator's
 window alone, on a yard that answers and serves the calls to it: a hosted
 yard serves them to no request down the link, and a yard from before them
@@ -1362,7 +1373,7 @@ daemon, and herdr's server, by the one service every yard on the machine
 shares. It is listed for a yard of this machine alone, the yard away or not,
 and never on Windows, which has none; a system the yardr of the yard's home
 says has no service manager to write to lists no such entry. Its switch,
-off and on, its help line and the faint line for what came of a switch are
+off and on, its help line (under the pointer) and the faint line for what came of a switch are
 [Starting and stopping the yard](yards.md#starting-and-stopping-the-yard)'s.
 While yardr is asked the page says `asking yardr what starts at login…`, and
 where it could not be read, that it could not, with why in the faint line.

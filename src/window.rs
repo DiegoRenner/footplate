@@ -10192,6 +10192,41 @@ yardr.dev
             .unwrap_or_else(|| panic!("nothing is drawn for {selector}"))
     }
 
+    /// Asserts that the Yard view's moved page draws `bands` as look.md's
+    /// bands, in this order: each 48 high at least, 6 apart, and the names
+    /// of all of them starting at one place, as the Agent groups page's do.
+    fn bands_stand_as_rows(cx: &mut VisualTestContext, bands: &[&str]) {
+        let first = bounds_of(cx, bands[0]);
+        let left = bounds_now(cx, &format!("{} name", bands[0])).left();
+        let mut above: Option<Bounds<Pixels>> = None;
+        for band in bands {
+            let at = bounds_now(cx, band);
+            assert!(
+                at.size.height >= px(48.),
+                "{band} is {:?} high",
+                at.size.height
+            );
+            assert_eq!(
+                at.left(),
+                first.left(),
+                "{band} starts where the first does"
+            );
+            assert_eq!(
+                bounds_now(cx, &format!("{band} name")).left(),
+                left,
+                "{band}'s name starts where the first's does"
+            );
+            if let Some(above) = above {
+                assert_eq!(
+                    at.top() - above.bottom(),
+                    px(6.),
+                    "{band} is 6 under the last"
+                );
+            }
+            above = Some(at);
+        }
+    }
+
     /// Where `selector` stands in the frame last drawn, with no redraw:
     /// for a test that reads many bounds of one frame, where `bounds_of`
     /// would draw the whole window again for each.
@@ -13306,6 +13341,7 @@ yardr.dev
             assert!(drawn(cx, &format!("agents style {key}")), "{key}");
         }
         assert!(drawn(cx, "agents about") && drawn(cx, "agents save"));
+        bands_stand_as_rows(cx, &["agents style band", "agents about band"]);
         assert!(drawn(cx, "agents entry agents-you count"));
         // While a read is underway the page says it is asking, and nothing
         // else.
@@ -13435,6 +13471,7 @@ yardr.dev
         assert!(drawn(cx, "yard head name") && drawn(cx, "agents entry agents-you"));
         click_on(cx, "agents entry connection");
         assert!(drawn(cx, "view address") && drawn(cx, "run address"));
+        bands_stand_as_rows(cx, &["view band", "run band"]);
         click_on(cx, "view address");
         cx.simulate_input("n g.");
         assert_eq!(
@@ -17116,6 +17153,10 @@ yardr.dev
         assert!(drawn(cx, "telemetry deletion"));
         assert!(drawn(cx, "telemetry off"));
         assert!(!drawn(cx, "telemetry on"));
+        bands_stand_as_rows(
+            cx,
+            &["telemetry band", "telemetry id band", "telemetry next band"],
+        );
         view.read_with(cx, |v, _| {
             let model = v.model.as_ref().unwrap();
             assert!(model.telemetry_offered());
@@ -17253,6 +17294,10 @@ yardr.dev
         assert!(drawn(cx, "shell cards sentence"));
         assert!(drawn(cx, "shell cards switch off"));
         assert!(!drawn(cx, "shell cards far"));
+        // The style (asked of yardr, which this test has none of) and the
+        // switch stand as bands; the Shell cards sentence stands on its
+        // band, as the switch's consent.
+        bands_stand_as_rows(cx, &["agents style band", "shell cards"]);
         // Off: a press opens the confirm, and sends nothing.
         click_on(cx, "shell cards switch");
         wait(cx, "the confirm", |cx| drawn(cx, "shell cards confirm"));
@@ -39359,6 +39404,7 @@ yardr.dev
         open_start_at_login(&view, cx);
         assert!(drawn(cx, "login off"));
         assert!(drawn(cx, "login on"));
+        bands_stand_as_rows(cx, &["login band"]);
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(!agents_open(&view, cx));
 

@@ -1,6 +1,6 @@
 //! The Shell cards switch in the Yard view's Agents & you (`yard.rs`'s
-//! `agents_you_page`): whether the yardmaster may file a card that runs one
-//! shell command on the yard's machine. It stands as the yard tells it
+//! `agents_you_page`), as a band of that page: whether the yardmaster may
+//! file a card that runs one shell command on the yard's machine. It stands as the yard tells it
 //! (`Model::shell_cards`), for the operator's window alone, since the yard
 //! tells it to no one else. Off goes at once; on is weighty, so the switch
 //! opens the popover that asks first (`agents::confirm_popover`), floated at
@@ -11,21 +11,31 @@
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::*};
 
 use super::Footplate;
-use super::agents::{confirm_popover, kit_hang, switch_control};
+use super::agents::{Tone, confirm_popover, failed_edge, kit_hang, switch_control};
+use super::providers::Lamp;
 use super::state::SwitchFor;
+use super::yard::{Thing, thing_band};
 use crate::model::{SHELL_CARDS, SHELL_CARDS_SENTENCE};
+use crate::select;
 use crate::theme::Palette;
 
 /// The key the switch's place is kept by among the window's floated panels.
 const SPOT: &str = "shell cards switch spot";
 
+/// The band's name.
+pub(crate) const NAME: &str = "Shell cards";
+
 impl Footplate {
-    /// The row under Agents & you, or none where it is not drawn
-    /// ([`Footplate::shell_cards_shown`]). `near` is a yard of this
-    /// machine, whose switch turns; one at an address shows the state alone.
+    /// The band under Agents & you, or none where it is not drawn
+    /// ([`Footplate::shell_cards_shown`]), its name in a column `names` rems
+    /// wide as the page's others. `near` is a yard of this machine, whose
+    /// switch turns; one at an address shows the state alone, with where it
+    /// is changed under the pointer. The sentence stays on the band, since
+    /// it is what the switch is turned on under.
     pub(crate) fn shell_cards_row(
         &self,
         near: bool,
+        names: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -76,60 +86,50 @@ impl Footplate {
                 })
                 .into_any_element(),
         };
-        let mut row = div()
-            .debug_selector(|| "shell cards".to_string())
-            .mt_3()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child("Shell cards"))
-                    .child(control),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "shell cards sentence".to_string())
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(SHELL_CARDS_SENTENCE),
-            );
+        let said = model.shell_cards_said();
+        let mut thing = Thing::new("shell cards", NAME, palette);
+        thing.lamp = Some(match (said.is_some(), on) {
+            (true, _) => Lamp::Failed,
+            (false, true) => Lamp::Ok,
+            (false, false) => Lamp::Off,
+        });
+        thing.tone = match on {
+            true => Tone::Plain,
+            false => Tone::Quiet,
+        };
+        thing.edge = said.is_some().then(|| failed_edge(palette));
         if !near {
-            row = row.child(
-                div()
-                    .debug_selector(|| "shell cards far".to_string())
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(format!(
-                        "Changed on {}, with yardr settings set {SHELL_CARDS}.",
-                        self.yard
-                    )),
-            );
+            thing.tip = Some(format!(
+                "Changed on {}, with yardr settings set {SHELL_CARDS}.",
+                self.yard
+            ));
         }
-        if let Some(turning) = self.shell_cards_busy {
-            row = row.child(
-                div()
-                    .debug_selector(|| "shell cards busy".to_string())
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .child(match turning {
-                        true => "Turning on…",
-                        false => "Turning off…",
-                    }),
-            );
-        }
-        if let Some(said) = model.shell_cards_said() {
-            row = row.child(
-                div()
-                    .debug_selector(|| "shell cards said".to_string())
-                    .text_color(palette.warn)
-                    .child(said.to_string()),
-            );
-        }
-        Some(row)
+        thing.under = self.shell_cards_busy.map(|turning| {
+            div()
+                .debug_selector(|| "shell cards busy".to_string())
+                .child(match turning {
+                    true => "Turning on…",
+                    false => "Turning off…",
+                })
+                .into_any_element()
+        });
+        thing.right.push(control);
+        thing.below.push(
+            div()
+                .debug_selector(|| "shell cards sentence".to_string())
+                .text_sm()
+                .text_color(palette.faint)
+                .child(SHELL_CARDS_SENTENCE)
+                .into_any_element(),
+        );
+        thing.below.extend(said.map(|said| {
+            div()
+                .debug_selector(|| "shell cards said".to_string())
+                .text_color(palette.warn)
+                .child(said.to_string())
+                .into_any_element()
+        }));
+        Some(thing_band(thing, names, select::mono(cx).as_ref(), palette))
     }
 
     /// Where the switch stands, where its row is drawn: for the operator's

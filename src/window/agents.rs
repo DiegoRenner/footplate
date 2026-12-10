@@ -87,17 +87,17 @@ pub(crate) const AGENT_RUNNER: &str = "herdr";
 
 /// The gap between a band's cells, in pixels: 2 below the design's 14 to
 /// keep the longest group name whole at the comparison window's width.
-const BAND_GAP: f32 = 12.;
+pub(crate) const BAND_GAP: f32 = 12.;
 
 /// A field's caption over its value, in rems: the design's 11 pixels, a
 /// step under the meta size, so that it is read as the value's label. The
 /// lines of a band's text are the design's too, in rems (14 for a caption,
 /// 17 for a value, 18 for a name): gpui's own is taller, and a band of two
 /// lines would stand higher than the design's.
-const CAPTION: f32 = 11. / 16.;
-const CAPTION_LINE: f32 = 14. / 16.;
-const VALUE_LINE: f32 = 17. / 16.;
-const NAME_LINE: f32 = 18. / 16.;
+pub(crate) const CAPTION: f32 = 11. / 16.;
+pub(crate) const CAPTION_LINE: f32 = 14. / 16.;
+pub(crate) const VALUE_LINE: f32 = 17. / 16.;
+pub(crate) const NAME_LINE: f32 = 18. / 16.;
 
 /// The room at a band's right end, in rems: an agent group's ⋯ and its
 /// switch with the gap between them (28, 10 and the kit's small switch, 28).
@@ -115,9 +115,9 @@ const SWITCH_WIDE: f32 = 28.;
 /// A group's band, in pixels: its face at least this high inside its edge,
 /// with this much above and under its line, and the gap between two bands
 /// (look.md's 48 high with 6 between).
-const GROUP_FACE: f32 = 46.;
+pub(crate) const GROUP_FACE: f32 = 46.;
 const GROUP_PAD: f32 = 0.;
-const BANDS_GAP: f32 = 6.;
+pub(crate) const BANDS_GAP: f32 = 6.;
 
 /// The least name column of the Agent groups page, in rems: the frame's
 /// lamp and name cells (26 and 196 pixels) less the 4 pixels more of left
@@ -2827,10 +2827,9 @@ impl Footplate {
             .flex()
             .flex_col()
             .gap_4()
-            .when(
-                matches!(entry, YardEntry::Groups | YardEntry::Routing),
-                |el| el.gap(px(BANDS_GAP)),
-            )
+            // Every page of bands but Providers', whose bands stand further
+            // apart in its frame.
+            .when(entry != YardEntry::Providers, |el| el.gap(px(BANDS_GAP)))
     }
 
     /// The pane round an entry's page: the head with its name, what stands

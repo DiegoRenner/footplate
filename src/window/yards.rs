@@ -15,16 +15,18 @@ use gpui_kit::component::{
 };
 
 use super::Footplate;
-use super::agents::{MenuAct, MenuEntry, kit_hang, menu_frame_through};
+use super::agents::{MenuAct, MenuEntry, Tone, kit_hang, menu_frame_through};
 use super::ask::{OutsideKind, PAIRING_GIVES, read_label};
 use super::keys::SECONDARY;
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
 use super::number_key;
+use super::providers::Lamp;
 use super::state::{
     Adding, Away, Counts, LoginDid, OperatorBusy, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
 };
 use super::ui::{keys_hint, kit_link, set_input_value};
+use super::yard::{LOGIN, Thing};
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
@@ -1615,66 +1617,75 @@ impl Footplate {
         card
     }
     /// "Start at login" on the Yard view's Start at login, which is listed
-    /// for a yard of this machine alone (`Footplate::login_offered`): the
-    /// yard's daemon starts at login, and herdr's server with it, by the
-    /// one service every yard on this machine shares. On is the yard
-    /// starting at login, both halves. A yard at an address starts nothing
-    /// on this machine, so it has no such entry. Beside the switch, one
-    /// faint line for what came of a switch.
-    pub(crate) fn login_card(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let faint = |text: String| div().text_sm().text_color(palette.faint).child(text);
-        let mut card = div().flex().flex_col().gap_1();
+    /// for a yard of this machine alone (`Footplate::login_offered`), as
+    /// its one band: the yard's daemon starts at login, and herdr's server
+    /// with it, by the one service every yard on this machine shares. On is
+    /// the yard starting at login, both halves, with its lamp lit. A yard at
+    /// an address starts nothing on this machine, so it has no such entry.
+    /// The switch stands at the band's right end, its help line under the
+    /// pointer on the name and on the switch, and under the face one faint
+    /// line for what came of a switch.
+    pub(crate) fn login_card(&self, palette: Palette, cx: &mut Context<Self>) -> Thing {
+        let mut thing = Thing::new("login band", LOGIN, palette);
         match self.switch_status.as_ref() {
             Some(status) if status.daemon_service().supported => {
                 let on = status.starts_at_login();
-                card = card
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(div().child("start at login"))
-                            .child(ButtonGroup::new("login").outline().small().children(
-                                [("off", false), ("on", true)].map(|(name, want)| {
-                                    Button::new(SharedString::from(format!("login {name}")))
-                                        .label(name)
-                                        .selected(want == on)
-                                        .tab_stop(false)
-                                        .debug_selector(move || format!("login {name}"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_login(want, cx)
-                                        }))
-                                }),
-                            ))
-                            .when(self.switch_busy.is_some(), |el| el.opacity(0.5)),
-                    )
-                    .child(faint(self.login_help(status)));
+                let help = self.login_help(status);
+                thing.tip = Some(help.clone());
+                thing.lamp = Some(match on {
+                    true => Lamp::Ok,
+                    false => Lamp::Off,
+                });
+                thing.tone = match on {
+                    true => Tone::Plain,
+                    false => Tone::Quiet,
+                };
+                thing.right.push(
+                    div()
+                        .id("login help")
+                        .child(ButtonGroup::new("login").outline().small().children(
+                            [("off", false), ("on", true)].map(|(name, want)| {
+                                Button::new(SharedString::from(format!("login {name}")))
+                                    .label(name)
+                                    .selected(want == on)
+                                    .tab_stop(false)
+                                    .debug_selector(move || format!("login {name}"))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.set_login(want, cx)),
+                                    )
+                            }),
+                        ))
+                        .when(self.switch_busy.is_some(), |el| el.opacity(0.5))
+                        .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
+                        .into_any_element(),
+                );
             }
             Some(_) => {
-                card = card.child(faint(
-                    "this system has no service manager yardr writes to: nothing starts at login"
-                        .to_string(),
-                ));
+                thing = thing.quiet_value(
+                    "this system has no service manager yardr writes to: nothing starts at login",
+                    palette,
+                );
             }
             None => {
-                card = card.child(faint(match (&self.switch_note, self.switch_reading) {
-                    (Some(_), false) => "yardr could not be read.".to_string(),
-                    _ => "asking yardr what starts at login…".to_string(),
-                }));
+                thing = thing.quiet_value(
+                    match (&self.switch_note, self.switch_reading) {
+                        (Some(_), false) => "yardr could not be read.",
+                        _ => "asking yardr what starts at login…",
+                    },
+                    palette,
+                );
             }
         }
-        if let Some(note) = self.switch_note.as_ref() {
-            card = card.child(
-                div()
-                    .debug_selector(|| "switch note".to_string())
-                    .text_sm()
-                    .text_color(palette.faint)
-                    .truncate()
-                    .child(note.clone()),
-            );
-        }
-        card
+        thing.below.extend(self.switch_note.as_ref().map(|note| {
+            div()
+                .debug_selector(|| "switch note".to_string())
+                .text_sm()
+                .text_color(palette.faint)
+                .truncate()
+                .child(note.clone())
+                .into_any_element()
+        }));
+        thing
     }
     /// The one line of help under "start at login". Where the yard is
     /// stopped and the switch is off, switching on starts the yard now

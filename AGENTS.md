@@ -710,25 +710,31 @@ The window, its state and the yard:
     (`Footplate::yard_head` over the plain `yard_head`: its dot, its name,
     how it is reached and, for a window not the operator's, that it is not);
     `yard_view`, the list column and pane `src/window.rs`'s `render` stands
-    for the view; and the pages moved from the settings: Agents & you's
+    for the view; and the pages moved from the settings, each thing on
+    them a band (`Thing`, drawn by `thing_band` on `agents.rs`'s
+    `band_shell`, its name in a column the page shares, `page_names`, its
+    help line under the pointer on the name, what an act came to under its
+    face): Agents & you's
     (`agents_you_page`: the operator's style and the line about them, read
     and saved through the yardr of the yard's home by `yards.rs`'s
     `read_operator` and `save_operator`, asked as the entry comes to show by
     `sync_operator` at each frame's start, or a yard at an address's
-    read-only sentence, with `shellcards.rs`'s row under them), and
+    read-only sentence, with `shellcards.rs`'s band under them, whose
+    sentence stays in view as the switch's consent), and
     Connection's
     (`connection_page`: `view_setting` and `run_setting`, the web view and
-    the run base of the open yard as the settings drew them, with
-    `setting_head`, which the settings share; `submit_view`, `submit_run`,
+    the run base of the open yard, each an `address_thing` band;
+    `submit_view`, `submit_run`,
     `usual_view` and `usual_run` stay `chrome.rs`'s), and Telemetry's
-    (`telemetry_page`: `telemetry_setting`, the yard's switch as the
-    settings drew it, with `telemetry_turn`, `telemetry_copy`,
+    (`telemetry_page`: `telemetry_setting`, the switch's band with the
+    consent words in view under it, and while on the install id's and
+    the next request's, with `telemetry_turn`, `telemetry_copy`,
     `telemetry_retry` and `telemetry_page_url`; `sync_telemetry` asks
     `view_probe` as the entry comes to show, for the read-only sentence's
     Open; `telemetry_reset` stays `yards.rs`'s), and Start at login's
-    (`start_at_login_page`: `yards.rs`'s `login_card`, the switch, its help
-    line `login_help` and the faint `switch_note`, as the open yard's card
-    drew them; `set_login` stays `yards.rs`'s).
+    (`start_at_login_page`: `yards.rs`'s `login_card`, its one band, the
+    switch at its end, its help line `login_help` under the pointer and the
+    faint `switch_note` under it; `set_login` stays `yards.rs`'s).
   - `src/window/yards.rs`: the yards' views: the switcher with its rows, each
     yard's card (no setting of the yard: start at login is the Yard view's,
     whose `login_card` and `set_login` stand here) and its ⋯ menu
