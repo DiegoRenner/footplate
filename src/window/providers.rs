@@ -1425,9 +1425,12 @@ where
         .min_w_0()
         .flex()
         .flex_col()
+        // Narrow, the name takes what the line leaves but no less than its
+        // frame's cell: with no floor the line always seemed to fit, so a
+        // right end too wide for it squeezed the name instead of wrapping.
         .map(|el| match narrow {
             false => el.flex_none().w(rems(NAME_CELL)),
-            true => el.flex_1(),
+            true => el.flex_1().min_w(rems(NAME_CELL)),
         })
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(
@@ -1818,9 +1821,12 @@ where
             ));
         }
     }
+    // Narrow, the windows stack, and the cell keeps one window's width: a
+    // cell let shrink to nothing, beside a right end that keeps its own,
+    // drew its windows over the harness.
     let cell = div().min_w_0().flex().flex_col().map(|el| match narrow {
         false => el.flex_none().w(rems(WINDOWS_CELL)),
-        true => el.flex_1(),
+        true => el.flex_1().min_w(rems(WINDOW_CELL)),
     });
     let lines = (!said.is_empty()).then(|| {
         div()
@@ -2106,9 +2112,12 @@ fn band_end(
     palette: Palette,
     cx: &mut Context<Footplate>,
 ) -> Div {
+    // Grows to push to the line's right, but from the width of what it
+    // holds: a zero basis (`flex_1`) always fit the line, so it never
+    // wrapped and its content spilled left over the harness.
     let mut end = div()
-        .flex_1()
-        .min_w_0()
+        .flex_grow_1()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .justify_end()

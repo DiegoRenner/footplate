@@ -22279,6 +22279,30 @@ yardr.dev
         );
     }
 
+    /// A provider's band whose right end (its groups' count, `end`'s
+    /// buttons, ⋯ and switch) stands right of its harness or wraps below
+    /// it, and never draws over it, and which stays inside the window
+    /// (footplate-q3bq: at 960 wide the end overran the harness).
+    fn band_end_clear_of_harness(cx: &mut VisualTestContext, head: &str, end: &[&str]) {
+        let window = cx.update(|window, _| window.viewport_size());
+        let (band, harness) = (
+            bounds_of(cx, &format!("providers block {head}")),
+            bounds_of(cx, &format!("providers harness {head}")),
+        );
+        let uses = format!("providers uses {head}");
+        for selector in end.iter().copied().chain([uses.as_str()]) {
+            let part = bounds_of(cx, selector);
+            assert!(
+                harness.right() <= part.left() || harness.bottom() <= part.top(),
+                "{selector} draws over the harness: {part:?} {harness:?} in {band:?}"
+            );
+        }
+        assert!(
+            band.right() <= window.width,
+            "the band leaves the window: {band:?} in {window:?}"
+        );
+    }
+
     /// A kind in use whose sign-in was lost carries "Sign in again" at its
     /// band's end, which asks the yard for `sign_in`; and what the yard
     /// refuses stands in a popover at the band, in its words.
@@ -22317,6 +22341,18 @@ yardr.dev
                 && again.right() < switch.left()
                 && (band.right() - switch.right()) < px(20.),
             "the steps are not at the band's right end: {again:?} {switch:?} in {band:?}"
+        );
+        // At the window's usual size the step widens the band's end, and the
+        // end still stands clear of the harness.
+        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        band_end_clear_of_harness(
+            cx,
+            "Anthropic",
+            &[
+                "providers step claude",
+                "providers menu block word claude",
+                "providers switch claude",
+            ],
         );
         yard.answer(
             "ProviderStep",
@@ -23253,6 +23289,28 @@ yardr.dev
         assert!(!drawn(cx, "providers usage opencode"));
         assert!(!drawn(cx, "providers no limits Anthropic"));
         assert!(!drawn(cx, "providers no limits OpenAI"));
+
+        // At the window's usual size the windows' cell stacks, and the
+        // band's right end still stands clear of its harness.
+        cx.simulate_resize(gpui::size(px(960.), px(640.)));
+        band_end_clear_of_harness(cx, "Anthropic", &["providers menu block word claude"]);
+        band_end_clear_of_harness(cx, "OpenAI", &["providers menu block word codex"]);
+        // Nor does the end squeeze the windows' cell under the harness: each
+        // window keeps its width, left of the harness or above it.
+        for (window, head) in [
+            ("providers window claude 0 0 percent", "Anthropic"),
+            ("providers window claude 0 1 percent", "Anthropic"),
+            ("providers window codex 1 0 percent", "OpenAI"),
+        ] {
+            let (part, harness) = (
+                bounds_of(cx, window),
+                bounds_of(cx, &format!("providers harness {head}")),
+            );
+            assert!(
+                part.right() <= harness.left() || part.bottom() <= harness.top(),
+                "{window} draws under the harness: {part:?} {harness:?}"
+            );
+        }
 
         // A yard whose status has no answer for its providers: the kind no
         // source reads says so where the windows would be, once, and nothing
