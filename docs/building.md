@@ -419,20 +419,23 @@ shows it) and `hook-message` (the yard row with a hook delivery's notice read
 whole, as `Read whole` shows it; these two press their control themselves, as
 the script drives no pointer), `weighty-trojan` (a weighty run ask's
 card whose weight line carries a line file's Trojan name, read as
-letters, beside a routine one's), `yard-connection` (the Yard view on
+letters, beside a routine one's), `yard-agents-you` (the Yard view on
+Agents & you, of this machine's yard), `yard-agents-you-member` (that entry
+for a member on this machine), `yard-shell-cards`,
+`yard-shell-cards-confirm`, `yard-shell-cards-on` and
+`yard-shell-cards-old` (that entry with its Shell cards switch off, its
+confirm open, on, and saying its yard is from before the switch),
+`yard-connection` (the Yard view on
 Connection, of this machine's yard), `yard-connection-edge` (that entry
 for that far yard, whose operator is another, so that the list holds
-Connection alone and the head says the window is not its operator, and
+Agents & you and Connection alone and the head says the window is not its operator, and
 whose help says how a yard behind the edge is entered), `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and
-`settings-appearance`, `settings-yards`, `settings-agents`,
+`settings-appearance`, `settings-yards`,
 `settings-notifications`, `settings-voice` and `settings-telemetry` the
 rest, with `settings-telemetry-off` the
-telemetry section off, with `settings-shell-cards`,
-`settings-shell-cards-confirm`, `settings-shell-cards-on` and
-`settings-shell-cards-old` the agents section with its Shell cards switch
-off, its confirm open, on, and saying its yard is from before the switch, and `settings-voice-list` the voice section on,
+telemetry section off, and `settings-voice-list` the voice section on,
 with a voice chosen and the list of voices open under its field, and
 `settings-voice-microphone` the same with a microphone chosen among a
 stand-in's and its list open),

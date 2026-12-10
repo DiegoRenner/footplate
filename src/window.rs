@@ -72,7 +72,7 @@ pub(crate) use metrics::{RADIUS_CARD, RADIUS_CONTROL, WINDOW_MIN, WINDOW_MIN_H};
 use rail::{AskText, ImageOpen, Picture, PictureMenu, ViewUp};
 use screen::ScreenOpen;
 use state::{
-    About, Adding, AgentsBusy, Anchor, ApprovalPairing, Away, Held, MailSeen, Piece, Place,
+    About, Adding, Anchor, ApprovalPairing, Away, Held, MailSeen, OperatorBusy, Piece, Place,
     SwitchBusy, SwitchFor, Talk,
 };
 use words::count_words;
@@ -887,22 +887,23 @@ pub struct Footplate {
     /// The question before stopping: what down would stop, which nothing
     /// has agreed to yet. It stands where the conversation is.
     switch_question: Option<setup::Down>,
-    /// "Agents and you" in the settings: the near yard's operator
-    /// settings. The chosen style, the line about the operator as it is
-    /// typed, what of the two is underway, whether the yard's own stand
-    /// in them, and what came of the last read or save.
-    agents_style: usize,
-    agents_about: Entity<InputState>,
-    agents_busy: Option<AgentsBusy>,
-    agents_read: bool,
-    agents_said: Option<String>,
+    /// Agents & you in the Yard view: the near yard's operator settings.
+    /// The chosen style, the line about the operator as it is typed, what
+    /// of the two is underway, whether the yard's own stand in them, and
+    /// what came of the last read or save. Named for the operator, since
+    /// the Agents view's own fields are `agents_*`.
+    operator_style: usize,
+    operator_about: Entity<InputState>,
+    operator_busy: Option<OperatorBusy>,
+    operator_read: bool,
+    operator_said: Option<String>,
     /// Telemetry in the settings: the switch's change underway, if one
     /// is, what came of the last press, and the install id as last
     /// copied, if it still stands. The preview itself is the model's,
     /// read with the yard.
     telemetry_busy: Option<bool>,
     telemetry_said: Option<String>,
-    /// The Shell cards switch in Agents & you: its confirm standing at it
+    /// The Shell cards switch in the Yard view's Agents & you: its confirm standing at it
     /// before it turns on, and its change underway, if one is. Where the
     /// switch stands, and what its last change came to, are the model's.
     shell_cards_confirm: bool,
@@ -1158,11 +1159,11 @@ impl Footplate {
         .detach();
         // Enter in the line about the operator saves it with the chosen
         // style: the next session picks both up.
-        let agents_about = cx.new(|cx| {
+        let operator_about = cx.new(|cx| {
             InputState::new(window, cx).placeholder("I teach history and do not read code")
         });
         cx.subscribe_in(
-            &agents_about,
+            &operator_about,
             window,
             |this, _, event: &InputEvent, _, cx| {
                 if matches!(
@@ -1172,7 +1173,7 @@ impl Footplate {
                         shift: false,
                     }
                 ) {
-                    this.save_agents(cx);
+                    this.save_operator(cx);
                 }
             },
         )
@@ -1461,11 +1462,11 @@ impl Footplate {
             switch_troubles: Vec::new(),
             switch_note: None,
             switch_question: None,
-            agents_style: 0,
-            agents_about,
-            agents_busy: None,
-            agents_read: false,
-            agents_said: None,
+            operator_style: 0,
+            operator_about,
+            operator_busy: None,
+            operator_read: false,
+            operator_said: None,
             telemetry_busy: None,
             telemetry_said: None,
             shell_cards_confirm: false,
@@ -1572,6 +1573,8 @@ impl Render for Footplate {
         self.sync_build_fields(window, cx);
         self.sync_menus(window, cx);
         self.sync_dialogs(window, cx);
+        // Agents & you asks yardr as it comes to show, however it came to.
+        self.sync_operator(cx);
         self.reconcile_scroll(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
@@ -1602,9 +1605,17 @@ impl Render for Footplate {
             {
                 CONTEXT
             }
-            // Connection's page holds the address fields: what is typed
-            // there is text, as in the settings.
-            _ if self.agents_shown() && self.yard_entry() == YardEntry::Connection => CONTEXT,
+            // Connection's page holds the address fields, and Agents & you
+            // the line about the operator: what is typed there is text, as
+            // in the settings.
+            _ if self.agents_shown()
+                && matches!(
+                    self.yard_entry(),
+                    YardEntry::Connection | YardEntry::AgentsYou
+                ) =>
+            {
+                CONTEXT
+            }
             _ if self.agents_shown() => AGENTS_CONTEXT,
             // The settings stand there too, with fields of their own.
             _ if self.sheet_open() => CONTEXT,
@@ -12784,12 +12795,12 @@ yardr.dev
 
     /// What "Agents and you" holds of the line about the operator, and
     /// what came of its last read or save.
-    fn agents_about(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.agents_about.read(cx).value().to_string())
+    fn operator_about(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |v, cx| v.operator_about.read(cx).value().to_string())
     }
 
-    fn agents_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, _| v.agents_said.clone().unwrap_or_default())
+    fn operator_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
+        view.read_with(cx, |v, _| v.operator_said.clone().unwrap_or_default())
     }
 
     fn settings_open(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
@@ -13205,10 +13216,13 @@ yardr.dev
         });
     }
 
-    /// "Agents and you" reads the near yard's operator settings: the style
-    /// the yard has, and the line. Saving sets the chosen style and the
-    /// line about the operator, and says the next session picks it up;
-    /// an emptied line unsets the note.
+    /// Agents & you, in the Yard view, reads the near yard's operator
+    /// settings once the entry shows, and not before: the style the yard
+    /// has, and the line. A read that fails says why with "try again", and
+    /// is not made again until that is pressed. Saving sets the chosen
+    /// style and the line about the operator, and says the next session
+    /// picks it up; an emptied line unsets the note. What is typed in the
+    /// line is text, not the view's keys.
     #[cfg(unix)]
     #[gpui::test]
     fn agents_and_you_reads_and_saves_the_operator_s_settings(cx: &mut TestAppContext) {
@@ -13222,12 +13236,19 @@ yardr.dev
             bind_keys(cx);
         });
         let (view, cx) = opened_kept(&yard, &file, cx);
-        // The section shows alone: the window is tall enough to hold it,
-        // so its buttons take clicks.
+        // The page shows alone: the window is tall enough to hold it, so
+        // its buttons take clicks.
         cx.simulate_resize(gpui::size(px(1200.), px(1800.)));
         let (means, program, _) = stand_in_means(dir.path(), false);
         standin::answers(&program, "doctor", 0, &standin::doctor_ready());
         standin::answers(&program, "status", 0, &standin::status(true, false));
+        // The first read fails; the next answers.
+        standin::answers(
+            &program,
+            "settings-get.1",
+            1,
+            &json!({"error": "the yard's settings could not be read"}),
+        );
         standin::answers(
             &program,
             "settings-get",
@@ -13243,34 +13264,83 @@ yardr.dev
         wait(cx, "the switch read", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
+        let got = |program: &std::path::Path| {
+            (standin::calls(program).iter())
+                .filter(|call| call.starts_with("[settings] [get]"))
+                .count()
+        };
 
-        // Opening the settings reads the pair: the style chosen, and the
-        // line in the field.
+        // Settings hold it no longer, and opening them asks yardr nothing.
         cx.simulate_keystrokes("secondary-,");
         assert!(settings_open(&view, cx));
-        click_on(cx, "settings section agents");
+        assert!(!drawn(cx, "settings section agents"));
+        cx.run_until_parked();
+        assert_eq!(got(&program), 0);
+        cx.simulate_keystrokes("escape");
+        // The Yard view opens on it, the first entry this yard lists, and
+        // that asks; the failure says why, with try again, and the view
+        // asks no more by itself, on another entry and back.
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+        wait(cx, "the failed read", |cx| drawn(cx, "agents again"));
+        assert!(drawn(cx, "agents said"));
+        click_on(cx, "agents entry connection");
+        click_on(cx, "agents entry agents-you");
+        cx.run_until_parked();
+        assert_eq!(got(&program), 1);
+        // Try again reads the pair: the style chosen, and the line in the
+        // field; the count line under the entry says the style and the
+        // Shell cards switch.
+        click_on(cx, "agents again");
         wait(cx, "the operator's settings read", |cx| {
-            view.read_with(cx, |v, _| v.agents_read)
+            view.read_with(cx, |v, _| v.operator_read)
         });
-        assert_eq!(view.read_with(cx, |v, _| v.agents_style), 2);
-        assert_eq!(agents_about(&view, cx), "I read code");
+        assert_eq!(got(&program), 2);
+        assert_eq!(view.read_with(cx, |v, _| v.operator_style), 2);
+        assert_eq!(operator_about(&view, cx), "I read code");
         for key in ["guide", "show", "work", "report"] {
             assert!(drawn(cx, &format!("agents style {key}")), "{key}");
         }
         assert!(drawn(cx, "agents about") && drawn(cx, "agents save"));
+        assert!(drawn(cx, "agents entry agents-you count"));
+        // While a read is underway the page says it is asking, and nothing
+        // else.
+        view.update(cx, |v, cx| {
+            v.operator_read = false;
+            v.operator_busy = Some(OperatorBusy::Reading);
+            cx.notify();
+        });
+        assert!(drawn(cx, "agents asking"));
+        assert!(!drawn(cx, "agents again") && !drawn(cx, "agents save"));
+        view.update(cx, |v, cx| {
+            v.operator_read = true;
+            v.operator_busy = None;
+            cx.notify();
+        });
+        assert_eq!(
+            view.read_with(cx, |v, _| v.agents_you_words()).as_deref(),
+            Some("Work with me \u{b7} shell cards off")
+        );
+        // A space and the view's own keys typed in the line are text.
+        click_on(cx, "agents about");
+        cx.simulate_input(" n g.");
+        assert_eq!(operator_about(&view, cx), "I read code n g.");
+        assert_eq!(view.read_with(cx, |v, _| v.agents_band.clone()), None);
+        assert!(agents_open(&view, cx));
 
         // Another style and another line are the two commands, and the
         // next session picks them up.
         click_on(cx, "agents style report");
         view.update_in(cx, |v, window, cx| {
-            v.agents_about.update(cx, |input, cx| {
+            v.operator_about.update(cx, |input, cx| {
                 input.set_value("I review every merge myself", window, cx)
             })
         });
         let calls = standin::calls(&program).len();
         click_on(cx, "agents save");
         wait(cx, "the save", |cx| {
-            agents_said(&view, cx) == "Saved. The next session picks it up."
+            operator_said(&view, cx) == "Saved. The next session picks it up."
         });
         assert_eq!(
             standin::calls(&program)[calls..],
@@ -13283,7 +13353,7 @@ yardr.dev
 
         // An emptied line unsets the note; the style is set as chosen.
         view.update_in(cx, |v, window, cx| {
-            v.agents_about
+            v.operator_about
                 .update(cx, |input, cx| input.set_value("", window, cx))
         });
         let calls = standin::calls(&program).len();
@@ -13298,48 +13368,6 @@ yardr.dev
                 "[settings] [set] [--json] [--] [operator_note] []".to_string(),
             ]
         );
-    }
-
-    /// "Agents and you" at an address is read-only: the section says the
-    /// settings are set by the operator on that yard, and nothing of
-    /// yardr's runs for it.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn agents_and_you_at_an_address_is_read_only(cx: &mut TestAppContext) {
-        use crate::setup::standin;
-
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("footplate/settings.json");
-        Settings {
-            yards: vec![settings::Yard::far(
-                "remote",
-                "https://yard.example.net",
-                "remote.token",
-            )],
-            open: "remote".to_string(),
-            ..Settings::default()
-        }
-        .write(&file)
-        .unwrap();
-        let env = Env {
-            socket: dir.path().join("yard.sock"),
-            ..Env::default()
-        };
-        let (view, cx) = opened_at(env, &file, cx);
-        let (means, program, _) = stand_in_means(dir.path(), true);
-        view.update(cx, |v, _| v.means = means);
-        view.update(cx, |v, cx| v.refresh_switch(cx));
-        wait(cx, "the yard away", |cx| {
-            settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_some())
-        });
-        click_on(cx, "settings");
-        assert!(settings_open(&view, cx));
-        click_on(cx, "settings section agents");
-        assert!(drawn(cx, "agents far"));
-        assert!(!drawn(cx, "agents save") && !drawn(cx, "agents about"));
-        assert!(!drawn(cx, "agents style guide"));
-        assert!(!view.read_with(cx, |v, _| v.agents_read));
-        assert!(standin::calls(&program).is_empty());
     }
 
     /// With the yard away the left column has its head and its foot: the
@@ -13385,17 +13413,20 @@ yardr.dev
         assert!(settings_open(&view, cx));
         click_on(cx, "settings back");
         assert!(!settings_open(&view, cx));
-        // So is the Yard view, its tile live: it lists Connection, which
-        // needs no answer from the yard, under the head of the yard. A
-        // letter typed in its field is text, not a page's key.
+        // So is the Yard view, its tile live: it lists Agents & you and
+        // Connection, which need no answer from the yard, under the head of
+        // the yard, and opens on the first. A letter typed in Connection's
+        // field is text, not a page's key.
         assert!(drawn(cx, "agents tile"));
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
-            [YardEntry::Connection]
+            [YardEntry::AgentsYou, YardEntry::Connection]
         );
-        assert!(drawn(cx, "yard head name") && drawn(cx, "agents entry connection"));
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+        assert!(drawn(cx, "yard head name") && drawn(cx, "agents entry agents-you"));
+        click_on(cx, "agents entry connection");
         assert!(drawn(cx, "view address") && drawn(cx, "run address"));
         click_on(cx, "view address");
         cx.simulate_input("n g.");
@@ -13525,13 +13556,13 @@ yardr.dev
         assert!(settings_open(&view, cx));
         click_on(cx, "settings section yards");
         assert_eq!(view.read_with(cx, |v, _| v.providers_menu.clone()), None);
-        // Agents: the operator's styles, the line about them, and save.
-        click_on(cx, "settings section agents");
-        wait(cx, "the operator's settings read", |cx| {
-            view.read_with(cx, |v, _| v.agents_read)
-        });
-        assert!(drawn(cx, "agents style work"));
-        assert!(drawn(cx, "agents about") && drawn(cx, "agents save"));
+        // Agents & you is the Yard view's now: no section holds it, and
+        // the settings asked yardr nothing of it.
+        assert!(!drawn(cx, "settings section agents"));
+        assert!(!view.read_with(cx, |v, _| v.operator_read));
+        assert!(
+            !(standin::calls(&program).iter()).any(|call| call.starts_with("[settings] [get]"))
+        );
         // Notifications: the switch. Switching it on asks the system,
         // which the notification tests stand in for.
         click_on(cx, "settings section notifications");
@@ -17172,13 +17203,14 @@ yardr.dev
         assert_eq!(notice(&view, cx), "");
     }
 
-    /// The Shell cards switch under Agents & you, on the operator's window
-    /// of a yard of this machine: off, a press asks first and sends nothing
+    /// The Shell cards switch under the Yard view's Agents & you, on the
+    /// operator's window of a yard of this machine: off, a press asks first and sends nothing
     /// until the popover's Turn on, which sends `weighed`; Cancel and esc
     /// send nothing. On, a press turns it off at once with no `weighed`.
     /// The switch stands as the yard answers, and as a `setting_changed`
     /// says; a refusal and a yard from before the call are said under the
-    /// row. A member's window is offered no row.
+    /// row. A member's window is offered no row, and the row is not drawn
+    /// while the yard is away.
     #[gpui::test]
     fn shell_cards_switch_asks_before_on_and_turns_off_at_once(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -17188,9 +17220,9 @@ yardr.dev
             r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        click_on(cx, "settings section agents");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        click_on(cx, "agents entry agents-you");
         assert!(drawn(cx, "shell cards"));
         assert!(drawn(cx, "shell cards sentence"));
         assert!(drawn(cx, "shell cards switch off"));
@@ -17200,8 +17232,8 @@ yardr.dev
         wait(cx, "the confirm", |cx| drawn(cx, "shell cards confirm"));
         assert!(drawn(cx, "shell cards switch off"));
         assert!(yard.asked("SetSwitch").is_empty());
-        // Cancel sends nothing; neither does esc, which leaves the
-        // settings open.
+        // Cancel sends nothing; neither does esc, which leaves the view
+        // open.
         click_on(cx, "shell cards confirm cancel");
         assert!(!drawn(cx, "shell cards confirm"));
         click_on(cx, "shell cards switch");
@@ -17210,7 +17242,7 @@ yardr.dev
         });
         cx.simulate_keystrokes("escape");
         assert!(!drawn(cx, "shell cards confirm"));
-        assert!(settings_open(&view, cx));
+        assert!(agents_open(&view, cx));
         assert!(yard.asked("SetSwitch").is_empty());
         // Turn on sends the switch with the operator and `weighed`, and the
         // switch stands as the yard answers.
@@ -17275,8 +17307,8 @@ yardr.dev
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-,");
-        click_on(cx, "settings section agents");
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry agents-you");
         // It tells no switch, and an operator reads that as off.
         assert!(drawn(cx, "shell cards switch off"));
         click_on(cx, "shell cards switch");
@@ -17296,11 +17328,32 @@ yardr.dev
         a_yard_of_jo(&yard);
         yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-,");
-        assert!(settings_open(&view, cx));
-        click_on(cx, "settings section agents");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        click_on(cx, "agents entry agents-you");
+        assert!(drawn(cx, "agents entry agents-you"));
         assert!(!drawn(cx, "shell cards"));
         assert!(yard.asked("SetSwitch").is_empty());
+        // The yard away: the entry stays, and the row is not drawn.
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer(
+            "Settings",
+            r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
+        );
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry agents-you");
+        assert!(drawn(cx, "shell cards switch on"));
+        view.update(cx, |v, cx| {
+            v.told(
+                session::Update::Down("the yard went away".into(), "away"),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+        assert!(!drawn(cx, "shell cards"));
     }
 
     /// A yard from before the telemetry calls, and one that refuses the
@@ -25216,13 +25269,14 @@ yardr.dev
         assert!(drawn(cx, "agents new route"));
 
         // Routing has dropped out while the yard is away. The stored choice
-        // remains Routing, but the only listed entry is Connection, so a
-        // New route action cannot open an editor from the fallback page.
+        // remains Routing, but the listed entries are Agents & you and
+        // Connection, so a New route action cannot open an editor from the
+        // fallback page.
         view.update(cx, |v, cx| {
             v.down = Some("the yard went away".into());
             cx.notify();
         });
-        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         view.update_in(cx, |v, window, cx| v.new_route(window, cx));
         assert_eq!(editing(cx), None);
         view.update(cx, |v, cx| {
@@ -25782,7 +25836,7 @@ yardr.dev
             view.read_with(cx, |v, _| v.keys_view()),
             keys::KeysView::Agents
         );
-        // Tab and shift+tab move between the view's four entries, in the
+        // Tab and shift+tab move between the view's five entries, in the
         // list's order and around the ends, and the view stays open: they
         // step no row of the mode under it, and shut nothing.
         let row = view.read_with(cx, |v, _| {
@@ -25792,6 +25846,7 @@ yardr.dev
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Groups);
         assert!(agents_open(&view, cx));
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Routing);
+        assert_eq!(step_entry(&view, cx, "tab"), YardEntry::AgentsYou);
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Connection);
         // Connection holds the address fields: what is typed there is text,
         // so the window's keys answer as the settings' do.
@@ -25802,6 +25857,7 @@ yardr.dev
         );
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Providers);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Connection);
+        assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::AgentsYou);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Routing);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Groups);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Providers);
@@ -25879,10 +25935,11 @@ yardr.dev
         assert!(view.read_with(cx, |v, _| v.agents_shown() && v.sheet_open()));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
-            [YardEntry::Connection]
+            [YardEntry::AgentsYou, YardEntry::Connection]
         );
-        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
-        assert!(drawn(cx, "agents entry connection") && !drawn(cx, "agents entry providers"));
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+        assert!(drawn(cx, "agents entry agents-you") && !drawn(cx, "agents entry providers"));
+        click_on(cx, "agents entry connection");
         assert!(drawn(cx, "view address") && !drawn(cx, "agents tile dot"));
         // Its keys are the fields' then: a letter typed is no page's key.
         cx.simulate_input("g");
@@ -25897,11 +25954,11 @@ yardr.dev
 
     /// The tile stands for every window, and the operator's entries for
     /// the operator on a yard that serves the call: a window that is not
-    /// the operator's asks nothing and lists Connection alone, and a yard
-    /// from before the call, which says it has no such method, is asked
-    /// once and then lists Connection alone, in no notice.
+    /// the operator's asks nothing and lists Agents & you and Connection
+    /// alone, and a yard from before the call, which says it has no such
+    /// method, is asked once and then lists the same, in no notice.
     #[gpui::test]
-    fn a_window_that_is_not_the_operator_s_or_an_old_yard_lists_connection_alone(
+    fn a_window_that_is_not_the_operator_s_or_an_old_yard_lists_agents_and_you_and_connection(
         cx: &mut TestAppContext,
     ) {
         // Not the operator's, though the yard would answer.
@@ -25913,18 +25970,46 @@ yardr.dev
         assert!(drawn(cx, "settings") && drawn(cx, "agents tile"));
         assert!(providers_of(&view, cx).is_none());
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
-        // Its key opens the view on Connection, the one entry listed, under
-        // the head that says the window is not the yard's operator; nothing
-        // is asked of the yard.
+        // Its key opens the view on Agents & you, the first of the two
+        // entries listed, under the head that says the window is not the
+        // yard's operator; nothing is asked of the yard.
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
         wait(cx, "the operator read", |cx| drawn(cx, "yard head line 1"));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
-            [YardEntry::Connection]
+            [YardEntry::AgentsYou, YardEntry::Connection]
         );
-        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
-        assert!(drawn(cx, "agents entry connection"));
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+        assert!(drawn(cx, "agents entry agents-you"));
+        // A member of a yard on this machine gets the same read-only line
+        // as a member at an address, and does not read the operator's line.
+        assert!(drawn(cx, "agents read only"));
+        assert!(!drawn(cx, "agents style guide"));
+        assert!(!drawn(cx, "agents about") && !drawn(cx, "agents save"));
+        assert!(!view.read_with(cx, |v, _| v.operator_read));
+        #[cfg(unix)]
+        {
+            use crate::setup::standin;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (means, program, _) = stand_in_means(dir.path(), true);
+            standin::answers(&program, "doctor", 0, &standin::doctor_ready());
+            standin::answers(&program, "status", 0, &standin::status(true, false));
+            view.update(cx, |v, _| v.means = means);
+            view.update(cx, |v, cx| v.refresh_switch(cx));
+            wait(cx, "the member yard's status", |cx| {
+                settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
+            });
+            cx.run_until_parked();
+            assert!(
+                standin::calls(&program)
+                    .iter()
+                    .all(|call| !call.starts_with("[settings] [get]")),
+                "a member must not read the operator's settings"
+            );
+        }
+        click_on(cx, "agents entry connection");
         assert!(!drawn(cx, "agents entry providers") && !drawn(cx, "agents entry groups"));
         assert!(!drawn(cx, "agents entry routing"));
         assert!(drawn(cx, "view address") && drawn(cx, "run address"));
@@ -25952,9 +26037,55 @@ yardr.dev
         assert_eq!(notice(&view, cx), "");
         view.update_in(cx, |v, window, cx| v.toggle_agents(window, cx));
         assert!(agents_open(&view, cx));
-        assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
-        assert!(drawn(cx, "view address") && !drawn(cx, "agents entry providers"));
+        assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+        assert!(drawn(cx, "agents entry connection") && !drawn(cx, "agents entry providers"));
         assert_eq!(old.asked("Providers"), vec![json!({})]);
+
+        // An operator's far yard is read-only too, and its Shell cards row
+        // stays absent while the yard cannot answer.
+        #[cfg(unix)]
+        {
+            use crate::setup::standin;
+
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("footplate/settings.json");
+            Settings {
+                yards: vec![settings::Yard::far(
+                    "remote",
+                    "https://yard.example.net",
+                    "remote.token",
+                )],
+                open: "remote".to_string(),
+                ..Settings::default()
+            }
+            .write(&file)
+            .unwrap();
+            let env = Env {
+                socket: dir.path().join("yard.sock"),
+                ..Env::default()
+            };
+            let (view, cx) = opened_at(env, &file, cx);
+            let (means, program, _) = stand_in_means(dir.path(), true);
+            view.update(cx, |v, _| v.means = means);
+            view.update(cx, |v, cx| v.refresh_switch(cx));
+            wait(cx, "the yard away", |cx| {
+                settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_some())
+            });
+            click_on(cx, "agents tile");
+            assert!(agents_open(&view, cx));
+            assert_eq!(
+                view.read_with(cx, |v, _| v.yard_entries()),
+                [YardEntry::AgentsYou, YardEntry::Connection]
+            );
+            assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
+            assert!(drawn(cx, "agents read only"));
+            assert!(!drawn(cx, "agents save") && !drawn(cx, "agents about"));
+            assert!(!drawn(cx, "agents style guide"));
+            assert!(!drawn(cx, "shell cards"));
+            cx.run_until_parked();
+            assert!(!view.read_with(cx, |v, _| v.operator_read));
+            assert!(standin::calls(&program).is_empty());
+        }
     }
 
     /// The About card's words: this footplate as a release's tag, which a

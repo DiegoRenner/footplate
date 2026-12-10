@@ -264,9 +264,9 @@ pub(crate) enum SwitchBusy {
     Installing,
 }
 
-/// What "Agents and you" is doing: nothing else of it starts meanwhile.
+/// What Agents & you is doing: nothing else of it starts meanwhile.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum AgentsBusy {
+pub(crate) enum OperatorBusy {
     Reading,
     Saving,
 }

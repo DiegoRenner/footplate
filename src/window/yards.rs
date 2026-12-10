@@ -9,7 +9,7 @@ use gpui::{
     prelude::*, px, rems,
 };
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
+    Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
     tooltip::Tooltip,
 };
@@ -21,10 +21,10 @@ use super::keys::SECONDARY;
 use super::metrics::{RAIL, SWITCHER_MAX, SWITCHER_MIN};
 use super::number_key;
 use super::state::{
-    Adding, AgentsBusy, Away, Counts, LoginDid, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
+    Adding, Away, Counts, LoginDid, OperatorBusy, SwitchBusy, SwitchFor, SwitchRead, YardIdentity,
     channel_of, code_of, pairing_failure, yard_of,
 };
-use super::ui::{input as kit_input, keys_hint, kit_link, set_input_value};
+use super::ui::{keys_hint, kit_link, set_input_value};
 use crate::api::{self, Address, Client};
 use crate::e2e;
 use crate::fetch;
@@ -381,11 +381,9 @@ impl Footplate {
                 }
             }
         }
-        // The settings stand open on the yard this read: its operator
-        // settings are read now that yardr is there to run.
-        if self.settings_open {
-            self.read_agents(cx);
-        }
+        // Agents & you stands on the yard this read: its operator settings
+        // are read now that yardr is there to run.
+        self.read_operator(cx);
         cx.notify();
     }
     /// The open yard is another: what the switch said of the last is
@@ -528,12 +526,16 @@ impl Footplate {
         })
         .detach();
     }
-    /// Reads "Agents and you" anew: the near yard's operator settings, as
-    /// the setup reads doctor. Off the window's thread; an answer that
-    /// comes when another yard was opened since is dropped. Nothing is
-    /// read while the settings are shut, or for a yard at an address.
-    pub(crate) fn read_agents(&mut self, cx: &mut Context<Self>) {
-        if !self.settings_open || self.agents_busy.is_some() || self.agents_read {
+    /// Reads Agents & you anew: the near yard's operator settings, as the
+    /// setup reads doctor. Off the window's thread; an answer that comes
+    /// when another yard was opened since is dropped. Nothing is read
+    /// unless the Yard view shows the entry, or for a yard at an address.
+    pub(crate) fn read_operator(&mut self, cx: &mut Context<Self>) {
+        if !self.agents_you_shown()
+            || self.operator_busy.is_some()
+            || self.operator_read
+            || !self.model.as_ref().is_some_and(Model::is_operator)
+        {
             return;
         }
         if !matches!(self.switch_for(), SwitchFor::Near(_)) {
@@ -542,8 +544,8 @@ impl Footplate {
         let Some(yardr) = self.switch_yardr() else {
             return;
         };
-        self.agents_busy = Some(AgentsBusy::Reading);
-        self.agents_said = None;
+        self.operator_busy = Some(OperatorBusy::Reading);
+        self.operator_said = None;
         cx.notify();
         let opening = self.opening;
         cx.spawn(async move |this, cx| {
@@ -555,16 +557,16 @@ impl Footplate {
                 if this.opening != opening {
                     return;
                 }
-                this.agents_busy = None;
+                this.operator_busy = None;
                 match read {
                     Ok(operator) => {
                         // Unset, or newer than this footplate: the setup's
                         // default, the most guidance.
-                        this.agents_style = setup::style_at(&operator.style).unwrap_or(0);
-                        set_input_value(this.handle, &this.agents_about, operator.note, cx);
-                        this.agents_read = true;
+                        this.operator_style = setup::style_at(&operator.style).unwrap_or(0);
+                        set_input_value(this.handle, &this.operator_about, operator.note, cx);
+                        this.operator_read = true;
                     }
-                    Err(why) => this.agents_said = Some(why),
+                    Err(why) => this.operator_said = Some(why),
                 }
                 cx.notify();
             })
@@ -572,20 +574,23 @@ impl Footplate {
         })
         .detach();
     }
-    /// Saves "Agents and you": the chosen style and the line about the
+    /// Saves Agents & you: the chosen style and the line about the
     /// operator. An emptied line unsets the note. What came of it stands
     /// under the section: a change reaches the next session.
-    pub(crate) fn save_agents(&mut self, cx: &mut Context<Self>) {
-        if self.agents_busy.is_some() || !self.agents_read {
+    pub(crate) fn save_operator(&mut self, cx: &mut Context<Self>) {
+        if self.operator_busy.is_some()
+            || !self.operator_read
+            || !self.model.as_ref().is_some_and(Model::is_operator)
+        {
             return;
         }
         let Some(yardr) = self.switch_yardr() else {
             return;
         };
-        let style = setup::STYLES[self.agents_style].0.to_string();
-        let note = self.agents_about.read(cx).value().trim().to_string();
-        self.agents_busy = Some(AgentsBusy::Saving);
-        self.agents_said = None;
+        let style = setup::STYLES[self.operator_style].0.to_string();
+        let note = self.operator_about.read(cx).value().trim().to_string();
+        self.operator_busy = Some(OperatorBusy::Saving);
+        self.operator_said = None;
         cx.notify();
         let opening = self.opening;
         cx.spawn(async move |this, cx| {
@@ -597,8 +602,8 @@ impl Footplate {
                 if this.opening != opening {
                     return;
                 }
-                this.agents_busy = None;
-                this.agents_said = Some(match saved {
+                this.operator_busy = None;
+                this.operator_said = Some(match saved {
                     Ok(()) => "Saved. The next session picks it up.".to_string(),
                     Err(why) => why,
                 });
@@ -608,24 +613,24 @@ impl Footplate {
         })
         .detach();
     }
-    /// Tries "Agents and you" again, after it could not be read: yardr
+    /// Tries Agents & you again, after it could not be read: yardr
     /// itself first, where it could not be had.
-    pub(crate) fn agents_retry(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn operator_retry(&mut self, cx: &mut Context<Self>) {
         if self.switch_program.is_none() {
             self.switch_retry(cx);
         }
-        self.agents_said = None;
-        self.read_agents(cx);
+        self.operator_said = None;
+        self.read_operator(cx);
         cx.notify();
     }
-    /// The open yard is another: what "Agents and you" said of the last
-    /// is gone, and the yard's own are read anew once the settings show.
+    /// The open yard is another: what Agents & you said of the last is
+    /// gone, and the yard's own are read anew once the entry shows.
     pub(crate) fn agents_reset(&mut self, cx: &mut Context<Self>) {
-        self.agents_style = 0;
-        set_input_value(self.handle, &self.agents_about, String::new(), cx);
-        self.agents_busy = None;
-        self.agents_read = false;
-        self.agents_said = None;
+        self.operator_style = 0;
+        set_input_value(self.handle, &self.operator_about, String::new(), cx);
+        self.operator_busy = None;
+        self.operator_read = false;
+        self.operator_said = None;
         // The Shell cards switch's confirm and change are that yard's.
         self.shell_cards_confirm = false;
         self.shell_cards_busy = None;
@@ -1695,161 +1700,6 @@ impl Footplate {
             true => format!("{help}; switching on starts the yard now as well"),
             false => help.to_string(),
         }
-    }
-    /// "Agents and you" in the settings: how the near yard's agents work
-    /// with its operator, and the line they know about them. A yard at
-    /// an address keeps its operator's settings where it runs: the
-    /// section says whose they are, read-only, and where they are
-    /// changed.
-    pub(crate) fn agents_setting(
-        &self,
-        setting: impl Fn(String, String) -> Div,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let help = "how this yard's agents work with you, and the line they know about you";
-        let switch_for = self.switch_for();
-        // The Shell cards switch stands under the section's own rows, for
-        // the operator's window: it turns on a yard of this machine, and a
-        // yard at an address says where it stands. An entry that names no
-        // yard home changes nothing.
-        let shell_cards = match &switch_for {
-            SwitchFor::Near(_) => self.shell_cards_row(true, palette, cx),
-            SwitchFor::Far => self.shell_cards_row(false, palette, cx),
-            SwitchFor::NoHome => None,
-        };
-        let section = match switch_for {
-            SwitchFor::Far => setting("Agents & you".to_string(), help.to_string()).child(
-                div()
-                    .debug_selector(|| "agents far".to_string())
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(format!("Set by the operator on {}.", self.yard))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(palette.faint)
-                            .child("They are changed on that machine, with yardr settings set."),
-                    ),
-            ),
-            SwitchFor::NoHome => setting(
-                "Agents & you".to_string(),
-                "this entry names no yard home: nothing is read or changed".to_string(),
-            ),
-            SwitchFor::Near(_) if !self.agents_read => {
-                let mut section = setting("Agents & you".to_string(), help.to_string());
-                // What a read came to instead of the yard's own, or why
-                // yardr is not there to run: either is tried again.
-                let said = match (&self.agents_said, &self.switch_note) {
-                    (Some(said), _) => Some(said),
-                    (None, Some(note)) if self.switch_program.is_none() && !self.switch_reading => {
-                        Some(note)
-                    }
-                    (None, _) => None,
-                };
-                match said {
-                    Some(said) => {
-                        section = section
-                            .child(
-                                div()
-                                    .debug_selector(|| "agents said".to_string())
-                                    .child(said.clone()),
-                            )
-                            .child(
-                                div().flex().child(
-                                    Button::new("agents again")
-                                        .outline()
-                                        .label("try again")
-                                        .debug_selector(|| "agents again".to_string())
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.agents_retry(cx)),
-                                        ),
-                                ),
-                            );
-                    }
-                    None => {
-                        section = section.child(
-                            div()
-                                .text_sm()
-                                .text_color(palette.faint)
-                                .child("asking yardr how agents work with you…"),
-                        );
-                    }
-                }
-                section
-            }
-            SwitchFor::Near(_) => {
-                let chosen = self.agents_style;
-                let busy = self.agents_busy.is_some();
-                let mut section =
-                    setting("Agents & you".to_string(), help.to_string())
-                        .child(
-                            div().flex().child(
-                                ButtonGroup::new("agents style")
-                                    .outline()
-                                    .small()
-                                    .children(setup::STYLES.iter().enumerate().map(
-                                        |(at, (key, _, _))| {
-                                            let name = setup::style_name(at);
-                                            Button::new(SharedString::from(format!(
-                                                "agents style {key}"
-                                            )))
-                                            .label(name)
-                                            .selected(at == chosen)
-                                            .tab_stop(false)
-                                            .debug_selector(move || format!("agents style {key}"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.agents_style = at;
-                                                cx.notify();
-                                            }))
-                                        },
-                                    ))
-                                    .when(busy, |el| el.opacity(0.5)),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(palette.faint)
-                                .child(setup::STYLES[chosen].2.to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().w(rems(6.)).flex_none().child("about you"))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .max_w(rems(28.))
-                                        .debug_selector(|| "agents about".to_string())
-                                        .child(kit_input(&self.agents_about)),
-                                ),
-                        )
-                        .child(
-                            div().flex().flex_wrap().items_center().gap_2().child(
-                                Button::new("agents save")
-                                    .outline()
-                                    .label("save (enter)")
-                                    .debug_selector(|| "agents save".to_string())
-                                    .disabled(busy)
-                                    .on_click(cx.listener(|this, _, _, cx| this.save_agents(cx))),
-                            ),
-                        );
-                if let Some(said) = &self.agents_said {
-                    section = section.child(
-                        div()
-                            .debug_selector(|| "agents said".to_string())
-                            .child(said.clone()),
-                    );
-                }
-                section
-            }
-        };
-        section.children(shell_cards)
     }
     /// The status row at each mode's list head. A yard at an address has
     /// none: its processes are elsewhere. "Start at login" is a switch of

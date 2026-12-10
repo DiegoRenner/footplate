@@ -191,7 +191,7 @@ impl Footplate {
         // The Shell cards confirm shot opens the popover at the switch, as
         // a press on the switch while it is off does.
         #[cfg(debug_assertions)]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-shell-cards-confirm") {
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("yard-shell-cards-confirm") {
             this.shell_cards_confirm = true;
         }
         #[cfg(debug_assertions)]
@@ -1398,8 +1398,7 @@ impl Footplate {
                 // The old-yard Shell cards shot stands its row as a Turn on
                 // refused by a yard from before the switch leaves it.
                 #[cfg(debug_assertions)]
-                if fresh
-                    && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("settings-shell-cards-old")
+                if fresh && std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("yard-shell-cards-old")
                 {
                     model.shell_cards_refused(&crate::api::Error::Refused {
                         code: "error".to_string(),
@@ -1803,6 +1802,20 @@ impl Footplate {
                         Ok("decide-aside-decline") => {
                             self.decide_section = super::decide::DecideSection::Aside;
                             self.declining = Some(("bead-p".to_string(), 22));
+                        }
+                        // The Yard view's Agents & you, of the operator and
+                        // a member, with its Shell cards row off, its confirm
+                        // open, on, and refused by a yard from before the switch.
+                        Ok(
+                            "yard-agents-you"
+                            | "yard-agents-you-member"
+                            | "yard-shell-cards"
+                            | "yard-shell-cards-confirm"
+                            | "yard-shell-cards-on"
+                            | "yard-shell-cards-old",
+                        ) => {
+                            self.agents_open = true;
+                            self.agents_entry = super::yard::YardEntry::AgentsYou;
                         }
                         // The Yard view's Connection, of this machine's
                         // yard and of a far one behind the edge.
@@ -4723,8 +4736,8 @@ impl Footplate {
             return self.cancel_delete_route(cx);
         }
         // The Shell cards confirm shuts first, sending nothing, and the
-        // settings stay.
-        if self.shell_cards_confirm && self.settings_open {
+        // view stays.
+        if self.shell_cards_confirm && self.agents_you_shown() {
             return self.shell_cards_cancel(cx);
         }
         // A refused pull's popover shuts first, and the view stays; so
@@ -4923,8 +4936,6 @@ impl Footplate {
         // One sheet stands at a time.
         self.agents_open = false;
         self.sheet_changed(cx);
-        // "Agents and you" reads once the settings show.
-        self.read_agents(cx);
         // Telemetry opens onto its section: its read-only sentence
         // carries Open where the yard's web view answers.
         if self.settings_open && self.settings.section == Section::Telemetry {
@@ -6094,7 +6105,6 @@ impl Footplate {
         );
         let yard = self.talk_yards(setting, palette, cx);
         let voice = self.voice_setting(setting, palette, cx);
-        let agents = self.agents_setting(setting, palette, cx);
         let telemetry = self.telemetry_setting(setting, palette, cx);
         // What the system tells of: nothing, or the kinds that are chosen,
         // and what the system said if it does not let footplate notify.
@@ -6364,7 +6374,6 @@ impl Footplate {
                                     Section::Appearance => vec![look],
                                     Section::Notifications => vec![notifications],
                                     Section::Yards => vec![yard],
-                                    Section::Agents => vec![agents],
                                     Section::Voice => vec![voice],
                                     Section::Telemetry => vec![telemetry],
                                 }),
@@ -8249,11 +8258,6 @@ fn shot_section() -> Option<Section> {
         Ok("settings-yards") => Some(Section::Yards),
         Ok("settings-yards-rename") => Some(Section::Yards),
         Ok("member-pair") => Some(Section::Yards),
-        Ok("settings-agents")
-        | Ok("settings-shell-cards")
-        | Ok("settings-shell-cards-confirm")
-        | Ok("settings-shell-cards-on")
-        | Ok("settings-shell-cards-old") => Some(Section::Agents),
         Ok("settings-notifications") => Some(Section::Notifications),
         Ok("settings-voice") | Ok("settings-voice-list") | Ok("settings-voice-microphone") => {
             Some(Section::Voice)

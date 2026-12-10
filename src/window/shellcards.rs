@@ -1,5 +1,5 @@
-//! The Shell cards switch in the settings' Agents & you (`yards.rs`'s
-//! `agents_setting`): whether the yardmaster may file a card that runs one
+//! The Shell cards switch in the Yard view's Agents & you (`yard.rs`'s
+//! `agents_you_page`): whether the yardmaster may file a card that runs one
 //! shell command on the yard's machine. It stands as the yard tells it
 //! (`Model::shell_cards`), for the operator's window alone, since the yard
 //! tells it to no one else. Off goes at once; on is weighty, so the switch
@@ -12,6 +12,7 @@ use gpui::{Context, Div, ParentElement, Styled, div, prelude::*};
 
 use super::Footplate;
 use super::agents::{confirm_popover, kit_hang, switch_control};
+use super::state::SwitchFor;
 use crate::model::{SHELL_CARDS, SHELL_CARDS_SENTENCE};
 use crate::theme::Palette;
 
@@ -19,20 +20,17 @@ use crate::theme::Palette;
 const SPOT: &str = "shell cards switch spot";
 
 impl Footplate {
-    /// The row under Agents & you, or none where the window is not the
-    /// operator's. `near` is a yard of this machine, whose switch turns;
-    /// one at an address shows the state alone.
+    /// The row under Agents & you, or none where it is not drawn
+    /// ([`Footplate::shell_cards_shown`]). `near` is a yard of this
+    /// machine, whose switch turns; one at an address shows the state alone.
     pub(crate) fn shell_cards_row(
         &self,
         near: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let on = self.shell_cards_shown()?;
         let model = self.model.as_ref()?;
-        if !model.shell_cards_offered() {
-            return None;
-        }
-        let on = model.shell_cards();
         let control = match near {
             true => {
                 let switch = switch_control(
@@ -132,6 +130,17 @@ impl Footplate {
             );
         }
         Some(row)
+    }
+
+    /// Where the switch stands, where its row is drawn: for the operator's
+    /// window, on an entry that names a yard home, and not while the yard is
+    /// away, since what the yard last told may no longer stand.
+    pub(crate) fn shell_cards_shown(&self) -> Option<bool> {
+        let model = self.model.as_ref()?;
+        let drawn = model.shell_cards_offered()
+            && self.down.is_none()
+            && !matches!(self.switch_for(), SwitchFor::NoHome);
+        drawn.then(|| model.shell_cards())
     }
 
     /// A press on the switch: on turns off at once; off asks first, and

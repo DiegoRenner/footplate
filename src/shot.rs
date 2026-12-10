@@ -230,7 +230,8 @@ pub const STATES: &[&str] = &[
     "settings-appearance",
     "settings-yards",
     "settings-yards-rename",
-    "settings-agents",
+    "yard-agents-you",
+    "yard-agents-you-member",
     "settings-notifications",
     "yard-connection",
     "yard-connection-edge",
@@ -239,10 +240,10 @@ pub const STATES: &[&str] = &[
     "settings-voice-microphone",
     "settings-telemetry",
     "settings-telemetry-off",
-    "settings-shell-cards",
-    "settings-shell-cards-confirm",
-    "settings-shell-cards-on",
-    "settings-shell-cards-old",
+    "yard-shell-cards",
+    "yard-shell-cards-confirm",
+    "yard-shell-cards-on",
+    "yard-shell-cards-old",
     "voice",
     "voice-ready",
     "voice-draft",
@@ -2325,7 +2326,14 @@ fn populate(yard: &Yard, state: &str) {
             r#"{"error": {"code": "not-found", "message": "user: not found"}}"#,
         );
     }
-    yard.answer("Settings", r#"{"result": {"operator": "jo"}}"#);
+    yard.answer(
+        "Settings",
+        if state == "yard-agents-you-member" {
+            r#"{"result": {"operator": "mckean"}}"#
+        } else {
+            r#"{"result": {"operator": "jo"}}"#
+        },
+    );
     yard.answer("AckUserInbox", "{}");
     yard.answer(
         "UserNotifications",
@@ -2594,7 +2602,8 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-appearance"
         | "settings-yards"
         | "settings-yards-rename"
-        | "settings-agents"
+        | "yard-agents-you"
+        | "yard-agents-you-member"
         | "settings-notifications"
         | "yard-connection"
         | "yard-connection-edge"
@@ -2603,10 +2612,10 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-voice-microphone"
         | "settings-telemetry"
         | "settings-telemetry-off"
-        | "settings-shell-cards"
-        | "settings-shell-cards-confirm"
-        | "settings-shell-cards-on"
-        | "settings-shell-cards-old"
+        | "yard-shell-cards"
+        | "yard-shell-cards-confirm"
+        | "yard-shell-cards-on"
+        | "yard-shell-cards-old"
         | "voice"
         | "voice-ready"
         | "voice-draft"
@@ -2866,11 +2875,11 @@ fn populate(yard: &Yard, state: &str) {
             // The Shell cards shots: the switch off (and its confirm), on,
             // and on a yard from before the switch, which tells none.
             match state {
-                "settings-shell-cards" | "settings-shell-cards-confirm" => yard.answer(
+                "yard-shell-cards" | "yard-shell-cards-confirm" => yard.answer(
                     "Settings",
                     r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
                 ),
-                "settings-shell-cards-on" => yard.answer(
+                "yard-shell-cards-on" => yard.answer(
                     "Settings",
                     r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
                 ),
@@ -6775,6 +6784,9 @@ mod tests {
             populate(&yard, state);
             let loaded = session::load(&yard.client(), "shot").unwrap();
             assert_eq!(loaded.me, "jo", "{state}");
+            if *state == "yard-agents-you-member" {
+                assert_ne!(loaded.me, loaded.operator, "{state}");
+            }
             match *state {
                 "decisions" | "decisions-filtered" | "decisions-more" => {
                     assert_eq!(history(&loaded).len(), 156, "{state}")
@@ -6811,7 +6823,8 @@ mod tests {
                 | "settings-appearance"
                 | "settings-yards"
                 | "settings-yards-rename"
-                | "settings-agents"
+                | "yard-agents-you"
+                | "yard-agents-you-member"
                 | "settings-notifications"
                 | "yard-connection"
                 | "yard-connection-edge"
@@ -6820,10 +6833,10 @@ mod tests {
                 | "settings-voice-microphone"
                 | "settings-telemetry"
                 | "settings-telemetry-off"
-                | "settings-shell-cards"
-                | "settings-shell-cards-confirm"
-                | "settings-shell-cards-on"
-                | "settings-shell-cards-old"
+                | "yard-shell-cards"
+                | "yard-shell-cards-confirm"
+                | "yard-shell-cards-on"
+                | "yard-shell-cards-old"
                 | "voice"
                 | "voice-ready"
                 | "voice-draft"
@@ -6876,10 +6889,10 @@ mod tests {
                         assert!(!loaded.telemetry_unserved, "{state}");
                     }
                     // The switch the Shell cards shots stand on.
-                    if state.starts_with("settings-shell-cards") {
+                    if state.starts_with("yard-shell-cards") {
                         assert_eq!(
                             loaded.shell_cards,
-                            *state == "settings-shell-cards-on",
+                            *state == "yard-shell-cards-on",
                             "{state}"
                         );
                     }

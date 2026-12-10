@@ -1263,11 +1263,13 @@ a list column of entries, 220 pixels wide where the modes' list is 288, and
 the chosen entry's content beside it, where the conversation was. For the
 operator, on a yard that serves the call and answers, the first three are an
 overview of the agents that work in the yard, who provides them, which groups
-run them and where beads go: "Providers", "Agent groups" and "Routing". Then
-"Connection", for every window: where this machine reaches the yard's web
-view and its live pages (below). An entry is listed where at least one of its
-rows is drawn for the window; while the yard is away that is only what needs
-no answer from it, Connection, and the view shows the first entry listed
+run them and where beads go: "Providers", "Agent groups" and "Routing". Then,
+for every window, "Agents & you": how the yard's agents work with you, and the
+Shell cards switch (below); and "Connection": where this machine reaches the
+yard's web view and its live pages (below). An entry is listed where at least
+one of its rows is drawn for the window; while the yard is away that is only
+what needs no answer from it, Agents & you and Connection, and the view shows
+the first entry listed
 where its own is not, the one chosen coming back with the yard. No entry is
 there before a yard is, on the first run, and neither is the word. The
 list column starts, under the status row, with a head for the open yard: a
@@ -1281,7 +1283,7 @@ it shows, its own item is lit on the rail and none of the modes' tiles is. It is
 mode of work, so it is a sheet and not a fourth mode. Each entry's name in
 the list has what it holds counted under it in quiet words, once the yard has
 answered (`5 in use · 2 need you`, `17 groups · 5 paused`, `the yard default ·
-9 routes`). The content stands as a mode's pane does (Decide's Grants): from
+9 routes`, `Show me · shell cards off`). The content stands as a mode's pane does (Decide's Grants): from
 the list column to the window's right edge, a head with the entry's name and
 its counts as pills at the right, and under it a body that scrolls, with no
 button of its own or foot. Each page draws its pieces as bands, full width,
@@ -1300,8 +1302,7 @@ that goes away leaves it standing on what needs no answer. Of the yard it
 changes one thing itself,
 an agent group's limit by its switch (below): the Providers entry's steps ask
 the yard for a card, which is answered in Decide, and every entry is drawn
-from what the yard last answered. The settings' own
-"Agents and you" section is another thing.
+from what the yard last answered.
 
 The item carries one mark. Quiet, its word is in the faint colour, as the
 gear's is. Where something needs you it carries a small dot in the accent at
@@ -1319,7 +1320,7 @@ as a state, in a quiet pill of the "Agent groups" head and in its band. The
 same dot stands at the right end of the "Providers" entry, where the same is
 so; the other entries have none. Both dots follow the yard as its events
 arrive, with the view shut or open. While the yard is away the item stays
-live, since Connection still opens, but has no dot, and its tooltip says the
+live, since Agents & you and Connection still open, but has no dot, and its tooltip says the
 yard is away after its name and key. The item's tile takes 29 pixels of the
 rail's foot, so the window's least height is 389 pixels where it was 360.
 
@@ -1342,6 +1343,27 @@ login, and offer no Open, until that browser address is saved. A far host's
 login is the browser's own to pass, and its rows offer Open. Of the one yard
 `FOOTPLATE_YARD` names nothing is kept, and each row says so. The page's keys
 are its fields': a letter typed there is text.
+
+"Agents & you" is how this yard's agents work with you, one of four styles,
+and the line they know about you, both read through the yardr of the yard's
+home when the entry shows (`asking yardr how agents work with you…` while it
+reads, and what came instead, with try again, where it could not be read) and
+saved by Save or Enter in the line, for the next session. On a yard at an
+address, and for a window that is not the operator's, they are the
+operator's there, read-only: `Set by the operator on {yard}.`, and that they
+are changed on that machine. Under them, on the operator's window alone and
+not while the yard is away, the Shell cards switch: whether the yardmaster
+may ask you to run a shell command on the yard's machine, with the sentence
+that says you see the whole command before you approve it and that the yard
+cannot check what it does. It stands as the yard tells it. Turning it on
+asks first, in a popover at the switch with the same sentence, Cancel and
+Turn on, and only Turn on changes it (esc or a press outside sends nothing,
+and the view stays); turning it off goes at once. What the yard refused is
+said under it in its words, and a yard from before the switch is said to be
+so, with `yardr settings set shell_cards true` to run on its machine. On a
+yard at an address the row says where the switch stands and that it is
+changed on that machine. The page's keys are its line's: a letter typed
+there is text.
 
 "Providers" is what is available, as the yard last answered `Providers` and
 `ProviderStatus`, drawn as yardr-design's held Providers frame (585f,
@@ -1741,19 +1763,6 @@ folder. A change is drawn at once and kept for the next start:
   Open and a … menu holding pair again, rename and remove; which
   [A yard at an address](yards.md#a-yard-at-an-address) has. The open yard's card
   carries start at login where it is a yard of this machine.
-- Agents & you: how this yard's agents work with you, and the line they
-  know about you. On a yard at an address they are the operator's there,
-  read-only. Under them, on the operator's window alone, the Shell cards
-  switch: whether the yardmaster may ask you to run a shell command on the
-  yard's machine, with the sentence that says you see the whole command
-  before you approve it and that the yard cannot check what it does. It
-  stands as the yard tells it. Turning it on asks first, in a popover at
-  the switch with the same sentence, Cancel and Turn on, and only Turn on
-  changes it (esc or a press outside sends nothing); turning it off goes
-  at once. What the yard refused is said under it in its words, and a yard
-  from before the switch is said to be so, with `yardr settings set
-  shell_cards true` to run on its machine. On a yard at an address the
-  row says where the switch stands and that it is changed on that machine.
 - Voice: talking with the yard by voice, off until it is switched on,
   which is the opt-in. The key is your own OpenAI project's, typed
   into its masked field and kept in `voice.key` beside the settings,

@@ -60,8 +60,9 @@ The window, its state and the yard:
     as `OpenSettings` is) calls `toggle_agents`. The view
     stands in the settings' place, the yard away or not (`agents_open`,
     `agents_shown`,
-    `toggle_agents`; the settings' own "Agents and you" section, `agents_*` in
-    `yards.rs`, is another thing; `sheet_open` is either sheet, which the
+    `toggle_agents`; its Agents & you entry's own fields are `operator_*`
+    in `src/window.rs`, so that they do not read as the view's `agents_*`;
+    `sheet_open` is either sheet, which the
     keys, the open card, the scrolls and the notifications' "in view" treat
     alike, where `settings_open` alone is what the settings' own sections
     ask), built as the modes are: a list column (`agents_list` in
@@ -88,7 +89,7 @@ The window, its state and the yard:
     stand under the view; on Agent groups it walks the bands first (`walk`,
     `Footplate::agents_band`) and goes on past either end; on Providers it walks the bands by their menu key (`walked_names`). While the view
     shows the window's keys answer in `keys::AGENTS_CONTEXT`, where space
-    (`Pull`) and Copy act on the band walked to, but on Connection, whose
+    (`Pull`) and Copy act on the band walked to, but on Agents & you and Connection, whose
     fields take letters, in `keys::CONTEXT`.
     Every page draws its pieces as bands, as the design's direction 2
     (ladder-bands, yardr-design-8c80) draws them: `piece_band` over
@@ -562,9 +563,10 @@ The window, its state and the yard:
     estimate is at the root's text size, `select::ROOT_TEXT_REM`:
     `window.text_style()` has gpui-pre's 1 rem while the view renders, before
     the root's element sets its own.
-  - `src/window/shellcards.rs`: the Shell cards switch under the
-    settings' Agents & you (`shell_cards_row`, which `yards.rs`'s
-    `agents_setting` calls), for the operator's window alone, standing as
+  - `src/window/shellcards.rs`: the Shell cards switch under the Yard
+    view's Agents & you (`shell_cards_row`, which `yard.rs`'s
+    `agents_you_page` calls), for the operator's window alone and not while
+    the yard is away (`shell_cards_shown`), standing as
     `Model::shell_cards` says (the `Settings` read, a `setting_changed`, or
     the switch's own answer). Off goes at once by `Client::set_switch` with
     no `weighed`; on opens `agents.rs`'s `confirm_popover` at the switch
@@ -689,18 +691,26 @@ The window, its state and the yard:
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
   - `src/window/yard.rs`: the Yard view's own: `YardEntry` (Providers,
-    Agent groups, Routing, Connection), the listing rule (`listed` over
-    `Facts`: an entry where one of its rows is drawn for the window, each by
-    its row's condition, the operator's three where the yard answers and
-    serves Providers, `providers_offered`, Connection for every window, the
-    yard away or not), the entry shown (`shown`: the picked one, else the
+    Agent groups, Routing, Agents & you, Connection), the listing rule
+    (`listed` over `Facts`: an entry where one of its rows is drawn for the
+    window, each by its row's condition, the operator's three where the yard
+    answers and serves Providers, `providers_offered`, Agents & you and
+    Connection for every window, the yard away or not), Agents & you's count
+    line (`agents_you_count`: the style, and the Shell cards switch where its
+    row is drawn), the entry shown (`shown`: the picked one, else the
     first listed) and a step among those listed (`step`), all plain functions
     tested with no screen; `yard_open` (a model, or a yard away, and no first
     run), `yard_entries`, `yard_entry`; the head of the open yard
     (`Footplate::yard_head` over the plain `yard_head`: its dot, its name,
     how it is reached and, for a window not the operator's, that it is not);
     `yard_view`, the list column and pane `src/window.rs`'s `render` stands
-    for the view; and the pages moved from the settings: Connection's
+    for the view; and the pages moved from the settings: Agents & you's
+    (`agents_you_page`: the operator's style and the line about them, read
+    and saved through the yardr of the yard's home by `yards.rs`'s
+    `read_operator` and `save_operator`, asked as the entry comes to show by
+    `sync_operator` at each frame's start, or a yard at an address's
+    read-only sentence, with `shellcards.rs`'s row under them), and
+    Connection's
     (`connection_page`: `view_setting` and `run_setting`, the web view and
     the run base of the open yard as the settings drew them, with
     `setting_head`, which the settings share; `submit_view`, `submit_run`,

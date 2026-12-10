@@ -46,18 +46,19 @@
 # `delivered-message` (that card dealt with by "Let in, once", the mail
 # it released read whole under it) and `hook-message` (the yard row with
 # a hook delivery's notice read whole),
+# `yard-agents-you` (the Yard view on Agents & you),
+# `yard-agents-you-member` (that entry for a member on this machine), `yard-shell-cards`,
+# `yard-shell-cards-confirm`, `yard-shell-cards-on` and
+# `yard-shell-cards-old` (that entry's Shell cards switch off, its confirm
+# open, on, and from before the switch),
 # `yard-connection` (the Yard view on Connection), `yard-connection-edge`
 # (that entry for a far yard of another operator's, whose web view is the
 # browser's address at the edge), `stopped` (a stopped yard), `far`
 # (a yard at an address, away), `settings` (the settings on each of
 # their sections: `settings` is this window, and `settings-appearance`,
-# `settings-yards`, `settings-agents`, `settings-notifications`,
+# `settings-yards`, `settings-notifications`,
 # `settings-voice` and `settings-telemetry` the rest, with
-# `settings-telemetry-off` the telemetry section off, with
-# `settings-shell-cards`, `settings-shell-cards-confirm`,
-# `settings-shell-cards-on` and `settings-shell-cards-old` the agents
-# section's Shell cards switch off, its confirm open, on, and from before
-# the switch, and
+# `settings-telemetry-off` the telemetry section off, and
 # `settings-voice-list` the voice section on, with a voice chosen and the
 # list of voices open under its field, and `settings-voice-microphone` the
 # same with a microphone chosen among a stand-in's and its list open),

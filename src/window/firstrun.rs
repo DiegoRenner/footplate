@@ -1748,7 +1748,7 @@ impl FirstRun {
                         .debug_selector(|| "setup change later".to_string())
                         .text_sm()
                         .text_color(palette.faint)
-                        .child("You can change this and the line about you later, in the settings.")
+                        .child("You can change this and the line about you later, in Yard, under Agents & you.")
                         .into_any_element(),
                 );
                 body.push(

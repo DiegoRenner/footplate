@@ -1577,7 +1577,7 @@ impl Footplate {
                 .map(|band| band.key)
                 .collect(),
             YardEntry::Routing => self.route_ids(),
-            YardEntry::Connection => Vec::new(),
+            YardEntry::AgentsYou | YardEntry::Connection => Vec::new(),
         }
     }
 
@@ -1757,7 +1757,7 @@ impl Footplate {
                     self.show_group(&group, cx);
                 }
             }
-            YardEntry::Groups | YardEntry::Connection => {}
+            YardEntry::Groups | YardEntry::AgentsYou | YardEntry::Connection => {}
         }
     }
 
@@ -1773,7 +1773,7 @@ impl Footplate {
             YardEntry::Providers => self.toggle_providers_menu(&name, cx),
             YardEntry::Groups => self.toggle_group_menu(&name, cx),
             YardEntry::Routing => self.toggle_route_menu(&name, cx),
-            YardEntry::Connection => {}
+            YardEntry::AgentsYou | YardEntry::Connection => {}
         }
         if self.providers_menu.is_some() {
             self.menu_select_first = true;
@@ -2395,6 +2395,9 @@ impl Footplate {
         let status = model.and_then(Model::provider_status);
         let stages = model.map(routed).unwrap_or_default();
         let count = |entry: YardEntry| -> Option<String> {
+            if entry == YardEntry::AgentsYou {
+                return self.agents_you_words();
+            }
             let model = model?;
             match entry {
                 YardEntry::Providers => model
@@ -2407,7 +2410,7 @@ impl Footplate {
                 YardEntry::Routing => model
                     .routes()
                     .map(|_| routes_count(stages.iter().map(|(_, routes)| routes.len()).sum())),
-                YardEntry::Connection => None,
+                YardEntry::AgentsYou | YardEntry::Connection => None,
             }
         };
         let shown = self.yard_entry();
@@ -2580,22 +2583,17 @@ impl Footplate {
     ) -> Div {
         let entry = self.yard_entry();
         let narrow = !ledger_fits(pane, rem);
-        // Connection's page is no read of the yard: it stands with no model,
-        // as while the yard is away, and has no counts and no keys.
+        // Agents & you's page and Connection's are no read of the yard: they
+        // stand with no model, as while the yard is away, and have no counts
+        // and no keys.
         let model = match (entry, model) {
-            (YardEntry::Connection, _) | (_, None) => {
-                let body = self
-                    .pane_body(YardEntry::Connection, narrow)
-                    .children(self.connection_page(palette, cx));
-                return self.pane_frame(
-                    YardEntry::Connection,
-                    Vec::new(),
-                    Vec::new(),
-                    body,
-                    None,
-                    narrow,
-                    palette,
-                );
+            (YardEntry::AgentsYou | YardEntry::Connection, _) | (_, None) => {
+                let (entry, page) = match entry {
+                    YardEntry::AgentsYou => (entry, self.agents_you_page(palette, cx)),
+                    _ => (YardEntry::Connection, self.connection_page(palette, cx)),
+                };
+                let body = self.pane_body(entry, narrow).children(page);
+                return self.pane_frame(entry, Vec::new(), Vec::new(), body, None, narrow, palette);
             }
             (_, Some(model)) => model,
         };
@@ -2627,7 +2625,7 @@ impl Footplate {
                     ));
                 }
             }
-            YardEntry::Routing | YardEntry::Connection => {}
+            YardEntry::Routing | YardEntry::AgentsYou | YardEntry::Connection => {}
         }
         // Beside the title, on Routing: the stage shown in the code face and
         // who takes a plain task in it now (the frame's H4); at the right,
@@ -2734,7 +2732,7 @@ impl Footplate {
             }
             YardEntry::Groups => self.groups_page(body, model, pane / rem, palette, cx),
             YardEntry::Routing => self.routing_page(body, model, palette, cx),
-            YardEntry::Connection => body,
+            YardEntry::AgentsYou | YardEntry::Connection => body,
         };
         // The key hint bar: the keys that act on the page, where any does.
         let foot = match entry {
@@ -2771,7 +2769,7 @@ impl Footplate {
                     .collect();
                 key_bar(&keys, narrow, palette)
             }),
-            YardEntry::Connection => None,
+            YardEntry::AgentsYou | YardEntry::Connection => None,
         };
         self.pane_frame(entry, beside, pills, body, foot, narrow, palette)
     }
@@ -3860,7 +3858,7 @@ impl Footplate {
                     let entries = provider_menu_entries(&acts, out);
                     return Some((format!("providers menu {key}"), entries));
                 }
-                YardEntry::Connection => {}
+                YardEntry::AgentsYou | YardEntry::Connection => {}
             }
         }
         // A yard card's ⋯ menu, while the settings stand on their yards.

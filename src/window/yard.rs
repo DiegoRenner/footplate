@@ -10,14 +10,19 @@
 //! answers and serves Providers to the window. The entry shown is the one
 //! picked while it is listed, else the first listed ([`shown`]).
 
-use gpui::{AnyElement, Context, Div, FontWeight, Window, div, prelude::*, px, rems};
-use gpui_kit::component::button::Button;
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, rems};
+use gpui_kit::component::{
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
+};
 
 use super::Footplate;
 use super::metrics::{AGENTS_LIST, pane_width_at};
 use super::providers::meta_line;
+use super::state::SwitchFor;
 use super::ui::{input as kit_input, kit_link};
 use crate::model::Model;
+use crate::setup;
 use crate::theme::{Palette, TYPE_LABEL, yard_color};
 
 /// The open yard's dot in the view's head: the switcher's rows' size.
@@ -38,6 +43,10 @@ pub(crate) enum YardEntry {
     /// The routes of the yard's own, which every depot without its own
     /// follows: one stage at a time, each a filter and a chain of groups.
     Routing,
+    /// How the yard's agents work with its operator and the line they know
+    /// about them, read and set through the yardr of the yard's home, with
+    /// the Shell cards switch under them.
+    AgentsYou,
     /// Where the yard's web view and its live pages are reached from this
     /// machine: kept in footplate's own file, but each the open yard's.
     Connection,
@@ -45,10 +54,11 @@ pub(crate) enum YardEntry {
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 4] = [
+    pub const ALL: [YardEntry; 5] = [
         YardEntry::Providers,
         YardEntry::Groups,
         YardEntry::Routing,
+        YardEntry::AgentsYou,
         YardEntry::Connection,
     ];
 
@@ -58,6 +68,7 @@ impl YardEntry {
             YardEntry::Providers => "Providers",
             YardEntry::Groups => "Agent groups",
             YardEntry::Routing => "Routing",
+            YardEntry::AgentsYou => "Agents & you",
             YardEntry::Connection => "Connection",
         }
     }
@@ -68,6 +79,7 @@ impl YardEntry {
             YardEntry::Providers => "providers",
             YardEntry::Groups => "groups",
             YardEntry::Routing => "routing",
+            YardEntry::AgentsYou => "agents-you",
             YardEntry::Connection => "connection",
         }
     }
@@ -92,10 +104,12 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             YardEntry::Providers | YardEntry::Groups | YardEntry::Routing => {
                 facts.live && facts.providers
             }
-            // The web view and the run base are drawn for every window
-            // (of the one yard the environment names, each as the line that
-            // says none is kept), and neither asks the yard.
-            YardEntry::Connection => true,
+            // Agents & you is read through the yardr of the yard's home,
+            // which needs no answer from the yard, or says in a sentence
+            // where it is changed; the web view and the run base are drawn
+            // for every window (of the one yard the environment names, each
+            // as the line that says none is kept), and neither asks the yard.
+            YardEntry::AgentsYou | YardEntry::Connection => true,
         })
         .collect()
 }
@@ -117,6 +131,20 @@ pub(crate) fn step(listed: &[YardEntry], from: YardEntry, by: isize) -> YardEntr
     };
     let count = listed.len() as isize;
     listed[(at as isize + by).rem_euclid(count) as usize]
+}
+
+/// Agents & you's count line: the style chosen, once yardr has said it,
+/// and where the Shell cards switch stands, where its row is drawn; none
+/// where neither is.
+pub(crate) fn agents_you_count(style: Option<usize>, shell_cards: Option<bool>) -> Option<String> {
+    let words: Vec<String> = (style.map(|at| setup::STYLES[at].1.to_string()))
+        .into_iter()
+        .chain(shell_cards.map(|on| match on {
+            true => "shell cards on".to_string(),
+            false => "shell cards off".to_string(),
+        }))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" \u{b7} "))
 }
 
 /// The words of the head the view's list column starts with: the open
@@ -162,6 +190,30 @@ impl Footplate {
     /// listed where that is not.
     pub(crate) fn yard_entry(&self) -> YardEntry {
         shown(self.agents_entry, &self.yard_entries())
+    }
+
+    /// Whether the Yard view shows Agents & you: what yardr is asked for,
+    /// and what its keys and its confirm's esc answer to.
+    pub(crate) fn agents_you_shown(&self) -> bool {
+        self.agents_shown() && self.yard_entry() == YardEntry::AgentsYou
+    }
+
+    /// Agents & you's count line ([`agents_you_count`]): the style once
+    /// yardr has said it, and the Shell cards switch where its row is drawn.
+    pub(crate) fn agents_you_words(&self) -> Option<String> {
+        let style = (self.operator_read && self.model.as_ref().is_some_and(Model::is_operator))
+            .then_some(self.operator_style);
+        agents_you_count(style, self.shell_cards_shown())
+    }
+
+    /// Asks yardr for Agents & you as the entry comes to show, whatever
+    /// brought it there (a press, a key, the yard going away and the entry
+    /// falling to it): called as each frame starts. A read that failed is
+    /// not made again until "try again" asks for it.
+    pub(crate) fn sync_operator(&mut self, cx: &mut Context<Self>) {
+        if self.operator_said.is_none() && !self.operator_read && self.operator_busy.is_none() {
+            self.read_operator(cx);
+        }
     }
 
     /// The head of the open yard, at the top of the view's list column: a
@@ -252,6 +304,156 @@ impl Footplate {
             )
             .into_any_element(),
         ]
+    }
+
+    /// Agents & you's page: how the yard's agents work with its operator,
+    /// and the line they know about them, as the settings drew them, with
+    /// the Shell cards row under them. A yard of this machine is read and
+    /// set through the yardr of its home; one at an address keeps its
+    /// operator's settings where it runs, and the page says whose they are,
+    /// read-only, and where they are changed. The pane's head names the
+    /// entry, so the section's own name line is gone; its help line stays.
+    pub(crate) fn agents_you_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        let help = "how this yard's agents work with you, and the line they know about you";
+        let quiet = |words: String| div().text_sm().text_color(palette.faint).child(words);
+        let switch_for = self.switch_for();
+        let operator = self.model.as_ref().is_some_and(Model::is_operator);
+        // The Shell cards switch stands under the page's own rows, for the
+        // operator's window: it turns on a yard of this machine, and a yard
+        // at an address says where it stands. An entry that names no yard
+        // home changes nothing.
+        let shell_cards = match &switch_for {
+            SwitchFor::Near(_) => self.shell_cards_row(true, palette, cx),
+            SwitchFor::Far => self.shell_cards_row(false, palette, cx),
+            SwitchFor::NoHome => None,
+        };
+        let section = div().flex().flex_col().gap_1();
+        let read_only = |section: Div| {
+            section.child(quiet(help.to_string())).child(
+                div()
+                    .debug_selector(|| "agents read only".to_string())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(format!("Set by the operator on {}.", self.yard))
+                    .child(quiet(
+                        "They are changed on that machine, with yardr settings set.".to_string(),
+                    )),
+            )
+        };
+        let section = match switch_for {
+            SwitchFor::Far => read_only(section),
+            SwitchFor::Near(_) if !operator => read_only(section),
+            SwitchFor::NoHome => section.child(quiet(
+                "this entry names no yard home: nothing is read or changed".to_string(),
+            )),
+            SwitchFor::Near(_) if !self.operator_read => {
+                let mut section = section.child(quiet(help.to_string()));
+                // What a read came to instead of the yard's own, or why
+                // yardr is not there to run: either is tried again.
+                let said = match (&self.operator_said, &self.switch_note) {
+                    (Some(said), _) => Some(said),
+                    (None, Some(note)) if self.switch_program.is_none() && !self.switch_reading => {
+                        Some(note)
+                    }
+                    (None, _) => None,
+                };
+                match said {
+                    Some(said) => {
+                        section = section
+                            .child(
+                                div()
+                                    .debug_selector(|| "agents said".to_string())
+                                    .child(said.clone()),
+                            )
+                            .child(
+                                div().flex().child(
+                                    Button::new("agents again")
+                                        .outline()
+                                        .label("try again")
+                                        .debug_selector(|| "agents again".to_string())
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.operator_retry(cx)),
+                                        ),
+                                ),
+                            );
+                    }
+                    None => {
+                        section = section.child(
+                            quiet("asking yardr how agents work with you…".to_string())
+                                .debug_selector(|| "agents asking".to_string()),
+                        );
+                    }
+                }
+                section
+            }
+            SwitchFor::Near(_) => {
+                let chosen = self.operator_style;
+                let busy = self.operator_busy.is_some();
+                let mut section =
+                    section
+                        .child(quiet(help.to_string()))
+                        .child(
+                            div().flex().child(
+                                ButtonGroup::new("agents style")
+                                    .outline()
+                                    .small()
+                                    .children(setup::STYLES.iter().enumerate().map(
+                                        |(at, (key, _, _))| {
+                                            let name = setup::style_name(at);
+                                            Button::new(SharedString::from(format!(
+                                                "agents style {key}"
+                                            )))
+                                            .label(name)
+                                            .selected(at == chosen)
+                                            .tab_stop(false)
+                                            .debug_selector(move || format!("agents style {key}"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.operator_style = at;
+                                                cx.notify();
+                                            }))
+                                        },
+                                    ))
+                                    .when(busy, |el| el.opacity(0.5)),
+                            ),
+                        )
+                        .child(quiet(setup::STYLES[chosen].2.to_string()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(rems(6.)).flex_none().child("about you"))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .max_w(rems(28.))
+                                        .debug_selector(|| "agents about".to_string())
+                                        .child(kit_input(&self.operator_about)),
+                                ),
+                        )
+                        .child(
+                            div().flex().flex_wrap().items_center().gap_2().child(
+                                Button::new("agents save")
+                                    .outline()
+                                    .label("save (enter)")
+                                    .debug_selector(|| "agents save".to_string())
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_operator(cx))),
+                            ),
+                        );
+                if let Some(said) = &self.operator_said {
+                    section = section.child(
+                        div()
+                            .debug_selector(|| "agents said".to_string())
+                            .child(said.clone()),
+                    );
+                }
+                section
+            }
+        };
+        vec![section.children(shell_cards)]
     }
 
     /// Connection's page: the yard's web view and its run base, as the
@@ -443,16 +645,22 @@ mod tests {
     use crate::settings;
 
     #[test]
-    fn the_view_has_four_entries_and_a_step_goes_round_the_ones_listed() {
+    fn the_view_has_five_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
             YardEntry::ALL.map(YardEntry::name),
-            ["Providers", "Agent groups", "Routing", "Connection"]
+            [
+                "Providers",
+                "Agent groups",
+                "Routing",
+                "Agents & you",
+                "Connection"
+            ]
         );
         assert_eq!(YardEntry::default(), YardEntry::Providers);
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..6 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
@@ -461,6 +669,7 @@ mod tests {
             [
                 YardEntry::Groups,
                 YardEntry::Routing,
+                YardEntry::AgentsYou,
                 YardEntry::Connection,
                 YardEntry::Providers,
                 YardEntry::Groups
@@ -481,32 +690,34 @@ mod tests {
 
     /// An entry is listed where one of its rows is drawn for the window:
     /// the operator's three where the yard answers and serves Providers to
-    /// it, Connection for every window, the yard away or not. Read from the
-    /// rows' conditions, not from a table of windows.
+    /// it, Agents & you and Connection for every window, the yard away or
+    /// not. Read from the rows' conditions, not from a table of windows.
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
-        use YardEntry::{Connection, Groups, Providers, Routing};
+        use YardEntry::{AgentsYou, Connection, Groups, Providers, Routing};
         let facts = |live, providers| Facts { live, providers };
         // An operator on a yard that serves Providers, and answers.
         assert_eq!(
             listed(facts(true, true)),
-            [Providers, Groups, Routing, Connection]
+            [Providers, Groups, Routing, AgentsYou, Connection]
         );
         // An operator on a yard from before Providers: its pages are not
-        // drawn, and Connection's rows are. A window that is not the
-        // operator's is offered no Providers either, so it lists the same.
-        assert_eq!(listed(facts(true, false)), [Connection]);
+        // drawn, and Agents & you's and Connection's rows are. A window
+        // that is not the operator's is offered no Providers either, so it
+        // lists the same: Agents & you says where its settings are changed.
+        assert_eq!(listed(facts(true, false)), [AgentsYou, Connection]);
         // An operator on a yard of this machine on a system with no service
         // manager: nothing listed so far reads the service manager (Start
         // at login, which does, is not an entry yet), so the list is the
         // operator's whole.
         assert_eq!(
             listed(facts(true, true)),
-            [Providers, Groups, Routing, Connection]
+            [Providers, Groups, Routing, AgentsYou, Connection]
         );
-        // The yard away: only what needs no answer from it.
-        assert_eq!(listed(facts(false, true)), [Connection]);
-        assert_eq!(listed(facts(false, false)), [Connection]);
+        // The yard away: only what needs no answer from it. Agents & you
+        // is read through yardr on the yard's home, or is its sentence.
+        assert_eq!(listed(facts(false, true)), [AgentsYou, Connection]);
+        assert_eq!(listed(facts(false, false)), [AgentsYou, Connection]);
     }
 
     /// The entry shown is the one chosen while it is listed, and else the
@@ -514,12 +725,34 @@ mod tests {
     /// it is listed again.
     #[test]
     fn the_entry_shown_falls_to_the_first_listed_where_its_own_went() {
-        use YardEntry::{Connection, Groups, Providers, Routing};
-        let all = [Providers, Groups, Routing, Connection];
+        use YardEntry::{AgentsYou, Connection, Groups, Providers, Routing};
+        let all = [Providers, Groups, Routing, AgentsYou, Connection];
+        let away = [AgentsYou, Connection];
         assert_eq!(shown(Groups, &all), Groups);
-        assert_eq!(shown(Groups, &[Connection]), Connection);
-        assert_eq!(shown(Connection, &[Connection]), Connection);
+        assert_eq!(shown(Groups, &away), AgentsYou);
+        assert_eq!(shown(Connection, &away), Connection);
         assert_eq!(shown(Routing, &all), Routing);
+    }
+
+    /// Agents & you's count line says the style once yardr has said it and
+    /// the Shell cards switch where its row is drawn, and nothing where
+    /// neither stands.
+    #[test]
+    fn agents_and_you_counts_the_style_and_the_shell_cards_switch() {
+        assert_eq!(
+            agents_you_count(Some(1), Some(false)).as_deref(),
+            Some("Show me \u{b7} shell cards off")
+        );
+        assert_eq!(
+            agents_you_count(Some(3), Some(true)).as_deref(),
+            Some("Just report \u{b7} shell cards on")
+        );
+        assert_eq!(agents_you_count(Some(0), None).as_deref(), Some("Guide me"));
+        assert_eq!(
+            agents_you_count(None, Some(false)).as_deref(),
+            Some("shell cards off")
+        );
+        assert_eq!(agents_you_count(None, None), None);
     }
 
     /// The view's head names the open yard as the switcher lists it, says
