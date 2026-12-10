@@ -13417,15 +13417,19 @@ yardr.dev
         click_on(cx, "settings back");
         assert!(!settings_open(&view, cx));
         // So is the Yard view, its tile live: it lists Agents & you and
-        // Connection, which need no answer from the yard, under the head of
-        // the yard, and opens on the first. A letter typed in Connection's
-        // field is text, not a page's key.
+        // Connection, which need no answer from the yard, and Start at
+        // login where the yard is this machine's (never on Windows), under
+        // the head of the yard, and opens on the first. A letter typed in
+        // Connection's field is text, not a page's key.
         assert!(drawn(cx, "agents tile"));
         click_on(cx, "agents tile");
         assert!(agents_open(&view, cx));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
             [YardEntry::AgentsYou, YardEntry::Connection]
+                .into_iter()
+                .chain(cfg!(unix).then_some(YardEntry::StartAtLogin))
+                .collect::<Vec<_>>()
         );
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(drawn(cx, "yard head name") && drawn(cx, "agents entry agents-you"));
@@ -13542,13 +13546,13 @@ yardr.dev
         // Appearance: the look alone.
         click_on(cx, "settings section appearance");
         assert!(drawn(cx, "look auto") && drawn(cx, "look light") && drawn(cx, "look dark"));
-        // Yards: the card with Open and its ⋯ menu, and the open yard's
-        // start at login on its card.
+        // Yards: the card with Open and its ⋯ menu, and no start at login:
+        // that is the Yard view's.
         click_on(cx, "settings section yards");
         assert!(drawn(cx, "yard row this machine"));
         assert!(drawn(cx, "yard count this machine"));
         assert!(drawn(cx, "add near") && drawn(cx, "add far") && drawn(cx, "add hosted"));
-        assert!(drawn(cx, "login off") && drawn(cx, "login on"));
+        assert!(!drawn(cx, "login off") && !drawn(cx, "login on"));
         assert!(!drawn(cx, "yard rename this machine"));
         click_on(cx, "yard menu this machine");
         assert!(drawn(cx, "yard rename this machine"));
@@ -22715,6 +22719,16 @@ yardr.dev
         view.read_with(cx, |v, _| v.agents_open)
     }
 
+    /// Opens the Yard view on Start at login, as a person does: the view's
+    /// key where it is not open, then the entry's row.
+    fn open_start_at_login(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        if !agents_open(view, cx) {
+            cx.simulate_keystrokes("secondary-shift-y");
+        }
+        assert!(agents_open(view, cx));
+        click_on(cx, "agents entry start-at-login");
+    }
+
     /// Which of the Yard view's entries it shows.
     fn agents_entry(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> YardEntry {
         view.read_with(cx, |v, _| v.yard_entry())
@@ -25854,9 +25868,10 @@ yardr.dev
             view.read_with(cx, |v, _| v.keys_view()),
             keys::KeysView::Agents
         );
-        // Tab and shift+tab move between the view's five entries, in the
-        // list's order and around the ends, and the view stays open: they
-        // step no row of the mode under it, and shut nothing.
+        // Tab and shift+tab move between the view's entries, in the list's
+        // order and around the ends, and the view stays open: they step no
+        // row of the mode under it, and shut nothing. Start at login is the
+        // last where the yard is this machine's, as it is but on Windows.
         let row = view.read_with(cx, |v, _| {
             v.model.as_ref().and_then(|m| m.selected().cloned())
         });
@@ -25873,7 +25888,13 @@ yardr.dev
             view.read_with(cx, |v, _| v.keys_view()),
             keys::KeysView::Agents
         );
+        if cfg!(unix) {
+            assert_eq!(step_entry(&view, cx, "tab"), YardEntry::StartAtLogin);
+        }
         assert_eq!(step_entry(&view, cx, "tab"), YardEntry::Providers);
+        if cfg!(unix) {
+            assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::StartAtLogin);
+        }
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Connection);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::AgentsYou);
         assert_eq!(step_entry(&view, cx, "shift-tab"), YardEntry::Routing);
@@ -25951,9 +25972,14 @@ yardr.dev
         });
         cx.run_until_parked();
         assert!(view.read_with(cx, |v, _| v.agents_shown() && v.sheet_open()));
+        // Start at login stays where the yard is this machine's, as it is
+        // but on Windows.
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
             [YardEntry::AgentsYou, YardEntry::Connection]
+                .into_iter()
+                .chain(cfg!(unix).then_some(YardEntry::StartAtLogin))
+                .collect::<Vec<_>>()
         );
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(drawn(cx, "agents entry agents-you") && !drawn(cx, "agents entry providers"));
@@ -25988,15 +26014,20 @@ yardr.dev
         assert!(drawn(cx, "settings") && drawn(cx, "agents tile"));
         assert!(providers_of(&view, cx).is_none());
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
-        // Its key opens the view on Agents & you, the first of the two
-        // entries listed, under the head that says the window is not the
-        // yard's operator; nothing is asked of the yard.
+        // Its key opens the view on Agents & you, the first of the
+        // entries listed (Start at login after the two where the yard is
+        // this machine's, which it is but on Windows), under the head that
+        // says the window is not the yard's operator; nothing is asked of
+        // the yard.
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
         wait(cx, "the operator read", |cx| drawn(cx, "yard head line 1"));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
             [YardEntry::AgentsYou, YardEntry::Connection]
+                .into_iter()
+                .chain(cfg!(unix).then_some(YardEntry::StartAtLogin))
+                .collect::<Vec<_>>()
         );
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(drawn(cx, "agents entry agents-you"));
@@ -39323,12 +39354,13 @@ yardr.dev
         assert!(drawn(cx, "switch start"));
         assert!(!drawn(cx, "switch stop"));
         assert!(view.read_with(cx, |v, _| v.yard_is_stopped()));
-        // "Start at login" is a switch of the settings, off here.
-        click_on(cx, "settings");
-        click_on(cx, "settings section yards");
+        // "Start at login" is a switch of the Yard view, off here, and
+        // listed while the yard is stopped.
+        open_start_at_login(&view, cx);
         assert!(drawn(cx, "login off"));
         assert!(drawn(cx, "login on"));
-        click_on(cx, "settings");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(!agents_open(&view, cx));
 
         click_on(cx, "switch start");
         wait(cx, "up run", |cx| {
@@ -39673,9 +39705,10 @@ yardr.dev
         let note = view.read_with(cx, |v, _| v.switch_note.clone().unwrap());
         assert!(note.contains("is still used"), "{note}");
         assert!(note.contains("the store cannot be read"), "{note}");
-        // And shown: the open yard's card in the settings carries it.
-        click_on(cx, "settings");
-        click_on(cx, "settings section yards");
+        // And shown: the Yard view's Start at login carries it, listed
+        // while yardr could not say whether the system has a service
+        // manager.
+        open_start_at_login(&view, cx);
         assert!(drawn(cx, "switch note"));
     }
 
@@ -39780,19 +39813,23 @@ yardr.dev
         assert!(!drawn(cx, "switch state"));
         assert!(!drawn(cx, "switch start"));
         assert!(!drawn(cx, "switch no home"));
-        click_on(cx, "settings");
-        click_on(cx, "settings section yards");
+        // The Yard view lists no Start at login: a yard at an address
+        // starts nothing on this machine.
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(agents_open(&view, cx));
+        assert!(drawn(cx, "agents entry connection"));
+        assert!(!drawn(cx, "agents entry start-at-login"));
         assert!(!drawn(cx, "login on"));
         assert!(!drawn(cx, "login off"));
         assert!(standin::calls(&program).is_empty());
     }
 
-    /// Start at login stands on the local yard's card alone: with a yard
-    /// at an address open, the yards section has no switch, and opening
-    /// the local yard puts it on its card.
+    /// Start at login is the Yard view's for the local yard alone: with a
+    /// yard at an address open the view lists no such entry, opening the
+    /// local yard lists it last, and no yard's card carries the switch.
     #[cfg(unix)]
     #[gpui::test]
-    fn start_at_login_stands_on_the_local_yard_s_card_alone(cx: &mut TestAppContext) {
+    fn start_at_login_is_listed_for_the_local_yard_alone(cx: &mut TestAppContext) {
         use crate::setup::standin;
 
         let dir = tempfile::tempdir().unwrap();
@@ -39817,11 +39854,15 @@ yardr.dev
         wait(cx, "the yard at the address away", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_some())
         });
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(drawn(cx, "agents entry connection"));
+        assert!(!drawn(cx, "agents entry start-at-login"));
         click_on(cx, "settings");
         click_on(cx, "settings section yards");
         assert!(drawn(cx, "yard row remote") && drawn(cx, "yard row this machine"));
         assert!(!drawn(cx, "login on") && !drawn(cx, "login off"));
-        // Opening the local yard puts the switch on its card.
+        // Opening the local yard lists the entry, last, and its card in the
+        // settings still holds no switch.
         let (means, program, _) = stand_in_means(dir.path(), false);
         standin::answers(&program, "doctor", 0, &standin::doctor_ready());
         standin::answers(&program, "status", 0, &standin::status(true, false));
@@ -39830,7 +39871,37 @@ yardr.dev
         wait(cx, "the switch read", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
+        assert!(drawn(cx, "yard row this machine"));
+        assert!(!drawn(cx, "login on") && !drawn(cx, "login off"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v.yard_entries().last().copied()),
+            Some(YardEntry::StartAtLogin)
+        );
+        open_start_at_login(&view, cx);
         assert!(drawn(cx, "login off") && drawn(cx, "login on"));
+        assert!(drawn(cx, "agents entry start-at-login"));
+        // A system yardr says has no service manager to write to lists no
+        // such entry, and the view falls to the first that is.
+        standin::answers(
+            &program,
+            "status",
+            0,
+            &json!({"home": "/tmp/y", "server": {"running": true},
+                    "daemon": {"running": true, "service": {"supported": false}},
+                    "herdr_login_service": {"supported": false}}),
+        );
+        view.update(cx, |v, cx| v.refresh_switch(cx));
+        wait(cx, "the switch read again", |cx| {
+            settled(&view, cx)
+                && view.read_with(cx, |v, _| {
+                    v.switch_status
+                        .as_ref()
+                        .is_some_and(|status| !status.daemon_service().supported)
+                })
+        });
+        assert!(!drawn(cx, "agents entry start-at-login"));
+        assert!(!drawn(cx, "login off") && !drawn(cx, "login on"));
+        assert_ne!(agents_entry(&view, cx), YardEntry::StartAtLogin);
     }
 
     /// The head for a socket that names no yard home: it says so, and
@@ -39862,8 +39933,8 @@ yardr.dev
         assert!(drawn(cx, "switch no home"), "{socket}");
         assert!(!drawn(cx, "switch start"), "{socket}");
         assert!(!drawn(cx, "switch stop"), "{socket}");
-        click_on(cx, "settings");
-        click_on(cx, "settings section yards");
+        cx.simulate_keystrokes("secondary-shift-y");
+        assert!(!drawn(cx, "agents entry start-at-login"), "{socket}");
         assert!(!drawn(cx, "login on"), "{socket}");
         assert!(!drawn(cx, "login off"), "{socket}");
         assert!(standin::calls(&program).is_empty());
@@ -39952,8 +40023,7 @@ yardr.dev
         wait(cx, "the login read off", |cx| {
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_status.is_some())
         });
-        click_on(cx, "settings");
-        click_on(cx, "settings section yards");
+        open_start_at_login(&view, cx);
         assert!(drawn(cx, "login off"));
         assert!(drawn(cx, "login on"));
         assert!(view.read_with(cx, |v, _| {
@@ -40382,8 +40452,7 @@ yardr.dev
                     v.switch_status.as_ref().unwrap().starts_at_login()
                 })
         });
-        click_on(cx, "settings");
-        click_on(cx, "settings section yards");
+        open_start_at_login(&view, cx);
         click_on(cx, "login off");
         wait(cx, "the daemon started again", |cx| {
             settled(&view, cx)

@@ -1266,11 +1266,13 @@ overview of the agents that work in the yard, who provides them, which groups
 run them and where beads go: "Providers", "Agent groups" and "Routing". Then,
 for every window, "Agents & you": how the yard's agents work with you, and the
 Shell cards switch (below); "Connection": where this machine reaches the
-yard's web view and its live pages (below); and, for the operator on a yard
+yard's web view and its live pages (below); for the operator on a yard
 that serves the calls to the window, "Telemetry": the yard's opt-in telemetry
-switch (below). An entry is listed where at least
+switch (below); and, last, for a yard of this machine on a system with a
+service manager, "Start at login" (below). An entry is listed where at least
 one of its rows is drawn for the window; while the yard is away that is only
-what needs no answer from it, Agents & you and Connection, and the view shows
+what needs no answer from it, Agents & you, Connection and Start at login,
+and the view shows
 the first entry listed
 where its own is not, the one chosen coming back with the yard. No entry is
 there before a yard is, on the first run, and neither is the word. The
@@ -1285,7 +1287,7 @@ it shows, its own item is lit on the rail and none of the modes' tiles is. It is
 mode of work, so it is a sheet and not a fourth mode. Each entry's name in
 the list has what it holds counted under it in quiet words, once the yard has
 answered (`5 in use · 2 need you`, `17 groups · 5 paused`, `the yard default ·
-9 routes`, `Show me · shell cards off`, `off`). The content stands as a mode's pane does (Decide's Grants): from
+9 routes`, `Show me · shell cards off`, `off`, `on`). The content stands as a mode's pane does (Decide's Grants): from
 the list column to the window's right edge, a head with the entry's name and
 its counts as pills at the right, and under it a body that scrolls, with no
 button of its own or foot. Each page draws its pieces as bands, full width,
@@ -1354,6 +1356,17 @@ of it, the next payload as the yard returns it, and Turn off. Where the yard
 takes no change from where the window reaches it, the page stands read-only,
 with the yard's web view to change the switch in, and Open where that view
 answers. Its count line says `off` or `on`.
+
+"Start at login" is whether the yard of this machine starts at login: its
+daemon, and herdr's server, by the one service every yard on the machine
+shares. It is listed for a yard of this machine alone, the yard away or not,
+and never on Windows, which has none; a system the yardr of the yard's home
+says has no service manager to write to lists no such entry. Its switch,
+off and on, its help line and the faint line for what came of a switch are
+[Starting and stopping the yard](yards.md#starting-and-stopping-the-yard)'s.
+While yardr is asked the page says `asking yardr what starts at login…`, and
+where it could not be read, that it could not, with why in the faint line.
+Its count line says `off` or `on`.
 
 "Agents & you" is how this yard's agents work with you, one of four styles,
 and the line they know about you, both read through the yardr of the yard's
@@ -1772,8 +1785,8 @@ folder. A change is drawn at once and kept for the next start:
 - Yards: the yards the window keeps, each as a card with its name, its
   kind, how it is reached, whether it is open and what waits in it, with
   Open and a … menu holding pair again, rename and remove; which
-  [A yard at an address](yards.md#a-yard-at-an-address) has. The open yard's card
-  carries start at login where it is a yard of this machine.
+  [A yard at an address](yards.md#a-yard-at-an-address) has. No card carries
+  a setting of the yard: start at login is the [Yard](#yard)'s.
 - Voice: talking with the yard by voice, off until it is switched on,
   which is the opt-in. The key is your own OpenAI project's, typed
   into its masked field and kept in `voice.key` beside the settings,

@@ -7,9 +7,11 @@
 //! An entry is listed where at least one of its rows is drawn for the
 //! window, by each row's own condition ([`listed`]): Connection for every
 //! window, the yard away or not, the operator's three where the yard
-//! answers and serves Providers to the window, and Telemetry where it
-//! answers and serves the telemetry calls to it. The entry shown is the one
-//! picked while it is listed, else the first listed ([`shown`]).
+//! answers and serves Providers to the window, Telemetry where it answers
+//! and serves the telemetry calls to it, and Start at login for a yard of
+//! this machine whose system has a service manager, the yard away or not.
+//! The entry shown is the one picked while it is listed, else the first
+//! listed ([`shown`]).
 
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
@@ -59,17 +61,22 @@ pub(crate) enum YardEntry {
     /// The yard's opt-in telemetry switch, with the install id and the
     /// next payload where it is on.
     Telemetry,
+    /// Whether the yard of this machine starts at login: its daemon's
+    /// service and herdr's shared server's, written by the yardr of its
+    /// home.
+    StartAtLogin,
 }
 
 impl YardEntry {
     /// The entries in the order the list has them.
-    pub const ALL: [YardEntry; 6] = [
+    pub const ALL: [YardEntry; 7] = [
         YardEntry::Providers,
         YardEntry::Groups,
         YardEntry::Routing,
         YardEntry::AgentsYou,
         YardEntry::Connection,
         YardEntry::Telemetry,
+        YardEntry::StartAtLogin,
     ];
 
     /// The entry's name, as its row and its pane's head say it.
@@ -81,6 +88,7 @@ impl YardEntry {
             YardEntry::AgentsYou => "Agents & you",
             YardEntry::Connection => "Connection",
             YardEntry::Telemetry => "Telemetry",
+            YardEntry::StartAtLogin => "Start at login",
         }
     }
 
@@ -93,6 +101,7 @@ impl YardEntry {
             YardEntry::AgentsYou => "agents-you",
             YardEntry::Connection => "connection",
             YardEntry::Telemetry => "telemetry",
+            YardEntry::StartAtLogin => "start-at-login",
         }
     }
 }
@@ -101,12 +110,15 @@ impl YardEntry {
 /// whether it serves Providers to this window (`Model::providers_offered`:
 /// the window is the operator's and the yard has the call), and whether it
 /// serves the telemetry calls to it (`Model::telemetry_offered`, which a
-/// hosted yard does to no request down the link).
+/// hosted yard does to no request down the link), and whether the yard is
+/// one of this machine whose system the yardr of its home has not said
+/// has no service manager (`Footplate::login_offered`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts {
     pub live: bool,
     pub providers: bool,
     pub telemetry: bool,
+    pub login: bool,
 }
 
 /// The entries the window lists, in the list's order: each where at least
@@ -127,6 +139,10 @@ pub(crate) fn listed(facts: Facts) -> Vec<YardEntry> {
             YardEntry::AgentsYou | YardEntry::Connection => true,
             // The switch is drawn from the yard's answer to the operator.
             YardEntry::Telemetry => facts.live && facts.telemetry,
+            // The switch is drawn from the yardr of the yard's home, which
+            // needs no answer from the yard: a stopped yard is started at
+            // login as well as a running one.
+            YardEntry::StartAtLogin => facts.login,
         })
         .collect()
 }
@@ -172,6 +188,15 @@ pub(crate) fn telemetry_count(state: Option<&str>) -> Option<String> {
     })
 }
 
+/// Start at login's count line: where the switch stands, once yardr has
+/// said.
+pub(crate) fn start_at_login_count(on: Option<bool>) -> Option<String> {
+    on.map(|on| match on {
+        true => "on".to_string(),
+        false => "off".to_string(),
+    })
+}
+
 /// The words of the head the view's list column starts with: the open
 /// yard's name as the switcher lists it, how it is reached where the
 /// settings know (a yard the environment names is told whole in its name),
@@ -209,6 +234,7 @@ impl Footplate {
             live: self.down.is_none(),
             providers: self.model.as_ref().is_some_and(Model::providers_offered),
             telemetry: self.telemetry_offered(),
+            login: self.login_offered(),
         })
     }
 
@@ -246,6 +272,24 @@ impl Footplate {
     pub(crate) fn telemetry_words(&self) -> Option<String> {
         let preview = self.model.as_ref().and_then(Model::telemetry_preview);
         telemetry_count(preview.map(|preview| preview.telemetry.as_str()))
+    }
+
+    /// Whether the Yard view lists Start at login: the open yard is one of
+    /// this machine (never on Windows, which has none), and the yardr of its
+    /// home has not said its system has no service manager to write to.
+    /// While that yardr is still read, or could not be, the entry stands
+    /// with what the read came to.
+    pub(crate) fn login_offered(&self) -> bool {
+        matches!(self.switch_for(), SwitchFor::Near(_))
+            && self
+                .switch_status
+                .as_ref()
+                .is_none_or(|status| status.daemon_service().supported)
+    }
+
+    /// Start at login's count line ([`start_at_login_count`]).
+    pub(crate) fn start_at_login_words(&self) -> Option<String> {
+        start_at_login_count((self.switch_status.as_ref()).map(|status| status.starts_at_login()))
     }
 
     /// Asks whether the yard's web view answers as Telemetry comes to show,
@@ -502,6 +546,12 @@ impl Footplate {
     pub(crate) fn telemetry_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
         let setting = |name: String, keys: String| setting_head(name, keys, palette);
         vec![self.telemetry_setting(setting, palette, cx)]
+    }
+
+    /// Start at login's page: the switch, its help line and its faint note,
+    /// as the open yard's card in the settings drew them.
+    pub(crate) fn start_at_login_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+        vec![self.login_card(palette, cx)]
     }
 
     /// Connection's page: the yard's web view and its run base, as the
@@ -980,7 +1030,7 @@ mod tests {
     use crate::settings;
 
     #[test]
-    fn the_view_has_six_entries_and_a_step_goes_round_the_ones_listed() {
+    fn the_view_has_seven_entries_and_a_step_goes_round_the_ones_listed() {
         assert_eq!(
             YardEntry::ALL.map(YardEntry::name),
             [
@@ -989,14 +1039,15 @@ mod tests {
                 "Routing",
                 "Agents & you",
                 "Connection",
-                "Telemetry"
+                "Telemetry",
+                "Start at login"
             ]
         );
         assert_eq!(YardEntry::default(), YardEntry::Providers);
         let all = YardEntry::ALL;
         let mut entry = YardEntry::Providers;
         let mut seen = Vec::new();
-        for _ in 0..7 {
+        for _ in 0..8 {
             entry = step(&all, entry, 1);
             seen.push(entry);
         }
@@ -1008,6 +1059,7 @@ mod tests {
                 YardEntry::AgentsYou,
                 YardEntry::Connection,
                 YardEntry::Telemetry,
+                YardEntry::StartAtLogin,
                 YardEntry::Providers,
                 YardEntry::Groups
             ]
@@ -1028,16 +1080,24 @@ mod tests {
     /// An entry is listed where one of its rows is drawn for the window:
     /// the operator's three where the yard answers and serves Providers to
     /// it, Agents & you and Connection for every window, the yard away or
-    /// not, and Telemetry where the yard answers and serves its calls to
-    /// the window. Read from the rows' conditions, not from a table of
-    /// windows.
+    /// not, Telemetry where the yard answers and serves its calls to the
+    /// window, and Start at login for a yard of this machine with a service
+    /// manager, the yard away or not. Read from the rows' conditions, not
+    /// from a table of windows.
     #[test]
     fn an_entry_is_listed_where_one_of_its_rows_is_drawn_for_the_window() {
-        use YardEntry::{AgentsYou, Connection, Groups, Providers, Routing, Telemetry};
+        use YardEntry::{
+            AgentsYou, Connection, Groups, Providers, Routing, StartAtLogin, Telemetry,
+        };
         let facts = |live, providers, telemetry| Facts {
             live,
             providers,
             telemetry,
+            login: false,
+        };
+        let near = |live, providers, telemetry| Facts {
+            login: true,
+            ..facts(live, providers, telemetry)
         };
         // An operator on a yard that serves Providers and Telemetry, and
         // answers.
@@ -1066,6 +1126,24 @@ mod tests {
         // is read through yardr on the yard's home, or is its sentence.
         assert_eq!(listed(facts(false, true, true)), [AgentsYou, Connection]);
         assert_eq!(listed(facts(false, false, false)), [AgentsYou, Connection]);
+        // A yard of this machine whose system has a service manager: all
+        // seven, Start at login last, and it stays while the yard is away.
+        assert_eq!(
+            listed(near(true, true, true)),
+            [
+                Providers,
+                Groups,
+                Routing,
+                AgentsYou,
+                Connection,
+                Telemetry,
+                StartAtLogin
+            ]
+        );
+        assert_eq!(
+            listed(near(false, true, true)),
+            [AgentsYou, Connection, StartAtLogin]
+        );
     }
 
     /// The entry shown is the one chosen while it is listed, and else the
@@ -1103,6 +1181,9 @@ mod tests {
         assert_eq!(telemetry_count(Some("on")).as_deref(), Some("on"));
         assert_eq!(telemetry_count(Some("off")).as_deref(), Some("off"));
         assert_eq!(telemetry_count(None), None);
+        assert_eq!(start_at_login_count(Some(true)).as_deref(), Some("on"));
+        assert_eq!(start_at_login_count(Some(false)).as_deref(), Some("off"));
+        assert_eq!(start_at_login_count(None), None);
     }
 
     /// The view's head names the open yard as the switcher lists it, says

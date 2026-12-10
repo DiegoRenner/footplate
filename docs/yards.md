@@ -987,8 +987,8 @@ they are in is lost. "Stop them" runs `down` again with the flag; "Leave
 running", or Esc, stops nothing. With no agent, Stop stops at once and asks
 nothing.
 
-On the open yard's card in the settings, where it is a yard of this
-machine, "start at login": on, the yard starts at login. Switching on
+In the [Yard](window.md#yard) view's Start at login, listed where the open
+yard is one of this machine, "start at login": on, the yard starts at login. Switching on
 installs the login services with `up --login`: the daemon's and herdr's
 server's. Where the yard is stopped, switching on starts it now as well
 as at every login, so the help says that before the click. herdr's is one
@@ -996,8 +996,10 @@ service for every yard on the machine, the user's and not the yard's.
 Switching off removes the daemon's service; herdr's shared service is
 left, and its server still starts at login. Where removing the daemon's
 service stops the daemon it ran, the switch starts it again while the yard
-runs, so the yard runs on. A yard at an address has no switch: its
-processes are elsewhere, and no other card carries one either.
+runs, so the yard runs on. A yard at an address has no such entry: its
+processes are elsewhere. Nor has a system yardr says has no service manager
+to write to, nor Windows. The entry stays while the yard is stopped or away,
+so a stopped yard can be set to start at login, and started with it.
 
 Every one of the switch's calls names the open yard's home: its socket
 minus `yard.sock` as `--home`. This run's yard, whose socket is empty,

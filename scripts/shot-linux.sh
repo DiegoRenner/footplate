@@ -56,7 +56,8 @@
 # browser's address at the edge), `yard-telemetry` (the Yard view on
 # Telemetry, on with the install id and the next payload),
 # `yard-telemetry-off` (that entry off, with the consent words and Turn
-# on), `stopped` (a stopped yard), `far`
+# on), `yard-start-at-login` (the Yard view on Start at login, off) and
+# `yard-start-at-login-on` (that entry on, as the shot's yardr says), `stopped` (a stopped yard), `far`
 # (a yard at an address, away), `settings` (the settings on each of
 # their sections: `settings` is this window, and `settings-appearance`,
 # `settings-yards`, `settings-notifications` and
@@ -472,7 +473,7 @@ shoot_state() {
     # The yardr of the shot, where the installer puts it: doctor and
     # status answer canned JSON, so the status row draws the same on
     # every shot. Stopped says nothing runs; every other state says the
-    # yard runs, and none starts at login.
+    # yard runs, and none but yard-start-at-login-on starts at login.
     bin="$scratch/home/.local/bin"
     mkdir -p "$bin"
     printf "%s\n" "#!/bin/sh" "# yardr for a shot alone: doctor, status and settings answer canned JSON, and --version the version of a release." "# Anything else is refused: a shot takes no click." "D=\$(dirname \"\$0\")" "case \"\$1\" in" "doctor) cat \"\$D/doctor.json\" ;;" "status) cat \"\$D/status.json\" ;;" "--version) echo \"v0.14.0 (cbceebd22919)\" ;;" "settings) case \"\$2\" in get) cat \"\$D/settings-get.json\" ;; set) echo {} ;; *) echo \"{\\\"error\\\":\\\"a shot takes no settings \$2\\\"}\"; exit 1 ;; esac ;;" "*) echo \"{\\\"error\\\":\\\"a shot takes no \$1\\\"}\"; exit 1 ;;" "esac" > "$bin/yardr"
@@ -480,7 +481,8 @@ shoot_state() {
     printf "%s\n" "{\"yard\": false, \"machine\": []}" > "$bin/doctor.json"
     printf "%s\n" "[{\"key\": \"operator_style\", \"value\": \"show\", \"from\": \"set\"}, {\"key\": \"operator_note\", \"value\": \"I review every merge myself\", \"from\": \"set\"}]" > "$bin/settings-get.json"
     case "'"$state"'" in stopped|setup) up=false ;; *) up=true ;; esac
-    printf "%s\n" "{\"home\": \"/tmp/shot-yard\", \"name\": \"shot\", \"operator\": \"Jo\", \"server\": {\"running\": $up, \"cli_build\": \"shot\"}, \"daemon\": {\"running\": $up, \"pid\": 0, \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot\", \"file\": \"/tmp/shot.service\", \"installed\": false, \"loaded\": false}}, \"herdr_login_service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.herdr.shot\", \"file\": \"/tmp/shot-herdr.service\", \"installed\": false, \"loaded\": false}, \"web\": {\"views\": [], \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot-web\", \"file\": \"/tmp/shot-web.service\", \"installed\": false, \"loaded\": false}}}" > "$bin/status.json"
+    case "'"$state"'" in yard-start-at-login-on) login=true ;; *) login=false ;; esac
+    printf "%s\n" "{\"home\": \"/tmp/shot-yard\", \"name\": \"shot\", \"operator\": \"Jo\", \"server\": {\"running\": $up, \"cli_build\": \"shot\"}, \"daemon\": {\"running\": $up, \"pid\": 0, \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot\", \"file\": \"/tmp/shot.service\", \"installed\": $login, \"loaded\": false}}, \"herdr_login_service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.herdr.shot\", \"file\": \"/tmp/shot-herdr.service\", \"installed\": $login, \"loaded\": false}, \"web\": {\"views\": [], \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot-web\", \"file\": \"/tmp/shot-web.service\", \"installed\": false, \"loaded\": false}}}" > "$bin/status.json"
     # A yard at an address opens from the settings: one far yard, open.
     # The rename shot opens that same far yard, with its form open in
     # its card. A look or a text size for the shot rides in the same

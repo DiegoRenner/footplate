@@ -1454,8 +1454,8 @@ impl Footplate {
     /// what waits in it, with Open where it is not the open one and a ⋯
     /// menu holding pair again, rename and remove (and the sign-in again
     /// of a hosted yard). Where the yard is renamed, the form stands in
-    /// its card, where its menu stood. The open yard's card carries
-    /// start at login where it is a yard of this machine.
+    /// its card, where its menu stood. Nothing on a card is a setting of
+    /// the yard: start at login is the Yard view's.
     pub(crate) fn yard_card(
         &self,
         listed: &settings::Yard,
@@ -1612,28 +1612,16 @@ impl Footplate {
         if matches!(&self.adding, Some(Adding::Rename(at)) if *at == name) {
             card = card.children(self.rename_asked(&name, palette, cx));
         }
-        if let Some(login) = self.login_card(&name, palette, cx) {
-            card = card.child(login);
-        }
         card
     }
-    /// "Start at login" on the open yard's card, where it is a yard of
-    /// this machine: the yard's daemon starts at login, and herdr's
-    /// server with it, by the one service every yard on this machine
-    /// shares. On is the yard starting at login, both halves. Any other
-    /// card carries nothing: a yard at an address starts nothing on this
-    /// machine, so the switch shows only on the local yard, where it
-    /// applies. Beside the switch, one faint line for what came of a
-    /// switch.
-    pub(crate) fn login_card(
-        &self,
-        name: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        if name != self.yard || !matches!(self.switch_for(), SwitchFor::Near(_)) {
-            return None;
-        }
+    /// "Start at login" on the Yard view's Start at login, which is listed
+    /// for a yard of this machine alone (`Footplate::login_offered`): the
+    /// yard's daemon starts at login, and herdr's server with it, by the
+    /// one service every yard on this machine shares. On is the yard
+    /// starting at login, both halves. A yard at an address starts nothing
+    /// on this machine, so it has no such entry. Beside the switch, one
+    /// faint line for what came of a switch.
+    pub(crate) fn login_card(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
         let faint = |text: String| div().text_sm().text_color(palette.faint).child(text);
         let mut card = div().flex().flex_col().gap_1();
         match self.switch_status.as_ref() {
@@ -1686,7 +1674,7 @@ impl Footplate {
                     .child(note.clone()),
             );
         }
-        Some(card)
+        card
     }
     /// The one line of help under "start at login". Where the yard is
     /// stopped and the switch is off, switching on starts the yard now
@@ -1703,7 +1691,7 @@ impl Footplate {
     }
     /// The status row at each mode's list head. A yard at an address has
     /// none: its processes are elsewhere. "Start at login" is a switch of
-    /// the settings, with the faint line for what came of a switch beside
+    /// the Yard view, with the faint line for what came of a switch beside
     /// it there.
     pub(crate) fn switch_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.first_run.is_some() {

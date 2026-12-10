@@ -1828,6 +1828,12 @@ impl Footplate {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Telemetry;
                         }
+                        // The Yard view's Start at login, off and on as
+                        // the shot's yardr says.
+                        Ok("yard-start-at-login" | "yard-start-at-login-on") => {
+                            self.agents_open = true;
+                            self.agents_entry = super::yard::YardEntry::StartAtLogin;
+                        }
                         Ok("agents-routing") => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Routing;

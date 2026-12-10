@@ -47,7 +47,8 @@ use crate::yard::Env;
 /// with a voice chosen and its list open, and with a microphone chosen
 /// among those a stand-in lists and its list open, the Yard view's
 /// Telemetry on with the install id and the next payload and off with
-/// the consent words, the yardmaster's conversation with a voice session
+/// the consent words, its Start at login off and on (the switch's state is
+/// the shot's yardr's, `scripts/shot-linux.sh` and `scripts/shot-mac.sh`), the yardmaster's conversation with a voice session
 /// standing in it, as a tap on the composer's Voice button makes one, so that
 /// the button is Stop, against a stand-in for OpenAI's socket with the
 /// caption of what the person has said (two asks, a pause between), and the
@@ -240,6 +241,8 @@ pub const STATES: &[&str] = &[
     "settings-voice-microphone",
     "yard-telemetry",
     "yard-telemetry-off",
+    "yard-start-at-login",
+    "yard-start-at-login-on",
     "yard-shell-cards",
     "yard-shell-cards-confirm",
     "yard-shell-cards-on",
@@ -2612,6 +2615,8 @@ fn populate(yard: &Yard, state: &str) {
         | "settings-voice-microphone"
         | "yard-telemetry"
         | "yard-telemetry-off"
+        | "yard-start-at-login"
+        | "yard-start-at-login-on"
         | "yard-shell-cards"
         | "yard-shell-cards-confirm"
         | "yard-shell-cards-on"
@@ -6833,6 +6838,8 @@ mod tests {
                 | "settings-voice-microphone"
                 | "yard-telemetry"
                 | "yard-telemetry-off"
+                | "yard-start-at-login"
+                | "yard-start-at-login-on"
                 | "yard-shell-cards"
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-on"
