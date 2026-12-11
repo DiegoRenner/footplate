@@ -1402,8 +1402,19 @@ mod tests {
             let stage = Stage {
                 root: tempfile::tempdir().unwrap(),
             };
-            for dir in ["home", "yard", "own"] {
+            for dir in ["home", "yard", "own", "path"] {
                 fs::create_dir_all(stage.at(dir)).unwrap();
+            }
+            // The two programs the yardr stand-in runs, and no yardr: a PATH
+            // of the system's own directories would find one installed there.
+            for tool in ["dirname", "cat"] {
+                if let Some(real) = ["/usr/bin", "/bin"]
+                    .iter()
+                    .map(|dir| Path::new(dir).join(tool))
+                    .find(|real| real.exists())
+                {
+                    std::os::unix::fs::symlink(real, stage.at("path").join(tool)).unwrap();
+                }
             }
             stage
         }
@@ -1416,7 +1427,9 @@ mod tests {
             Machine {
                 binary: Some(self.at("yard/binary")),
                 home: Some(self.at("home")),
-                path: "/usr/bin:/bin".into(),
+                // The stage's own directory: a yardr installed on the system
+                // (in /usr/bin, say) must not be found in place of the stand-in.
+                path: self.at("path").into(),
                 shell: None,
                 within: Duration::from_secs(60),
                 zdotdir: None,
@@ -1826,7 +1839,7 @@ mod tests {
             assert!(installs.windows(2).all(|pair| pair[0] < pair[1]), "{calls}");
             assert_eq!(
                 calls.lines().nth(installs[0] - 1).unwrap(),
-                "PATH=/usr/bin:/bin:/opt/herdr/bin"
+                format!("PATH={}:/opt/herdr/bin", stage.at("path").display())
             );
             // The record now leads nowhere, which falls through to the copy.
             assert_eq!(machine.found(), Some(stage.local()));
