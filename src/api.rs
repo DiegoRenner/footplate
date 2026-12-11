@@ -2251,6 +2251,27 @@ pub struct Identity {
     pub held: u64,
 }
 
+/// The push a depot-push ask turns on or off, in the yard's words; absent
+/// on any other ask.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct DepotPush {
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub depot: String,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub off: bool,
+    #[allow(dead_code)]
+    #[serde(default, deserialize_with = "or_default")]
+    pub does: Vec<String>,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub back: String,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub back_by: String,
+}
+
 /// One class of a card's weight, as the yard weighed it when it wrote
 /// the card: the class, and the yard's line for it with what this card
 /// does. A routine card has none. A client draws a class it does not know
@@ -2306,6 +2327,9 @@ pub struct OpenAsk {
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
+    /// What a depot-push ask turns on or off; absent on any other ask.
+    #[serde(default)]
+    pub depot_push: Option<DepotPush>,
     /// The card's weight, one entry a class; absent on a routine card, and
     /// on a yard from before cards were weighed.
     #[serde(default, deserialize_with = "or_default")]
@@ -2390,6 +2414,9 @@ pub struct DecidedAsk {
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
+    /// What a depot-push ask turns on or off; absent on any other ask.
+    #[serde(default)]
+    pub depot_push: Option<DepotPush>,
     /// The card's weight, one entry a class; absent on a routine card, and
     /// on a yard from before cards were weighed.
     #[serde(default, deserialize_with = "or_default")]
@@ -2648,6 +2675,9 @@ pub struct BeadAsk {
     /// What a mapping ask maps; absent on any other ask.
     #[serde(default)]
     pub identity: Option<Identity>,
+    /// What a depot-push ask turns on or off; absent on any other ask.
+    #[serde(default)]
+    pub depot_push: Option<DepotPush>,
     /// The card's weight, one entry a class, as the queue's own: the card
     /// draws the queue's, which is read again with it. Absent on a routine
     /// card, and on a yard from before cards were weighed.

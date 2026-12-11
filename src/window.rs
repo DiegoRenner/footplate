@@ -2283,6 +2283,7 @@ mod tests {
             state: "open".to_string(),
             secret: None,
             run: None,
+            depot_push: None,
             identity: None,
             weight: Vec::new(),
             follows: Vec::new(),
@@ -5225,43 +5226,416 @@ mod tests {
     fn an_open_ask_named_in_mail_stands_under_it_with_open_card(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        let open_ask_four = json!({"bead": "bead-a", "bead_title": "Move the links",
+            "ask": 4, "question": "Send them to build?", "asker": "yardmaster",
+            "since": "2026-10-10T11:00:00Z"});
+        let decided_ask_two = json!({"bead": "bead-a", "ask": 2, "question": "Move them?",
+            "asker": "yardmaster", "since": "2026-10-08T09:30:00Z",
+            "state": "answered", "option": 1, "option_label": "Move them now"});
         yard.answer(
             "UserAsks",
-            &json!({"result": {"open": [
-                {"bead": "bead-a", "bead_title": "Move the links",
-                 "ask": 4, "question": "Send them to build?", "asker": "yardmaster",
-                 "since": "2026-10-10T11:00:00Z"},
-            ], "decided": [
-                {"bead": "bead-a", "ask": 2, "question": "Move them?",
-                 "asker": "yardmaster", "since": "2026-10-08T09:30:00Z",
-                 "state": "answered"},
-            ]}})
-            .to_string(),
+            &json!({"result": {"open": [open_ask_four], "decided": [decided_ask_two.clone()]}})
+                .to_string(),
         );
         yard.answer("Bead", &bead_three());
+        yard.answer("AnswerAsk", "{}");
         let mail = "after ask 2 comes ask 4";
         mails(&yard, &[mail]);
         let (view, cx) = opened(&yard, &[mail], cx);
+        wait(cx, "bead-a loaded for inline card", |cx| {
+            has_bead(&view, cx, "bead-a")
+        });
+        cx.run_until_parked();
 
-        // The open ask stands under the mail with its one action; the
-        // dealt-with one chips without a preview.
-        assert!(drawn(cx, "open card bead-a 4"));
-        click_on(cx, "open card bead-a 4");
+        // The plain open ask draws its options inline under the letter, and
+        // its "Open in Decide" link opens Decide on that ask; the dealt-with
+        // ask shows its answered state inline with no live pick.
+        assert!(drawn(cx, "inline card bead-a 4"));
+        assert!(drawn(cx, "pick bead-a 4 1"));
+        assert!(drawn(cx, "pick bead-a 4 2"));
+        assert!(drawn(cx, "send bead-a 4"));
+        assert!(drawn(cx, "inline open bead-a 4"));
+        assert!(!drawn(cx, "open card bead-a 4"));
+        assert!(drawn(cx, "inline decided bead-a 2"));
+        assert!(drawn(cx, "inline state bead-a 2"));
+        assert!(!drawn(cx, "pick bead-a 2 1"));
+
+        click_on(cx, "inline open bead-a 4");
         assert_eq!(
             open_row(&view, cx),
             Some(Selected::Decision("bead-a".into()))
         );
         assert_eq!(current_ask_of(&view, cx), 4);
+
+        // Back in the conversation: clicking ask 2's chip still opens it in
+        // Decide.
         view.update(cx, |v, cx| {
             v.change(cx, |m| {
                 m.select(Selected::Conversation("yardmaster".into()))
             })
         });
+        cx.run_until_parked();
         click(cx, 12, mail, 6, 1.);
         assert_eq!(
             open_row(&view, cx),
             Some(Selected::Decided("bead-a".into(), 2))
         );
+
+        // Back in the conversation: type a draft in the composer, pick option
+        // 2 inline and click Answer. Decide's AnswerAsk call goes once, the
+        // composer draft stays untouched, Decide lists ask 4 answered, and the
+        // inline card switches to its answered state with no live pick.
+        view.update(cx, |v, cx| {
+            v.change(cx, |m| {
+                m.select(Selected::Conversation("yardmaster".into()))
+            })
+        });
+        cx.run_until_parked();
+        cx.simulate_input("keep this draft");
+        assert_eq!(typed(&view, cx), "keep this draft");
+        // Update UserAsks so the post-answer refresh confirms ask 4 answered.
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [], "decided": [
+                {"bead": "bead-a", "ask": 4, "question": "Send them to build?",
+                 "asker": "yardmaster", "since": "2026-10-10T11:00:00Z",
+                 "state": "answered", "option": 2, "option_label": "You decide"},
+                decided_ask_two,
+            ]}})
+            .to_string(),
+        );
+        click_on(cx, "pick bead-a 4 2");
+        click_on(cx, "send bead-a 4");
+        wait(cx, "inline answer sent once", |_| {
+            yard.asked("AnswerAsk")
+                == [json!({"bead": "bead-a", "ask": 4, "option": 2, "actor": "jo"})]
+        });
+        assert_eq!(yard.asked("AnswerAsk").len(), 1);
+        assert_eq!(typed(&view, cx), "keep this draft");
+        cx.run_until_parked();
+        assert!(drawn(cx, "inline decided bead-a 4"));
+        assert!(!drawn(cx, "pick bead-a 4 1"));
+        assert!(!drawn(cx, "send bead-a 4"));
+        view.read_with(cx, |v, _| {
+            let m = v.model.as_ref().unwrap();
+            assert!(
+                m.decided_rows()
+                    .iter()
+                    .any(|a| a.bead == "bead-a" && a.ask == 4 && a.state == "answered")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn inline_ask_reuses_decide_several_tiles_texts_default_and_fold(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let hash = |ch: char| std::iter::repeat_n(ch, 64).collect::<String>();
+        let pic_ctx = hash('1');
+        let pic_a = hash('2');
+        let pic_b = hash('3');
+        let txt_a = hash('4');
+        let txt_b = hash('5');
+        // Minimal valid 1x1 PNG for the picture blobs.
+        let png = {
+            let img = image::RgbImage::from_pixel(4, 4, image::Rgb([200, 120, 80]));
+            let mut buf = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+                .unwrap();
+            buf
+        };
+        yard.blob(&pic_ctx, &png);
+        yard.blob(&pic_a, &png);
+        yard.blob(&pic_b, &png);
+        yard.blob(&txt_a, b"Short draft of the welcome.");
+        yard.blob(&txt_b, b"Longer draft of the welcome.");
+
+        let default_at = (chrono::Utc::now() + chrono::TimeDelta::hours(2)).to_rfc3339();
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "bead-sev", "bead_title": "Several", "ask": 11,
+                 "question": "Which findings should be fixed?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "default": [1, 2], "default_at": default_at},
+                {"bead": "bead-pic", "bead_title": "Pictures", "ask": 12,
+                 "question": "Which layout?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:01:00Z"},
+                {"bead": "bead-txt", "bead_title": "Texts", "ask": 13,
+                 "question": "Which draft?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:02:00Z"},
+                {"bead": "bead-long", "bead_title": "Many options", "ask": 14,
+                 "question": "Which slot?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:03:00Z"},
+            ], "decided": []}})
+            .to_string(),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-sev",
+            &json!({"result": {"id": "bead-sev", "title": "Several",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [{"ask": 11, "to": "jo", "asker": "yardmaster",
+                    "since": "2026-10-10T10:00:00Z",
+                    "question": "Which findings should be fixed?",
+                    "context": [], "several": true,
+                    "recommend": 1, "recommended": [1, 3], "why": "both bite now",
+                    "default": [1, 2], "default_at": default_at,
+                    "options": [
+                        {"label": "Race", "consequence": "fixes flake"},
+                        {"label": "Slow test", "consequence": "halves gate"},
+                        {"label": "Stale doc", "consequence": "updates manual"},
+                        {"label": "You decide", "consequence": "leave it to yardmaster"},
+                    ], "state": "open"}]}})
+            .to_string(),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-pic",
+            &json!({"result": {"id": "bead-pic", "title": "Pictures",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [{"ask": 12, "to": "jo", "asker": "yardmaster",
+                    "since": "2026-10-10T10:01:00Z",
+                    "question": "Which layout?", "context": [],
+                    "files": [{"hash": pic_ctx, "type": "image/png", "bytes": 40, "name": "before.png"}],
+                    "options": [
+                        {"label": "Rows", "consequence": "one a line",
+                         "file": {"hash": pic_a, "type": "image/png", "bytes": 40, "name": "rows.png"}},
+                        {"label": "Cards", "consequence": "two a line",
+                         "file": {"hash": pic_b, "type": "image/png", "bytes": 40, "name": "cards.png"}},
+                        {"label": "You decide", "consequence": "leave it to yardmaster"},
+                    ], "recommend": 1, "state": "open"}]}})
+            .to_string(),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-txt",
+            &json!({"result": {"id": "bead-txt", "title": "Texts",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [{"ask": 13, "to": "jo", "asker": "yardmaster",
+                    "since": "2026-10-10T10:02:00Z",
+                    "question": "Which draft?", "context": [],
+                    "options": [
+                        {"label": "Short", "consequence": "three lines",
+                         "file": {"hash": txt_a, "type": "text/plain; charset=utf-8", "bytes": 27, "name": "short.txt"}},
+                        {"label": "Long", "consequence": "full note",
+                         "file": {"hash": txt_b, "type": "text/plain; charset=utf-8", "bytes": 28, "name": "long.txt"}},
+                        {"label": "You decide", "consequence": "leave it to yardmaster"},
+                    ], "recommend": 1, "state": "open"}]}})
+            .to_string(),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "bead-long",
+            &json!({"result": {"id": "bead-long", "title": "Many options",
+                "body": "", "stage": "decide", "labels": [], "notes": [],
+                "asks": [{"ask": 14, "to": "jo", "asker": "yardmaster",
+                    "since": "2026-10-10T10:03:00Z",
+                    "question": "Which slot?", "context": [],
+                    "options": [
+                        {"label": "Slot 1", "consequence": "first"},
+                        {"label": "Slot 2", "consequence": "second"},
+                        {"label": "Slot 3", "consequence": "third"},
+                        {"label": "Slot 4", "consequence": "fourth"},
+                        {"label": "Slot 5", "consequence": "fifth"},
+                        {"label": "You decide", "consequence": "leave it to yardmaster"},
+                    ], "recommend": 1, "state": "open"}]}})
+            .to_string(),
+        );
+        yard.answer("AnswerAsk", "{}");
+
+        // Each ask in one letter, all visible in a tall window.
+        let letters = ["Check ask 11, ask 12, ask 13 and ask 14."];
+        mails(&yard, &letters);
+        let (view, cx) = opened(&yard, &letters, cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
+        wait(cx, "all four beads loaded", |cx| {
+            has_bead(&view, cx, "bead-sev")
+                && has_bead(&view, cx, "bead-pic")
+                && has_bead(&view, cx, "bead-txt")
+                && has_bead(&view, cx, "bead-long")
+        });
+        wait(cx, "inline ask texts loaded", |cx| {
+            drawn(cx, &format!("ask text {txt_a}")) && drawn(cx, &format!("ask text {txt_b}"))
+        });
+        cx.run_until_parked();
+
+        // Several-pick boxes and default line.
+        assert!(drawn(cx, "several bead-sev 11"));
+        assert!(drawn(cx, "tick bead-sev 11 1"));
+        assert!(drawn(cx, "tick bead-sev 11 2"));
+        assert!(drawn(cx, "default line bead-sev 11"));
+
+        // Picture tiles and context picture.
+        assert!(drawn(cx, "ask files bead-pic 12"));
+        assert!(drawn(cx, "options tiles bead-pic 12"));
+        assert!(drawn(cx, &format!("ask image {pic_ctx}")));
+        assert!(drawn(cx, &format!("ask image {pic_a}")));
+        assert!(drawn(cx, &format!("ask image {pic_b}")));
+
+        // Texts side by side.
+        assert!(drawn(cx, "options texts bead-txt 13"));
+        assert!(drawn(cx, &format!("ask text {txt_a}")));
+        assert!(drawn(cx, &format!("ask text {txt_b}")));
+
+        // Folded past INLINE_FOLD_OPTIONS (4): first 4 drawn, 5 and 6 hidden,
+        // fold link opens Decide on ask 14.
+        for n in 1..=super::ask::INLINE_FOLD_OPTIONS {
+            assert!(drawn(cx, &format!("pick bead-long 14 {n}")));
+        }
+        assert!(!drawn(cx, "pick bead-long 14 5"));
+        assert!(!drawn(cx, "pick bead-long 14 6"));
+        assert!(drawn(cx, "inline fold bead-long 14"));
+
+        // Ticking option 2 on several-pick ask (1 and 3 start ticked) and
+        // answering sends all three picks through AnswerAsk.
+        click_on(cx, "pick bead-sev 11 2");
+        click_on(cx, "send bead-sev 11");
+        wait(cx, "several picks answered inline", |_| {
+            yard.asked("AnswerAsk")
+                == [json!({"bead": "bead-sev", "ask": 11, "picks": [1, 2, 3], "actor": "jo"})]
+        });
+
+        // Clicking the fold link opens Decide on bead-long ask 14.
+        click_on(cx, "inline fold bead-long 14");
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Decision("bead-long".into()))
+        );
+        assert_eq!(current_ask_of(&view, cx), 14);
+    }
+
+    #[gpui::test]
+    fn non_plain_asks_keep_preview_and_decided_asks_show_state_without_picks(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let answered_at = (chrono::Utc::now() - chrono::TimeDelta::minutes(10)).to_rfc3339();
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [
+                {"bead": "bead-run", "bead_title": "Run", "ask": 21,
+                 "question": "Allow grant?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "run": {"argv": ["yardr", "grant"], "command": "yardr grant"}},
+                {"bead": "bead-sec", "bead_title": "Secret", "ask": 22,
+                 "question": "Give token?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "secret": {"line": "TOKEN for api"}},
+                {"bead": "bead-push", "bead_title": "Depot push", "ask": 23,
+                 "question": "Turn on push?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "depot_push": {"depot": "footplate", "does": ["push to origin"], "back": "turn off"}},
+                {"bead": "bead-id", "bead_title": "Identity", "ask": 24,
+                 "question": "Who is this?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "identity": {"source": "mail", "sender": "ada@example.com"}},
+                {"bead": "bead-code", "bead_title": "Code", "ask": 25,
+                 "question": "Sign in?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "shows_code": true},
+                {"bead": "bead-fol", "bead_title": "Follows", "ask": 26,
+                 "question": "Pick with follow-on?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "follows": [{"option": 1, "argv": ["yardr", "doctor"], "command": "yardr doctor"}]},
+                {"bead": "bead-wt", "bead_title": "Weighty", "ask": 27,
+                 "question": "Weighty pick?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z",
+                 "weight": [{"class": "code", "line": "runs on host"}]},
+            ], "decided": [
+                {"bead": "bead-ans", "bead_title": "Answered", "ask": 31,
+                 "question": "Which colour?", "asker": "yardmaster",
+                 "since": "2026-10-09T10:00:00Z",
+                 "state": "answered", "option": 1, "option_label": "Rust"},
+                {"bead": "bead-tb", "bead_title": "Taken back", "ask": 32,
+                 "question": "Still needed?", "asker": "yardmaster",
+                 "since": "2026-10-09T10:00:00Z",
+                 "state": "taken back", "by": "yardmaster", "words": "resolved already"},
+                {"bead": "bead-def", "bead_title": "Taken by default", "ask": 33,
+                 "question": "When to ship?", "asker": "yardmaster",
+                 "since": "2026-10-09T10:00:00Z",
+                 "state": "answered", "option": 2, "option_label": "After Friday",
+                 "by_default": true, "answered_at": answered_at},
+            ]}})
+            .to_string(),
+        );
+        // Even if a non-plain ask's bead carries options, it must stay a preview.
+        for (bead, ask) in [
+            ("bead-push", 23),
+            ("bead-id", 24),
+            ("bead-code", 25),
+            ("bead-fol", 26),
+            ("bead-wt", 27),
+        ] {
+            yard.answer_for(
+                "Bead",
+                "bead",
+                bead,
+                &json!({"result": {"id": bead, "title": bead,
+                    "body": "", "stage": "decide", "labels": [], "notes": [],
+                    "asks": [{"ask": ask, "to": "jo", "asker": "yardmaster",
+                        "since": "2026-10-10T10:00:00Z", "question": "q",
+                        "options": [
+                            {"label": "Yes", "consequence": "does it"},
+                            {"label": "No", "consequence": "skips it"},
+                        ], "state": "open"}]}})
+                .to_string(),
+            );
+        }
+        let letters = [
+            "Open: ask 21, ask 22, ask 23, ask 24, ask 25, ask 26, ask 27. Settled: ask 31, ask 32, ask 33.",
+        ];
+        mails(&yard, &letters);
+        let (view, cx) = opened(&yard, &letters, cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
+        cx.run_until_parked();
+
+        // Every non-plain open ask keeps today's preview with Open card and
+        // draws no inline option levers.
+        for (bead, ask) in [
+            ("bead-run", 21),
+            ("bead-sec", 22),
+            ("bead-push", 23),
+            ("bead-id", 24),
+            ("bead-code", 25),
+            ("bead-fol", 26),
+            ("bead-wt", 27),
+        ] {
+            assert!(
+                drawn(cx, &format!("open card {bead} {ask}")),
+                "expected preview for {bead} {ask}"
+            );
+            assert!(
+                !drawn(cx, &format!("inline card {bead} {ask}")),
+                "unexpected inline card for {bead} {ask}"
+            );
+            assert!(!drawn(cx, &format!("pick {bead} {ask} 1")));
+        }
+
+        // Answered, taken back and taken-by-default asks show their state
+        // inline and offer no live pick.
+        for (bead, ask) in [("bead-ans", 31), ("bead-tb", 32), ("bead-def", 33)] {
+            assert!(
+                drawn(cx, &format!("inline decided {bead} {ask}")),
+                "expected decided inline card for {bead} {ask}"
+            );
+            assert!(drawn(cx, &format!("inline state {bead} {ask}")));
+            assert!(!drawn(cx, &format!("pick {bead} {ask} 1")));
+            assert!(!drawn(cx, &format!("send {bead} {ask}")));
+        }
+
+        // Clicking a preview's Open card still opens Decide on that ask.
+        click_on(cx, "open card bead-push 23");
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Decision("bead-push".into()))
+        );
+        assert_eq!(current_ask_of(&view, cx), 23);
     }
 
     #[gpui::test]

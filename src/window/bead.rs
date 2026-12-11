@@ -50,7 +50,7 @@ use crate::api::{self, Address, BlobRef, Event, Reach};
 use crate::draft::{self, Attachment, Found};
 use crate::model::{
     self, ArrivalDetail, AskPreview, Entry, EntryContext, Kind, MailPart, MailRows, Model, News,
-    Selected, Target, Top,
+    Outcome, Selected, Target, Top,
 };
 use crate::save;
 use crate::select;
@@ -2390,12 +2390,6 @@ impl Footplate {
                     ),
                 ))
             })
-            .children(
-                entry
-                    .asks
-                    .iter()
-                    .map(|ask| self.ask_preview(ask, palette, cx)),
-            )
             .children(entry.files.iter().map(|file| {
                 div()
                     .pt_1()
@@ -2415,6 +2409,11 @@ impl Footplate {
             ),
             false => div().w_full().child(words),
         };
+        let asks: Vec<AnyElement> = entry
+            .asks
+            .iter()
+            .map(|ask| self.inline_ask(seq, ask, palette, cx))
+            .collect();
         let body = div()
             .id(("body", seq))
             .relative()
@@ -2427,6 +2426,7 @@ impl Footplate {
         let actions = self.letter_actions(&entry, hovered, at, palette, cx);
         Self::hover_react(seq, Piece::Body, body, cx)
             .child(letter)
+            .children(asks)
             .when_some(entry.standing, |el, standing| {
                 el.child(
                     div()
@@ -2595,9 +2595,44 @@ impl Footplate {
             .into_any_element()
     }
 
-    /// An open ask a mail names, under the mail: what it asks with how
-    /// long it waits, and the one action, which opens the card in
-    /// Decide. The card itself stays there: one source of truth.
+    /// An ask a mail names, drawn under the mail: a plain open option ask
+    /// draws Decide's shared card inline; any other open ask (run, secret,
+    /// depot-push, mapping, code, follow-ons, weighty, words-only, or one
+    /// whose bead is not read yet) keeps [`Self::ask_preview`] with Open into
+    /// Decide; a dealt-with ask draws its state inline with no live pick.
+    pub(crate) fn inline_ask(
+        &self,
+        mail_seq: u64,
+        ask: &AskPreview,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(model) = self.model.as_ref() else {
+            return self.ask_preview(ask, palette, cx);
+        };
+        if ask.open {
+            let now = chrono::Local::now();
+            if let Some(detail) = model.decision_detail(&ask.bead, &now)
+                && let Some(card) = detail.asks.iter().find(|a| a.ask == ask.ask)
+                && model::inline_option_ask(card)
+            {
+                return self.inline_decision_card(mail_seq, &detail, card, palette, cx);
+            }
+            return self.ask_preview(ask, palette, cx);
+        }
+        if let Some(detail) = model.decided_detail(&ask.bead, ask.ask, &chrono::Local) {
+            let outcome = model
+                .decided_outcome(&ask.bead, ask.ask)
+                .unwrap_or(Outcome::Approved);
+            return self.inline_decided_card(mail_seq, &detail, outcome, palette, cx);
+        }
+        div().into_any_element()
+    }
+
+    /// An open ask a mail names that does not answer inline (run, secret,
+    /// depot-push, mapping, code, follow-on, weighty or words-only): what it
+    /// asks with how long it waits, and the one action, which opens the card
+    /// in Decide.
     pub(crate) fn ask_preview(
         &self,
         ask: &AskPreview,

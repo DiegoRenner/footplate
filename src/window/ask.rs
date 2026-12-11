@@ -131,6 +131,19 @@ pub(crate) fn group_head(
         })
 }
 
+/// How many options an inline ask card draws under a conversation letter
+/// before folding the rest behind an "Open in Decide" link.
+pub(crate) const INLINE_FOLD_OPTIONS: usize = 4;
+
+/// What an inline ask card's fold link reads when options are hidden
+/// behind Decide: `2 more options · Show all in Decide` (singular for 1).
+pub(crate) fn inline_fold_label(more: usize) -> String {
+    match more {
+        1 => "1 more option · Show all in Decide".to_string(),
+        n => format!("{n} more options · Show all in Decide"),
+    }
+}
+
 /// What the card's button reads with an option to answer with: the
 /// option it answers. The option is the pick, else the recommendation,
 /// which stands preselected: Enter does what the button says, and its

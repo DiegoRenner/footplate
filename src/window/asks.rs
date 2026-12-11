@@ -22,15 +22,15 @@ use super::Footplate;
 use super::ask::group_head;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, ASK_TEXT_CUT, Approval, CHANGE_WORDS, CODE_COPY, CODE_HEAD,
-    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, FOLLOWS_HEAD, OutsideKind, PICK_SEVERAL,
-    RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label,
-    approval, approval_words, approve_button, approve_move_label, ask_file_name, ask_line,
-    card_head, decided_keys, description_line, fenced, fold_head, fold_label, follow_head,
-    give_label, give_unlock_label, is_device_pair_run, lever_plate, lever_words, move_button,
-    pair_door, read_label, recommended_line, run_keys, run_runs, run_texts, secret_goes,
-    secret_keys, send_button, several_label, show_button, teammate_email, teammate_kind,
-    teammate_of, teammate_role, teammate_user, texts_label, typeback_line, typeback_mismatch,
-    words_send,
+    CODE_READING, DECLINE_IS_NO_PICK, DEFAULT_MARK, FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind,
+    PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate,
+    answer_label, approval, approval_words, approve_button, approve_move_label, ask_file_name,
+    ask_line, card_head, card_kit_button, decided_keys, description_line, fenced, fold_head,
+    fold_label, follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run,
+    lever_plate, lever_words, move_button, pair_door, read_label, recommended_line, run_keys,
+    run_runs, run_texts, secret_goes, secret_keys, send_button, several_label, show_button,
+    teammate_email, teammate_kind, teammate_of, teammate_role, teammate_user, texts_label,
+    typeback_line, typeback_mismatch, words_send,
 };
 use super::bead::{Thread, composer_words};
 use super::expanded_text_key;
@@ -72,6 +72,14 @@ pub(crate) fn feed_order(notes: &[model::CardNote]) -> Vec<usize> {
     let at = |ix: usize| chrono::DateTime::parse_from_rfc3339(&notes[ix].at).ok();
     order.sort_by_key(|ix| std::cmp::Reverse(at(*ix)));
     order
+}
+
+/// Where an open ask's card stands: in Decide's pane or inline under a
+/// conversation letter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardPlace {
+    Decide,
+    Inline,
 }
 
 /// The head over Decide's rows of the yard's own: grants, teammates and
@@ -1871,10 +1879,13 @@ impl Footplate {
         opening: u64,
         cx: &mut Context<Self>,
     ) {
-        // The line is cleared only where this yard is still open: a pick
-        // sent after the window moved on leaves another yard's line alone.
+        // The line is cleared only where this yard is still open and this ask's
+        // Decide card owns the line: an inline pick in a conversation leaves
+        // the conversation's composer draft untouched.
         if session == self.session {
-            self.set_line(String::new(), cx);
+            if self.card().as_ref() == Some(&(bead.clone(), ask)) {
+                self.set_line(String::new(), cx);
+            }
             self.ask_words.remove(&(bead.clone(), ask));
             self.notice(String::new(), cx);
             self.refused.remove(&(bead.clone(), ask));
@@ -1932,7 +1943,9 @@ impl Footplate {
                     if !lost {
                         this.change_in(session, cx, |m| m.write_refused(&at.0, at.1));
                     }
-                    this.words_back((&yard, opening), at.clone(), words.clone(), cx);
+                    if !words.is_empty() {
+                        this.words_back((&yard, opening), at.clone(), words.clone(), cx);
+                    }
                     let why = format!("not answered: {err}");
                     this.write_failed_in(session, at, write, lost, words, why, cx);
                 }
@@ -2476,6 +2489,40 @@ impl Footplate {
             self.select_ask(bead.clone(), ask, cx);
         }
         self.pick(option, cx);
+    }
+
+    /// Clicks an option of an ask drawn inline in a conversation: updates the
+    /// shared pick state without disturbing Decide's open selection.
+    pub(crate) fn choose_for(
+        &mut self,
+        bead: String,
+        ask: u64,
+        option: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(cx, |m| {
+            m.choose(&bead, ask, option);
+            Vec::new()
+        });
+    }
+
+    /// Sends the chosen or recommended pick of an inline option ask through
+    /// Decide's own answer call, with no words and without touching the
+    /// conversation composer.
+    pub(crate) fn answer_inline(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+        if self.reconnecting() || self.write_sending(&bead, ask).is_some() {
+            return;
+        }
+        let action = self
+            .model
+            .as_ref()
+            .and_then(|m| m.answer_action(&bead, ask, ""));
+        let picks = match action {
+            Some(AnswerAction::Answer { option, .. }) if option != 0 => vec![option],
+            Some(AnswerAction::Picks { picks, .. }) if !picks.is_empty() => picks,
+            _ => return,
+        };
+        self.send_answer(bead, ask, picks, String::new(), cx);
     }
 
     /// Clicks a card's expand: the bead's body, notes and about-beads.
@@ -3800,257 +3847,21 @@ impl Footplate {
             card = card.child(self.secret_lines(&bead_id, ask_seq, secret, palette));
         } else if let Some(run) = &ask.run {
             card = card.child(self.run_block(&bead_id, ask_seq, run, true, palette, cx));
+        } else if ask.options.is_empty() {
+            card = card.child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("words wanted"),
+            );
         } else {
-            if ask.options.is_empty() {
-                card = card.child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("words wanted"),
-                );
-            } else {
-                let mut marked = false;
-                // An ask that takes several says so over its boxes: one
-                // or more of them, never all of them.
-                if ask.several {
-                    card = card.child(
-                        div()
-                            .debug_selector(|| format!("several {bead_id} {ask_seq}"))
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(PICK_SEVERAL),
-                    );
-                }
-                // Each lever with whether it has a file: laid out after
-                // the loop, by the layout their files choose.
-                let layout = model::option_layout(&ask.options);
-                let mut levers: Vec<(bool, AnyElement)> = Vec::new();
-                for option in &ask.options {
-                    // A lever: its key plate, its label and its
-                    // consequence. The chosen lever alone is outlined in
-                    // the accent, never filled: the card's one filled
-                    // control is its Answer button below (the one-fill
-                    // rule). The recommended one is chosen until another
-                    // is picked, so two outlines never stand at once. Every
-                    // plate holds its number alone, so the labels line up;
-                    // the recommended lever's plate is in the accent, the
-                    // word "recommended" stands at its row's right, and its
-                    // why under its label, inside the lever.
-                    // On an ask that takes several each lever holds a box
-                    // before its plate, and every ticked one is outlined:
-                    // every recommended one at the start. The why stands
-                    // once, under the first recommended, which is
-                    // `recommend`.
-                    let n = option.number;
-                    let recommended = match ask.several {
-                        true => ask.recommended.contains(&n),
-                        false => ask.recommend != 0 && n == ask.recommend,
-                    };
-                    // The option the yard takes if nobody answers in time:
-                    // marked at the row's right, beside `recommended`, and
-                    // never chosen for the person.
-                    let defaulted = ask.default.contains(&n);
-                    let chosen = match ask.several {
-                        true => ask.ticked.contains(&n),
-                        false => n == answered,
-                    };
-                    let (label, consequence) = lever_words(&option.label, &option.consequence);
-                    let bead_click = bead_id.clone();
-                    let why = (recommended && n == ask.recommend && !ask.why.is_empty())
-                        .then(|| ask.why.clone());
-                    marked |= recommended;
-                    // The option's file, inside the lever under its label:
-                    // a tile's picture takes the lever's width.
-                    let file = option.file.as_ref().map(|file| {
-                        self.ask_file(file, layout == OptionLayout::Tiles, palette, cx)
-                    });
-                    levers.push((
-                        file.is_some(),
-                        div()
-                            .id(SharedString::from(format!("pick {bead_id} {ask_seq} {n}")))
-                            .debug_selector(|| format!("pick {bead_id} {ask_seq} {n}"))
-                            .cursor_pointer()
-                            .rounded(px(RADIUS_CONTROL))
-                            .border_1()
-                            .border_color(match chosen {
-                                true => palette.accent,
-                                false => rgba(0x00000000),
-                            })
-                            .px_2()
-                            .py_1()
-                            .min_h(px(LEVER_H))
-                            .flex()
-                            .flex_row()
-                            .items_start()
-                            .gap_2()
-                            .when(!chosen, |el| {
-                                el.hover(|style| style.border_color(palette.line))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.pick_for(bead_click.clone(), ask_seq, n, cx)
-                            }))
-                            // The box takes no click of its own: a press
-                            // on it is the lever's, which ticks it.
-                            .when(ask.several, |el| {
-                                el.child(
-                                    div().flex_none().py_1().child(
-                                        Checkbox::new(SharedString::from(format!(
-                                            "tick {bead_id} {ask_seq} {n}"
-                                        )))
-                                        .checked(chosen)
-                                        .tab_stop(false)
-                                        .debug_selector({
-                                            let tick = format!("tick {bead_id} {ask_seq} {n}");
-                                            move || tick.clone()
-                                        }),
-                                    ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(match chosen || recommended {
-                                        true => palette.accent,
-                                        false => palette.line,
-                                    })
-                                    .text_size(rems(TYPE_META))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(match recommended {
-                                        true => palette.text_accent,
-                                        false => palette.faint,
-                                    })
-                                    .child(lever_plate(n)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_0p5()
-                                    // The words wrap on their own, and the
-                                    // tag keeps its column at the right.
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_start()
-                                            .gap_2()
-                                            // One text, the label in its
-                                            // weight and the consequence
-                                            // after it, so that the words
-                                            // wrap inside the band as one
-                                            // paragraph: as two boxes the
-                                            // consequence took a line of its
-                                            // own and ran past the band.
-                                            .child(
-                                                div()
-                                                    .debug_selector(|| {
-                                                        format!(
-                                                            "pick words {bead_id} {ask_seq} {n}"
-                                                        )
-                                                    })
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_size(rems(TYPE_LABEL))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .child(lever_text(
-                                                        &label,
-                                                        &consequence,
-                                                        palette,
-                                                    )),
-                                            )
-                                            .when(recommended, |el| {
-                                                el.child(
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            format!(
-                                                                "recommended {bead_id} {ask_seq} {n}"
-                                                            )
-                                                        })
-                                                        .flex_none()
-                                                        .text_size(rems(TYPE_META))
-                                                        .text_color(palette.text_accent)
-                                                        .child(RECOMMENDED),
-                                                )
-                                            })
-                                            .when(defaulted, |el| {
-                                                el.child(
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            format!(
-                                                                "default {bead_id} {ask_seq} {n}"
-                                                            )
-                                                        })
-                                                        .flex_none()
-                                                        .text_size(rems(TYPE_META))
-                                                        .text_color(palette.faint)
-                                                        .child(DEFAULT_MARK),
-                                                )
-                                            }),
-                                    )
-                                    .children(why.map(|why| {
-                                        div()
-                                            .debug_selector(|| {
-                                                format!("recommended why {bead_id} {ask_seq}")
-                                            })
-                                            .text_size(rems(TYPE_META))
-                                            .child(why_text(&why, palette))
-                                    }))
-                                    .children(file),
-                            )
-                            .into_any_element(),
-                    ));
-                }
-                // Rows stand one under another as ever. Tiles and texts
-                // stand side by side, each its share of the card and no
-                // narrower than a tile, so a narrow pane stacks them; a
-                // lever with no file (`you decide`) takes the whole width.
-                match layout {
-                    OptionLayout::Rows => {
-                        for (_, lever) in levers {
-                            card = card.child(lever);
-                        }
-                    }
-                    OptionLayout::Tiles | OptionLayout::Texts => {
-                        let named = match layout {
-                            OptionLayout::Tiles => "tiles",
-                            _ => "texts",
-                        };
-                        let mut grid = div()
-                            .debug_selector(|| format!("options {named} {bead_id} {ask_seq}"))
-                            .flex()
-                            .flex_wrap()
-                            .gap_2();
-                        for (filed, lever) in levers {
-                            grid = grid.child(match filed {
-                                true => div()
-                                    .flex_1()
-                                    .min_w(px(ASK_TILE_MIN))
-                                    .flex()
-                                    .flex_col()
-                                    .child(lever),
-                                false => div().w_full().child(lever),
-                            });
-                        }
-                        card = card.child(grid);
-                    }
-                }
-                // A recommendation the options do not hold stands past them, as
-                // nothing else names it.
-                if ask.recommend != 0 && !marked {
-                    card = card.child(
-                        div()
-                            .ml_6()
-                            .text_xs()
-                            .text_color(palette.faint)
-                            .child(recommended_line(&ask.why)),
-                    );
-                }
-            }
+            card = card.child(self.ask_options(
+                &bead_id,
+                ask,
+                answered,
+                CardPlace::Decide,
+                palette,
+                cx,
+            ));
         }
         // The commands the yard runs after the card's own, or after the
         // option each names is picked: under the run's block or the
@@ -4225,6 +4036,540 @@ impl Footplate {
         card
     }
 
+    /// The shared options block of an open ask card, drawn identically by
+    /// Decide and by an inline card under a conversation letter: levers,
+    /// several-pick boxes, picture tiles, side-by-side texts, recommended
+    /// mark and why, and default marks. Inline cards fold past
+    /// [`INLINE_FOLD_OPTIONS`] behind a link that opens the ask in Decide.
+    pub(crate) fn ask_options(
+        &self,
+        bead_id: &str,
+        ask: &DecisionAsk,
+        answered: u64,
+        place: CardPlace,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let ask_seq = ask.ask;
+        let mut block = div().flex().flex_col().gap_2p5();
+        let mut marked = false;
+        // An ask that takes several says so over its boxes: one
+        // or more of them, never all of them.
+        if ask.several {
+            block = block.child(
+                div()
+                    .debug_selector({
+                        let id = format!("several {bead_id} {ask_seq}");
+                        move || id.clone()
+                    })
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(PICK_SEVERAL),
+            );
+        }
+        let shown = match place {
+            CardPlace::Decide => ask.options.len(),
+            CardPlace::Inline => ask.options.len().min(INLINE_FOLD_OPTIONS),
+        };
+        let hidden = ask.options.len().saturating_sub(shown);
+        // Each lever with whether it has a file: laid out after the loop, by
+        // the layout the ask's full options choose so a folded inline card
+        // keeps Decide's layout.
+        let layout = model::option_layout(&ask.options);
+        let mut levers: Vec<(bool, AnyElement)> = Vec::new();
+        for option in &ask.options[..shown] {
+            // A lever: its key plate, its label and its consequence. The
+            // chosen lever alone is outlined in the accent, never filled:
+            // the card's one filled control is its Answer button below (the
+            // one-fill rule). The recommended one is chosen until another is
+            // picked, so two outlines never stand at once. Every plate holds
+            // its number alone, so the labels line up; the recommended
+            // lever's plate is in the accent, the word "recommended" stands
+            // at its row's right, and its why under its label, inside the
+            // lever. On an ask that takes several each lever holds a box
+            // before its plate, and every ticked one is outlined: every
+            // recommended one at the start. The why stands once, under the
+            // first recommended, which is `recommend`.
+            let n = option.number;
+            let recommended = match ask.several {
+                true => ask.recommended.contains(&n),
+                false => ask.recommend != 0 && n == ask.recommend,
+            };
+            // The option the yard takes if nobody answers in time: marked at
+            // the row's right, beside `recommended`, and never chosen for
+            // the person.
+            let defaulted = ask.default.contains(&n);
+            let chosen = match ask.several {
+                true => ask.ticked.contains(&n),
+                false => n == answered,
+            };
+            let (label, consequence) = lever_words(&option.label, &option.consequence);
+            let bead_click = bead_id.to_string();
+            let why =
+                (recommended && n == ask.recommend && !ask.why.is_empty()).then(|| ask.why.clone());
+            marked |= recommended;
+            // The option's file, inside the lever under its label: a tile's
+            // picture takes the lever's width.
+            let file = option
+                .file
+                .as_ref()
+                .map(|file| self.ask_file(file, layout == OptionLayout::Tiles, palette, cx));
+            let pick_id = format!("pick {bead_id} {ask_seq} {n}");
+            let words_id = format!("pick words {bead_id} {ask_seq} {n}");
+            let rec_id = format!("recommended {bead_id} {ask_seq} {n}");
+            let def_id = format!("default {bead_id} {ask_seq} {n}");
+            let why_id = format!("recommended why {bead_id} {ask_seq}");
+            levers.push((
+                file.is_some(),
+                div()
+                    .id(SharedString::from(pick_id.clone()))
+                    .debug_selector(move || pick_id.clone())
+                    .cursor_pointer()
+                    .rounded(px(RADIUS_CONTROL))
+                    .border_1()
+                    .border_color(match chosen {
+                        true => palette.accent,
+                        false => rgba(0x00000000),
+                    })
+                    .px_2()
+                    .py_1()
+                    .min_h(px(LEVER_H))
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
+                    .when(!chosen, |el| {
+                        el.hover(|style| style.border_color(palette.line))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| match place {
+                        CardPlace::Decide => this.pick_for(bead_click.clone(), ask_seq, n, cx),
+                        CardPlace::Inline => this.choose_for(bead_click.clone(), ask_seq, n, cx),
+                    }))
+                    // The box takes no click of its own: a press on it is
+                    // the lever's, which ticks it.
+                    .when(ask.several, |el| {
+                        el.child(
+                            div().flex_none().py_1().child(
+                                Checkbox::new(SharedString::from(format!(
+                                    "tick {bead_id} {ask_seq} {n}"
+                                )))
+                                .checked(chosen)
+                                .tab_stop(false)
+                                .debug_selector({
+                                    let tick = format!("tick {bead_id} {ask_seq} {n}");
+                                    move || tick.clone()
+                                }),
+                            ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(match chosen || recommended {
+                                true => palette.accent,
+                                false => palette.line,
+                            })
+                            .text_size(rems(TYPE_META))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(match recommended {
+                                true => palette.text_accent,
+                                false => palette.faint,
+                            })
+                            .child(lever_plate(n)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            // The words wrap on their own, and the tag keeps
+                            // its column at the right.
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_start()
+                                    .gap_2()
+                                    // One text, the label in its weight and
+                                    // the consequence after it, so that the
+                                    // words wrap inside the band as one
+                                    // paragraph: as two boxes the
+                                    // consequence took a line of its own and
+                                    // ran past the band.
+                                    .child(
+                                        div()
+                                            .debug_selector(move || words_id.clone())
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(rems(TYPE_LABEL))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(lever_text(&label, &consequence, palette)),
+                                    )
+                                    .when(recommended, |el| {
+                                        el.child(
+                                            div()
+                                                .debug_selector(move || rec_id.clone())
+                                                .flex_none()
+                                                .text_size(rems(TYPE_META))
+                                                .text_color(palette.text_accent)
+                                                .child(RECOMMENDED),
+                                        )
+                                    })
+                                    .when(defaulted, |el| {
+                                        el.child(
+                                            div()
+                                                .debug_selector(move || def_id.clone())
+                                                .flex_none()
+                                                .text_size(rems(TYPE_META))
+                                                .text_color(palette.faint)
+                                                .child(DEFAULT_MARK),
+                                        )
+                                    }),
+                            )
+                            .children(why.map(|why| {
+                                div()
+                                    .debug_selector(move || why_id.clone())
+                                    .text_size(rems(TYPE_META))
+                                    .child(why_text(&why, palette))
+                            }))
+                            .children(file),
+                    )
+                    .into_any_element(),
+            ));
+        }
+        // Rows stand one under another as ever. Tiles and texts stand side
+        // by side, each its share of the card and no narrower than a tile,
+        // so a narrow pane stacks them; a lever with no file (`you decide`)
+        // takes the whole width.
+        match layout {
+            OptionLayout::Rows => {
+                for (_, lever) in levers {
+                    block = block.child(lever);
+                }
+            }
+            OptionLayout::Tiles | OptionLayout::Texts => {
+                let named = match layout {
+                    OptionLayout::Tiles => "tiles",
+                    _ => "texts",
+                };
+                let grid_id = format!("options {named} {bead_id} {ask_seq}");
+                let mut grid = div()
+                    .debug_selector(move || grid_id.clone())
+                    .flex()
+                    .flex_wrap()
+                    .gap_2();
+                for (filed, lever) in levers {
+                    grid = grid.child(match filed {
+                        true => div()
+                            .flex_1()
+                            .min_w(px(ASK_TILE_MIN))
+                            .flex()
+                            .flex_col()
+                            .child(lever),
+                        false => div().w_full().child(lever),
+                    });
+                }
+                block = block.child(grid);
+            }
+        }
+        if hidden > 0 {
+            let bead_open = bead_id.to_string();
+            block = block.child(
+                div().flex().child(
+                    kit_link(
+                        format!("inline fold {bead_id} {ask_seq}"),
+                        inline_fold_label(hidden),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_reference(
+                            select::RefTarget::Ask {
+                                bead: bead_open.clone(),
+                                ask: ask_seq,
+                                open: true,
+                            },
+                            window,
+                            cx,
+                        )
+                    })),
+                ),
+            );
+        }
+        // A recommendation the options do not hold (or that fell past an
+        // inline fold) stands past them, as nothing else names it.
+        if ask.recommend != 0 && !marked {
+            block = block.child(
+                div()
+                    .ml_6()
+                    .text_xs()
+                    .text_color(palette.faint)
+                    .child(recommended_line(&ask.why)),
+            );
+        }
+        block
+    }
+
+    /// A plain open option ask drawn inline under the conversation letter
+    /// that names it, reusing Decide's shared options, files and answer row.
+    pub(crate) fn inline_decision_card(
+        &self,
+        mail_seq: u64,
+        detail: &DecisionDetail,
+        ask: &DecisionAsk,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bead_id = detail.bead.clone();
+        let ask_seq = ask.ask;
+        let card_key = select::key((mail_seq, bead_id.clone(), ask_seq));
+        let answered = match (ask.several, ask.chosen) {
+            (true, _) => 0,
+            (false, 0) => ask.recommend,
+            (false, chosen) => chosen,
+        };
+        let line = ask_line(&bead_id, ask_seq);
+        let line_key = expanded_text_key(card_key, "ask", 0, &line);
+        let asked_meta = match ask.waits.is_empty() {
+            true => ask.asker.clone(),
+            false => format!("{} · {}", super::ask::asked_age(&ask.waits), ask.asker),
+        };
+        let bead_open = bead_id.clone();
+        let mut card = div()
+            .debug_selector(|| format!("inline card {bead_id} {ask_seq}"))
+            .mt_2()
+            .p_3()
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.raised)
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap_x_2()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(
+                        div()
+                            .debug_selector(|| format!("ask line {bead_id} {ask_seq}"))
+                            .min_w_0()
+                            .child(select::verbatim(line_key, line, &self.selection)),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| format!("asked {bead_id} {ask_seq}"))
+                            .flex_grow(1.)
+                            .child(asked_meta),
+                    )
+                    .child(
+                        kit_link(
+                            format!("inline open {bead_id} {ask_seq}"),
+                            "In Decide".to_string(),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.open_reference(
+                                    select::RefTarget::Ask {
+                                        bead: bead_open.clone(),
+                                        ask: ask_seq,
+                                        open: true,
+                                    },
+                                    window,
+                                    cx,
+                                )
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| format!("question {bead_id} {ask_seq}"))
+                    .text_size(rems(TYPE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(select::text(
+                        expanded_text_key(card_key, "question", 0, &ask.question),
+                        ask.question.clone(),
+                        &self.selection,
+                    )),
+            );
+        for (line, text) in ask.context.iter().enumerate() {
+            card = card.child(
+                div()
+                    .debug_selector(|| format!("context {bead_id} {ask_seq} {line}"))
+                    .text_size(rems(TYPE_BODY))
+                    .child(select::text(
+                        expanded_text_key(card_key, "context", line, text),
+                        text.clone(),
+                        &self.selection,
+                    )),
+            );
+        }
+        if !ask.files.is_empty() {
+            card = card.child(self.ask_context_files(&bead_id, ask_seq, &ask.files, palette, cx));
+        }
+        card =
+            card.child(self.ask_options(&bead_id, ask, answered, CardPlace::Inline, palette, cx));
+        if !ask.default_line.is_empty() {
+            card = card.child(
+                div()
+                    .debug_selector(|| format!("default line {bead_id} {ask_seq}"))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(select::text(
+                        expanded_text_key(card_key, "default", 0, &ask.default_line),
+                        ask.default_line.clone(),
+                        &self.selection,
+                    )),
+            );
+        }
+        if let Some(why) = self.refused.get(&(bead_id.clone(), ask_seq)) {
+            card = card.child(
+                div()
+                    .debug_selector(|| format!("refused {bead_id} {ask_seq}"))
+                    .text_sm()
+                    .text_color(palette.warn)
+                    .child(format!("! {why}")),
+            );
+        }
+        card.child(self.card_answers_in(detail, ask, "", CardPlace::Inline, palette, cx))
+            .into_any_element()
+    }
+
+    /// A dealt-with ask (answered, put aside, declined, taken back or taken
+    /// by default) drawn inline under the conversation letter that names it:
+    /// shows its state from Decide's own read and never offers a live pick.
+    pub(crate) fn inline_decided_card(
+        &self,
+        mail_seq: u64,
+        detail: &model::DecidedDetail,
+        outcome: Outcome,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bead_id = detail.bead.clone();
+        let ask_seq = detail.ask;
+        let card_key = select::key((mail_seq, bead_id.clone(), ask_seq));
+        let line = ask_line(&bead_id, ask_seq);
+        let line_key = expanded_text_key(card_key, "ask", 0, &line);
+        let state = match detail.taken_line.is_empty() {
+            true => detail.state_line.clone(),
+            false => detail.taken_line.clone(),
+        };
+        let icon_color = match outcome {
+            Outcome::Approved => palette.ok,
+            _ => palette.faint,
+        };
+        let bead_open = bead_id.clone();
+        let pick_words =
+            (!detail.words.is_empty() && detail.state == "answered" && detail.picked != 0)
+                .then(|| detail.words.clone());
+        div()
+            .debug_selector(|| format!("inline decided {bead_id} {ask_seq}"))
+            .mt_2()
+            .p_3()
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.raised)
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .gap_x_2()
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(
+                        div()
+                            .debug_selector(|| format!("ask line {bead_id} {ask_seq}"))
+                            .min_w_0()
+                            .child(select::verbatim(line_key, line, &self.selection)),
+                    )
+                    .child(div().flex_1().child(detail.asker.clone()))
+                    .child(
+                        kit_link(
+                            format!("inline open {bead_id} {ask_seq}"),
+                            "In Decide".to_string(),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.open_reference(
+                                    select::RefTarget::Ask {
+                                        bead: bead_open.clone(),
+                                        ask: ask_seq,
+                                        open: false,
+                                    },
+                                    window,
+                                    cx,
+                                )
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| format!("question {bead_id} {ask_seq}"))
+                    .text_size(rems(TYPE_LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(select::text(
+                        expanded_text_key(card_key, "question", 0, &detail.question),
+                        detail.question.clone(),
+                        &self.selection,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .pt(px(2.))
+                            .child(outcome_glyph(outcome, ROW_MARK, icon_color)),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| format!("inline state {bead_id} {ask_seq}"))
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(rems(TYPE_BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(select::text(
+                                expanded_text_key(card_key, "state", 0, &state),
+                                state,
+                                &self.selection,
+                            )),
+                    ),
+            )
+            .when_some(pick_words, |el, words| {
+                el.child(
+                    div()
+                        .pl(px(ROW_MARK + 8.))
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(select::text(
+                            expanded_text_key(card_key, "words", 0, &words),
+                            words,
+                            &self.selection,
+                        )),
+                )
+            })
+            .into_any_element()
+    }
+
     /// A card's answer row: Answer (or Give, or Approve) filled with its
     /// key, Ask about this, Put aside and Decline beside it, each with its
     /// key, and where the write stands with the yard. The band draws it at
@@ -4239,6 +4584,22 @@ impl Footplate {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.card_answers_in(detail, ask, prefix, CardPlace::Decide, palette, cx)
+    }
+
+    /// Shared answer row for both Decide (`CardPlace::Decide`) and an inline
+    /// plain option card (`CardPlace::Inline`). Inline keeps the one filled
+    /// Answer button (without a `↵` chip, since Enter sends chat) and an
+    /// "Open in Decide" link for words, put aside or decline.
+    pub(crate) fn card_answers_in(
+        &self,
+        detail: &DecisionDetail,
+        ask: &DecisionAsk,
+        prefix: &str,
+        place: CardPlace,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let bead_id = detail.bead.clone();
         let ask_seq = ask.ask;
         let answered = match (ask.several, ask.chosen) {
@@ -4246,6 +4607,58 @@ impl Footplate {
             (false, 0) => ask.recommend,
             (false, chosen) => chosen,
         };
+        let held = self.reconnecting();
+        let waiting = self.write_sending(&bead_id, ask_seq).is_some();
+        if place == CardPlace::Inline {
+            let (id, text, enabled) = match ask.several {
+                true => (
+                    format!("{prefix}send {bead_id} {ask_seq}"),
+                    several_label(&ask.ticked),
+                    !ask.ticked.is_empty(),
+                ),
+                false => ask
+                    .options
+                    .iter()
+                    .find(|o| o.number == answered)
+                    .map(|o| {
+                        (
+                            format!("{prefix}send {bead_id} {ask_seq}"),
+                            answer_label(o.number, &o.label),
+                            true,
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        (
+                            format!("{prefix}send {bead_id} {ask_seq}"),
+                            ANSWER_WORDS.to_string(),
+                            false,
+                        )
+                    }),
+            };
+            let bead_answer = bead_id.clone();
+            let can_answer = enabled && !held && !waiting;
+            return div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    card_kit_button(id, can_answer)
+                        .primary()
+                        .small()
+                        .label(text)
+                        .when(can_answer, |button| {
+                            button.on_click(cx.listener(move |this, _, _, cx| {
+                                this.answer_inline(bead_answer.clone(), ask_seq, cx)
+                            }))
+                        }),
+                )
+                .when(held, |el| el.child(send_held(palette)))
+                .when_some(
+                    self.sending_words(&bead_id, ask_seq, palette),
+                    |el, words| el.child(words),
+                );
+        }
         let line_empty = self.line.read(cx).value().is_empty();
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
@@ -4325,12 +4738,10 @@ impl Footplate {
         // as the conversation's sends are: the buttons stand
         // disabled, with the reason beside them, and the keys hold
         // the words where they are.
-        let held = self.reconnecting();
         // A card with a write out, or not known to have reached the
         // yard, offers no second one: the controls stand disabled (the
         // keys do nothing), and the words under them say what the card
         // waits for.
-        let waiting = self.write_sending(&bead_id, ask_seq).is_some();
         let moves_row = ask.run.is_some();
         if moves_row {
             // A run card's four moves in one row of buttons

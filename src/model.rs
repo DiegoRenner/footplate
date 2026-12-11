@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{
     self, AboutBead, Arrival, Arrivals, AskWeight, Asks, Bead, BeadAsk, BeadNote, BlobRef,
-    CrewMember, DecidedAsk, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows, Follow,
-    GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters, LineFlow, LineOutcome,
+    CrewMember, DecidedAsk, DepotPush, DevicePairing, Event, Flow, FlowBead, FlowDepot, Flows,
+    Follow, GrantGiven, Group, Identity, Invited, Letter, Line, LineFilters, LineFlow, LineOutcome,
     LinePrompt, LineStage, Me, Notification, OpenAsk, OpenQueue, Parked, Peer, PrimeInputs,
     ProviderKind, ProviderStatus, Providers, Ran, Reaction, ReadyStage, Run, Secret, SourceGrant,
     Teammate, TelemetryPreview, Uninvited, User,
@@ -460,17 +460,20 @@ struct Pending {
     taken: bool,
 }
 
-/// An open ask a mail names, as the preview under it shows it: the
-/// question's first line, who asked and how long it waits. The card
-/// itself stays in Decide.
+/// An ask a mail names, as it stands under the mail: open (either a plain
+/// option card drawn inline, or a preview opening Decide) or dealt with
+/// (answered, put aside, declined, taken back or taken by default, showing
+/// that state inline with no live pick).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AskPreview {
     pub bead: String,
     pub ask: u64,
+    /// Whether the ask is still open (`true`) or already dealt with (`false`).
+    pub open: bool,
     pub question: String,
     pub asker: String,
     pub waits: String,
-    /// What the head calls it: `ask`, `run ask` or `secret ask`.
+    /// What the head calls it: `ask`, `run ask`, `secret ask` or `depot-push ask`.
     pub kind: String,
     /// The card's line of the default the yard will take where no one
     /// answers (`No answer by 15:04: takes 2`), in numbers alone, since an
@@ -1404,6 +1407,8 @@ pub struct DecisionAsk {
     /// What a mapping ask maps: its picks write a user's identity, so each
     /// passes the weighty gate; absent on any other ask.
     pub identity: Option<Identity>,
+    /// What a depot-push ask turns on or off; absent on any other ask.
+    pub depot_push: Option<DepotPush>,
     /// The card's weight, one entry a class; empty on a routine card. A
     /// card with any passes the Mac's unlock before its approval goes, or
     /// takes the ask's number typed back where this window has no gate.
@@ -2644,6 +2649,8 @@ pub struct Model {
     looked: HashMap<String, bool>,
     /// The ids asked about and not answered yet.
     looking: HashSet<String>,
+    /// Beads whose whole read was asked for an inline ask and not answered yet.
+    reading_beads: HashSet<String>,
     /// The files of the hook deliveries the yard row shows, by the
     /// delivery's seq, as `DeliveryFiles` answered them. A delivery has an
     /// entry once the yard has fetched its files, and the yard records a
@@ -6661,6 +6668,10 @@ impl Model {
                         secret: ask.secret.clone(),
                         run: ask.run.clone(),
                         identity: ask.identity.clone(),
+                        depot_push: ask
+                            .depot_push
+                            .clone()
+                            .or_else(|| full.and_then(|f| f.depot_push.clone())),
                         weight: ask.weight.clone(),
                         follows: ask.follows.clone(),
                         shows_code: ask.shows_code,
@@ -7033,6 +7044,7 @@ impl Model {
     /// One bead whole, as read. What is no longer open or dealt with leaves
     /// the cards it kept.
     pub fn bead_loaded(&mut self, bead: Bead) {
+        self.reading_beads.remove(&bead.id);
         self.beads.insert(bead.id.clone(), bead);
     }
 
@@ -7043,6 +7055,7 @@ impl Model {
 
     /// The bead could not be read: the card says why.
     pub fn bead_failed(&mut self, bead: &str, why: &str) {
+        self.reading_beads.remove(bead);
         self.notice = format!("the bead {bead} could not be read: {why}");
     }
 
@@ -7186,6 +7199,7 @@ impl Model {
                     given: Vec::new(),
                     run: open.run,
                     identity: open.identity,
+                    depot_push: open.depot_push,
                     weight: open.weight,
                     ran: None,
                     delivered: Vec::new(),
@@ -7658,6 +7672,7 @@ impl Model {
                     concealed: open.concealed,
                     run: open.run,
                     identity: open.identity,
+                    depot_push: open.depot_push,
                     weight: open.weight,
                     ran,
                     ..DecidedAsk::default()
@@ -7709,6 +7724,7 @@ impl Model {
                 given: Vec::new(),
                 run: open.run,
                 identity: open.identity,
+                depot_push: open.depot_push,
                 weight: open.weight,
                 ran: None,
                 delivered: Vec::new(),
@@ -7773,6 +7789,7 @@ impl Model {
                 given: Vec::new(),
                 run: open.run,
                 identity: open.identity,
+                depot_push: open.depot_push,
                 weight: open.weight,
                 ran: None,
                 delivered: Vec::new(),
@@ -8383,11 +8400,73 @@ impl Model {
         }
         self.looked
             .extend(held.into_iter().map(|bead| (bead, true)));
-        if wanted.is_empty() {
-            return Vec::new();
+        let mut effects = Vec::new();
+        if !wanted.is_empty() {
+            self.looking.extend(wanted.iter().cloned());
+            effects.push(Effect::Beads { beads: wanted });
         }
-        self.looking.extend(wanted.iter().cloned());
-        vec![Effect::Beads { beads: wanted }]
+        // Any plain open ask named in the open conversation needs its bead
+        // read for its options and files, once.
+        let mut ask_beads: Vec<String> = Vec::new();
+        for (bead, ask) in self.inline_open_asks(&sel) {
+            let eligible = self
+                .open
+                .iter()
+                .find(|a| a.bead == bead && a.ask == ask)
+                .is_some_and(plain_open_ask);
+            if eligible
+                && !self.beads.contains_key(&bead)
+                && !self.reading_beads.contains(&bead)
+                && !ask_beads.contains(&bead)
+            {
+                ask_beads.push(bead);
+            }
+        }
+        for bead in ask_beads {
+            self.reading_beads.insert(bead.clone());
+            effects.push(Effect::Bead { bead });
+        }
+        effects
+    }
+
+    /// Open asks named in the mail of `sel`, each once, in the order they appear.
+    fn inline_open_asks(&self, sel: &Selected) -> Vec<(String, u64)> {
+        let known = self.known_beads();
+        let mut out = Vec::new();
+        let mut seen: HashSet<(String, u64)> = HashSet::new();
+        for letter in self.letters(sel) {
+            let text = plain(&letter.text);
+            let text = correction(&text).unwrap_or(&text);
+            for block in markdown::blocks(text) {
+                for (_, found) in select::block_refs(&block) {
+                    let hit = match &found.kind {
+                        select::RefKind::Ask(ask) => self
+                            .resolve_ask(*ask)
+                            .filter(|(_, open)| *open)
+                            .map(|(bead, _)| (bead, *ask)),
+                        select::RefKind::AskOn { ask, bead, .. } => self
+                            .resolve_bead(&known, bead)
+                            .filter(|id| self.ask_state(id, *ask) == Some(true))
+                            .map(|id| (id, *ask)),
+                        select::RefKind::Bead(_) => None,
+                    };
+                    if let Some(key) = hit
+                        && seen.insert(key.clone())
+                    {
+                        out.push(key);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// What became of a dealt-with ask, for the outcome mark on its inline state.
+    pub fn decided_outcome(&self, bead: &str, ask: u64) -> Option<Outcome> {
+        self.decided
+            .iter()
+            .find(|a| a.bead == bead && a.ask == ask)
+            .map(outcome_of)
     }
 
     /// What the yard said of the ids [`Effect::Beads`] asked about: those
@@ -8466,29 +8545,57 @@ impl Model {
         matches.next().is_none().then(|| (bead.to_string(), open))
     }
 
-    /// The open ask's preview, as it stands under a mail that names it.
+    /// The ask's entry as it stands under a mail that names it: open (plain
+    /// option card or preview) or dealt with (state inline).
     fn ask_preview<Tz: TimeZone>(
         &self,
         bead: &str,
         ask: u64,
+        open: bool,
         now: &DateTime<Tz>,
     ) -> Option<AskPreview>
     where
         Tz::Offset: std::fmt::Display,
     {
-        let open = self.open.iter().find(|a| a.bead == bead && a.ask == ask)?;
+        if open {
+            let open = self.open.iter().find(|a| a.bead == bead && a.ask == ask)?;
+            let options = self
+                .bead_ask(bead, ask)
+                .map_or(&[][..], |full| full.options.as_slice());
+            return Some(AskPreview {
+                bead: bead.to_string(),
+                ask,
+                open: true,
+                question: row_head(&open.question),
+                asker: open.asker.clone(),
+                waits: waits(&open.since, now),
+                kind: match (&open.run, &open.secret, &open.depot_push) {
+                    (Some(_), _, _) => "run ask".to_string(),
+                    (_, Some(_), _) => "secret ask".to_string(),
+                    (_, _, Some(_)) => "depot-push ask".to_string(),
+                    _ => "ask".to_string(),
+                },
+                default: default_line(&open.default, &open.default_at, options, now),
+            });
+        }
+        let dealt = self
+            .decided
+            .iter()
+            .find(|a| a.bead == bead && a.ask == ask)?;
         Some(AskPreview {
             bead: bead.to_string(),
             ask,
-            question: row_head(&open.question),
-            asker: open.asker.clone(),
-            waits: waits(&open.since, now),
-            kind: match (&open.run, &open.secret) {
-                (Some(_), _) => "run ask".to_string(),
-                (_, Some(_)) => "secret ask".to_string(),
+            open: false,
+            question: row_head(&dealt.question),
+            asker: dealt.asker.clone(),
+            waits: String::new(),
+            kind: match (&dealt.run, &dealt.secret, &dealt.depot_push) {
+                (Some(_), _, _) => "run ask".to_string(),
+                (_, Some(_), _) => "secret ask".to_string(),
+                (_, _, Some(_)) => "depot-push ask".to_string(),
                 _ => "ask".to_string(),
             },
-            default: default_line(&open.default, &open.default_at, &[], now),
+            default: String::new(),
         })
     }
 
@@ -8548,13 +8655,9 @@ impl Model {
                         None => continue,
                     },
                 };
-                if let select::RefTarget::Ask {
-                    bead,
-                    ask,
-                    open: true,
-                } = &target
+                if let select::RefTarget::Ask { bead, ask, open } = &target
                     && previewed.insert((bead.clone(), *ask))
-                    && let Some(preview) = self.ask_preview(bead, *ask, now)
+                    && let Some(preview) = self.ask_preview(bead, *ask, *open, now)
                 {
                     previews.push(preview);
                 }
@@ -8829,17 +8932,37 @@ impl Model {
         out
     }
 
-    /// The files of the open decision's cards: each open ask's own, then
-    /// its options', in card order. Decide draws the bead's open asks with
-    /// them, so every one of its cards counts, expanded or not.
+    /// The files of the open decision's cards, or of plain open option asks
+    /// drawn inline in the open conversation: each ask's own, then its
+    /// options', in card order.
     fn card_files(&self) -> Vec<&BlobRef> {
-        let Some(Selected::Decision(bead)) = self.selected.as_ref() else {
-            return Vec::new();
+        let mut asks: Vec<(String, u64)> = match self.selected.as_ref() {
+            Some(Selected::Decision(bead)) => self
+                .open
+                .iter()
+                .filter(|ask| &ask.bead == bead)
+                .map(|ask| (ask.bead.clone(), ask.ask))
+                .collect(),
+            _ => Vec::new(),
         };
-        self.open
-            .iter()
-            .filter(|ask| &ask.bead == bead)
-            .filter_map(|ask| self.bead_ask(bead, ask.ask))
+        if asks.is_empty()
+            && let Some(sel) = self
+                .thread()
+                .or_else(|| self.selected.clone().filter(|sel| *sel == Selected::Yard))
+        {
+            asks = self
+                .inline_open_asks(&sel)
+                .into_iter()
+                .filter(|(bead, ask)| {
+                    self.open
+                        .iter()
+                        .find(|a| a.bead == *bead && a.ask == *ask)
+                        .is_some_and(plain_open_ask)
+                })
+                .collect();
+        }
+        asks.into_iter()
+            .filter_map(|(bead, ask)| self.bead_ask(&bead, ask))
             .flat_map(|full| {
                 full.files
                     .iter()
@@ -11709,6 +11832,32 @@ pub fn foreign_bead(bead: &str) -> bool {
 /// ellipsis where it does not fit. Whose words they are, the row's sub says.
 pub(crate) fn row_head(question: &str) -> String {
     asker_lines(question).into_iter().next().unwrap_or_default()
+}
+
+/// Whether an open ask answers inline under a conversation letter: only a
+/// plain option ask does. Run, secret, depot-push, mapping/identity, code,
+/// follow-on, weighty and words-only asks keep the preview and open Decide.
+pub fn inline_option_ask(ask: &DecisionAsk) -> bool {
+    !ask.options.is_empty()
+        && ask.run.is_none()
+        && ask.secret.is_none()
+        && ask.depot_push.is_none()
+        && ask.identity.is_none()
+        && !ask.shows_code
+        && ask.follows.is_empty()
+        && ask.weight.is_empty()
+}
+
+/// Whether an open queue row can become a plain inline option ask once its
+/// bead is read: excludes every non-plain kind already known on the queue.
+fn plain_open_ask(ask: &OpenAsk) -> bool {
+    ask.run.is_none()
+        && ask.secret.is_none()
+        && ask.depot_push.is_none()
+        && ask.identity.is_none()
+        && !ask.shows_code
+        && ask.follows.is_empty()
+        && ask.weight.is_empty()
 }
 
 /// What an open ask wants, in the one word its row line starts with.
@@ -18393,6 +18542,7 @@ mod tests {
             [AskPreview {
                 bead: "yardr-n8ta".into(),
                 ask: 3,
+                open: true,
                 question: "Grant yardmaster replace on google-docs?".into(),
                 asker: "yardmaster".into(),
                 waits: "7m".into(),
@@ -18453,8 +18603,8 @@ mod tests {
         );
         let entries = m.entries();
         // Ask 3 is two beads': no chip. Ask 99 is none the yard said.
-        // Ask 2 was dealt with: its chip opens where it stands, with no
-        // preview under it.
+        // Ask 2 was dealt with: its chip opens where it stands, and its
+        // decided state stands inline under the mail.
         assert_eq!(
             entries[0].refs,
             [select::RefSpan {
@@ -18468,7 +18618,10 @@ mod tests {
                 },
             }]
         );
-        assert!(entries[0].asks.is_empty());
+        assert_eq!(entries[0].asks.len(), 1);
+        assert_eq!(entries[0].asks[0].bead, "yardr-n8ta");
+        assert_eq!(entries[0].asks[0].ask, 2);
+        assert!(!entries[0].asks[0].open);
         // With its bead, ask 3 is one ask again.
         let m = refs_model(
             &["ask 3 on yardr-n8ta is yours."],
@@ -18490,6 +18643,153 @@ mod tests {
             "ask 3 on yardr-n8ta"
         );
         assert_eq!(entries[0].asks.len(), 1);
+    }
+
+    #[test]
+    fn inline_ask_gate_bead_lookups_and_card_files() {
+        let mut plain_open = refs_open("yardr-plain", 3);
+        let mut run_open = refs_open("yardr-run", 4);
+        run_open.run = Some(Run {
+            argv: vec!["yardr".into(), "grant".into()],
+            ..Run::default()
+        });
+        let mut push_open = refs_open("yardr-push", 5);
+        push_open.depot_push = Some(DepotPush {
+            depot: "footplate".into(),
+            ..DepotPush::default()
+        });
+
+        let mut state = yard(&[]);
+        state.asks.open = vec![plain_open.clone(), run_open, push_open];
+        state.asks.decided = Some(vec![]);
+        let (mut m, _) = Model::new(state, Mode::Chat, None);
+        m.select(Selected::Conversation("yardmaster".into()));
+        let effects = m.conversation(
+            "yardmaster",
+            vec![letter_at(
+                12,
+                "yardmaster",
+                "jo",
+                "2026-10-08T09:30:00Z",
+                "See ask 3, ask 4 and ask 5.",
+            )],
+        );
+        // Only the plain open ask asks for its bead; run and depot-push asks do not.
+        assert_eq!(
+            effects,
+            [Effect::Bead {
+                bead: "yardr-plain".into()
+            }]
+        );
+        // A second letter naming the same ask while the read is in flight asks
+        // nothing again.
+        let second = m.conversation(
+            "yardmaster",
+            vec![letter_at(
+                13,
+                "yardmaster",
+                "jo",
+                "2026-10-08T09:31:00Z",
+                "Ask 3 again.",
+            )],
+        );
+        assert!(second.is_empty());
+
+        // Once the bead loads, images() and ask_texts() include its files for
+        // the inline card in the open conversation.
+        let pic = BlobRef {
+            hash: "1".repeat(64),
+            kind: "image/png".into(),
+            bytes: 120,
+            name: "before.png".into(),
+            not_taken: String::new(),
+        };
+        let txt = BlobRef {
+            hash: "2".repeat(64),
+            kind: "text/plain; charset=utf-8".into(),
+            bytes: 40,
+            name: "draft.txt".into(),
+            not_taken: String::new(),
+        };
+        m.bead_loaded(Bead {
+            id: "yardr-plain".into(),
+            asks: vec![BeadAsk {
+                ask: 3,
+                files: vec![pic.clone()],
+                options: vec![
+                    crate::api::AskOption {
+                        label: "A".into(),
+                        consequence: "a".into(),
+                        file: Some(txt.clone()),
+                    },
+                    crate::api::AskOption {
+                        label: "B".into(),
+                        consequence: "b".into(),
+                        file: None,
+                    },
+                ],
+                state: "open".into(),
+                ..BeadAsk::default()
+            }],
+            ..Bead::default()
+        });
+        assert_eq!(m.images(), [pic.hash.as_str()]);
+        assert_eq!(m.ask_texts(), [txt.hash.as_str()]);
+
+        // inline_option_ask accepts a plain option ask and rejects every
+        // non-plain kind and a words-only ask.
+        let base = m.decision_detail("yardr-plain", &noon()).unwrap().asks[0].clone();
+        assert!(inline_option_ask(&base));
+
+        let mut words_only = base.clone();
+        words_only.options.clear();
+        assert!(!inline_option_ask(&words_only));
+
+        let mut with_run = base.clone();
+        with_run.run = Some(Run::default());
+        assert!(!inline_option_ask(&with_run));
+
+        let mut with_secret = base.clone();
+        with_secret.secret = Some(Secret::default());
+        assert!(!inline_option_ask(&with_secret));
+
+        let mut with_push = base.clone();
+        with_push.depot_push = Some(DepotPush::default());
+        assert!(!inline_option_ask(&with_push));
+
+        let mut with_id = base.clone();
+        with_id.identity = Some(Identity::default());
+        assert!(!inline_option_ask(&with_id));
+
+        let mut with_code = base.clone();
+        with_code.shows_code = true;
+        assert!(!inline_option_ask(&with_code));
+
+        let mut with_follows = base.clone();
+        with_follows.follows.push(Follow::default());
+        assert!(!inline_option_ask(&with_follows));
+
+        let mut with_weight = base.clone();
+        with_weight.weight.push(AskWeight::default());
+        assert!(!inline_option_ask(&with_weight));
+
+        // Verify depot-push preview kind.
+        plain_open.depot_push = Some(DepotPush::default());
+        let mut s2 = yard(&[]);
+        s2.asks.open = vec![plain_open];
+        let (mut m2, _) = Model::new(s2, Mode::Chat, None);
+        m2.select(Selected::Conversation("yardmaster".into()));
+        m2.conversation(
+            "yardmaster",
+            vec![letter_at(
+                12,
+                "yardmaster",
+                "jo",
+                "2026-10-08T09:30:00Z",
+                "Check ask 3.",
+            )],
+        );
+        assert_eq!(m2.entries()[0].asks[0].kind, "depot-push ask");
     }
 
     #[test]
@@ -28840,6 +29140,7 @@ mod tests {
             concealed: true,
             run: None,
             identity: None,
+            depot_push: None,
             weight: Vec::new(),
             follows: Vec::new(),
             shows_code: false,
@@ -28878,6 +29179,7 @@ mod tests {
             given: Vec::new(),
             run: None,
             identity: None,
+            depot_push: None,
             weight: Vec::new(),
             ran: None,
             delivered: Vec::new(),

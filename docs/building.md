@@ -518,7 +518,15 @@ the yard's own screen), `refs` (the conversation with the
 yardmaster, naming an ask and two bead ids: the ask's chip with its
 preview under the mail), `refs-default` (that conversation with the
 ask taking its default where no one answers: the preview's head waits
-on no one and the default's line stands under it), `decisions` (the decisions list with one
+on no one and the default's line stands under it), `inline-ask-plain`
+(the yardmaster's conversation naming a plain open option ask drawn
+inline with its recommendation and default line), `inline-ask-pictures`
+(an inline picture-tile ask under a letter), `inline-ask-several` (an
+inline several-pick ask with checkboxes), `inline-ask-answered` (three
+letters naming an answered, a taken-by-default and a taken-back ask
+showing their states inline with no live pick), `inline-ask-folded` (a
+six-option inline ask folded past four options behind a link into
+Decide), `decisions` (the decisions list with one
 open ask and the 156-item history open: day groups and a folded
 look-alike row, its first page of fifty and a row for the rest),
 `decisions-filtered` (that history with `docs` in its filter),

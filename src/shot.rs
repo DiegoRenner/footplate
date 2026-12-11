@@ -296,6 +296,11 @@ pub const STATES: &[&str] = &[
     "member-pair",
     "refs",
     "refs-default",
+    "inline-ask-plain",
+    "inline-ask-pictures",
+    "inline-ask-several",
+    "inline-ask-answered",
+    "inline-ask-folded",
     "decisions",
     "decisions-filtered",
     "decisions-more",
@@ -3596,6 +3601,235 @@ fn populate(yard: &Yard, state: &str) {
                 .to_string(),
             );
         }
+        "inline-ask-plain"
+        | "inline-ask-pictures"
+        | "inline-ask-several"
+        | "inline-ask-answered"
+        | "inline-ask-folded" => {
+            // Inline ask cards drawn under the yardmaster's conversation letters:
+            // plain option ask (with recommendation and default line), picture
+            // tiles ask, several-pick checkboxes ask, settled/answered asks
+            // (answered, taken by default, taken back), and a long 6-option ask
+            // folded past 4 options.
+            let at =
+                |mins: i64| (chrono::Utc::now() + chrono::TimeDelta::minutes(mins)).to_rfc3339();
+            yard.answer(
+                "UserInbox",
+                r#"{"result": {"mail": [], "unread": 0, "last": 0, "from": []}}"#,
+            );
+            match state {
+                "inline-ask-plain" => {
+                    let default_at = at(120);
+                    yard.answer(
+                        "Conversation",
+                        &json!({"result": [
+                            {"seq": 12, "at": at(-25), "from": "yardmaster", "to": "jo",
+                             "text": "The staging run is green. Ready to switch the docs links whenever you say (ask 41).",
+                             "read": true},
+                        ]})
+                        .to_string(),
+                    );
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [
+                            {"bead": "yardr-n8ta", "bead_title": "Move the links",
+                             "ask": 41, "question": "Move the docs links tonight?",
+                             "asker": "yardmaster", "since": at(-24),
+                             "default": [2], "default_at": default_at},
+                        ], "decided": []}})
+                        .to_string(),
+                    );
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        "yardr-n8ta",
+                        &json!({"result": {"id": "yardr-n8ta", "title": "Move the links",
+                            "body": "", "stage": "decide", "labels": [], "notes": [],
+                            "asks": [{"ask": 41, "to": "jo", "asker": "yardmaster",
+                                "since": at(-24),
+                                "question": "Move the docs links tonight?",
+                                "context": ["All 64 links resolved cleanly in the dry run."],
+                                "options": [
+                                    {"label": "Move them now", "consequence": "all 64 links point tonight"},
+                                    {"label": "After Friday", "consequence": "keep the old source until Monday"},
+                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
+                                ],
+                                "recommend": 1, "why": "the dry run passed with no broken links",
+                                "default": [2], "default_at": default_at,
+                                "state": "open"}]}})
+                        .to_string(),
+                    );
+                }
+                "inline-ask-pictures" => {
+                    let blob = |n: u64| n.to_string().repeat(64);
+                    let picture = |n: u64, name: &str| json!({"hash": blob(n), "type": "image/png", "bytes": 4200, "name": name});
+                    for (n, look) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 3)] {
+                        yard.blob(&blob(n), &shot_layout(look));
+                    }
+                    yard.answer(
+                        "Conversation",
+                        &json!({"result": [
+                            {"seq": 12, "at": at(-18), "from": "yardmaster", "to": "jo",
+                             "text": "Here are the three layouts for the depot list (ask 42).",
+                             "read": true},
+                        ]})
+                        .to_string(),
+                    );
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [
+                            {"bead": "bead-pic", "bead_title": "The depot list",
+                             "ask": 42, "question": "Which layout should the depot list take?",
+                             "asker": "yardmaster", "since": at(-18)},
+                        ], "decided": []}})
+                        .to_string(),
+                    );
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        "bead-pic",
+                        &json!({"result": {"id": "bead-pic", "title": "The depot list",
+                            "body": "", "stage": "decide", "labels": [], "notes": [],
+                            "asks": [{"ask": 42, "to": "jo", "asker": "yardmaster",
+                                "since": at(-18),
+                                "question": "Which layout should the depot list take?",
+                                "context": ["Three layouts for the depot list once rows carry their stage."],
+                                "files": [],
+                                "options": [
+                                    {"label": "Rows", "consequence": "one depot a line, as today", "file": picture(3, "rows.png")},
+                                    {"label": "Cards", "consequence": "a card each, two to a line", "file": picture(4, "cards.png")},
+                                    {"label": "Compact", "consequence": "names alone, stage on hover", "file": picture(5, "compact.png")},
+                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
+                                ],
+                                "recommend": 1, "why": "it changes the least",
+                                "state": "open"}]}})
+                        .to_string(),
+                    );
+                }
+                "inline-ask-several" => {
+                    yard.answer(
+                        "Conversation",
+                        &json!({"result": [
+                            {"seq": 12, "at": at(-15), "from": "yardmaster", "to": "jo",
+                             "text": "Review turned up three findings outside the bead. Tick whichever should be filed now (ask 43).",
+                             "read": true},
+                        ]})
+                        .to_string(),
+                    );
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [
+                            {"bead": "bead-sev", "bead_title": "Review findings",
+                             "ask": 43, "question": "Which findings should be fixed now?",
+                             "asker": "yardmaster", "since": at(-15)},
+                        ], "decided": []}})
+                        .to_string(),
+                    );
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        "bead-sev",
+                        &json!({"result": {"id": "bead-sev", "title": "Review findings",
+                            "body": "", "stage": "decide", "labels": [], "notes": [],
+                            "asks": [{"ask": 43, "to": "jo", "asker": "yardmaster",
+                                "since": at(-15),
+                                "question": "Which findings should be fixed now?",
+                                "context": ["Each ticked finding is filed as its own bead."],
+                                "several": true,
+                                "options": [
+                                    {"label": "The race on close", "consequence": "fixes the flaky gate test"},
+                                    {"label": "Slow fixture setup", "consequence": "cuts 20s from the suite"},
+                                    {"label": "Stale manual note", "consequence": "updates docs/window.md"},
+                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
+                                ],
+                                "recommend": 1, "recommended": [1, 3],
+                                "why": "both are small and bite today",
+                                "state": "open"}]}})
+                        .to_string(),
+                    );
+                }
+                "inline-ask-answered" => {
+                    yard.answer(
+                        "Conversation",
+                        &json!({"result": [
+                            {"seq": 12, "at": at(-90), "from": "yardmaster", "to": "jo",
+                             "text": "Should we switch the docs links tonight (ask 44)?",
+                             "read": true},
+                            {"seq": 13, "at": at(-55), "from": "yardmaster", "to": "jo",
+                             "text": "Also queued the Friday release timing question (ask 45).",
+                             "read": true},
+                            {"seq": 14, "at": at(-20), "from": "yardmaster", "to": "jo",
+                             "text": "And the earlier staging check (ask 46) turned out not to need a pick.",
+                             "read": true},
+                        ]})
+                        .to_string(),
+                    );
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [], "decided": [
+                            {"bead": "yardr-n8ta", "bead_title": "Move the links",
+                             "ask": 44, "question": "Move the docs links tonight?",
+                             "asker": "yardmaster", "since": at(-90),
+                             "state": "answered", "option": 1, "option_label": "Move them now"},
+                            {"bead": "yardr-rel", "bead_title": "Release timing",
+                             "ask": 45, "question": "When should the release branch cut?",
+                             "asker": "yardmaster", "since": at(-55),
+                             "state": "answered", "option": 2, "option_label": "After Friday",
+                             "by_default": true, "answered_at": at(-30)},
+                            {"bead": "yardr-chk", "bead_title": "Staging check",
+                             "ask": 46, "question": "Re-run the staging check on arm64?",
+                             "asker": "yardmaster", "since": at(-20),
+                             "state": "taken back", "by": "yardmaster",
+                             "words": "already passed on the latest commit"},
+                        ]}})
+                        .to_string(),
+                    );
+                }
+                "inline-ask-folded" => {
+                    yard.answer(
+                        "Conversation",
+                        &json!({"result": [
+                            {"seq": 12, "at": at(-12), "from": "yardmaster", "to": "jo",
+                             "text": "Six release windows are open next week. Pick one or open in Decide to see all six (ask 47).",
+                             "read": true},
+                        ]})
+                        .to_string(),
+                    );
+                    yard.answer(
+                        "UserAsks",
+                        &json!({"result": {"open": [
+                            {"bead": "yardr-win", "bead_title": "Release window",
+                             "ask": 47, "question": "Which release window should we book?",
+                             "asker": "yardmaster", "since": at(-12)},
+                        ], "decided": []}})
+                        .to_string(),
+                    );
+                    yard.answer_for(
+                        "Bead",
+                        "bead",
+                        "yardr-win",
+                        &json!({"result": {"id": "yardr-win", "title": "Release window",
+                            "body": "", "stage": "decide", "labels": [], "notes": [],
+                            "asks": [{"ask": 47, "to": "jo", "asker": "yardmaster",
+                                "since": at(-12),
+                                "question": "Which release window should we book?",
+                                "context": ["Each slot leaves two hours before the evening traffic peak."],
+                                "options": [
+                                    {"label": "Monday 09:00", "consequence": "earliest slot after weekend tests"},
+                                    {"label": "Tuesday 09:00", "consequence": "leaves Monday for final review"},
+                                    {"label": "Wednesday 09:00", "consequence": "mid-week cut"},
+                                    {"label": "Thursday 09:00", "consequence": "before Friday freeze"},
+                                    {"label": "Friday 09:00", "consequence": "tight before the weekend"},
+                                    {"label": "You decide", "consequence": "leave it to yardmaster"},
+                                ],
+                                "recommend": 2, "why": "gives Monday for final review",
+                                "state": "open"}]}})
+                        .to_string(),
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
         "reactions" | "reactions-hover" | "reactions-zoom" => {
             // The yardmaster's conversation with the parties' reactions
             // under three mails: jo's on the question, both parties' on
@@ -6819,6 +7053,9 @@ mod tests {
                     );
                     assert_eq!(history(&loaded).len(), 2, "{state}");
                 }
+                "inline-ask-answered" => {
+                    assert_eq!(history(&loaded).len(), 3, "{state}");
+                }
                 _ => assert_eq!(history(&loaded).len(), 0, "{state}"),
             }
             match *state {
@@ -8061,6 +8298,22 @@ mod tests {
                     assert!(letters[0].text.contains("ask 6926"), "{state}");
                     assert!(letters[1].text.contains("yd-zulu"), "{state}");
                     assert!(letters[2].text.contains("yardr-e9f0"), "{state}");
+                }
+                "inline-ask-plain"
+                | "inline-ask-pictures"
+                | "inline-ask-several"
+                | "inline-ask-answered"
+                | "inline-ask-folded" => {
+                    let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
+                    assert!(!letters.is_empty(), "{state}");
+                    if *state == "inline-ask-answered" {
+                        assert!(loaded.asks.open.is_empty(), "{state}");
+                        assert_eq!(history(&loaded).len(), 3, "{state}");
+                    } else {
+                        assert_eq!(loaded.asks.open.len(), 1, "{state}");
+                        let bead = yard.client().bead(&loaded.asks.open[0].bead).unwrap();
+                        assert!(!bead.asks[0].options.is_empty(), "{state}");
+                    }
                 }
                 "undelivered" => {
                     assert!(loaded.asks.open.is_empty(), "{state}");
